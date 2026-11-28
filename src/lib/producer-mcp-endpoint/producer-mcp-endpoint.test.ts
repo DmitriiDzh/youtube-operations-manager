@@ -932,6 +932,7 @@ test("a token revoked mid-session is refused on its next call, before any channe
       videoPlaylists: { get: async () => ({}) },
       videoCategory: { fix: async () => ({}) },
       publishingCheck: { check: async () => ({}) },
+      vidiq: { tools: async () => ({}), call: async () => ({}), balance: async () => ({}) },
     },
   });
   const tools = (server as unknown as { _registeredTools: Record<string, { handler: (args: unknown) => Promise<{ isError?: boolean }> }> })._registeredTools;
@@ -1128,6 +1129,7 @@ test("BL-163 AC-PR-05: no approve, reject or apply tool exists on any endpoint",
       videoPlaylists: { get: async () => ({}) },
       videoCategory: { fix: async () => ({}) },
       publishingCheck: { check: async () => ({}) },
+      vidiq: { tools: async () => ({}), call: async () => ({}), balance: async () => ({}) },
     },
   });
   const agent = createMcpServer(undefined, { connectionEnabled: true, agentSession: { tokenId: "t", channelId: "UC_PR_X", async reverify() {} } });

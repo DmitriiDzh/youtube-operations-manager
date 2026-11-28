@@ -25,13 +25,23 @@ test("the import matcher catches the module and its children", () => {
   assert.ok(!IMPORTS_MODULE.test('import { x } from "@/lib/vidiq-gateway";'));
 });
 
-test("AC-VQ-1.14: no file outside vidiq-research and its own routes imports it; instrumentation starts nothing for it", async () => {
+// Stage 2 (VIDIQ_INTEGRATION_PLAN.md §5 "Producer tools"): the Producer endpoint's session wiring is the one other importer, by name --
+// and it loads the module only when a vidIQ tool is called (a dynamic import), so the other Producer tools never depend on it.
+const PRODUCER_WIRING = path.join("lib", "producer-mcp-endpoint", "session-deps.ts");
+
+test("AC-VQ-1.14: no file outside vidiq-research, its own routes and the Producer wiring imports it; instrumentation starts nothing for it", async () => {
   const src = path.join(process.cwd(), "src");
   const own = path.join(src, "lib", "vidiq-research");
   const routes = path.join(src, "app", "api", "vidiq");
   const offenders: string[] = [];
   for (const file of await sourceFiles(src)) {
     if (file.startsWith(own + path.sep) || file.startsWith(routes + path.sep)) continue;
+    if (path.relative(src, file) === PRODUCER_WIRING) {
+      const text = await readFile(file, "utf8");
+      assert.doesNotMatch(text, /from\s+["']@\/lib\/vidiq-research/, "the Producer wiring imports the module only dynamically");
+      assert.match(text, /import\(\s*["']@\/lib\/vidiq-research["']\s*\)/);
+      continue;
+    }
     if (IMPORTS_MODULE.test(await readFile(file, "utf8"))) offenders.push(path.relative(src, file));
   }
   assert.deepEqual(offenders, []);
