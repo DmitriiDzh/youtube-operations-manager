@@ -52,6 +52,16 @@ export function createMemoryVidiqStore(): VidiqStore & { settings: Map<VidiqSett
         .sort((a, b) => b.at.getTime() - a.at.getTime() || b.id - a.id)[0];
       return found ? { ...found } : null;
     },
+    async findJobPendingByArgs(tool, argsSha256, since) {
+      const found = rows
+        .filter((r) => r.tool === tool && r.argsSha256 === argsSha256 && r.outcome === "job_pending" && r.jobId !== null && r.at.getTime() >= since.getTime())
+        .sort((a, b) => b.at.getTime() - a.at.getTime() || b.id - a.id)[0];
+      return found ? { ...found } : null;
+    },
+    async findJobStart(jobId) {
+      const found = rows.filter((r) => r.jobId === jobId).sort((a, b) => b.at.getTime() - a.at.getTime() || b.id - a.id)[0];
+      return found ? { ...found } : null;
+    },
     async expireStalePending(before) {
       let changed = 0;
       for (const r of rows) {
@@ -72,9 +82,6 @@ export function createMemoryVidiqStore(): VidiqStore & { settings: Map<VidiqSett
     },
     async deleteCache(cacheKey) {
       cache.delete(cacheKey);
-    },
-    async listPendingJobCache(tool) {
-      return [...cache.values()].filter((r) => r.tool === tool && r.resultJson === null).map((r) => ({ ...r }));
     },
   };
 }

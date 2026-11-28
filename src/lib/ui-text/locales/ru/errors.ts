@@ -266,6 +266,7 @@ export const errors: Record<keyof typeof en, string> = {
   "errors.vidiq_max_credits_exceeded": "Этот вызов vidIQ стоит больше разрешённого максимума.",
   "errors.vidiq_job_failed": "Задание vidIQ завершилось ошибкой.",
   "errors.vidiq_job_expired": "Задание vidIQ истекло без результата.",
+  "errors.vidiq_job_completed": "Это задание vidIQ уже завершено; запустите тот же поиск снова, чтобы увидеть результат.",
   "errors.elevenlabs_limit_exceeded": "Превышен лимит символов ElevenLabs.",
   "errors.gemini_rate_limited": "Достигнут лимит запросов или квота Google.",
   "errors.gemini_request_rejected": "Gemini API отклонил запрос.",

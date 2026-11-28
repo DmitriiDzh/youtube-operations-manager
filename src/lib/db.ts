@@ -11319,7 +11319,27 @@ export async function findVidiqPollableJob(jobId: string, database: AppDb = db):
   return row ? toVidiqLedgerRow(row) : null;
 }
 
-/** One vidIQ cache row (stage 2). `resultJson` null = an asynchronous job's placeholder, never an answer. */
+/**
+ * Review 2026-11-29 (plan §5 "identical calls in flight share one request"): the newest `job_pending` row of this tool and argument
+ * hash recorded at or after `since` (the tool's TTL back), or null.
+ */
+export async function findVidiqJobPendingByArgs(tool: string, argsSha256: string, since: Date, database: AppDb = db): Promise<VidiqLedgerRow | null> {
+  const [row] = await database
+    .select()
+    .from(vidiqLedger)
+    .where(and(eq(vidiqLedger.tool, tool), eq(vidiqLedger.argsSha256, argsSha256), eq(vidiqLedger.outcome, "job_pending"), isNotNull(vidiqLedger.jobId), gte(vidiqLedger.at, since)))
+    .orderBy(desc(vidiqLedger.at), desc(vidiqLedger.id))
+    .limit(1);
+  return row ? toVidiqLedgerRow(row) : null;
+}
+
+/** The newest row that started job `jobId`, whatever its outcome (a poll of a finished job is told apart from an unknown one). */
+export async function findVidiqJobStart(jobId: string, database: AppDb = db): Promise<VidiqLedgerRow | null> {
+  const [row] = await database.select().from(vidiqLedger).where(eq(vidiqLedger.jobId, jobId)).orderBy(desc(vidiqLedger.at), desc(vidiqLedger.id)).limit(1);
+  return row ? toVidiqLedgerRow(row) : null;
+}
+
+/** One vidIQ cache row (stage 2). `resultJson` null = an asynchronous job's placeholder (keyed by its job id), never an answer. */
 export type VidiqCacheRow = {
   cacheKey: string;
   tool: string;

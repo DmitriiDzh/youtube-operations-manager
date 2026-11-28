@@ -65,6 +65,9 @@ export function ResearchVidiqPanel({ active }: { active: boolean }) {
   const [reason, setReason] = useState("");
   const [watchBusy, setWatchBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [watchError, setWatchError] = useState<string | null>(null);
+  // Bumped after every search: the preview is read again (a job start or an isError answer is not cached; only the server knows).
+  const [previewNonce, setPreviewNonce] = useState(0);
 
   const errorText = useCallback(
     (code: string | null) => (code && code.startsWith("vidiq_") ? t(`errors.${code}` as UiTextKey) : t("vidiqResearch.failed")),
@@ -114,7 +117,7 @@ export function ResearchVidiqPanel({ active }: { active: boolean }) {
       }
     }, PREVIEW_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [active, tool, argsKey, errorText, t]);
+  }, [active, tool, argsKey, errorText, t, previewNonce]);
 
   async function send(body: Record<string, unknown>) {
     setBusy(true);
@@ -143,7 +146,7 @@ export function ResearchVidiqPanel({ active }: { active: boolean }) {
     if (!answer) return;
     setResult(answer);
     setJobStatus(answer.job?.status ?? null);
-    setPreview((p) => ({ ...p, preview: p.preview ? { ...p.preview, cached: true, fetchedAt: answer.fetchedAt } : p.preview }));
+    setPreviewNonce((n) => n + 1);
   }
 
   async function pollJob(mcpJobId: string) {
@@ -153,21 +156,27 @@ export function ResearchVidiqPanel({ active }: { active: boolean }) {
     const state = typeof polled.status === "string" ? polled.status : null;
     setJobStatus(state);
     if (state === "completed" && result) setResult({ ...result, job: undefined, data: polled.result ?? null });
+    setPreviewNonce((n) => n + 1);
   }
 
   async function addToWatchlist() {
     if (!watchTarget || reason.trim().length === 0) return;
     setWatchBusy(true);
+    setWatchError(null);
     try {
       const res = await fetch("/api/market-intelligence/channels", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ channelId: watchTarget.channelId, reason: reason.trim() }) });
-      if (res.ok) setNotice(t("vidiqResearch.watchlist.added"));
-      else setError(t("vidiqResearch.watchlist.failed", { code: codeOf(await readJson(res)) ?? String(res.status) }));
+      if (res.ok) {
+        // The dialog closes only on success; a failure keeps it open with the reason typed, and says why inside it.
+        setNotice(t("vidiqResearch.watchlist.added"));
+        setWatchTarget(null);
+        setReason("");
+      } else {
+        setWatchError(t("vidiqResearch.watchlist.failed", { code: codeOf(await readJson(res)) ?? String(res.status) }));
+      }
     } catch {
-      setError(t("vidiqResearch.watchlist.failed", { code: "network" }));
+      setWatchError(t("vidiqResearch.watchlist.failed", { code: "network" }));
     } finally {
       setWatchBusy(false);
-      setWatchTarget(null);
-      setReason("");
     }
   }
 
@@ -343,6 +352,7 @@ export function ResearchVidiqPanel({ active }: { active: boolean }) {
           onCancel={() => {
             setWatchTarget(null);
             setReason("");
+            setWatchError(null);
           }}
           onConfirm={() => void addToWatchlist()}
         >
@@ -350,6 +360,7 @@ export function ResearchVidiqPanel({ active }: { active: boolean }) {
             <span>{t("vidiqResearch.watchlist.reason")}</span>
             <textarea className={inputClass} rows={3} maxLength={2000} value={reason} onChange={(event) => setReason(event.target.value)} />
           </label>
+          {watchError && <p className="mt-2 text-sm text-red-400">{watchError}</p>}
         </ConfirmDialog>
       )}
     </div>

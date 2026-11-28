@@ -268,6 +268,7 @@ export const errors = {
   "errors.vidiq_max_credits_exceeded": "This vidIQ call costs more than the allowed maximum.",
   "errors.vidiq_job_failed": "The vidIQ job failed.",
   "errors.vidiq_job_expired": "The vidIQ job expired without a result.",
+  "errors.vidiq_job_completed": "This vidIQ job has already finished; run the same search again to see its result.",
   "errors.elevenlabs_limit_exceeded": "Over an ElevenLabs character limit.",
   "errors.gemini_rate_limited": "Google's rate or quota limit was reached.",
   "errors.gemini_request_rejected": "The Gemini API rejected the request.",

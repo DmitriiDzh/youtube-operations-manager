@@ -323,6 +323,8 @@ export type DomainErrorCode =
   | "vidiq_max_credits_exceeded"
   | "vidiq_job_failed"
   | "vidiq_job_expired"
+  // Review 2026-11-29: a poll of a job that already completed (its result is in the cache under the starting call).
+  | "vidiq_job_completed"
   // BL-176 (docs/roadmap/plans/LIVE_STREAMS_PLAN.md) -- VIDEO_REFUSED: a video cannot enter a live-stream rotation (not public,
   // not this channel's, its file missing or unusable); details.reason says which. WORKSPACE_UNAVAILABLE: the channel has no
   // usable workspace folder on this computer. NOT_FOUND: the video is not in the channel's rotation.

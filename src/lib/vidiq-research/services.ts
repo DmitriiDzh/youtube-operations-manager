@@ -78,8 +78,9 @@ export function serialLock() {
 // and canonical arguments is served at 0 credits with a `cache_hit` row, before the drift check, maxCredits and the budget (nothing is
 // sent); `refresh` skips it. The caller's `maxCredits` is checked after the stated cost and before the budget. The per-process lock
 // makes identical calls single-flight: the second waits for the first and is then a cache hit (a failed first call caches nothing, so
-// the second is sent; `refresh: true` is never single-flight). A started job (comment_insights) leaves a placeholder row holding its
-// canonical arguments; a poll that reports `completed` stores the job's result under it. vidIQ's answers are untrusted third-party
+// the second is sent; `refresh: true` is never single-flight); an identical call while its job runs is answered with that job. A
+// started job (comment_insights) leaves a placeholder row keyed by its job id, holding the starting call's canonical arguments; a poll
+// that reports `completed` stores the job's result under the starting call's key. vidIQ's answers are untrusted third-party
 // data under `data`, behind the source label, never instructions.
 // ---------------------------------------------------------------------------
 
@@ -118,6 +119,11 @@ export function argsSha256(args: unknown): string {
 /** Stage 2 (plan §5 "Cache"): SHA-256 of the tool and the canonical JSON of its arguments (`userGoal` and empty values dropped). */
 export function vidiqCacheKey(tool: string, args: unknown): string {
   return sha256(`${tool}\n${canonicalArgsText(args)}`);
+}
+
+/** A started job's placeholder row: keyed by its job id, so it never replaces the call's cached answer and one job settles only its own. */
+export function jobPlaceholderKey(mcpJobId: string): string {
+  return sha256(`job\n${mcpJobId}`);
 }
 
 /** ADR 0077 decision 6: no cache row lives past 30 days, whatever its TTL. */
@@ -376,22 +382,43 @@ export function createVidiqResearchServices(deps: VidiqResearchDeps) {
    */
   async function settleJob(start: VidiqLedgerRow, body: Record<string, unknown> | null, at: Date): Promise<void> {
     const status = typeof body?.status === "string" ? body.status : null;
-    const refunded = body?.refunded === true;
-    const placeholder = async () => (await deps.store.listPendingJobCache(start.tool)).find((row) => sha256(row.argsCanonical) === start.argsSha256) ?? null;
+    const refunded = body?.refunded === true || status === "refunded";
+    // The job's own placeholder (keyed by its job id), so one job never settles another's.
+    const placeholderKey = start.jobId ? jobPlaceholderKey(start.jobId) : null;
     if (status === "completed") {
-      const row = await placeholder();
+      await deps.store.updateLedger(start.id, { outcome: "ok", errorCode: null, ...(refunded ? { creditsUsed: 0 } : {}) });
       const ttl = cacheTtlMs(start.tool);
-      if (row && ttl !== null) {
-        await deps.store.putCache({ ...row, resultJson: JSON.stringify(withoutCredits(body?.result ?? null)), fetchedAt: at, expiresAt: new Date(at.getTime() + ttl) });
-      }
-      await deps.store.updateLedger(start.id, { outcome: "ok", errorCode: null });
+      await bestEffortCache(async () => {
+        const row = placeholderKey ? await deps.store.getCache(placeholderKey) : null;
+        if (!row || !placeholderKey) return;
+        if (ttl !== null) {
+          await deps.store.putCache({
+            cacheKey: sha256(`${row.tool}\n${row.argsCanonical}`),
+            tool: row.tool,
+            argsCanonical: row.argsCanonical,
+            resultJson: JSON.stringify(withoutCredits(body?.result ?? null)),
+            creditsUsed: refunded ? 0 : start.creditsUsed,
+            fetchedAt: at,
+            expiresAt: new Date(at.getTime() + ttl),
+          });
+        }
+        await deps.store.deleteCache(placeholderKey);
+      });
       return;
     }
     if (status === "failed" || status === "expired" || status === "refunded") {
       const errorCode = status === "expired" ? "vidiq_job_expired" : status === "failed" ? "vidiq_job_failed" : start.errorCode === "vidiq_job_expired" ? "vidiq_job_expired" : "vidiq_job_failed";
-      await deps.store.updateLedger(start.id, { outcome: "failed", errorCode, ...(refunded || status === "refunded" ? { creditsUsed: 0 } : {}) });
-      const row = await placeholder();
-      if (row) await deps.store.deleteCache(row.cacheKey);
+      await deps.store.updateLedger(start.id, { outcome: "failed", errorCode, ...(refunded ? { creditsUsed: 0 } : {}) });
+      if (placeholderKey) await bestEffortCache(() => deps.store.deleteCache(placeholderKey));
+    }
+  }
+
+  /** A cache write never loses a call's answer: a failure is logged with fixed text (the charge is already in the ledger). */
+  async function bestEffortCache(run: () => Promise<void>): Promise<void> {
+    try {
+      await run();
+    } catch {
+      log("[vidiq-research] the vidIQ cache could not be written; the answer is returned uncached");
     }
   }
 
@@ -408,8 +435,19 @@ export function createVidiqResearchServices(deps: VidiqResearchDeps) {
     }
     let jobStart: VidiqLedgerRow | null = null;
     if (checked.tool === "vidiq_job_poll") {
-      jobStart = await deps.store.findPollableJob(String(checked.args.mcpJobId));
-      if (!jobStart) return refused(caller, tool, args, 0, new DomainError({ code: "vidiq_job_unknown", message: "This job id was not started by a call recorded on this computer." }));
+      const mcpJobId = String(checked.args.mcpJobId);
+      jobStart = await deps.store.findPollableJob(mcpJobId);
+      if (!jobStart) {
+        const started = await deps.store.findJobStart(mcpJobId);
+        if (started?.outcome === "ok") {
+          return refused(caller, tool, args, 0, new DomainError({
+            code: "vidiq_job_completed",
+            message: "This job has already completed; repeat the call that started it to read its result from the cache.",
+            details: { tool: started.tool },
+          }));
+        }
+        return refused(caller, tool, args, 0, new DomainError({ code: "vidiq_job_unknown", message: "This job id was not started by a call recorded on this computer." }));
+      }
     }
     const at = now();
     // 4: a fresh cached answer, at 0 credits, whatever the budget, maxCredits or drift (nothing is sent). refresh skips it.
@@ -431,6 +469,26 @@ export function createVidiqResearchServices(deps: VidiqResearchDeps) {
           cached: true,
           fetchedAt: hit.fetchedAt.toISOString(),
           data: parseStored(hit.resultJson),
+        };
+      }
+      // An identical call whose job is still running (within the tool's TTL) is answered with that job: nothing is sent, 0 credits
+      // (plan §5: identical calls in flight share one request).
+      const running = await deps.store.findJobPendingByArgs(checked.tool, argsSha256(args), new Date(at.getTime() - ttl));
+      if (running?.jobId) {
+        await record({ at, caller, tool: checked.tool, argsSha256: argsSha256(args), statedCost: 0, creditsUsed: 0, outcome: "cache_hit", errorCode: null, jobId: null, balanceAfter: null });
+        const job = { mcpJobId: running.jobId, status: "inprogress" };
+        return {
+          tool: checked.tool,
+          statedCost: 0,
+          creditsSpent: 0,
+          isError: false,
+          result: null,
+          job,
+          balance: await snapshotBalance(),
+          budget: await budgetView(at),
+          cached: true,
+          fetchedAt: running.at.toISOString(),
+          data: { ...job },
         };
       }
     }
@@ -459,7 +517,8 @@ export function createVidiqResearchServices(deps: VidiqResearchDeps) {
     }
     // 7: preflight.
     const budget = await budgetView(at);
-    if (statedCost > budget.remaining) {
+    // A free call (a job poll, trend_categories) is never refused by the budget, even an over-spent one: it can only settle charges.
+    if (statedCost > 0 && statedCost > budget.remaining) {
       return refused(caller, tool, args, statedCost, new DomainError({
         code: "vidiq_budget_exhausted",
         message: "This call would exceed the vidIQ credits budget left in this period (Settings → Cloud APIs).",
@@ -522,20 +581,23 @@ export function createVidiqResearchServices(deps: VidiqResearchDeps) {
       creditsUsed: outcome.creditsUsed,
       jobId: started?.mcpJobId ?? null,
     });
-    // The cache: a finished job under its starting call; a started job as a placeholder (never served); any other answer whose tool
-    // has a TTL. An isError answer is never cached.
+    // The cache: a finished job under its starting call; a started job as a placeholder keyed by its job id (never served, and never
+    // over a cached answer of the same call, which stays until the new job completes); any other answer whose tool has a TTL. An
+    // isError answer is never cached. A failed cache write never loses the answer.
     if (jobStart && body) {
       await settleJob(jobStart, body, at);
     } else if (!outcome.isError && ttl !== null) {
-      await deps.store.putCache({
-        cacheKey,
-        tool: checked.tool,
-        argsCanonical: canonicalArgsText(checked.args),
-        resultJson: started ? null : JSON.stringify(data),
-        creditsUsed: outcome.creditsUsed,
-        fetchedAt: at,
-        expiresAt: new Date(at.getTime() + ttl),
-      });
+      await bestEffortCache(() =>
+        deps.store.putCache({
+          cacheKey: started ? jobPlaceholderKey(started.mcpJobId) : cacheKey,
+          tool: checked.tool,
+          argsCanonical: canonicalArgsText(checked.args),
+          resultJson: started ? null : JSON.stringify(data),
+          creditsUsed: outcome.creditsUsed,
+          fetchedAt: at,
+          expiresAt: new Date(at.getTime() + ttl),
+        })
+      );
     }
     // 11: the balance afterwards (free; a failure is logged and the call's answer still returned).
     let balance: VidiqCallResult["balance"] = null;

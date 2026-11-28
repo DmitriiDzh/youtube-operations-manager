@@ -1,13 +1,14 @@
 import {
   deleteVidiqCacheEntry,
   expireVidiqPendingRows,
+  findVidiqJobPendingByArgs,
+  findVidiqJobStart,
   findVidiqPollableJob,
   getVidiqCacheEntry,
   getVidiqSetting,
   hasVidiqPendingJob,
   insertVidiqLedgerRow,
   listVidiqLedgerRows,
-  listVidiqPendingJobCache,
   putVidiqCacheEntry,
   setVidiqSetting,
   updateVidiqLedgerRow,
@@ -25,10 +26,11 @@ export function createVidiqStore(): VidiqStore {
     listLedger: (input) => listVidiqLedgerRows(input),
     hasPendingJob: (jobId) => hasVidiqPendingJob(jobId),
     findPollableJob: (jobId) => findVidiqPollableJob(jobId),
+    findJobPendingByArgs: (tool, argsSha256, since) => findVidiqJobPendingByArgs(tool, argsSha256, since),
+    findJobStart: (jobId) => findVidiqJobStart(jobId),
     expireStalePending: (before) => expireVidiqPendingRows(before),
     getCache: (cacheKey) => getVidiqCacheEntry(cacheKey),
     putCache: (row) => putVidiqCacheEntry(row),
     deleteCache: (cacheKey) => deleteVidiqCacheEntry(cacheKey),
-    listPendingJobCache: (tool) => listVidiqPendingJobCache(tool),
   };
 }

@@ -58,14 +58,21 @@ the ledger are the only gate); the key on the Mac only.
   `_credits`; never `_meta`, never an `isError` answer, never `vidiq_balance` / `vidiq_job_poll`. Device-local, not synced, not in the
   research export (vidIQ's terms §5(t) forbid redistributing).
 - **Single-flight.** Every call runs under the module's per-process lock, so an identical second call waits and then hits the cache. A
-  first call that fails caches nothing (the second is sent); `refresh: true` calls are each sent.
+  first call that fails caches nothing (the second is sent); `refresh: true` calls are each sent. An identical call (no `refresh`)
+  while its job is still running -- a `job_pending` row of the same tool and argument hash, recorded within the tool's TTL -- is
+  answered with that job at 0 credits (`cached: true`, `job: { mcpJobId, status: "inprogress" }`, a `cache_hit` row); nothing is sent.
 - **Asynchronous jobs.** A `vidiq_comment_insights` answer with `mcpJobId` makes its row `job_pending` and writes a placeholder cache
-  row (`result_json` NULL, the starting call's canonical arguments, the starting call's cache key), never served. This keeps the
-  arguments out of the ledger (hash-only by design) while surviving a restart. A poll is allowed for the newest row with that job id
-  that is `job_pending`, or `failed` with `vidiq_job_failed` / `vidiq_job_expired` while its credits are unknown or above 0 (the
-  refund may still land). The poll's `status`: `completed` stores `result` under the placeholder's key (found by matching the hash of
-  its canonical arguments to the starting row's `args_sha256`) and marks the row `ok`; `failed` / `expired` mark it `failed` (credits 0
-  when `refunded` is true) and drop the placeholder; `refunded` sets credits 0. The poll itself is a free `ok` row with no job id.
+  row keyed by the job id (`jobPlaceholderKey`: SHA-256 of `job\n<mcpJobId>`; `result_json` NULL, the starting call's tool and
+  canonical arguments), never served. Being keyed by the job, it never replaces the call's cached answer (that stays until a new job
+  completes, so `refresh` loses nothing) and each job settles only its own placeholder. It keeps the arguments out of the ledger
+  (hash-only by design) while surviving a restart. A poll is allowed for the newest row with that job id that is `job_pending`, or
+  `failed` with `vidiq_job_failed` / `vidiq_job_expired` while its credits are unknown or above 0 (the refund may still land); a poll
+  of a job that already completed is `vidiq_job_completed` (nothing sent; repeat the starting call to read the cached result), any
+  other id `vidiq_job_unknown`. The poll's `status`: `completed` stores `result` under the starting call's cache key (from the
+  placeholder's tool and canonical arguments), drops the placeholder and marks the row `ok`; `failed` / `expired` mark it `failed` and
+  drop the placeholder; `refunded: true` (with any status) or status `refunded` sets credits 0. The poll itself is a free `ok` row with
+  no job id. A free call (a poll, `trend_categories`) is never refused by the budget, even an over-spent one. A cache write that fails
+  is logged with fixed text and never loses the call's answer (its charge is already in the ledger).
 - **Producer tools.** `src/mcp/server.ts` registers `producer_vidiq_tools`, `producer_vidiq_call` and `producer_vidiq_balance`
   (`producer-only`, `PRODUCER_VIDIQ_TOOLS`, Producer API 1.37.0, permission `VIDIQ_RESEARCH`); each calls `ProducerSession.vidiq.*`,
   which `producer-mcp-endpoint/session-deps.ts` wires to the module's `listTools` / `producerCall` / `producerBalance` through a

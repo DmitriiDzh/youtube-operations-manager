@@ -1730,8 +1730,10 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
     `maxCredits` (`vidiq_max_credits_exceeded`, details `statedCost`, `maxCredits`), the budget (`vidiq_budget_exhausted`) and the balance
     (`vidiq_insufficient_credits`); sent once, never retried. `data` is vidIQ's answer body without `_credits`: third-party estimates
     and untrusted text (RISK-162). `vidiq_comment_insights` answers `job`; poll with `{ tool: "vidiq_job_poll", args: { mcpJobId } }`
-    (free; only a job this computer started, else `vidiq_job_unknown`): `completed` caches the job's result under the starting call,
-    `failed` / `expired` / `refunded` settle its credits. Further codes as the vidIQ API below.
+    (free, never refused by the budget; only a job this computer started, else `vidiq_job_unknown`; a job that already completed is
+    `vidiq_job_completed`): `completed` caches the job's result under the starting call, `failed` / `expired` / `refunded` settle its
+    credits. The same call repeated while its job runs answers that job at 0 credits (`cached: true`, `job`). Further codes as the vidIQ
+    API below.
   - `producer_vidiq_balance { refresh? }` (READ, free) → `{ balance (snapshot without the key version) | null, budget: { monthly,
     spentInPeriod, remaining, periodStartsAt, periodEndsAt }, ledger: [the Producer's 20 newest rows] }`.
 - **Publishing fields check (BL-279, owner TG 4964; Producer 1.35.0):** `producer_video_publishing_check { channelId, videoIds? (1-200),
@@ -1950,7 +1952,7 @@ into `unknown` (`vidiq_outcome_unknown`, still counted at the stated cost; ADR 0
   `vidiq_key_invalid`/`vidiq_args_invalid`/`vidiq_canonical_id_required` 422, `vidiq_tool_not_allowed` 403, `vidiq_job_unknown` 404,
   `vidiq_rate_limited` 429, `vidiq_unavailable` 503, `vidiq_outcome_unknown` 504 (sent, no usable answer),
   `vidiq_answered_error` 502 (sent, vidIQ answered with an HTTP 4xx or a JSON-RPC error), `vidiq_result_too_large` 502,
-  `vidiq_max_credits_exceeded` 409 (stage 2).
+  `vidiq_max_credits_exceeded` 409 and `vidiq_job_completed` 409 (stage 2).
 - **Stage 3 (the Research tab's «vidIQ» sub-tab; Web session, reachable from a phone -- none carries the key):**
   - `GET /api/vidiq/tools` → as `producer_vidiq_tools`.
   - `POST /api/vidiq/preview` (`{ tool, args? }`) → `{ tool, statedCost, cached, fetchedAt | null }`: the static checks (their codes)

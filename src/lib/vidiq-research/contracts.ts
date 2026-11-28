@@ -132,6 +132,10 @@ export type VidiqStore = {
   hasPendingJob(jobId: string): Promise<boolean>;
   /** Stage 2: the starting row of a job still pollable (job_pending, or failed by a poll with its refund pending); null otherwise. */
   findPollableJob(jobId: string): Promise<VidiqLedgerRow | null>;
+  /** The newest `job_pending` row of this tool and argument hash at or after `since` (a running job an identical call answers with). */
+  findJobPendingByArgs(tool: string, argsSha256: string, since: Date): Promise<VidiqLedgerRow | null>;
+  /** The newest row that started job `jobId`, any outcome. */
+  findJobStart(jobId: string): Promise<VidiqLedgerRow | null>;
   /** `pending` rows recorded before `before` become `unknown` (`vidiq_outcome_unknown`, credits still unknown); returns how many. */
   expireStalePending(before: Date): Promise<number>;
   /** Stage 2: the cache (ADR 0077 decision 6). */
@@ -139,6 +143,4 @@ export type VidiqStore = {
   /** Stores or replaces a row and deletes every row already expired at its `fetchedAt`. */
   putCache(row: VidiqCacheRow): Promise<void>;
   deleteCache(cacheKey: string): Promise<void>;
-  /** A tool's job placeholders (`resultJson` null). */
-  listPendingJobCache(tool: string): Promise<VidiqCacheRow[]>;
 };
