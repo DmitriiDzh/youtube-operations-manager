@@ -127,7 +127,8 @@
   Привязка к медиа (`approvalNamesUpload`, `fingerprintCovers`). `approvalStage` и замена (`replacesSlotId`) больше ничего не решают.
   Соцсети (`socialSlotStates`) следуют тому же датированию (O10).
 - **Показ слота по шаблону** (owner TG 2756): `slotViewOf` после расчёта `dating` ставит `approval: "approved_by_template"` вместо
-  `needs_approval`, когда `dating.source === "template"`; `approved` — только явная дата владельца. Ворота не меняются: решения
+  `needs_approval`, когда `dating.source === "template"` и `dating.state` — `dated` или `will_date` (`foreign_date` и `released`
+  сохраняют прежнее значение; чужая дата остаётся на YouTube до явного переноса); `approved` — только явная дата владельца. Ворота не меняются: решения
   загрузки читают `dating.source`, все правила `approval === "approved"` (решения, отзыв, удаление, `unlocked`, дубли) как были.
   Экран: «По шаблону · загрузится сам», без кнопки одобрения и без «на YouTube: …» (`datedByTemplate`). Factory 1.57.0, Agent 4.30.0,
   Producer 1.38.0.

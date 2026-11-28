@@ -258,7 +258,9 @@ export function slotViewOf(args: {
   // Owner TG 2756: a ready slot the template dates waits for nobody -- say so instead of `needs_approval`. Set after `dating` (which
   // reads only the owner's own approval), so every `approval === "approved"` rule (the upload decisions, revoke, remove, unlock,
   // duplicates) is exactly as before; the uploads take the template's date from `dating.source`.
-  if (approval === "needs_approval" && dating.source === "template") approval = "approved_by_template";
+  // Owner TG 2756 review: only while the template dates it now or will (`dated` / `will_date`) -- a foreign date or a released slot
+  // keeps its earlier value (a foreign date stays on YouTube until an explicit move).
+  if (approval === "needs_approval" && dating.source === "template" && (dating.state === "dated" || dating.state === "will_date")) approval = "approved_by_template";
   return {
     slotId: slot.slotId,
     ...content,

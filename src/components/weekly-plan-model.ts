@@ -238,10 +238,14 @@ export function weekIsZoneIndependent(nowIso: string): boolean {
 
 /**
  * Owner TG 2756: the week template dates the slot -- nothing waits for the owner («по шаблону», never «нужно одобрение»). An older
- * server sent `needs_approval` with `dating.source: "template"` for the same slot.
+ * server sent `needs_approval` with `dating.source: "template"` for the same slot. Review: only while the template dates it now or
+ * will (`dated` / `will_date`) -- a foreign date keeps its violet chip and «на YouTube: …», a released slot its own line.
  */
 export const datedByTemplate = (s: Pick<PlanSlotDto, "vetoed" | "approval" | "dating">): boolean =>
-  !s.vetoed && (s.approval === "approved_by_template" || (s.approval === "needs_approval" && s.dating?.source === "template"));
+  !s.vetoed &&
+  s.dating?.source === "template" &&
+  (s.dating.state === "dated" || s.dating.state === "will_date") &&
+  (s.approval === "approved_by_template" || s.approval === "needs_approval");
 
 /**
  * A slot the owner can approve now: not vetoed, not released, needing approval (BL-242: never one waiting for its package; owner

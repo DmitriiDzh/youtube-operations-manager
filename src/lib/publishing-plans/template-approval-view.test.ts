@@ -27,18 +27,19 @@ function harness() {
   const store: DocumentByteStore = { loadDocumentBytes: async (k) => bytes.get(k) ?? null, saveDocumentBytes: async (k, b) => void bytes.set(k, b) };
   const core = createPublishingPlansCore({ core: createAutomergeCore<PublishingPlansDocument>({ store, discardedBackupStore: { backup: async () => ({ path: "/b", capturedAt: "" }) } as DiscardedDocumentBackupStore, emptyDocument }), store });
   const progress = new Map<string, PlanSlotProgress>();
+  const clock = { now: new Date("2026-11-16T12:00:00Z") };
   let n = 0;
   const service = createPublishingPlansService({
     store: core,
     isChannelConnected: async () => true,
     deviceLabel: async () => "Mac",
-    now: () => new Date("2026-11-16T12:00:00Z"),
+    now: () => clock.now,
     randomId: () => `id${++n}`,
     withLock: (fn) => fn(),
     audit: async () => undefined,
     progress: async (_c, _w, ids) => ({ progress: new Map([...progress].filter(([id]) => ids.includes(id))), packagesUnavailable: false }),
   });
-  return { service, progress };
+  return { service, progress, clock };
 }
 
 /** A ready (not uploaded) package of `video`, 600 s (a long video); `review` the owner's media review. */
@@ -141,4 +142,38 @@ test("a vetoed template slot is neither approved_by_template nor counted as appr
   assert.notEqual(view.approval, "approved_by_template");
   assert.equal(view.status, "vetoed");
   assert.deepEqual(plan.counts, { slots: 1, approved: 0, needsApproval: 0, vetoed: 1 });
+});
+
+// Review (should-fix): approved_by_template only while the template dates the slot now or will (`dated` / `will_date`). A video
+// carrying a date set elsewhere (`foreign_date`, e.g. in Studio) keeps it until an explicit move, and a released slot is history:
+// both keep their earlier value.
+test("a template slot whose video carries a foreign date keeps its earlier approval value (not approved_by_template)", async () => {
+  const h = await setup([L]);
+  h.progress.set("L", { ...pkg("V111", "not_required"), foreignPublishAt: "2026-11-23T18:00:00.000Z" });
+  const view = slotOf(await get(h), "L");
+  assert.deepEqual([view.dating.source, view.dating.state], ["template", "foreign_date"]);
+  assert.equal(view.approval, "needs_approval");
+  assert.equal(view.foreignPublishAt, "2026-11-23T18:00:00.000Z");
+});
+
+test("a released template slot keeps its earlier approval value (not approved_by_template)", async () => {
+  const h = await setup([L]);
+  h.progress.set("L", pkg("V111", "not_required"));
+  h.clock.now = new Date("2026-11-23T15:01:00Z"); // one minute past the slot's instant (2026-11-23 15:00Z)
+  const view = slotOf(await get(h), "L");
+  assert.equal(view.released, true);
+  assert.deepEqual([view.dating.source, view.dating.state], ["template", "released"]);
+  assert.equal(view.approval, "needs_approval");
+});
+
+test("revoke on an approved_by_template slot is refused: there is no owner approval to revoke", async () => {
+  const h = await setup([L]);
+  h.progress.set("L", pkg("V111", "not_required"));
+  const shown = slotOf(await get(h), "L");
+  assert.equal(shown.approval, "approved_by_template");
+  await assert.rejects(
+    () => h.service.decide(CH, WEEK, { action: "revoke", slots: [{ slotId: "L", contentHash: shown.contentHash }] }, "u1"),
+    (error: unknown) => (error as { code?: string }).code === "publishing_plan_changed"
+  );
+  assert.equal(slotOf(await get(h), "L").approval, "approved_by_template");
 });

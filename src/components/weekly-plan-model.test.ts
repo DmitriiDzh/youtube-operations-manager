@@ -516,3 +516,16 @@ test("owner TG 2756: a template-dated slot reads «по шаблону», never 
   assert.equal(en["weekPlan.approvedByTemplate"], "By the week template · uploads by itself");
   assert.equal(ru["weekPlan.approvedByTemplate"], "По шаблону · загрузится сам");
 });
+
+// Review (should-fix): «по шаблону» only while the template dates the slot now or will. A foreign date keeps «на YouTube: …» (and
+// its violet chip, drawn from dating.state); a released slot is not «по шаблону» either.
+test("owner TG 2756 review: a template slot in foreign_date or released is not «по шаблону»", () => {
+  const at = "2026-10-27T09:00:00.000Z";
+  const foreign = slot({ approval: "needs_approval", dating: { source: "template", state: "foreign_date" }, youtubePublishAt: at });
+  const released = slot({ approval: "needs_approval", released: true, dating: { source: "template", state: "released" } });
+  assert.equal(datedByTemplate(foreign), false);
+  assert.equal(strayDateOf(foreign), at);
+  assert.equal(datedByTemplate(released), false);
+  assert.equal(canApprove(released), false, "released");
+  assert.equal(datedByTemplate(slot({ approval: "approved_by_template", dating: { source: "template", state: "will_date" } })), true);
+});
