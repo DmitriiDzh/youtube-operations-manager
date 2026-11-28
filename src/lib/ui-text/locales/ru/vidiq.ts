@@ -85,6 +85,7 @@ export const vidiq: Record<keyof typeof en, string> = {
   "vidiqResearch.cost.paid": "Стоит {credits} кредитов.",
   "vidiqResearch.cost.cached": "Из кэша (получено {time}): 0 кредитов.",
   "vidiqResearch.cost.checking": "Проверяю стоимость…",
+  "vidiqResearch.cost.jobRunning": "Задание уже выполняется — повтор бесплатный (0 кредитов).",
   "vidiqResearch.cost.refused": "Эти значения будут отклонены: {error}",
   "vidiqResearch.drift": "Заблокировано до обновления YTM: {error}",
   "vidiqResearch.refresh.label": "Спросить vidIQ заново, даже если ответ есть в кэше (тратит кредиты)",

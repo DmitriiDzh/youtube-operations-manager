@@ -354,6 +354,17 @@ export function createVidiqResearchServices(deps: VidiqResearchDeps) {
 
   // ---- the cache (stage 2, ADR 0077 decision 6) ------------------------------------------------------------------------------
 
+  /**
+   * The one single-flight lookup for jobs, shared by the call path (step 4) and the preview so they cannot drift: the `job_pending` row
+   * of the same tool and canonical-argument hash recorded within the tool's TTL, which an identical call joins for free; null otherwise.
+   */
+  async function runningJobFor(tool: string, args: unknown, at: Date): Promise<VidiqLedgerRow | null> {
+    const ttl = cacheTtlMs(tool);
+    if (ttl === null) return null;
+    const row = await deps.store.findJobPendingByArgs(tool, argsSha256(args), new Date(at.getTime() - ttl));
+    return row?.jobId ? row : null;
+  }
+
   /** A cache row that can answer now: an answer (not a job placeholder) not yet expired. */
   async function freshCache(cacheKey: string, at: Date): Promise<(VidiqCacheRow & { resultJson: string }) | null> {
     const row = await deps.store.getCache(cacheKey);
@@ -473,7 +484,7 @@ export function createVidiqResearchServices(deps: VidiqResearchDeps) {
       }
       // An identical call whose job is still running (within the tool's TTL) is answered with that job: nothing is sent, 0 credits
       // (plan §5: identical calls in flight share one request).
-      const running = await deps.store.findJobPendingByArgs(checked.tool, argsSha256(args), new Date(at.getTime() - ttl));
+      const running = await runningJobFor(checked.tool, args, at);
       if (running?.jobId) {
         await record({ at, caller, tool: checked.tool, argsSha256: argsSha256(args), statedCost: 0, creditsUsed: 0, outcome: "cache_hit", errorCode: null, jobId: null, balanceAfter: null });
         const job = { mcpJobId: running.jobId, status: "inprogress" };
@@ -813,8 +824,13 @@ export function createVidiqResearchServices(deps: VidiqResearchDeps) {
       const input = parseInput(previewInputSchema, raw, "vidIQ preview");
       if (!(await isEnabled())) throw new DomainError({ code: "vidiq_disabled", message: "vidIQ is turned off on this computer (Settings → Cloud APIs)." });
       const checked = deps.gateway.checkStaticCall(input.tool, input.args ?? {});
-      const hit = cacheTtlMs(checked.tool) === null ? null : await freshCache(vidiqCacheKey(checked.tool, checked.args), now());
-      return { tool: checked.tool, statedCost: checked.pinnedCost, cached: hit !== null, fetchedAt: hit ? hit.fetchedAt.toISOString() : null };
+      const at = now();
+      const hit = cacheTtlMs(checked.tool) === null ? null : await freshCache(vidiqCacheKey(checked.tool, checked.args), at);
+      if (hit) return { tool: checked.tool, statedCost: checked.pinnedCost, cached: true, fetchedAt: hit.fetchedAt.toISOString(), runningJob: null };
+      // The call path's own lookup: a repeat while the same call's job runs joins it for free.
+      const running = await runningJobFor(checked.tool, checked.args, at);
+      if (running?.jobId) return { tool: checked.tool, statedCost: 0, cached: false, fetchedAt: null, runningJob: running.jobId };
+      return { tool: checked.tool, statedCost: checked.pinnedCost, cached: false, fetchedAt: null, runningJob: null };
     },
 
     /** Stage 2: `producer_vidiq_balance { refresh? }` -- the snapshot (re-read free when `refresh`), the budget, the Producer's 20 newest rows. */

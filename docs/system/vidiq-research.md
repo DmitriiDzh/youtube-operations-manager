@@ -64,7 +64,7 @@
 - **Этап 3 — подвкладка «vidIQ» в Исследованиях** (`research-vidiq-panel.tsx`, `research-vidiq-model.ts`, свой `FeatureErrorBoundary`;
   кнопка скрыта, пока модуль выключен; адрес `/research/vidiq` при выключенном модуле ведёт в «Каналы»): отдельные формы для
   `channel_search`, `similar_channels`, `outliers`, `keyword_research`, общая форма для остальных — по закреплённым схемам
-  (`GET /api/vidiq/tools`); цена и «из кэша» до нажатия (`POST /api/vidiq/preview`: без сети и без строки журнала); вызов
+  (`GET /api/vidiq/tools`); цена и «из кэша» до нажатия (`POST /api/vidiq/preview`: без сети и без строки журнала; пока задание того же вызова идёт — 0 кредитов и «задание уже выполняется — повтор бесплатный», та же функция поиска, что и в вызове); вызов
   `POST /api/vidiq/call` от имени `owner` (ставится в модуле; тело с `caller` отклоняется). Результаты — таблица под меткой «Оценка
   vidIQ (сторонние данные)», отдельно от собственных данных YTM; строка канала — «Добавить в список наблюдения» (обязательная
   причина, ConfirmDialog) через существующий `POST /api/market-intelligence/channels` (`addToWatchlist`, `createdVia: web_ui`).

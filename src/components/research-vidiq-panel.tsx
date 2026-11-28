@@ -19,7 +19,7 @@ import { argsFromForm, cellText, formFieldsOf, resultTableOf, VIDIQ_DEDICATED_FO
 type DriftState = "ok" | "vidiq_tool_missing" | "vidiq_schema_drift" | "vidiq_cost_changed" | "vidiq_annotation_drift" | null;
 type ToolView = { tool: string; cost: { kind: "fixed" | "per_mode"; credits: number }; ttlSeconds: number | null; inputSchema: Record<string, unknown>; drift: DriftState };
 type ToolsView = { tools: ToolView[]; driftError: string | null };
-type Preview = { tool: string; statedCost: number; cached: boolean; fetchedAt: string | null };
+type Preview = { tool: string; statedCost: number; cached: boolean; fetchedAt: string | null; runningJob: string | null };
 type Envelope = {
   tool: string;
   cached: boolean;
@@ -252,7 +252,11 @@ export function ResearchVidiqPanel({ active }: { active: boolean }) {
                 : preview.preview
                   ? preview.preview.cached && !refresh
                     ? t("vidiqResearch.cost.cached", { time: preview.preview.fetchedAt ? formatDisplayDateTime(preview.preview.fetchedAt) : "" })
-                    : preview.preview.statedCost === 0
+                    : preview.preview.runningJob && !refresh
+                      ? t("vidiqResearch.cost.jobRunning")
+                      : preview.preview.runningJob && tool
+                        ? t("vidiqResearch.cost.paid", { credits: tool.cost.credits })
+                        : preview.preview.statedCost === 0
                       ? t("vidiqResearch.cost.free")
                       : t("vidiqResearch.cost.paid", { credits: preview.preview.statedCost })
                   : null}

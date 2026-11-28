@@ -83,6 +83,7 @@ export const vidiq = {
   "vidiqResearch.cost.paid": "Costs {credits} credits.",
   "vidiqResearch.cost.cached": "From the cache (fetched {time}): 0 credits.",
   "vidiqResearch.cost.checking": "Checking the cost…",
+  "vidiqResearch.cost.jobRunning": "This job is already running — a repeat is free (0 credits).",
   "vidiqResearch.cost.refused": "These values will be refused: {error}",
   "vidiqResearch.drift": "Blocked until YTM is updated: {error}",
   "vidiqResearch.refresh.label": "Ask vidIQ again even if the answer is in the cache (spends credits)",

@@ -112,7 +112,15 @@ export type VidiqToolView = {
 export type VidiqToolsView = { contractDate: string; tools: VidiqToolView[]; driftReadAt: string | null; driftError: string | null };
 
 /** Stage 3: the forms' "cost and from cache" before the click -- no network, no ledger row. */
-export type VidiqPreview = { tool: string; statedCost: number; cached: boolean; fetchedAt: string | null };
+export type VidiqPreview = {
+  tool: string;
+  /** The tool's pinned cost, or 0 when the click would join a running job (a cached answer shows `cached: true` with the pin). */
+  statedCost: number;
+  cached: boolean;
+  fetchedAt: string | null;
+  /** The job a repeat would join for free (the same call's job still running within the TTL), or null. */
+  runningJob: string | null;
+};
 
 /** Stage 2: `producer_vidiq_balance`. */
 export type VidiqProducerBalanceView = {

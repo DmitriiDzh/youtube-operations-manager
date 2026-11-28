@@ -85,7 +85,8 @@ the ledger are the only gate); the key on the Mac only.
 ### Stage 3: the Research sub-tab
 
 - **Routes** (Web session; not Mac-only, they never carry the key): `GET /api/vidiq/tools` (the module's `listTools`), `POST
-  /api/vidiq/preview` (static checks and a cache lookup only: no network, no ledger row, so typing never fills the ledger), `POST
+  /api/vidiq/preview` (static checks, a cache lookup and the same running-job lookup as the call path -- one function,
+  `runningJobFor`, so a join shows as 0 credits with `runningJob`; no network, no ledger row, so typing never fills the ledger), `POST
   /api/vidiq/call` (`ownerCall`: caller `owner` stamped in the module; a body naming a caller is refused by the strict schema).
 - **UI.** `research-vidiq-panel.tsx` talks only to those routes and to the existing `POST /api/market-intelligence/channels`
   (`addToWatchlist`, `createdVia: web_ui` stamped by that route) for «Добавить в список наблюдения» with a required reason; the pure

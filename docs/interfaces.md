@@ -1955,8 +1955,10 @@ into `unknown` (`vidiq_outcome_unknown`, still counted at the stated cost; ADR 0
   `vidiq_max_credits_exceeded` 409 and `vidiq_job_completed` 409 (stage 2).
 - **Stage 3 (the Research tab's «vidIQ» sub-tab; Web session, reachable from a phone -- none carries the key):**
   - `GET /api/vidiq/tools` → as `producer_vidiq_tools`.
-  - `POST /api/vidiq/preview` (`{ tool, args? }`) → `{ tool, statedCost, cached, fetchedAt | null }`: the static checks (their codes)
-    and a cache lookup only -- nothing is sent to vidIQ and no ledger row is written. `vidiq_disabled` while off.
+  - `POST /api/vidiq/preview` (`{ tool, args? }`) → `{ tool, statedCost, cached, fetchedAt | null, runningJob | null }`: the static checks
+    (their codes), a cache lookup and the call path's own running-job lookup -- while the same call's job runs (within the TTL),
+    `statedCost: 0` and `runningJob` (a repeat joins it free). Nothing is sent to vidIQ and no ledger row is written. `vidiq_disabled`
+    while off.
   - `POST /api/vidiq/call` (`{ tool, args?, refresh?, maxCredits? }`, strict: a `caller` field is 400) → the envelope of
     `producer_vidiq_call`, made as caller `owner` under the same budget, cache and ledger.
 
