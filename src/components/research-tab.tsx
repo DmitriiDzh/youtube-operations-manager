@@ -149,18 +149,20 @@ export function ResearchTab({
       try {
         const res = await fetch("/api/vidiq");
         const body = (await res.json().catch(() => null)) as { enabled?: unknown } | null;
-        if (!cancelled) setVidiqEnabled(res.ok && body?.enabled === true);
+        const enabled = res.ok && body?.enabled === true;
+        if (cancelled) return;
+        setVidiqEnabled(enabled);
+        if (!enabled && tab === "vidiq") setTab("channels", { replace: true });
       } catch {
-        if (!cancelled) setVidiqEnabled(false);
+        if (cancelled) return;
+        setVidiqEnabled(false);
+        if (tab === "vidiq") setTab("channels", { replace: true });
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [tab]);
-  useEffect(() => {
-    if (tab === "vidiq" && vidiqEnabled === false) setTab("channels", { replace: true });
-  }, [tab, vidiqEnabled, setTab]);
+  }, [tab, setTab]);
 
   const onChanged = useCallback(() => void refreshRef.current?.(), []);
 
