@@ -151,7 +151,10 @@ export const GRANTED_PERMISSIONS: readonly PermissionClass[] = ["READ", "DRAFT",
 // sent with his standing package-review decision), reviewComment also for an approval with notes (owner TG 4836) and reviewCommentKind
 // returned | returned_timed | approved_notes; owner TG 4846: reviewIssues (id, time, state, thread per issue) and reviewIssueCounts --
 // answer issues in the next package's yt-release-package/2 reviewReplies. Additive.
-export const AGENT_API_VERSION = "4.29.0";
+// 4.30.0 (owner TG 2756): agent_publishing_plan_get / _list as factory_publishing_plan_get 1.57.0 -- a slot the week template dates
+// (dating.source template) reads approval approved_by_template instead of needs_approval: nothing waits for the owner, the upload
+// takes the template's date by itself. The dating rule and the gate are unchanged. Additive.
+export const AGENT_API_VERSION = "4.30.0";
 
 /**
  * One entry per capability an agent can actually call today -- never a speculative/planned entry

@@ -20,8 +20,11 @@ export type PlanSlotDto = {
   lengthHint: string | null;
   note: string | null;
   contentHash: string;
-  /** BL-242: `awaiting_package` -- the `packaged` stage, no ready or uploaded package yet: nothing to approve. */
-  approval: "approved" | "needs_approval" | "awaiting_package";
+  /**
+   * BL-242: `awaiting_package` -- the `packaged` stage, no ready or uploaded package yet: nothing to approve. Owner TG 2756:
+   * `approved_by_template` -- the week template dates the slot; nothing to approve (an older server says `needs_approval` here).
+   */
+  approval: "approved" | "approved_by_template" | "needs_approval" | "awaiting_package";
   approvedAt: string | null;
   /** BL-242: the package the approval names (the `packaged` stage), else null/absent. */
   fingerprint?: PackageFingerprintDto | null;
@@ -233,8 +236,18 @@ export function weekIsZoneIndependent(nowIso: string): boolean {
   return currentWeekStart(nowIso, "Etc/GMT+12") === currentWeekStart(nowIso, "Etc/GMT-14");
 }
 
-/** A slot the owner can approve now: not vetoed, not released, needing approval (BL-242: never one waiting for its package). */
-export const canApprove = (s: Pick<PlanSlotDto, "vetoed" | "released" | "approval">): boolean => !s.vetoed && !s.released && s.approval === "needs_approval";
+/**
+ * Owner TG 2756: the week template dates the slot -- nothing waits for the owner («по шаблону», never «нужно одобрение»). An older
+ * server sent `needs_approval` with `dating.source: "template"` for the same slot.
+ */
+export const datedByTemplate = (s: Pick<PlanSlotDto, "vetoed" | "approval" | "dating">): boolean =>
+  !s.vetoed && (s.approval === "approved_by_template" || (s.approval === "needs_approval" && s.dating?.source === "template"));
+
+/**
+ * A slot the owner can approve now: not vetoed, not released, needing approval (BL-242: never one waiting for its package; owner
+ * TG 2756: never one the template dates).
+ */
+export const canApprove = (s: Pick<PlanSlotDto, "vetoed" | "released" | "approval" | "dating">): boolean => !s.vetoed && !s.released && s.approval === "needs_approval" && !datedByTemplate(s);
 
 /** BL-243: the slot's only package names a video the channel sync found removed on YouTube («Ролик удалён на YouTube»). */
 export const deletedOnYoutube = (s: Pick<PlanSlotDto, "status" | "statusCode">): boolean => isDeletedOnYoutube({ status: s.status, code: s.statusCode });
@@ -249,10 +262,11 @@ export function slotsToApprove(plan: Pick<PlanDto, "slots">): Array<{ slotId: st
 
 /**
  * BL-242 R3: the date a slot's video carries on YouTube while no approval of the slot counts (needs approval, or waits for its
- * package) -- shown so the owner approves (the date moves to the slot's time) or vetoes (the date goes). Null otherwise.
+ * package) -- shown so the owner approves (the date moves to the slot's time) or vetoes (the date goes). Null otherwise, also while
+ * the template dates the slot (owner TG 2756: that date counts).
  */
-export const strayDateOf = (s: Pick<PlanSlotDto, "approval" | "vetoed"> & { youtubePublishAt?: string | null }): string | null =>
-  !s.vetoed && s.approval !== "approved" && s.youtubePublishAt ? s.youtubePublishAt : null;
+export const strayDateOf = (s: Pick<PlanSlotDto, "approval" | "vetoed" | "dating"> & { youtubePublishAt?: string | null }): string | null =>
+  !s.vetoed && s.approval !== "approved" && !datedByTemplate(s) && s.youtubePublishAt ? s.youtubePublishAt : null;
 
 /** BL-242 round 3: the warning «another package has the same number» on an approved, not vetoed slot the server flagged. */
 export const duplicateWarningOf = (s: Pick<PlanSlotDto, "approval" | "vetoed"> & { duplicateVideo?: boolean }): boolean => !s.vetoed && s.approval === "approved" && s.duplicateVideo === true;

@@ -3506,7 +3506,7 @@ export function createMcpServer(
     "producer_publishing_plan_get",
     {
       description:
-        "One weekly publishing plan of a channel with every slot (1.25.0): { channelId, weekStart } -> { plan } as factory_publishing_plan_get: each slot carries contentHash (pass it to producer_publishing_plan_move_slot), dating { source: template | owner | null, state: dated | will_date | on_template_awaiting_package | awaiting_media_review | off_template | position_taken | foreign_date | vetoed | released, position?, heldBy? }, foreignPublishAt (a date YouTube carries that this computer did not set), movedFrom, youtubePublishAt, package, status. Read-only.",
+        "One weekly publishing plan of a channel with every slot (1.25.0): { channelId, weekStart } -> { plan } as factory_publishing_plan_get: each slot carries contentHash (pass it to producer_publishing_plan_move_slot), approval (1.38.0: approved = the owner's explicit date | approved_by_template = the week template dates it, nothing waits for the owner, the upload takes that date by itself | needs_approval = waits for the owner | awaiting_package), dating { source: template | owner | null, state: dated | will_date | on_template_awaiting_package | awaiting_media_review | off_template | position_taken | foreign_date | vetoed | released, position?, heldBy? }, foreignPublishAt (a date YouTube carries that this computer did not set), movedFrom, youtubePublishAt, package, status. Read-only.",
       inputSchema: producerPlanGetInputSchema,
     },
     async (args: z.infer<typeof producerPlanGetInputSchema>) => toolSuccessResult(await producerSession!.plans.get(args))

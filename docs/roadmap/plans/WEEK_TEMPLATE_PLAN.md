@@ -540,7 +540,8 @@ Other consumers:
   `POST .../template/effect`, read-only).
 - Not built: the Producer wake file for template decisions (`REVIEW-DECISION-template-…`): `notifyOwnerDecision` is called, but review-notify has
   no template source yet.
-- `approval` in the views stays the explicit owner approval (deprecated); `dating` is the truth. `needsOwner` / `counts.approved` /
+- `approval` in the views stays the explicit owner approval (deprecated); `dating` is the truth. Owner TG 2756 (Factory 1.57.0,
+  Agent 4.30.0, Producer 1.38.0): a slot the template dates reads `approval: "approved_by_template"`, no longer `needs_approval`. `needsOwner` / `counts.approved` /
   the plan state follow `dating` (plan §3.8 badge: off-template ready slots and slots waiting for the media review).
 - A collected template build never saves over a week that already has a plan (durable across restarts); `--template` needs bundle
   2.5.48 or newer.

@@ -254,11 +254,16 @@ export function slotViewOf(args: {
   );
   const released = releaseMs <= now.getTime();
   const youtubePublishAt = args.progress?.package ? (args.progress.publishAt ?? null) : null;
+  const dating = datingOf({ approved: approval === "approved", vetoed: state.vetoed !== null, released, progress: args.progress, match: args.match ?? null, youtubePublishAt });
+  // Owner TG 2756: a ready slot the template dates waits for nobody -- say so instead of `needs_approval`. Set after `dating` (which
+  // reads only the owner's own approval), so every `approval === "approved"` rule (the upload decisions, revoke, remove, unlock,
+  // duplicates) is exactly as before; the uploads take the template's date from `dating.source`.
+  if (approval === "needs_approval" && dating.source === "template") approval = "approved_by_template";
   return {
     slotId: slot.slotId,
     ...content,
     publishAtUtc: instant.toISOString(),
-    dating: datingOf({ approved: approval === "approved", vetoed: state.vetoed !== null, released, progress: args.progress, match: args.match ?? null, youtubePublishAt }),
+    dating,
     foreignPublishAt: args.progress?.foreignPublishAt ?? null,
     movedFrom: slot.movedFrom ? { ...slot.movedFrom } : null,
     contentHash,
@@ -367,8 +372,8 @@ export function planViewOf(args: {
     state: planStateOf(views),
     counts: {
       slots: views.length,
-      // BL-267: dated by the plan -- the template or the owner's explicit date.
-      approved: live.filter((s) => s.approval === "approved" || s.dating.source === "template").length,
+      // BL-267: dated by the plan -- the template or the owner's explicit date (owner TG 2756: `approved` + `approved_by_template`).
+      approved: live.filter((s) => s.approval === "approved" || s.approval === "approved_by_template" || s.dating.source === "template").length,
       needsApproval: views.filter(needsOwner).length,
       vetoed: views.length - live.length,
     },

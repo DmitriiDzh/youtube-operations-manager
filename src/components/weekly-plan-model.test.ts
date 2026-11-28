@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyDecisionAnswer, canApprove, changedField, channelZoneOf, createWeekLoader, scopedValue, weekIsZoneIndependent, weekScreenOf, type LoadedWeek, type PlanDto, currentWeekStart, deletedOnYoutube, duplicateWarningOf, stageOf, strayDateOf, lengthLabel, mondayOf, pipelineOf, replacedToPull, shiftWeek, slotsToApprove, splitVetoed, ownerReviewOf, tileCounts, wallParts, weekCoverageLine, weekFromSearch, zonedParts, type PlanSlotDto } from "./weekly-plan-model";
+import { applyDecisionAnswer, canApprove, datedByTemplate, changedField, channelZoneOf, createWeekLoader, scopedValue, weekIsZoneIndependent, weekScreenOf, type LoadedWeek, type PlanDto, currentWeekStart, deletedOnYoutube, duplicateWarningOf, stageOf, strayDateOf, lengthLabel, mondayOf, pipelineOf, replacedToPull, shiftWeek, slotsToApprove, splitVetoed, ownerReviewOf, tileCounts, wallParts, weekCoverageLine, weekFromSearch, zonedParts, type PlanSlotDto } from "./weekly-plan-model";
 
 // BL-225 (WEEKLY_PUBLISHING_PLAN.md stage 1 item 6, AC-WP-15): the screen's pure rules. Values by hand: 2026-10-26 is a Monday,
 // 2026-11-01 its Sunday; 18:00 in Tokyo is 09:00Z, which is 10:00 in Berlin (CET, UTC+1, after 25.10); 23:30Z on 31.10 is 08:30 on Sunday 1.11 in Tokyo.
@@ -490,4 +490,29 @@ test("review 5: the opening week is the same Monday in every zone except near th
   assert.equal(weekIsZoneIndependent("2026-11-29T23:00:00.000Z"), false);
   assert.equal(weekIsZoneIndependent("2026-11-30T11:59:00.000Z"), false); // 23:59 Sunday at UTC-12
   assert.equal(weekIsZoneIndependent("2026-11-30T12:00:00.000Z"), true); // 00:00 Monday at UTC-12
+});
+
+// Owner TG 2756 (via the Producer): «почему у тропико надо одобрять план если у нас работа по шаблону?» -- a slot the week template
+// dates shows «По шаблону · загрузится сам», is never offered for approval and its YouTube date is not a stray one; a slot off the
+// template still needs the owner. An older server sent `needs_approval` with `dating.source: "template"` for the same slot.
+test("owner TG 2756: a template-dated slot reads «по шаблону», never «нужно одобрение»", async () => {
+  const at = "2026-10-27T09:00:00.000Z";
+  const byTemplate = slot({ approval: "approved_by_template", dating: { source: "template", state: "dated" }, youtubePublishAt: at });
+  const older = slot({ approval: "needs_approval", dating: { source: "template", state: "will_date" } });
+  const offTemplate = slot({ approval: "needs_approval", dating: { source: null, state: "off_template" }, youtubePublishAt: at });
+  assert.equal(datedByTemplate(byTemplate), true);
+  assert.equal(datedByTemplate(older), true);
+  assert.equal(datedByTemplate(offTemplate), false);
+  assert.equal(datedByTemplate(slot({ approval: "approved", dating: { source: "owner", state: "dated" } })), false, "the owner's own date");
+  assert.equal(datedByTemplate({ ...byTemplate, vetoed: { at: "x", device: null } }), false, "vetoed");
+  assert.equal(canApprove(byTemplate), false);
+  assert.equal(canApprove(older), false);
+  assert.equal(canApprove(offTemplate), true);
+  assert.deepEqual(slotsToApprove({ slots: [byTemplate, older, { ...offTemplate, slotId: "x", contentHash: "hx" }] }), [{ slotId: "x", contentHash: "hx" }]);
+  assert.equal(strayDateOf(byTemplate), null);
+  assert.equal(strayDateOf(offTemplate), at);
+  const en = (await import("@/lib/ui-text/locales/en/content")).content as Record<string, string>;
+  const ru = (await import("@/lib/ui-text/locales/ru/content")).content as Record<string, string>;
+  assert.equal(en["weekPlan.approvedByTemplate"], "By the week template · uploads by itself");
+  assert.equal(ru["weekPlan.approvedByTemplate"], "По шаблону · загрузится сам");
 });

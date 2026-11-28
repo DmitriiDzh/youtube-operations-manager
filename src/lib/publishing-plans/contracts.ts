@@ -204,8 +204,13 @@ export type PlanSlotView = PublishingPlanSlotContent & {
    * fingerprint appended (`fingerprint`); a slot waiting for its package shows the bare slot hash (it cannot be approved).
    */
   contentHash: string;
-  /** BL-242: `awaiting_package` -- `packaged` stage, no ready or uploaded package yet: nothing for the owner to approve. */
-  approval: "approved" | "needs_approval" | "awaiting_package";
+  /**
+   * BL-242: `awaiting_package` -- `packaged` stage, no ready or uploaded package yet: nothing for the owner to approve.
+   * `approved` is the owner's own approval (his explicit date) only. Owner TG 2756: `approved_by_template` -- no owner approval, but
+   * the week template in force dates the slot (`dating.source: "template"`): nothing waits for the owner, the upload takes the
+   * template's date by itself. Presentation of what the template rule already decided; the upload gate reads `dating.source`.
+   */
+  approval: "approved" | "approved_by_template" | "needs_approval" | "awaiting_package";
   /** BL-242 (ADR 0062 §2): the package fingerprint `contentHash` was computed with (`packaged` stage), else null. */
   fingerprint: PublishingPlanPackageFingerprint | null;
   approvedAt: string | null;
