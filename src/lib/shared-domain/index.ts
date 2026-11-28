@@ -318,6 +318,11 @@ export type DomainErrorCode =
   | "vidiq_insufficient_credits"
   | "vidiq_job_unknown"
   | "vidiq_tool_error"
+  // BL-278 stage 2: the caller's maxCredits is below the stated cost (refused before the budget); `vidiq_job_failed` /
+  // `vidiq_job_expired` are ledger codes only (a poll reported the job failed or expired).
+  | "vidiq_max_credits_exceeded"
+  | "vidiq_job_failed"
+  | "vidiq_job_expired"
   // BL-176 (docs/roadmap/plans/LIVE_STREAMS_PLAN.md) -- VIDEO_REFUSED: a video cannot enter a live-stream rotation (not public,
   // not this channel's, its file missing or unusable); details.reason says which. WORKSPACE_UNAVAILABLE: the channel has no
   // usable workspace folder on this computer. NOT_FOUND: the video is not in the channel's rotation.

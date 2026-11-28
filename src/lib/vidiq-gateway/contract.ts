@@ -66,6 +66,14 @@ export function pinnedCostFor(tool: string, args: Record<string, unknown>): numb
   return cost;
 }
 
+/** Stage 2 (`producer_vidiq_tools`, the Research forms): a tool's pinned cost rule as data. */
+export type VidiqCostRule = { kind: "fixed"; credits: number } | { kind: "per_mode"; credits: number; freeWhen: "mode raw with a cursor" };
+
+export function costRuleOf(tool: VidiqToolName): VidiqCostRule {
+  const cost = PINS[tool].cost;
+  return cost === "comment_insights" ? { kind: "per_mode", credits: COMMENT_INSIGHTS_PAID, freeWhen: "mode raw with a cursor" } : { kind: "fixed", credits: cost };
+}
+
 /** Every cost the pin allows for a tool (for the overcharge check over ledger rows). */
 export function pinnedCostsOf(tool: string): number[] {
   if (!isAllowedTool(tool)) return [];

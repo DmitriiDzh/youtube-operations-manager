@@ -2191,6 +2191,23 @@ export const vidiqLedger = sqliteTable(
 );
 
 /**
+ * SCHEMA_MIGRATIONS version 128 (BL-278 stage 2, ADR 0077 decision 6, VIDIQ_INTEGRATION_PLAN.md §5 stage 2): vidIQ answers kept so a
+ * repeated question costs no credits -- the key is SHA-256 of the tool and the canonical arguments, the TTL per tool, and no row lives
+ * past `fetched_at` + 30 days (a CHECK, and the 30-day retention pass: classified non_authorized with clock `fetched_at`, in SECONDS like
+ * every clock column that pass reads). `result_json` null is an asynchronous job's placeholder (comment_insights): it holds the starting
+ * call's canonical arguments until the job completes and is never served as an answer. Device-local; never in the research export.
+ */
+export const vidiqCache = sqliteTable("vidiq_cache", {
+  cacheKey: text("cache_key").primaryKey(),
+  tool: text("tool").notNull(),
+  argsCanonical: text("args_canonical").notNull(),
+  resultJson: text("result_json"),
+  creditsUsed: integer("credits_used"),
+  fetchedAt: integer("fetched_at", { mode: "timestamp" }).notNull(),
+  expiresAt: integer("expires_at", { mode: "timestamp" }).notNull(),
+});
+
+/**
  * SCHEMA_MIGRATIONS version 45 (BL-118) -- CHANNEL-level daily totals (views, watch time, subscribers...) collected with the per-video
  * metrics, so the agent's channel analytics can be read locally instead of a live Analytics API call every time. Same shape and
  * rules as `video_metrics_daily` (the API omits zero-activity days: absence is not zero), device-local like it.
@@ -6339,6 +6356,23 @@ export const SCHEMA_MIGRATIONS: SchemaMigration[] = [
         balance_after INTEGER
       )`);
       await client.execute("CREATE INDEX IF NOT EXISTS vidiq_ledger_at_idx ON vidiq_ledger (at)");
+    },
+  },
+  {
+    version: 128,
+    description:
+      "vidiq_cache -- BL-278 stage 2 (ADR 0077 decision 6, VIDIQ_INTEGRATION_PLAN.md stage 2): vidIQ answers by SHA-256 of the tool and canonical arguments, a TTL per tool and at most 30 days (CHECK; fetched_at / expires_at in seconds, the retention pass's clock); result_json null = an asynchronous job's placeholder. Additive (one new table), device-local, classified non_authorized",
+    apply: async (client) => {
+      await client.execute(`CREATE TABLE IF NOT EXISTS vidiq_cache (
+        cache_key TEXT PRIMARY KEY,
+        tool TEXT NOT NULL,
+        args_canonical TEXT NOT NULL,
+        result_json TEXT,
+        credits_used INTEGER,
+        fetched_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        CHECK (expires_at > fetched_at AND expires_at <= fetched_at + 2592000)
+      )`);
     },
   },
 ];
@@ -11222,15 +11256,15 @@ export async function updateVidiqLedgerRow(
   await database.update(vidiqLedger).set(patch).where(eq(vidiqLedger.id, id));
 }
 
-/** Newest first, within the retention; `since` (inclusive) narrows it further. */
-export async function listVidiqLedgerRows(input: { limit: number; since?: Date; now?: Date }, database: AppDb = db): Promise<VidiqLedgerRow[]> {
+/** Newest first, within the retention; `since` (inclusive) narrows it further, `caller` (stage 2) to one caller's rows. */
+export async function listVidiqLedgerRows(input: { limit: number; since?: Date; now?: Date; caller?: VidiqLedgerRow["caller"] }, database: AppDb = db): Promise<VidiqLedgerRow[]> {
   const now = input.now ?? new Date();
   const floor = new Date(now.getTime() - VIDIQ_LEDGER_RETENTION_MS);
   const since = input.since && input.since > floor ? input.since : floor;
   const rows = await database
     .select()
     .from(vidiqLedger)
-    .where(gte(vidiqLedger.at, since))
+    .where(input.caller ? and(gte(vidiqLedger.at, since), eq(vidiqLedger.caller, input.caller)) : gte(vidiqLedger.at, since))
     .orderBy(desc(vidiqLedger.at), desc(vidiqLedger.id))
     .limit(input.limit);
   return rows.map(toVidiqLedgerRow);
@@ -11257,6 +11291,68 @@ export async function hasVidiqPendingJob(jobId: string, database: AppDb = db): P
     .where(and(eq(vidiqLedger.jobId, jobId), eq(vidiqLedger.outcome, "job_pending")))
     .limit(1);
   return Boolean(row);
+}
+
+/** Failure codes a job poll writes on its starting row (stage 2); such a row stays pollable until vidIQ's refund lands. */
+export const VIDIQ_JOB_FAILURE_CODES = ["vidiq_job_failed", "vidiq_job_expired"] as const;
+
+/**
+ * BL-278 stage 2 (plan §5 "Asynchronous jobs"): the starting row of a job this computer's ledger recorded that can still be polled --
+ * `job_pending`, or `failed` by a poll (failed / expired) while its charge is not yet refunded (credits unknown or above 0). Null when
+ * there is none (`vidiq_job_unknown`).
+ */
+export async function findVidiqPollableJob(jobId: string, database: AppDb = db): Promise<VidiqLedgerRow | null> {
+  const [row] = await database
+    .select()
+    .from(vidiqLedger)
+    .where(
+      and(
+        eq(vidiqLedger.jobId, jobId),
+        or(
+          eq(vidiqLedger.outcome, "job_pending"),
+          and(eq(vidiqLedger.outcome, "failed"), inArray(vidiqLedger.errorCode, [...VIDIQ_JOB_FAILURE_CODES]), or(isNull(vidiqLedger.creditsUsed), gt(vidiqLedger.creditsUsed, 0)))
+        )
+      )
+    )
+    .orderBy(desc(vidiqLedger.at), desc(vidiqLedger.id))
+    .limit(1);
+  return row ? toVidiqLedgerRow(row) : null;
+}
+
+/** One vidIQ cache row (stage 2). `resultJson` null = an asynchronous job's placeholder, never an answer. */
+export type VidiqCacheRow = {
+  cacheKey: string;
+  tool: string;
+  argsCanonical: string;
+  resultJson: string | null;
+  creditsUsed: number | null;
+  fetchedAt: Date;
+  expiresAt: Date;
+};
+
+export async function getVidiqCacheEntry(cacheKey: string, database: AppDb = db): Promise<VidiqCacheRow | null> {
+  const [row] = await database.select().from(vidiqCache).where(eq(vidiqCache.cacheKey, cacheKey)).limit(1);
+  return row ?? null;
+}
+
+/** Stores (or replaces) one row and deletes every row already expired at its `fetchedAt` (plan §5: "expired rows are deleted on write"). */
+export async function putVidiqCacheEntry(row: VidiqCacheRow, database: AppDb = db): Promise<void> {
+  await database.transaction(async (tx) => {
+    await tx.delete(vidiqCache).where(lte(vidiqCache.expiresAt, row.fetchedAt));
+    await tx.insert(vidiqCache).values(row).onConflictDoUpdate({
+      target: vidiqCache.cacheKey,
+      set: { tool: row.tool, argsCanonical: row.argsCanonical, resultJson: row.resultJson, creditsUsed: row.creditsUsed, fetchedAt: row.fetchedAt, expiresAt: row.expiresAt },
+    });
+  });
+}
+
+export async function deleteVidiqCacheEntry(cacheKey: string, database: AppDb = db): Promise<void> {
+  await database.delete(vidiqCache).where(eq(vidiqCache.cacheKey, cacheKey));
+}
+
+/** A tool's asynchronous job placeholders (result_json null). */
+export async function listVidiqPendingJobCache(tool: string, database: AppDb = db): Promise<VidiqCacheRow[]> {
+  return database.select().from(vidiqCache).where(and(eq(vidiqCache.tool, tool), isNull(vidiqCache.resultJson)));
 }
 
 /** BL-248: retention -- removes rows recorded before `cutoff`; returns how many. */

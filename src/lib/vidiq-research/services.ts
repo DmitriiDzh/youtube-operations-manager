@@ -1,23 +1,42 @@
 import { createHash } from "node:crypto";
 import type { DeviceSecretSlot } from "@/lib/device-secrets";
 import { DomainError, isDomainError } from "@/lib/shared-domain";
-import { pinnedCostsOf, type LiveCheckedCall, type VidiqBalance, type VidiqDriftReport, type VidiqGateway } from "@/lib/vidiq-gateway";
+import {
+  costRuleOf,
+  pinnedCostsOf,
+  pinnedInputSchemaWithoutUserGoal,
+  structuredBodyOf,
+  VIDIQ_ALLOWED_TOOLS,
+  VIDIQ_CONTRACT_DATE,
+  VIDIQ_TOOL_TTL_SECONDS,
+  type LiveCheckedCall,
+  type VidiqBalance,
+  type VidiqDriftReport,
+  type VidiqGateway,
+  type VidiqToolName,
+} from "@/lib/vidiq-gateway";
 import {
   VIDIQ_BALANCE_MAX_AGE_MS,
   VIDIQ_DEFAULT_MONTHLY_BUDGET,
   VIDIQ_MAX_MONTHLY_BUDGET,
   VIDIQ_PENDING_STALE_MS,
   VIDIQ_RECENT_LEDGER_ROWS,
+  VIDIQ_SOURCE_LABEL,
   type VidiqBalanceSnapshot,
   type VidiqBudgetView,
+  type VidiqCacheRow,
   type VidiqCaller,
   type VidiqCallResult,
+  type VidiqEnvelope,
   type VidiqKeyView,
   type VidiqLedgerRow,
+  type VidiqPreview,
+  type VidiqProducerBalanceView,
   type VidiqStatusView,
   type VidiqStore,
+  type VidiqToolsView,
 } from "./contracts";
-import { callInputSchema, parseInput, pollInputSchema, saveKeyInputSchema, updateSettingsInputSchema } from "./schemas";
+import { callInputSchema, callRequestSchema, parseInput, pollInputSchema, previewInputSchema, producerBalanceInputSchema, saveKeyInputSchema, updateSettingsInputSchema } from "./schemas";
 
 // ---------------------------------------------------------------------------
 // BL-278 (ADR 0077 decisions 3, 5 and 7, VIDIQ_INTEGRATION_PLAN.md §5 stage 1): the services. The call order of a vidIQ call, under
@@ -54,6 +73,16 @@ export function serialLock() {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Stage 2 (VIDIQ_INTEGRATION_PLAN.md §5 stage 2, ADR 0077 decisions 6 and 8): step 4 is the cache -- a fresh answer for the same tool
+// and canonical arguments is served at 0 credits with a `cache_hit` row, before the drift check, maxCredits and the budget (nothing is
+// sent); `refresh` skips it. The caller's `maxCredits` is checked after the stated cost and before the budget. The per-process lock
+// makes identical calls single-flight: the second waits for the first and is then a cache hit (a failed first call caches nothing, so
+// the second is sent; `refresh: true` is never single-flight). A started job (comment_insights) leaves a placeholder row holding its
+// canonical arguments; a poll that reports `completed` stores the job's result under it. vidIQ's answers are untrusted third-party
+// data under `data`, behind the source label, never instructions.
+// ---------------------------------------------------------------------------
+
 const DRIFT_CODES = new Set(["vidiq_tool_not_allowed", "vidiq_tool_missing", "vidiq_schema_drift", "vidiq_args_invalid", "vidiq_cost_changed", "vidiq_annotation_drift", "vidiq_canonical_id_required", "vidiq_job_unknown"]);
 
 /** Canonical JSON for the argument hash: sorted keys, null/undefined/empty strings and `userGoal` dropped. */
@@ -71,15 +100,50 @@ export function canonicalArgs(value: unknown, top = true): unknown {
   return value;
 }
 
-export function argsSha256(args: unknown): string {
-  let text: string;
+/** The canonical JSON text of a call's arguments (the ledger hash and the cache key are both made from it). */
+export function canonicalArgsText(args: unknown): string {
   try {
-    text = JSON.stringify(canonicalArgs(args ?? {})) ?? "null";
+    return JSON.stringify(canonicalArgs(args ?? {})) ?? "null";
   } catch {
-    text = "unserializable";
+    return "unserializable";
   }
-  return createHash("sha256").update(text).digest("hex");
 }
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
+
+export function argsSha256(args: unknown): string {
+  return sha256(canonicalArgsText(args));
+}
+
+/** Stage 2 (plan §5 "Cache"): SHA-256 of the tool and the canonical JSON of its arguments (`userGoal` and empty values dropped). */
+export function vidiqCacheKey(tool: string, args: unknown): string {
+  return sha256(`${tool}\n${canonicalArgsText(args)}`);
+}
+
+/** ADR 0077 decision 6: no cache row lives past 30 days, whatever its TTL. */
+export const VIDIQ_CACHE_MAX_SECONDS = 30 * 24 * 60 * 60;
+
+/** A tool's cache TTL in ms (capped at 30 days), or null for a tool never cached (balance, job_poll). */
+function cacheTtlMs(tool: VidiqToolName | string): number | null {
+  const ttl = (VIDIQ_TOOL_TTL_SECONDS as Record<string, number | null | undefined>)[tool];
+  return typeof ttl === "number" ? Math.min(ttl, VIDIQ_CACHE_MAX_SECONDS) * 1000 : null;
+}
+
+/** vidIQ's answer body without its `_credits` bookkeeping (creditsSpent is the authoritative number); `_meta` is never kept. */
+function answerData(result: Parameters<typeof structuredBodyOf>[0]): unknown {
+  const body = structuredBodyOf(result);
+  if (!body) return { content: Array.isArray(result.content) ? result.content : [] };
+  return withoutCredits(body);
+}
+
+function withoutCredits(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  const copy = { ...(value as Record<string, unknown>) };
+  delete copy._credits;
+  return copy;
+}
+
+type CallOptions = { refresh?: boolean; maxCredits?: number };
 
 /** `date` plus `months` calendar months in UTC, the day clamped to the target month's length. */
 function addMonthsUtc(date: Date, months: number): Date {
@@ -282,8 +346,57 @@ export function createVidiqResearchServices(deps: VidiqResearchDeps) {
     }
   }
 
+  // ---- the cache (stage 2, ADR 0077 decision 6) ------------------------------------------------------------------------------
+
+  /** A cache row that can answer now: an answer (not a job placeholder) not yet expired. */
+  async function freshCache(cacheKey: string, at: Date): Promise<(VidiqCacheRow & { resultJson: string }) | null> {
+    const row = await deps.store.getCache(cacheKey);
+    if (!row || row.resultJson === null || row.expiresAt.getTime() <= at.getTime()) return null;
+    return row as VidiqCacheRow & { resultJson: string };
+  }
+
+  function parseStored(text: string): unknown {
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The balance an answer shows: the stored snapshot (a hit reads nothing). */
+  async function snapshotBalance(): Promise<VidiqCallResult["balance"]> {
+    const snap = await snapshot();
+    return snap ? { totalCredits: snap.totalCredits, renewableResetsAt: snap.renewableResetsAt } : null;
+  }
+
+  /**
+   * A job poll's answer applied to the row that started the job (plan §5 "Asynchronous jobs"): `completed` stores the job's result in
+   * the cache under the starting call (its placeholder) and marks the row `ok`; `failed` / `expired` mark it `failed` (credits 0 once
+   * `refunded`, still counted while the rollback is pending, and still pollable); `refunded` sets credits 0.
+   */
+  async function settleJob(start: VidiqLedgerRow, body: Record<string, unknown> | null, at: Date): Promise<void> {
+    const status = typeof body?.status === "string" ? body.status : null;
+    const refunded = body?.refunded === true;
+    const placeholder = async () => (await deps.store.listPendingJobCache(start.tool)).find((row) => sha256(row.argsCanonical) === start.argsSha256) ?? null;
+    if (status === "completed") {
+      const row = await placeholder();
+      const ttl = cacheTtlMs(start.tool);
+      if (row && ttl !== null) {
+        await deps.store.putCache({ ...row, resultJson: JSON.stringify(withoutCredits(body?.result ?? null)), fetchedAt: at, expiresAt: new Date(at.getTime() + ttl) });
+      }
+      await deps.store.updateLedger(start.id, { outcome: "ok", errorCode: null });
+      return;
+    }
+    if (status === "failed" || status === "expired" || status === "refunded") {
+      const errorCode = status === "expired" ? "vidiq_job_expired" : status === "failed" ? "vidiq_job_failed" : start.errorCode === "vidiq_job_expired" ? "vidiq_job_expired" : "vidiq_job_failed";
+      await deps.store.updateLedger(start.id, { outcome: "failed", errorCode, ...(refunded || status === "refunded" ? { creditsUsed: 0 } : {}) });
+      const row = await placeholder();
+      if (row) await deps.store.deleteCache(row.cacheKey);
+    }
+  }
+
   /** Steps 1-11 for one call (inside the lock). */
-  async function runCall(caller: VidiqCaller, tool: string, args: unknown): Promise<VidiqCallResult> {
+  async function runCall(caller: VidiqCaller, tool: string, args: unknown, options: CallOptions = {}): Promise<VidiqCallResult> {
     const key = await requireOnAndKey();
     // 3: allowlist and arguments (no network).
     let checked;
@@ -293,16 +406,39 @@ export function createVidiqResearchServices(deps: VidiqResearchDeps) {
       if (isDomainError(error)) return refused(caller, tool, args, 0, error);
       throw error;
     }
-    if (checked.tool === "vidiq_job_poll" && !(await deps.store.hasPendingJob(String(checked.args.mcpJobId)))) {
-      return refused(caller, tool, args, 0, new DomainError({ code: "vidiq_job_unknown", message: "This job id was not started by a call recorded on this computer." }));
+    let jobStart: VidiqLedgerRow | null = null;
+    if (checked.tool === "vidiq_job_poll") {
+      jobStart = await deps.store.findPollableJob(String(checked.args.mcpJobId));
+      if (!jobStart) return refused(caller, tool, args, 0, new DomainError({ code: "vidiq_job_unknown", message: "This job id was not started by a call recorded on this computer." }));
     }
-    // 4: the cache arrives in stage 2.
     const at = now();
+    // 4: a fresh cached answer, at 0 credits, whatever the budget, maxCredits or drift (nothing is sent). refresh skips it.
+    const ttl = cacheTtlMs(checked.tool);
+    const cacheKey = vidiqCacheKey(checked.tool, checked.args);
+    if (ttl !== null && options.refresh !== true) {
+      const hit = await freshCache(cacheKey, at);
+      if (hit) {
+        await record({ at, caller, tool: checked.tool, argsSha256: argsSha256(args), statedCost: 0, creditsUsed: 0, outcome: "cache_hit", errorCode: null, jobId: null, balanceAfter: null });
+        return {
+          tool: checked.tool,
+          statedCost: 0,
+          creditsSpent: 0,
+          isError: false,
+          result: null,
+          job: null,
+          balance: await snapshotBalance(),
+          budget: await budgetView(at),
+          cached: true,
+          fetchedAt: hit.fetchedAt.toISOString(),
+          data: parseStored(hit.resultJson),
+        };
+      }
+    }
     await expireStalePending(at);
     if ((await overchargedTools(at)).has(checked.tool)) {
       return refused(caller, tool, args, checked.pinnedCost, new DomainError({ code: "vidiq_cost_changed", message: "vidIQ charged more than the pinned cost for this tool; YTM refuses it until the contract is reviewed.", details: { tool: checked.tool } }));
     }
-    // 5 + 6: live drift check; the stated cost.
+    // 5 + 6: live drift check; the stated cost; the caller's maxCredits (before the budget).
     let live: LiveCheckedCall;
     try {
       live = await deps.gateway.checkLive(key.value, tool, args);
@@ -314,6 +450,13 @@ export function createVidiqResearchServices(deps: VidiqResearchDeps) {
       throw error;
     }
     const statedCost = live.statedCost;
+    if (options.maxCredits !== undefined && statedCost > options.maxCredits) {
+      return refused(caller, tool, args, statedCost, new DomainError({
+        code: "vidiq_max_credits_exceeded",
+        message: "This call states a cost above the maxCredits given; nothing was sent.",
+        details: { statedCost, maxCredits: options.maxCredits },
+      }));
+    }
     // 7: preflight.
     const budget = await budgetView(at);
     if (statedCost > budget.remaining) {
@@ -365,17 +508,35 @@ export function createVidiqResearchServices(deps: VidiqResearchDeps) {
       }
       throw error;
     }
-    const body = (outcome.result.structuredContent ?? null) as Record<string, unknown> | null;
-    const job =
-      checked.tool === "vidiq_comment_insights" && !outcome.isError && body && typeof body.mcpJobId === "string" && body.mcpJobId.length > 0
+    const body = outcome.isError ? null : structuredBodyOf(outcome.result);
+    const data = answerData(outcome.result);
+    // A job started (comment_insights) or a job polled (job_poll): the answer names the job and its status.
+    const started =
+      checked.tool === "vidiq_comment_insights" && body && typeof body.mcpJobId === "string" && body.mcpJobId.length > 0
         ? { mcpJobId: body.mcpJobId.slice(0, 128), status: typeof body.status === "string" ? body.status.slice(0, 40) : "inprogress" }
         : null;
+    const polled = jobStart && body && typeof body.status === "string" ? { mcpJobId: String(checked.args.mcpJobId), status: body.status.slice(0, 40) } : null;
     await deps.store.updateLedger(rowId, {
-      outcome: outcome.isError ? "failed" : job ? "job_pending" : "ok",
+      outcome: outcome.isError ? "failed" : started ? "job_pending" : "ok",
       errorCode: outcome.isError ? "vidiq_tool_error" : null,
       creditsUsed: outcome.creditsUsed,
-      jobId: job?.mcpJobId ?? null,
+      jobId: started?.mcpJobId ?? null,
     });
+    // The cache: a finished job under its starting call; a started job as a placeholder (never served); any other answer whose tool
+    // has a TTL. An isError answer is never cached.
+    if (jobStart && body) {
+      await settleJob(jobStart, body, at);
+    } else if (!outcome.isError && ttl !== null) {
+      await deps.store.putCache({
+        cacheKey,
+        tool: checked.tool,
+        argsCanonical: canonicalArgsText(checked.args),
+        resultJson: started ? null : JSON.stringify(data),
+        creditsUsed: outcome.creditsUsed,
+        fetchedAt: at,
+        expiresAt: new Date(at.getTime() + ttl),
+      });
+    }
     // 11: the balance afterwards (free; a failure is logged and the call's answer still returned).
     let balance: VidiqCallResult["balance"] = null;
     if (statedCost > 0 || (outcome.creditsUsed ?? 0) > 0) {
@@ -386,6 +547,8 @@ export function createVidiqResearchServices(deps: VidiqResearchDeps) {
       } catch (error) {
         log(`[vidiq-research] the balance after a call could not be read (${isDomainError(error) ? error.code : "unexpected error"})`);
       }
+    } else {
+      balance = await snapshotBalance();
     }
     return {
       tool: checked.tool,
@@ -393,10 +556,44 @@ export function createVidiqResearchServices(deps: VidiqResearchDeps) {
       creditsSpent: outcome.creditsUsed ?? statedCost,
       isError: outcome.isError,
       result: outcome.result,
-      job,
+      job: started ?? polled,
       balance,
       budget: await budgetView(now()),
+      cached: false,
+      fetchedAt: at.toISOString(),
+      data,
     };
+  }
+
+  /** The answer of a Producer or owner call (plan §5 "Producer tools"): vidIQ's body under `data`, behind the source label. */
+  function envelope(result: VidiqCallResult): VidiqEnvelope {
+    return {
+      source: VIDIQ_SOURCE_LABEL,
+      tool: result.tool,
+      cached: result.cached,
+      fetchedAt: result.fetchedAt,
+      creditsSpent: result.creditsSpent,
+      isError: result.isError,
+      balance: result.balance,
+      budget: { monthly: result.budget.monthly, spentInPeriod: result.budget.spentInPeriod, remaining: result.budget.remaining, periodEndsAt: result.budget.periodEndsAt },
+      ...(result.job ? { job: result.job } : {}),
+      data: result.data,
+    };
+  }
+
+  function callAs(caller: VidiqCaller) {
+    return (raw: unknown): Promise<VidiqEnvelope> =>
+      deps.withLock(async () => {
+        const input = parseInput(callRequestSchema, raw, "vidIQ call");
+        return envelope(await runCall(caller, input.tool, input.args, { refresh: input.refresh, maxCredits: input.maxCredits }));
+      });
+  }
+
+  function withoutKeyVersion(snap: VidiqBalanceSnapshot | null): Omit<VidiqBalanceSnapshot, "keyVersion"> | null {
+    if (!snap) return null;
+    const { keyVersion: _omit, ...rest } = snap;
+    void _omit;
+    return rest;
   }
 
   return {
@@ -490,10 +687,10 @@ export function createVidiqResearchServices(deps: VidiqResearchDeps) {
       }),
 
     /** One vidIQ call by the owner or the Producer, through the whole call order. */
-    callTool: (raw: { caller: VidiqCaller; tool: string; args?: unknown }) =>
+    callTool: (raw: { caller: VidiqCaller; tool: string; args?: unknown; refresh?: boolean; maxCredits?: number }) =>
       deps.withLock(async () => {
         const input = parseInput(callInputSchema, raw, "vidIQ call");
-        return runCall(input.caller, input.tool, input.args);
+        return runCall(input.caller, input.tool, input.args, { refresh: input.refresh, maxCredits: input.maxCredits });
       }),
 
     /** `vidiq_job_poll` for a job this computer's ledger started (free). */
@@ -501,6 +698,81 @@ export function createVidiqResearchServices(deps: VidiqResearchDeps) {
       deps.withLock(async () => {
         const input = parseInput(pollInputSchema, raw, "vidIQ job poll");
         return runCall(input.caller, "vidiq_job_poll", { mcpJobId: input.mcpJobId });
+      }),
+
+    /** Stage 2: `producer_vidiq_call { tool, args, refresh?, maxCredits? }` -- caller `producer`, the envelope. */
+    producerCall: callAs("producer"),
+
+    /** Stage 3: the owner's call from the Research sub-tab -- caller `owner` (stamped here, never taken from the request). */
+    ownerCall: callAs("owner"),
+
+    /**
+     * Stage 2: `producer_vidiq_tools` (and the Research forms): each allowlisted tool's cost rule, pinned input schema without
+     * `userGoal`, TTL and drift state. Free: the drift comes from the live `tools/list` (kept an hour); a list that cannot be read
+     * leaves every drift null with `driftError`. Never the live descriptions (unreviewed third-party text).
+     */
+    listTools: (): Promise<VidiqToolsView> =>
+      deps.withLock(async () => {
+        const key = await requireOnAndKey();
+        let report: VidiqDriftReport | null = null;
+        let driftError: string | null = null;
+        try {
+          report = await deps.gateway.listToolsChecked(key.value, { refresh: false });
+        } catch (error) {
+          if (!isDomainError(error)) throw error;
+          if (error.code === "vidiq_key_invalid") await markKeyRefused(key.version);
+          driftError = error.code;
+        }
+        const overcharged = await overchargedTools(now());
+        const states = new Map(report?.report.map((row) => [row.tool, row.state]) ?? []);
+        return {
+          contractDate: VIDIQ_CONTRACT_DATE,
+          tools: VIDIQ_ALLOWED_TOOLS.map((tool) => {
+            const ttl = cacheTtlMs(tool);
+            const state = states.get(tool) ?? null;
+            return {
+              tool,
+              cost: costRuleOf(tool),
+              ttlSeconds: ttl === null ? null : ttl / 1000,
+              inputSchema: pinnedInputSchemaWithoutUserGoal(tool) as Record<string, unknown>,
+              drift: state === "ok" && overcharged.has(tool) ? "vidiq_cost_changed" : state,
+            };
+          }),
+          driftReadAt: report?.readAt ?? null,
+          driftError,
+        };
+      }),
+
+    /**
+     * Stage 3: the forms' cost and "from cache" before the click -- the static checks and a cache lookup only: nothing is sent and no
+     * ledger row is written (typing in a form must not fill the ledger). Needs the switch on, not the key.
+     */
+    preview: async (raw: unknown): Promise<VidiqPreview> => {
+      const input = parseInput(previewInputSchema, raw, "vidIQ preview");
+      if (!(await isEnabled())) throw new DomainError({ code: "vidiq_disabled", message: "vidIQ is turned off on this computer (Settings → Cloud APIs)." });
+      const checked = deps.gateway.checkStaticCall(input.tool, input.args ?? {});
+      const hit = cacheTtlMs(checked.tool) === null ? null : await freshCache(vidiqCacheKey(checked.tool, checked.args), now());
+      return { tool: checked.tool, statedCost: checked.pinnedCost, cached: hit !== null, fetchedAt: hit ? hit.fetchedAt.toISOString() : null };
+    },
+
+    /** Stage 2: `producer_vidiq_balance { refresh? }` -- the snapshot (re-read free when `refresh`), the budget, the Producer's 20 newest rows. */
+    producerBalance: (raw: unknown): Promise<VidiqProducerBalanceView> =>
+      deps.withLock(async () => {
+        const input = parseInput(producerBalanceInputSchema, raw ?? {}, "vidIQ balance");
+        const key = await requireOnAndKey();
+        const at = now();
+        if (input.refresh === true) {
+          try {
+            const snap = await readBalance(key);
+            await record({ at, caller: "producer", tool: "vidiq_balance", argsSha256: argsSha256({}), statedCost: 0, creditsUsed: 0, outcome: "ok", errorCode: null, jobId: null, balanceAfter: snap.totalCredits });
+          } catch (error) {
+            if (isDomainError(error)) await record({ at, caller: "producer", tool: "vidiq_balance", argsSha256: argsSha256({}), statedCost: 0, creditsUsed: 0, outcome: "failed", errorCode: error.code, jobId: null, balanceAfter: null });
+            throw error;
+          }
+        }
+        await expireStalePending(at);
+        const rows = await deps.store.listLedger({ limit: VIDIQ_RECENT_LEDGER_ROWS, now: at, caller: "producer" });
+        return { balance: withoutKeyVersion(await snapshot()), budget: await budgetView(at), ledger: rows.map((r) => ({ ...r, at: r.at.toISOString() })) };
       }),
   };
 }

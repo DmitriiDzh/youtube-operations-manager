@@ -245,6 +245,7 @@ const DOMAIN_ERROR_STATUS = {
   vidiq_insufficient_credits: 409,
   vidiq_job_unknown: 404,
   vidiq_tool_error: 502,
+  vidiq_max_credits_exceeded: 409,
   live_stream_video_refused: 422,
   live_stream_workspace_unavailable: 409,
   live_stream_video_not_found: 404,

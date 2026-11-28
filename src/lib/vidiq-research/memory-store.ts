@@ -1,15 +1,21 @@
-import type { VidiqLedgerRow, VidiqSettingKey, VidiqStore } from "./contracts";
+import type { VidiqCacheRow, VidiqLedgerRow, VidiqSettingKey, VidiqStore } from "./contracts";
 
 const RETENTION_MS = 90 * 24 * 60 * 60_000;
+const JOB_FAILURE_CODES = new Set(["vidiq_job_failed", "vidiq_job_expired"]);
 
-/** BL-278: an in-memory store with the table's rules (newest first, 90-day pruning on insert). Tests and harnesses. */
-export function createMemoryVidiqStore(): VidiqStore & { settings: Map<VidiqSettingKey, string>; rows: VidiqLedgerRow[] } {
+/**
+ * BL-278: an in-memory store with the tables' rules (ledger newest first, 90-day pruning on insert; cache rows replaced by key, rows
+ * already expired at a write's fetchedAt deleted). Tests and harnesses.
+ */
+export function createMemoryVidiqStore(): VidiqStore & { settings: Map<VidiqSettingKey, string>; rows: VidiqLedgerRow[]; cacheRows(): VidiqCacheRow[] } {
   const settings = new Map<VidiqSettingKey, string>();
   const rows: VidiqLedgerRow[] = [];
+  const cache = new Map<string, VidiqCacheRow>();
   let nextId = 1;
   return {
     settings,
     rows,
+    cacheRows: () => [...cache.values()].map((r) => ({ ...r })),
     async getSetting(key) {
       return settings.get(key) ?? null;
     },
@@ -28,17 +34,23 @@ export function createMemoryVidiqStore(): VidiqStore & { settings: Map<VidiqSett
       const row = rows.find((r) => r.id === id);
       if (row) Object.assign(row, patch);
     },
-    async listLedger({ limit, since, now }) {
+    async listLedger({ limit, since, now, caller }) {
       const floor = (now ?? new Date()).getTime() - RETENTION_MS;
       const from = Math.max(floor, since?.getTime() ?? floor);
       return rows
-        .filter((r) => r.at.getTime() >= from)
+        .filter((r) => r.at.getTime() >= from && (caller === undefined || r.caller === caller))
         .sort((a, b) => b.at.getTime() - a.at.getTime() || b.id - a.id)
         .slice(0, limit)
         .map((r) => ({ ...r }));
     },
     async hasPendingJob(jobId) {
       return rows.some((r) => r.jobId === jobId && r.outcome === "job_pending");
+    },
+    async findPollableJob(jobId) {
+      const found = rows
+        .filter((r) => r.jobId === jobId && (r.outcome === "job_pending" || (r.outcome === "failed" && JOB_FAILURE_CODES.has(r.errorCode ?? "") && (r.creditsUsed === null || r.creditsUsed > 0))))
+        .sort((a, b) => b.at.getTime() - a.at.getTime() || b.id - a.id)[0];
+      return found ? { ...found } : null;
     },
     async expireStalePending(before) {
       let changed = 0;
@@ -49,6 +61,20 @@ export function createMemoryVidiqStore(): VidiqStore & { settings: Map<VidiqSett
         }
       }
       return changed;
+    },
+    async getCache(cacheKey) {
+      const row = cache.get(cacheKey);
+      return row ? { ...row } : null;
+    },
+    async putCache(row) {
+      for (const [key, existing] of cache) if (existing.expiresAt.getTime() <= row.fetchedAt.getTime()) cache.delete(key);
+      cache.set(row.cacheKey, { ...row });
+    },
+    async deleteCache(cacheKey) {
+      cache.delete(cacheKey);
+    },
+    async listPendingJobCache(tool) {
+      return [...cache.values()].filter((r) => r.tool === tool && r.resultJson === null).map((r) => ({ ...r }));
     },
   };
 }
