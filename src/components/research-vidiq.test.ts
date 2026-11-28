@@ -94,6 +94,8 @@ test("review 1/7: the panel re-reads the preview after a search, and closes the 
   const source = await read("components/research-vidiq-panel.tsx");
   assert.doesNotMatch(source, /cached:\s*true/, "the panel never marks an answer cached by itself");
   assert.match(source, /setPreviewNonce\(/);
+  // A running job a repeat would join is shown as free, with its own text.
+  assert.match(source, /t\("vidiqResearch\.cost\.jobRunning"\)/);
   const add = source.slice(source.indexOf("async function addToWatchlist"), source.indexOf("if (!tools)"));
   assert.match(add, /if \(res\.ok\) \{[^}]*setWatchTarget\(null\)/);
   assert.equal((add.match(/setWatchTarget\(null\)/g) ?? []).length, 1, "the dialog closes in exactly one place: on success");

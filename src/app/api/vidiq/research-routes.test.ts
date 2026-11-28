@@ -44,7 +44,7 @@ test("AC-VQ-3.1/3.2: tools, preview, an owner call (caller owner even if the bod
 
     const rowsBefore = (await h.store.listLedger({ limit: 1000 })).length;
     const preview = await call(createVidiqPreviewPostHandler(deps), json("POST", { tool: "vidiq_similar_channels", args: { channelId: UC } }));
-    assert.deepEqual(preview.body, { tool: "vidiq_similar_channels", statedCost: 5, cached: false, fetchedAt: null });
+    assert.deepEqual(preview.body, { tool: "vidiq_similar_channels", statedCost: 5, cached: false, fetchedAt: null, runningJob: null });
     assert.equal((await h.store.listLedger({ limit: 1000 })).length, rowsBefore, "a preview writes no ledger row");
 
     h.fake.script.set("vidiq_similar_channels", () => ({ result: paidResult(5, { similarChannels: [{ channelId: "UC" + "v".repeat(22), channelTitle: "Found" }] }) }));

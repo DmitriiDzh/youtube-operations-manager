@@ -339,7 +339,7 @@ test("preview (the forms' cost and 'from cache' before the click) sends nothing 
     await onWithKey(h);
     const rows = (await h.store.listLedger({ limit: 1000 })).length;
     const sent = h.fake.requests.length;
-    assert.deepEqual(await h.services.preview({ tool: "vidiq_outliers", args: { keyword: "budget travel" } }), { tool: "vidiq_outliers", statedCost: 5, cached: false, fetchedAt: null });
+    assert.deepEqual(await h.services.preview({ tool: "vidiq_outliers", args: { keyword: "budget travel" } }), { tool: "vidiq_outliers", statedCost: 5, cached: false, fetchedAt: null, runningJob: null });
     assert.equal((await failure(() => h.services.preview({ tool: "vidiq_generate_titles", args: {} }))).code, "vidiq_tool_not_allowed");
     assert.equal((await failure(() => h.services.preview({ tool: "vidiq_channel_stats", args: { channelId: "@handle" } }))).code, "vidiq_canonical_id_required");
     assert.equal((await h.services.preview({ tool: "vidiq_comment_insights", args: { mode: "raw", cursor: "c".repeat(64) } })).statedCost, 0);
@@ -347,7 +347,7 @@ test("preview (the forms' cost and 'from cache' before the click) sends nothing 
     assert.equal(h.fake.requests.length, sent);
     h.fake.script.set("vidiq_outliers", () => ({ result: paidResult(5) }));
     await h.services.ownerCall({ tool: "vidiq_outliers", args: { keyword: "budget travel" } });
-    assert.deepEqual(await h.services.preview({ tool: "vidiq_outliers", args: { keyword: "budget travel", userGoal: "x" } }), { tool: "vidiq_outliers", statedCost: 5, cached: true, fetchedAt: NOW.toISOString() });
+    assert.deepEqual(await h.services.preview({ tool: "vidiq_outliers", args: { keyword: "budget travel", userGoal: "x" } }), { tool: "vidiq_outliers", statedCost: 5, cached: true, fetchedAt: NOW.toISOString(), runningJob: null });
   }));
 
 test("the cache never outlives 30 days and expired rows go on write; a cache row stores the body, not _credits or the key", () =>
@@ -429,12 +429,22 @@ const pollAnswer = (id: string, status: string, extra: Record<string, unknown> =
 });
 const DISCOVER = { mode: "discover", niche: "home cooking" };
 
-test("review 1: after a comment_insights job starts, the preview still shows the cost (a running job is not a cached answer)", () =>
+// Coordinator 2026-11-29: the preview is as honest as the call -- while the same call's job runs, a repeat joins it for free, so the
+// preview says 0 credits and names the running job; past the TTL it shows the cost again. A running job is never a cached answer.
+test("review 1: while its job runs the preview shows 0 and the job a repeat would join; after the TTL it shows the cost again", () =>
   withHarness(async (h) => {
     await onWithKey(h);
     h.fake.script.set("vidiq_comment_insights", () => jobAnswer("job-1"));
     await h.services.ownerCall({ tool: "vidiq_comment_insights", args: DISCOVER });
-    assert.deepEqual(await h.services.preview({ tool: "vidiq_comment_insights", args: DISCOVER }), { tool: "vidiq_comment_insights", statedCost: 5, cached: false, fetchedAt: null });
+    const rows = (await h.store.listLedger({ limit: 1000 })).length;
+    assert.deepEqual(await h.services.preview({ tool: "vidiq_comment_insights", args: { ...DISCOVER, userGoal: "x" } }), { tool: "vidiq_comment_insights", statedCost: 0, cached: false, fetchedAt: null, runningJob: "job-1" });
+    assert.equal((await h.store.listLedger({ limit: 1000 })).length, rows, "the preview writes no row");
+    // The call the preview promised: free, joining job-1, nothing sent.
+    const joined = await h.services.ownerCall({ tool: "vidiq_comment_insights", args: DISCOVER });
+    assert.deepEqual([joined.creditsSpent, joined.job?.mcpJobId], [0, "job-1"]);
+    assert.equal(h.callsOf("vidiq_comment_insights"), 1);
+    advance(h, 24 * HOUR + MIN);
+    assert.deepEqual(await h.services.preview({ tool: "vidiq_comment_insights", args: DISCOVER }), { tool: "vidiq_comment_insights", statedCost: 5, cached: false, fetchedAt: null, runningJob: null });
   }));
 
 test("review 2: an identical call while its job is running answers that job (0 credits, cache_hit), sends nothing; after the TTL it is sent", () =>
