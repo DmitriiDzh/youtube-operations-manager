@@ -2,6 +2,11 @@
 
 Status: stage 0 accepted; the open questions (§10) were answered on 2026-11-26 (owner TG 4961) and stage 1 is assigned. The
 owner reviews the architecture and security choices before each merge. Branch: `feature/vidiq-integration`, shared by every stage (AGENTS.md §K.1); each stage is a complete working unit.
+2026-11-28: stage 1 merged into `dev` (cb2812fd); the owner assigned stages 2 and 3 together (TG 5099/5103), built on one branch,
+`feature/vidiq-stage2-3` (schema v128, Producer API 1.37.0). Two clarifications made while building them, recorded in
+`docs/architecture/vidiq-research.md`: a started job's canonical arguments are kept in a `vidiq_cache` placeholder row (`result_json`
+NULL, never served), since the ledger holds hashes only; and `producer-mcp-endpoint/session-deps.ts` is the one importer of
+`vidiq-research` outside the module and its routes (a dynamic import).
 
 ## 1. Goal
 

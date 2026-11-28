@@ -1593,7 +1593,8 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
 
 - **Transport:** as the factory endpoint, with `Authorization: Bearer ytom_pr_...` (the same checks and codes; a channel or factory token is
   401 `AGENT_TOKEN_INVALID` here, and a producer token on `/api/mcp` and `/api/mcp/factory`). Re-verified on every tool call.
-- **Producer API version:** `1.36.0` (BL-280, FO-REQ-0062 B; additive: every clip of the clip review tools gains `source`, below; the
+- **Producer API version:** `1.37.0` (BL-278 stage 2, ADR 0077 decision 8; additive: `producer_vidiq_tools`, `producer_vidiq_call` (permission
+  `VIDIQ_RESEARCH`) and `producer_vidiq_balance`, `vidiqTools` in `producer_get_capabilities`, below); `1.36.0` (BL-280, FO-REQ-0062 B; additive: every clip of the clip review tools gains `source`, below; the
   clip decision file gains «Clip SHA-256» / «Submitted at»); `1.35.0` (BL-279, owner TG 4963/4964, ADR 0072 amendment 2; additive: `producer_video_category_fix`
   (METADATA_WRITE, joins `metadataTools`) and `producer_video_publishing_check` (READ), below; `producer_upload_queue_add` refuses
   `publishing_settings_not_saved`; 1.34.0 is another branch's); `1.33.0` (package playlists, owner TG 4858/4859, ADR 0051 amendment 2026-11-24, BL-276; additive: `producer_video_playlists`
@@ -1714,6 +1715,25 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
   `publishing_settings_changed`, `package_metadata_not_uploaded` (`details.videoIds`), `package_no_workspace`, `package_workspace_unavailable`,
   `CHANNEL_NOT_ACTIVE`, `WRITE_CHANNEL_MISMATCH`, `live_writes_disabled`, `video_details_conflict`, `update_failed`, `operation_lock_held` /
   `device_in_recovery_mode`, `validation_failed`.
+- **vidIQ research (BL-278 stage 2, ADR 0077 decisions 6 and 8; Producer 1.37.0):** three Producer-only tools (`PRODUCER_VIDIQ_TOOLS`;
+  channel agents and the factory have none). Each answers `vidiq_disabled` while the owner has vidIQ off on this computer and
+  `vidiq_key_missing` without a key; every call is in the Producer's call log and the vidIQ ledger.
+  - `producer_vidiq_tools {}` (READ, free) → `{ contractDate, tools: [18 × { tool, cost: { kind: "fixed", credits } | { kind:
+    "per_mode", credits: 5, freeWhen: "mode raw with a cursor" }, ttlSeconds (null: never cached), inputSchema (the pinned JSON Schema
+    without userGoal), drift: ok | vidiq_tool_missing | vidiq_schema_drift | vidiq_cost_changed | vidiq_annotation_drift | null }],
+    driftReadAt, driftError }` (the free live `tools/list`, kept an hour; `driftError` when it could not be read).
+  - `producer_vidiq_call { tool, args?, refresh?, maxCredits? (integer ≥ 0) }` (strict; permission `VIDIQ_RESEARCH`: spends vidIQ credits
+    within the owner's monthly budget, no per-call approval) → `{ source: "vidIQ (third-party estimate)", tool, cached, fetchedAt,
+    creditsSpent, isError, balance: { totalCredits, renewableResetsAt } | null, budget: { monthly, spentInPeriod, remaining,
+    periodEndsAt }, job?: { mcpJobId, status }, data }`. Order: switch, key, allowlist and pinned arguments, then a fresh cached answer
+    for the same tool and canonical arguments (0 credits, `cached: true`; `refresh: true` skips it), then the live drift check,
+    `maxCredits` (`vidiq_max_credits_exceeded`, details `statedCost`, `maxCredits`), the budget (`vidiq_budget_exhausted`) and the balance
+    (`vidiq_insufficient_credits`); sent once, never retried. `data` is vidIQ's answer body without `_credits`: third-party estimates
+    and untrusted text (RISK-162). `vidiq_comment_insights` answers `job`; poll with `{ tool: "vidiq_job_poll", args: { mcpJobId } }`
+    (free; only a job this computer started, else `vidiq_job_unknown`): `completed` caches the job's result under the starting call,
+    `failed` / `expired` / `refunded` settle its credits. Further codes as the vidIQ API below.
+  - `producer_vidiq_balance { refresh? }` (READ, free) → `{ balance (snapshot without the key version) | null, budget: { monthly,
+    spentInPeriod, remaining, periodStartsAt, periodEndsAt }, ledger: [the Producer's 20 newest rows] }`.
 - **Publishing fields check (BL-279, owner TG 4964; Producer 1.35.0):** `producer_video_publishing_check { channelId, videoIds? (1-200),
   captions? }` (strict; READ) → `{ channelId, settingsSaved, savedFields, conflictedFields, expected { categoryId, license, madeForKids,
   embeddable, containsSyntheticMedia, paidProductPlacement, captionsEnabled }, videos: [{ videoId, video, found: true, title, privacyStatus,
@@ -1929,7 +1949,14 @@ into `unknown` (`vidiq_outcome_unknown`, still counted at the stated cost; ADR 0
 - Codes and statuses: `vidiq_disabled`/`vidiq_key_missing`/drift codes/`vidiq_budget_exhausted`/`vidiq_insufficient_credits` 409,
   `vidiq_key_invalid`/`vidiq_args_invalid`/`vidiq_canonical_id_required` 422, `vidiq_tool_not_allowed` 403, `vidiq_job_unknown` 404,
   `vidiq_rate_limited` 429, `vidiq_unavailable` 503, `vidiq_outcome_unknown` 504 (sent, no usable answer),
-  `vidiq_answered_error` 502 (sent, vidIQ answered with an HTTP 4xx or a JSON-RPC error), `vidiq_result_too_large` 502.
+  `vidiq_answered_error` 502 (sent, vidIQ answered with an HTTP 4xx or a JSON-RPC error), `vidiq_result_too_large` 502,
+  `vidiq_max_credits_exceeded` 409 (stage 2).
+- **Stage 3 (the Research tab's «vidIQ» sub-tab; Web session, reachable from a phone -- none carries the key):**
+  - `GET /api/vidiq/tools` → as `producer_vidiq_tools`.
+  - `POST /api/vidiq/preview` (`{ tool, args? }`) → `{ tool, statedCost, cached, fetchedAt | null }`: the static checks (their codes)
+    and a cache lookup only -- nothing is sent to vidIQ and no ledger row is written. `vidiq_disabled` while off.
+  - `POST /api/vidiq/call` (`{ tool, args?, refresh?, maxCredits? }`, strict: a `caller` field is 400) → the envelope of
+    `producer_vidiq_call`, made as caller `owner` under the same budget, cache and ledger.
 
 ### Speech API (BL-236, ADR 0057)
 
