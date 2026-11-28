@@ -120,3 +120,13 @@ test("AC-VM-07 (real wiring): stored milestones, their windows and the Reach of 
   assert.equal(day28.reach.impressions, 1400);
   assert.ok(Math.abs(day28.reach.ctr - 562.5 / 1400) < 1e-12);
 });
+
+// BL-278 stage 2 (real wiring): the Producer session's `vidiq` reaches the vidIQ module through its dynamic import. On this test process's
+// isolated database the module was never turned on, so each of the three entries answers vidiq_disabled (AC-VQ-2.6) before any key or
+// network is touched.
+test("BL-278 AC-VQ-2.6 (real wiring): the session's vidiq entries reach the module; with vidIQ off each is vidiq_disabled", async () => {
+  const deps = createProducerSessionDeps({ tokenId: "producer-token", reverify: async () => {}, noteRecorded: () => {} });
+  for (const run of [() => deps.vidiq.tools(), () => deps.vidiq.call({ tool: "vidiq_outliers", args: { keyword: "x" } }), () => deps.vidiq.balance({})]) {
+    await assert.rejects(run(), (error: { code?: string }) => error.code === "vidiq_disabled");
+  }
+});
