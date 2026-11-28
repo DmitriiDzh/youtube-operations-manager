@@ -30,6 +30,7 @@ export const shell = {
   "tabs.research.videos": "Videos",
   "tabs.research.discover": "Discover",
   "tabs.research.topics": "Topics & trends",
+  "tabs.research.vidiq": "vidIQ",
   "tabs.analytics.overview": "Overview",
   "tabs.analytics.content": "Content",
   "tabs.analytics.audience": "Audience",

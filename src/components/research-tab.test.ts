@@ -20,8 +20,10 @@ const en = createTranslator("en");
 const enUi = { t: en, formatNumber: (value: number, options?: Intl.NumberFormatOptions) => formatNumber("en", value, options) };
 const sourceInEnglish = (source: string) => source.replace(/\{t\("([^"]+)"\)\}/g, (_m, key: string) => JSON.stringify(translate("en", key as UiTextKey)));
 
-test("AC-R1-1: Research has five sub-tabs in this order: Inbox, Channels, Videos, Discover, Topics & trends", () => {
-  assert.deepEqual(RESEARCH_TABS.map((t) => translate("en", t.labelKey)), ["Inbox", "Channels", "Videos", "Discover", "Topics & trends"]);
+// BL-278 stage 3 (VIDIQ_INTEGRATION_PLAN.md §5 stage 3, owner TG 5099/5103) changed the requirement: a sixth sub-tab, «vidIQ», last,
+// shown only while the vidIQ module is on (research-vidiq.test.ts checks the hiding).
+test("AC-R1-1: Research has these sub-tabs in this order: Inbox, Channels, Videos, Discover, Topics & trends, vidIQ", () => {
+  assert.deepEqual(RESEARCH_TABS.map((t) => translate("en", t.labelKey)), ["Inbox", "Channels", "Videos", "Discover", "Topics & trends", "vidIQ"]);
 });
 
 test("AC-R1-1/R1-4: the dashboard renders the ResearchTab shell; the stacked Overview panel is gone", async () => {

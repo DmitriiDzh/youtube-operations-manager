@@ -39,6 +39,8 @@ export const RESEARCH_TABS = [
   { value: "videos", labelKey: "tabs.research.videos" },
   { value: "discover", labelKey: "tabs.research.discover" },
   { value: "topics", labelKey: "tabs.research.topics" },
+  // BL-278 stage 3 (VIDIQ_INTEGRATION_PLAN.md §5 stage 3): vidIQ research for the owner; the button is hidden while the module is off.
+  { value: "vidiq", labelKey: "tabs.research.vidiq" },
 ] as const;
 
 // BL-176 (LIVE_STREAMS_PLAN.md §3.12): Content gets sub-tabs -- today's videos list and the channel's live stream.
