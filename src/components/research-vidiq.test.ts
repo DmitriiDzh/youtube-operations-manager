@@ -88,6 +88,17 @@ test("the panel: third-party label, cost and cache before the click, watchlist a
   }
 });
 
+// Independent review 2026-11-29: after a search the panel asks the preview again instead of assuming "from cache" (a job start or an
+// isError answer is not cached, and the next click would be charged); a failed watchlist add keeps the dialog and its reason open.
+test("review 1/7: the panel re-reads the preview after a search, and closes the watchlist dialog only on success", async () => {
+  const source = await read("components/research-vidiq-panel.tsx");
+  assert.doesNotMatch(source, /cached:\s*true/, "the panel never marks an answer cached by itself");
+  assert.match(source, /setPreviewNonce\(/);
+  const add = source.slice(source.indexOf("async function addToWatchlist"), source.indexOf("if (!tools)"));
+  assert.match(add, /if \(res\.ok\) \{[^}]*setWatchTarget\(null\)/);
+  assert.equal((add.match(/setWatchTarget\(null\)/g) ?? []).length, 1, "the dialog closes in exactly one place: on success");
+});
+
 test("the Research tab renders the sub-tab in its own FeatureErrorBoundary and hides it while the module is off", async () => {
   const source = await read("components/research-tab.tsx");
   assert.match(source, /<FeatureErrorBoundary label=\{t\("research\.boundary\.vidiq"\)\}>\s*<ResearchVidiqPanel\b/);

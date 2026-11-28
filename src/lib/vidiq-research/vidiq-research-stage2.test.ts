@@ -418,3 +418,115 @@ test("producerCall takes a strict input: tool, args, refresh, maxCredits (an int
       assert.equal((await failure(() => h.services.producerCall(bad as never))).code, "validation_failed", JSON.stringify(bad));
     }
   }));
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Independent review of stage 2/3 (2026-11-29). Expected values by hand from plan §5 stage 2 ("identical calls in flight share one
+// request", "Asynchronous jobs") and ADR 0077 decisions 5 and 6.
+
+const jobAnswer = (id: string) => ({ result: paidResult(5, { mcpJobId: id, status: "inprogress", message: "poll it" }) });
+const pollAnswer = (id: string, status: string, extra: Record<string, unknown> = {}) => ({
+  result: paidResult(0, { mcpJobId: id, toolName: "vidiq_comment_insights", status, result: null, refunded: false, message: null, ...extra }),
+});
+const DISCOVER = { mode: "discover", niche: "home cooking" };
+
+test("review 1: after a comment_insights job starts, the preview still shows the cost (a running job is not a cached answer)", () =>
+  withHarness(async (h) => {
+    await onWithKey(h);
+    h.fake.script.set("vidiq_comment_insights", () => jobAnswer("job-1"));
+    await h.services.ownerCall({ tool: "vidiq_comment_insights", args: DISCOVER });
+    assert.deepEqual(await h.services.preview({ tool: "vidiq_comment_insights", args: DISCOVER }), { tool: "vidiq_comment_insights", statedCost: 5, cached: false, fetchedAt: null });
+  }));
+
+test("review 2: an identical call while its job is running answers that job (0 credits, cache_hit), sends nothing; after the TTL it is sent", () =>
+  withHarness(async (h) => {
+    await onWithKey(h);
+    let n = 0;
+    h.fake.script.set("vidiq_comment_insights", () => jobAnswer(`job-${++n}`));
+    await h.services.producerCall({ tool: "vidiq_comment_insights", args: DISCOVER });
+    advance(h, 5 * MIN);
+    const repeat = await h.services.ownerCall({ tool: "vidiq_comment_insights", args: { niche: "home cooking", mode: "discover", userGoal: "x" } });
+    assert.equal(repeat.cached, true);
+    assert.equal(repeat.creditsSpent, 0);
+    assert.deepEqual(repeat.job, { mcpJobId: "job-1", status: "inprogress" });
+    assert.equal(h.callsOf("vidiq_comment_insights"), 1);
+    assert.equal((await h.services.getStatus()).budget.spentInPeriod, 5);
+    assert.deepEqual((await rowsOf(h, "vidiq_comment_insights")).map((r) => r.outcome), ["job_pending", "cache_hit"]);
+    // A job never polled is not answered forever: past the tool's 24 h TTL the call is sent again.
+    advance(h, 24 * HOUR);
+    assert.deepEqual((await h.services.producerCall({ tool: "vidiq_comment_insights", args: DISCOVER })).job, { mcpJobId: "job-2", status: "inprogress" });
+    assert.equal(h.callsOf("vidiq_comment_insights"), 2);
+  }));
+
+test("review 3: a free job poll is still sent when the budget is already over-spent, and its refund is recorded", () =>
+  withHarness(async (h) => {
+    await onWithKey(h);
+    h.fake.script.set("vidiq_comment_insights", () => jobAnswer("job-1"));
+    await h.services.producerCall({ tool: "vidiq_comment_insights", args: DISCOVER });
+    await h.services.updateSettings({ monthlyBudgetCredits: 0 }); // 5 spent of 0
+    h.fake.script.set("vidiq_job_poll", () => pollAnswer("job-1", "failed", { refunded: true }));
+    await h.services.producerCall({ tool: "vidiq_job_poll", args: { mcpJobId: "job-1" } });
+    assert.equal(h.callsOf("vidiq_job_poll"), 1);
+    const [start] = await rowsOf(h, "vidiq_comment_insights");
+    assert.deepEqual([start.outcome, start.creditsUsed], ["failed", 0]);
+    assert.equal((await h.services.getStatus()).budget.spentInPeriod, 0);
+  }));
+
+test("review 4: refresh keeps the cached answer until the new job completes; each job settles only its own placeholder", () =>
+  withHarness(async (h) => {
+    await onWithKey(h);
+    let n = 0;
+    h.fake.script.set("vidiq_comment_insights", () => jobAnswer(`job-${++n}`));
+    await h.services.producerCall({ tool: "vidiq_comment_insights", args: DISCOVER });
+    h.fake.script.set("vidiq_job_poll", () => pollAnswer("job-1", "completed", { result: { requests: ["A"] } }));
+    await h.services.producerCall({ tool: "vidiq_job_poll", args: { mcpJobId: "job-1" } });
+    // job-2 and job-3 (both refresh) for the same call; the cached answer A stays meanwhile.
+    await h.services.producerCall({ tool: "vidiq_comment_insights", args: DISCOVER, refresh: true });
+    await h.services.producerCall({ tool: "vidiq_comment_insights", args: DISCOVER, refresh: true });
+    assert.deepEqual((await h.services.producerCall({ tool: "vidiq_comment_insights", args: DISCOVER })).data, { requests: ["A"] });
+    // job-2 fails: A stays, and job-3's placeholder is untouched.
+    h.fake.script.set("vidiq_job_poll", () => pollAnswer("job-2", "failed", { refunded: true }));
+    await h.services.producerCall({ tool: "vidiq_job_poll", args: { mcpJobId: "job-2" } });
+    assert.deepEqual((await h.services.producerCall({ tool: "vidiq_comment_insights", args: DISCOVER })).data, { requests: ["A"] });
+    // job-3 completes: its answer replaces A.
+    h.fake.script.set("vidiq_job_poll", () => pollAnswer("job-3", "completed", { result: { requests: ["C"] } }));
+    await h.services.producerCall({ tool: "vidiq_job_poll", args: { mcpJobId: "job-3" } });
+    assert.deepEqual((await h.services.producerCall({ tool: "vidiq_comment_insights", args: DISCOVER })).data, { requests: ["C"] });
+    assert.equal(h.store.cacheRows().filter((r) => r.resultJson === null).length, 0, "no placeholder left behind");
+  }));
+
+test("review 5: polling a job that already completed is vidiq_job_completed (not unknown) and sends nothing", () =>
+  withHarness(async (h) => {
+    await onWithKey(h);
+    h.fake.script.set("vidiq_comment_insights", () => jobAnswer("job-1"));
+    await h.services.producerCall({ tool: "vidiq_comment_insights", args: DISCOVER });
+    h.fake.script.set("vidiq_job_poll", () => pollAnswer("job-1", "completed", { result: { requests: [] } }));
+    await h.services.producerCall({ tool: "vidiq_job_poll", args: { mcpJobId: "job-1" } });
+    const sent = h.fake.toolCalls().length;
+    assert.equal((await failure(() => h.services.producerCall({ tool: "vidiq_job_poll", args: { mcpJobId: "job-1" } }))).code, "vidiq_job_completed");
+    assert.equal(h.fake.toolCalls().length, sent);
+  }));
+
+test("review 6: a cache write that fails after a paid call still returns the answer (the charge is recorded, the failure logged)", () =>
+  withHarness(async (h) => {
+    await onWithKey(h);
+    h.fake.script.set("vidiq_outliers", () => ({ result: paidResult(5, { videos: [] }) }));
+    h.store.putCache = async () => {
+      throw new Error("disk full");
+    };
+    const out = await h.services.producerCall({ tool: "vidiq_outliers", args: { keyword: "x" } });
+    assert.equal(out.creditsSpent, 5);
+    assert.equal((await rowsOf(h, "vidiq_outliers"))[0].outcome, "ok");
+    assert.ok(h.logs.some((line) => line.includes("cache")));
+    assert.equal(h.logs.join("\n").includes("disk full"), false, "fixed log text only");
+  }));
+
+test("review 8: a completed job whose poll says refunded: true counts 0", () =>
+  withHarness(async (h) => {
+    await onWithKey(h);
+    h.fake.script.set("vidiq_comment_insights", () => jobAnswer("job-1"));
+    await h.services.producerCall({ tool: "vidiq_comment_insights", args: DISCOVER });
+    h.fake.script.set("vidiq_job_poll", () => pollAnswer("job-1", "completed", { result: { requests: [] }, refunded: true }));
+    await h.services.producerCall({ tool: "vidiq_job_poll", args: { mcpJobId: "job-1" } });
+    const [start] = await rowsOf(h, "vidiq_comment_insights");
+    assert.deepEqual([start.outcome, start.creditsUsed], ["ok", 0]);
+  }));
