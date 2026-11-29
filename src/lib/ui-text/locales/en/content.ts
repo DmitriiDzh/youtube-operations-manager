@@ -709,6 +709,7 @@ export const content = {
   "weekPlan.bar.replaces": "Approving also pulls the replaced slots: {slots}",
   "weekPlan.vetoed": "Pulled by you on {at} — won't be released",
   "weekPlan.approved": "Approved on {at} · uploads by itself",
+  "weekPlan.approvedByTemplate": "By the week template · uploads by itself",
   "weekPlan.notApproved": "not approved",
   "weekPlan.released": "Its time has passed",
   "weekPlan.failed": "Failed: {code}",

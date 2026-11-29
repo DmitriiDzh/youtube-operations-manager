@@ -713,6 +713,7 @@ export const content: Record<keyof typeof en, string> = {
   "weekPlan.bar.replaces": "При одобрении будут сняты заменённые слоты: {slots}",
   "weekPlan.vetoed": "Снят вами {at} — не выйдет",
   "weekPlan.approved": "Одобрен {at} · загрузится сам",
+  "weekPlan.approvedByTemplate": "По шаблону · загрузится сам",
   "weekPlan.notApproved": "не одобрен",
   "weekPlan.released": "Время слота прошло",
   "weekPlan.failed": "Ошибка: {code}",

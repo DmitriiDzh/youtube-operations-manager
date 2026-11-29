@@ -104,7 +104,10 @@
 // 1.37.0 (BL-278 stage 2, owner TG 4949/4953/4961, ADR 0077 decision 8): producer_vidiq_tools (READ, free), producer_vidiq_call
 // (permission VIDIQ_RESEARCH: spends vidIQ credits within the owner's monthly budget, through the cache, the ledger and the gateway's
 // allowlist) and producer_vidiq_balance (READ, free); producer_get_capabilities lists vidiqTools. Additive.
-export const PRODUCER_API_VERSION = "1.37.0";
+// 1.38.0 (owner TG 2756): producer_publishing_plan_get / _list as factory_publishing_plan_get 1.57.0 -- a slot the week template dates
+// (dating.source template) reads approval approved_by_template instead of needs_approval: nothing waits for the owner, the upload
+// takes the template's date by itself. The dating rule and the gate are unchanged. Additive.
+export const PRODUCER_API_VERSION = "1.38.0";
 
 /** The channel agent's READ tools the Producer gets; each call names its channel and runs in that channel's agent scope. */
 export const PRODUCER_CHANNEL_TOOLS: Readonly<Record<string, { capability: string }>> = Object.freeze({

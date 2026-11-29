@@ -23,6 +23,7 @@ import { useUserTimezoneStatus } from "./use-user-timezone";
 import {
   applyDecisionAnswer,
   canApprove,
+  datedByTemplate,
   canRetime,
   type DatingState,
   deletedOnYoutube,
@@ -779,6 +780,8 @@ function SlotRow(props: {
   else if (ownerReviewOf(pkg).review === "pending") meta = { text: t("weekPlan.awaitingOwnerReview"), tone: "text-amber-300" };
   else if (ownerReviewOf(pkg).review === "returned") meta = { text: t("weekPlan.ownerReviewReturned", { comment: ownerReviewOf(pkg).comment ?? "" }), tone: "text-red-300/90" };
   else if (slot.approval === "approved") meta = { text: t("weekPlan.approved", { at: at(slot.approvedAt ?? slot.updatedAt) }), tone: "text-emerald-300" };
+  // Owner TG 2756: the template dates it -- «по шаблону · загрузится сам», never «нужно одобрение».
+  else if (datedByTemplate(slot)) meta = { text: t("weekPlan.approvedByTemplate"), tone: "text-emerald-300" };
   // BL-242: nothing to approve until the package is ready -- a short status, no button.
   else if (slot.approval === "awaiting_package") meta = { text: t("weekPlan.awaitingPackage"), tone: "text-sky-300/80" };
   // BL-267: a slot the template dates says so in its dating chip (below), not «не одобрен».

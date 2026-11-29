@@ -21,8 +21,18 @@ export function isValidIanaTimezone(timezone: string): boolean {
   }
 }
 
-/** The local calendar date and "HH:MM" of an instant in `timezone` (also used by `weekly-report.ts`'s boundary comparison). */
-export function formatZonedDateAndTime(date: Date, timezone: string): { localDate: string; localTime: string } {
+/**
+ * Owner TG 2756 (the plan read's profile): building an `Intl.DateTimeFormat` costs far more than formatting with one -- a weekly
+ * plan read converts every slot's time of every week several times, and the new formatter per call was about two thirds of its CPU.
+ * One formatter per zone is kept (stateless; a zone `Intl` rejects throws as before and is not kept). Bounded: the zones in use are
+ * few; past the limit the map starts again.
+ */
+const ZONED_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+const ZONED_FORMATTERS_LIMIT = 256;
+
+function zonedFormatterOf(timezone: string): Intl.DateTimeFormat {
+  const kept = ZONED_FORMATTERS.get(timezone);
+  if (kept) return kept;
   const formatter = new Intl.DateTimeFormat("en-CA", {
     timeZone: timezone,
     year: "numeric",
@@ -32,6 +42,14 @@ export function formatZonedDateAndTime(date: Date, timezone: string): { localDat
     minute: "2-digit",
     hourCycle: "h23",
   });
+  if (ZONED_FORMATTERS.size >= ZONED_FORMATTERS_LIMIT) ZONED_FORMATTERS.clear();
+  ZONED_FORMATTERS.set(timezone, formatter);
+  return formatter;
+}
+
+/** The local calendar date and "HH:MM" of an instant in `timezone` (also used by `weekly-report.ts`'s boundary comparison). */
+export function formatZonedDateAndTime(date: Date, timezone: string): { localDate: string; localTime: string } {
+  const formatter = zonedFormatterOf(timezone);
   const parts = Object.fromEntries(formatter.formatToParts(date).map((part) => [part.type, part.value]));
   return {
     localDate: `${parts.year}-${parts.month}-${parts.day}`,
