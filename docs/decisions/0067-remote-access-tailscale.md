@@ -62,3 +62,11 @@ remote `/api/*` request, except the sign-in (`/api/auth/*`), the presence ping a
 before, a remote request without a cookie went on to the route, whose own session check was then the only barrier. The
 Mac-only list is matched on the decoded path (`/api/%6Dcp` is `/api/mcp`). The theme colour applies only below 768 px (desktop
 Safari had tinted its tab bar).
+
+**Amendment 3 (2026-11-29, owner TG 5157/5161).** The owner does not want key entry limited to the Mac («не делай такие блокировки
+"можно ввести только на этом маке"»). The Gemini (`/api/gemini-media/key`), ElevenLabs (`/api/elevenlabs-speech/key`), Hugging Face
+(`/api/media-generation/hf-token`) and GitHub (`/api/media-generation/github-token`) key routes leave `REMOTE_BLOCKED_PREFIXES`, as
+the vidIQ key did (ADR 0077 amendment 2). A remote request still needs remote access switched on, a current password session with
+the pinned Tailscale login and a same-origin request; the keys stay stored on this Mac only and never return except as a hint.
+Still Mac-only: the RunPod credentials, this computer's paths, the relay secret, disconnecting a channel, agent tokens, MCP, the
+device handoff/sync, Google sign-in and the operation lock.
