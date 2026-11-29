@@ -12,7 +12,6 @@ export const vidiq = {
   "vidiq.key.clearDescription": "The key is deleted from this computer and vidIQ is turned off. The ledger stays.",
   "vidiq.key.removed": "Key removed.",
   "vidiq.key.hint": "Key ending in {hint}",
-  "vidiq.key.macOnly": "The key can be entered only on the Mac itself.",
   "vidiq.key.fileMissing": "This computer's secrets key file is missing: enter the key again.",
   "vidiq.key.fileInvalid": "This computer's secrets key file is unusable: remove the key and enter it again.",
   "vidiq.switch.label": "Use vidIQ on this computer",

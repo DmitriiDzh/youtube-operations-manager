@@ -97,12 +97,9 @@ const REMOTE_BLOCKED_PREFIXES = [
   "/api/operation-lock",
   "/api/auth/signin/google",
   "/api/auth/callback/google",
-  // security review M2: replacing a cloud key (paid usage would go to another account), this computer's paths, the hub's
-  // relay secret and disconnecting a channel are the owner's on the Mac too.
-  "/api/gemini-media/key",
-  "/api/elevenlabs-speech/key",
-  "/api/media-generation/hf-token",
-  "/api/media-generation/github-token",
+  // security review M2: this computer's paths, the hub's relay secret, the RunPod credentials and disconnecting a channel are the
+  // owner's on the Mac too. The Gemini, ElevenLabs, Hugging Face and GitHub keys are entered from his other devices too since owner
+  // TG 5161 (2026-11-29, ADR 0067 amendment 3) -- still behind the password session, the pinned login and a same-origin request.
   "/api/media-generation/credentials",
   "/api/logical-paths/value",
   "/api/system-topic/relay-secret",
@@ -114,8 +111,8 @@ const REMOTE_BLOCKED_PREFIXES = [
   // "/api/social/jobs/retry" is reachable remotely since owner msg 4435 (2026-11-15): a retry only restarts a failed job of a slot
   // he already approved, behind the posting switch, which stays Mac-only.
   "/api/social/disconnect",
-  // BL-278 (ADR 0077 decision 3, owner TG 4961): the vidIQ key is entered on the Mac only.
-  "/api/vidiq/key",
+  // "/api/vidiq/key" is reachable from the owner's other devices since owner TG 5157 (2026-11-29, ADR 0077 amendment 2): the
+  // remote gate still demands the password session, the pinned Tailscale login and a same-origin request.
 ];
 
 // Status reads the app shell makes on every page (owner, Windows over Tailscale, msg 4236: «Не удалось прочитать состояние
