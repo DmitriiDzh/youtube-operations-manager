@@ -29,10 +29,11 @@ import {
   type ReachReportImport,
 } from "@/lib/db";
 import { REACH_BASIC_REPORT_TYPE_ID } from "./contracts";
+import { migratedTestDbUrl } from "@/test-support/template-db";
 
 async function withDb(fn: (db: ReturnType<typeof createIsolatedDb>, client: Client) => Promise<void>) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "reach-store-test-"));
-  const client = createLibsqlClient({ url: `file:${path.join(dir, "test.db")}` });
+  const client = createLibsqlClient({ url: await migratedTestDbUrl(path.join(dir, "test.db")) });
   try {
     await initializeDatabaseSchema(client);
     await fn(createIsolatedDb(client), client);

@@ -156,10 +156,33 @@ import {
 } from "./db";
 import { readSchemaVersion } from "@/lib/schema-versioning";
 import { SchemaVersionError } from "@/lib/schema-versioning/contracts";
+import { migratedTestDbUrl } from "@/test-support/template-db";
 
 async function withTempClient(fn: (client: Client, dir: string) => Promise<void>) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "db-integration-test-"));
   const client = createLibsqlClient({ url: `file:${path.join(dir, "test.db")}` });
+  try {
+    await fn(client, dir);
+  } finally {
+    client.close();
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        await rm(dir, { recursive: true, force: true });
+        break;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+  }
+}
+
+// Test-suite audit 2026-11-29 (T1): for a test that only needs a database at the current schema, the file starts as a copy
+// of this process's migrated template (src/test-support/template-db.ts); the test still runs initializeDatabaseSchema on it.
+// Every test ABOUT the schema or migrations (fresh stamp, idempotence, legacy/pre-versioning upgrades, version restamps,
+// seeded logical_paths) keeps withTempClient and a real fresh initializeDatabaseSchema.
+async function withMigratedClient(fn: (client: Client, dir: string) => Promise<void>) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "db-integration-test-"));
+  const client = createLibsqlClient({ url: await migratedTestDbUrl(path.join(dir, "test.db")) });
   try {
     await fn(client, dir);
   } finally {
@@ -239,7 +262,7 @@ test("initializeDatabaseSchema: a fresh database ends stamped at SCHEMA_CURRENT_
 
 // Phase 7 slice D (docs/AGENT_OPERATIONS_INTERFACE.md §4c).
 test("creative_assets: inserts and lists by channel, filtered by videoId/assetType, enforcing the channel/video foreign keys", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await seedChannelAndVideo(isolatedDb, "UC_A", "vid1");
@@ -297,7 +320,7 @@ test("creative_assets: inserts and lists by channel, filtered by videoId/assetTy
 
 // Phase 7 slice G (docs/AGENT_OPERATIONS_INTERFACE.md §4f).
 test("content_proposals: inserts and lists by channel, enforcing the channel foreign key", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await seedChannel(isolatedDb, "UC_A");
@@ -357,7 +380,7 @@ test("content_proposals: inserts and lists by channel, enforcing the channel for
 // limitation shared with every other `orderBy(desc(...createdAt))` list function in this file
 // (creative_assets, batches, ai_connections) -- not a new gap introduced by this table.
 test("content_proposals: listContentProposalsByChannel actually orders by createdAt, newest first", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await seedChannel(isolatedDb, "UC_A");
@@ -395,7 +418,7 @@ test("content_proposals: listContentProposalsByChannel actually orders by create
 
 // Phase 7 slice G2 (docs/AGENT_OPERATIONS_INTERFACE.md §4f, owner spec §19).
 test("content_proposal_artifacts: inserts and lists by proposal, enforcing the proposal/asset foreign keys", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await seedChannel(isolatedDb, "UC_A");
@@ -444,7 +467,7 @@ test("content_proposal_artifacts: inserts and lists by proposal, enforcing the p
 // With only one or two rows, a `createdAt`-DESC-correct expectation cannot be distinguished from
 // rowid- or id-based ordering by coincidence.
 test("content_proposal_artifacts: listContentProposalArtifactLinksByProposal actually orders by createdAt, newest first", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await seedChannel(isolatedDb, "UC_A");
@@ -498,7 +521,7 @@ test("content_proposal_artifacts: listContentProposalArtifactLinksByProposal act
 
 // Phase 8 follow-up, slice 2 (docs/roadmap/FUTURE_PHASES.md §4, data-quality diagnostics).
 test("analytics_collection_runs: records a run and reads it back with skippedVideoIds decoded from JSON", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -527,7 +550,7 @@ test("analytics_collection_runs: records a run and reads it back with skippedVid
 
 // BL-181 (FO-REQ-0020 §2.4, schema v87): the newest dates the API returned round-trip; a run that recorded none reads back null.
 test("analytics_collection_runs: the newest dates returned round-trip; a run without them reads back null", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await recordAnalyticsCollectionRun(
@@ -543,7 +566,7 @@ test("analytics_collection_runs: the newest dates returned round-trip; a run wit
   }));
 
 test("analytics_collection_runs: a run with no skipped videos round-trips as an empty array, not null/undefined", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -564,7 +587,7 @@ test("analytics_collection_runs: a run with no skipped videos round-trips as an 
   }));
 
 test("analytics_collection_runs: listAnalyticsCollectionRunsByChannel never returns another channel's runs", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -583,7 +606,7 @@ test("analytics_collection_runs: listAnalyticsCollectionRunsByChannel never retu
   }));
 
 test("analytics_collection_runs: multiple runs for the same channel all accumulate (append-only, never overwritten)", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -602,7 +625,7 @@ test("analytics_collection_runs: multiple runs for the same channel all accumula
 
 // Phase 8 follow-up, slice 4 (docs/roadmap/FUTURE_PHASES.md §4, weekly reports).
 test("analytics_weekly_reports: upsertWeeklyReport writes a row, getWeeklyReportByWeek reads it back", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     const generatedAt = new Date("2026-09-21T12:05:00Z");
@@ -630,7 +653,7 @@ test("analytics_weekly_reports: upsertWeeklyReport writes a row, getWeeklyReport
   }));
 
 test("analytics_weekly_reports: getWeeklyReportByWeek returns null when no report exists for that channel/week", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -639,7 +662,7 @@ test("analytics_weekly_reports: getWeeklyReportByWeek returns null when no repor
   }));
 
 test("analytics_weekly_reports: upsertWeeklyReport for the same (channelId, weekStartDate) replaces the row, never duplicates it", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -664,7 +687,7 @@ test("analytics_weekly_reports: upsertWeeklyReport for the same (channelId, week
 // atomic across two concurrent callers -- this DB-layer guard is what actually makes "a final
 // report is never overwritten" true regardless of the caller's own timing.
 test("analytics_weekly_reports: upsertWeeklyReport NEVER overwrites an existing 'final' row, even when called directly with a conflicting write", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -687,7 +710,7 @@ test("analytics_weekly_reports: upsertWeeklyReport NEVER overwrites an existing 
   }));
 
 test("analytics_weekly_reports: listWeeklyReportsByChannel never returns another channel's reports, and orders newest week first", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -717,7 +740,7 @@ test("analytics_weekly_reports: listWeeklyReportsByChannel never returns another
 
 // Phase 8 (docs/roadmap/plans/PHASE_8_PLAN.md §6 slice 2, §7 acceptance criteria).
 test("video_metrics_daily: upserting the same (videoId, metricDate, metricName) updates the existing row instead of creating a duplicate", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await seedChannelAndVideo(isolatedDb, "UC_TEST", "vid1");
@@ -737,7 +760,7 @@ test("video_metrics_daily: upserting the same (videoId, metricDate, metricName) 
   }));
 
 test("video_metrics_daily: distinct metric names for the same video/date coexist as separate rows", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await seedChannelAndVideo(isolatedDb, "UC_TEST", "vid1");
@@ -762,7 +785,7 @@ test("video_metrics_daily: distinct metric names for the same video/date coexist
 // Phase 8 (docs/roadmap/plans/PHASE_8_PLAN.md §10 item 2): metric_value is REAL, not INTEGER,
 // specifically to hold fractional Analytics metrics (e.g. averageViewPercentage) exactly.
 test("video_metrics_daily: a fractional metricValue round-trips exactly through REAL storage", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await seedChannelAndVideo(isolatedDb, "UC_TEST", "vid1");
@@ -782,7 +805,7 @@ test("video_metrics_daily: a fractional metricValue round-trips exactly through 
 // channel's own rows, never another locally-known channel's (the same channel-scoping discipline
 // AGENTS.md §F requires elsewhere).
 test("video_metrics_daily: listVideoMetricsByChannel returns every video's rows for that channel, never another channel's", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await seedChannelAndVideo(isolatedDb, "UC_A", "vid1");
@@ -813,7 +836,7 @@ test("video_metrics_daily: listVideoMetricsByChannel returns every video's rows 
 // Phase 8 (BL-059, docs/roadmap/plans/PHASE_8_PLAN.md §10 items 3-5): the per-channel timestamp
 // the staleness check reads.
 test("channels.analyticsLastAutoCollectedAt: starts NULL, and markAnalyticsAutoCollected sets it for exactly the given channel", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await seedChannel(isolatedDb, "UC_A");
@@ -835,7 +858,7 @@ test("channels.analyticsLastAutoCollectedAt: starts NULL, and markAnalyticsAutoC
 // owner override in Settings is never clobbered by a fresh OS read). Since 2026-10-13 it is "your time zone" (the local times shown
 // next to UTC times, the quota reset time), no longer the zone of the collection times.
 test("getUserTimezone: detects and persists the OS timezone once, never re-detects on a later read", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -855,7 +878,7 @@ async function putLegacy(client: Client, values: Record<string, string>) {
 }
 
 test("collection times: nothing saved -> the old local defaults in the owner's zone, converted and kept", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await setUserTimezone("Europe/Helsinki", isolatedDb);
@@ -866,14 +889,14 @@ test("collection times: nothing saved -> the old local defaults in the owner's z
   }));
 
 test("collection times: saved local times convert with the zone's offset on 2026-10-13; an evening turned off stays off", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     await putLegacy(client, { analytics_sync_timezone: "Asia/Tokyo", analytics_sync_local_time: "12:30", analytics_evening_local_time: "" });
     assert.deepEqual(await getAnalyticsCollectionTimes(createIsolatedDb(client)), { dailyUtc: "03:30", eveningUtc: "" });
   }));
 
 test("collection times: the conversion uses the offset of 13.10, not of the day it runs (Helsinki 12:05 -> 09:05Z, not 10:05Z)", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     // The conversion reads no clock, so a computer updated after 25.10 (UTC+2) gets the same values as one updated before it.
     await putLegacy(client, { analytics_sync_timezone: "Europe/Helsinki", analytics_sync_local_time: "12:05", analytics_evening_local_time: "22:05" });
@@ -881,7 +904,7 @@ test("collection times: the conversion uses the offset of 13.10, not of the day 
   }));
 
 test("collection times: west of UTC the old pair crosses UTC midnight -- the evening run is turned off, never saved inverted", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     // Los Angeles on 13.10 is UTC-7: 12:05 -> 19:05Z, 22:05 -> 05:05Z, which is not later than 19:05 in the UTC day.
     await putLegacy(client, { analytics_sync_timezone: "America/Los_Angeles", analytics_sync_local_time: "12:05", analytics_evening_local_time: "22:05" });
@@ -889,7 +912,7 @@ test("collection times: west of UTC the old pair crosses UTC midnight -- the eve
   }));
 
 test("collection times: New York with the old defaults (nothing saved) -- 16:05Z, and the evening run off", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     // EDT on 13.10 is UTC-4: 12:05 -> 16:05Z; 22:05 -> 02:05Z is earlier in the UTC day.
     await putLegacy(client, { analytics_sync_timezone: "America/New_York" });
@@ -897,7 +920,7 @@ test("collection times: New York with the old defaults (nothing saved) -- 16:05Z
   }));
 
 test("setAnalyticsCollectionTimes: updates only the given time, and a saved UTC time is never converted again", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await setUserTimezone("Europe/Helsinki", isolatedDb);
@@ -912,7 +935,7 @@ test("setAnalyticsCollectionTimes: updates only the given time, and a saved UTC 
 // inversion from getLiveWritesEnabled's default-false. Getting this backwards would silently
 // disable every YouTube read on a fresh install.
 test("getDataApiReadsEnabled/getAnalyticsReadsEnabled: default to true when never set", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -921,7 +944,7 @@ test("getDataApiReadsEnabled/getAnalyticsReadsEnabled: default to true when neve
   }));
 
 test("setDataApiReadsEnabled/setAnalyticsReadsEnabled: an explicit false persists and is independent per category", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -956,7 +979,7 @@ test("setDataApiReadsEnabled/setAnalyticsReadsEnabled: an explicit false persist
 // media-gateway children (docs/roadmap/plans/PHASE_14_PLAN.md §2.1: one counter per child); BL-132 adds the
 // fourth, the Hugging Face Hub (FACTORY_MEDIA_CONTROL_PLAN.md §2.1).
 test("getGatewayTrafficLast24h: every category reports a zeroed row before any call is recorded", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -993,7 +1016,7 @@ test("getGatewayTrafficLast24h: every category reports a zeroed row before any c
   }));
 
 test("getGatewayTrafficLast24h: totalAttempts/succeeded accumulate independently per category", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -1018,7 +1041,7 @@ test("getGatewayTrafficLast24h: totalAttempts/succeeded accumulate independently
   }));
 
 test("getGatewayTrafficLast24h: an event older than the window is excluded, even though it is still stored", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     const now = Math.floor(Date.now() / 1000);
@@ -1036,7 +1059,7 @@ test("getGatewayTrafficLast24h: an event older than the window is excluded, even
   }));
 
 test("recordGatewayCallOutcome: concurrent writes are never lost", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -1051,7 +1074,7 @@ test("recordGatewayCallOutcome: concurrent writes are never lost", () =>
   }));
 
 test("recordGatewayCallOutcome: prunes events older than the retention window on every write", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     const now = Math.floor(Date.now() / 1000);
@@ -1079,7 +1102,7 @@ test("recordGatewayCallOutcome: prunes events older than the retention window on
 // BL-193 (2026-10-16, ADR 0039): the Gemini spend report (a fourteenth) and the Gemini limits' document (a fifteenth).
 // BL-225 (ADR 0051): the weekly publishing plans, one document per channel like the storyboards.
 test("getSyncFamilyStatuses: every family (nineteen since BL-225) reports a never-synced row before any cycle completes", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -1101,7 +1124,7 @@ test("getSyncFamilyStatuses: every family (nineteen since BL-225) reports a neve
   }));
 
 test("recordSyncFamilyResult: a successful cycle records lastSyncOk true and clears any prior error", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -1116,7 +1139,7 @@ test("recordSyncFamilyResult: a successful cycle records lastSyncOk true and cle
   }));
 
 test("recordSyncFamilyResult: a failed cycle is distinguishable from never having synced -- lastSyncedAt is still set", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -1130,7 +1153,7 @@ test("recordSyncFamilyResult: a failed cycle is distinguishable from never havin
   }));
 
 test("recordSyncFamilyResult: each family's status is independent of the others", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -1144,7 +1167,7 @@ test("recordSyncFamilyResult: each family's status is independent of the others"
   }));
 
 test("video_metrics_daily: a videoId with no matching videos row is rejected by its foreign key", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -1292,7 +1315,7 @@ test("initializeDatabaseSchema: an existing pre-versioning database (baseline ta
 // Drizzle schema, and stays null when never provided (a pre-migration/omitted title, never
 // fabricated as an empty string or guessed from another row).
 test("market_video_snapshots.title round-trips through the real Drizzle schema, and stays null when never provided", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await isolatedDb.insert(researchChannels).values({
@@ -1331,7 +1354,7 @@ test("market_video_snapshots.title round-trips through the real Drizzle schema, 
 // file's own `seedVideo` helper already does, confirming the schema column and its mapping
 // (`mapStoredVideo`'s `durationSeconds: row.durationSeconds`) actually round-trip correctly.
 test("videos.duration_seconds round-trips through the real Drizzle schema, and stays null when never provided (never a fabricated 0)", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await isolatedDb.insert(channels).values({
@@ -1374,7 +1397,7 @@ test("videos.duration_seconds round-trips through the real Drizzle schema, and s
 // trip correctly, and that a video with no scheduled publish time stays `null` rather than being
 // fabricated as an empty string or copied from `publishedAt`.
 test("videos.publish_at round-trips through the real Drizzle schema, and stays null when never provided", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await isolatedDb.insert(channels).values({
@@ -1426,7 +1449,7 @@ test("videos.publish_at round-trips through the real Drizzle schema, and stays n
 // module-level singleton `db` (not injectable), so neither can be exercised against this file's
 // own isolated temp database the way the Drizzle assertions below are.
 test("research_channels/research_evidence round-trip through the real Drizzle schema, independent of channels/videos", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -1481,7 +1504,7 @@ test("research_channels/research_evidence round-trip through the real Drizzle sc
 // hard way earlier in this same project) -- proven here against the real schema with
 // foreign_keys=ON, not just asserted by a fake in-memory store in services.test.ts.
 test("deleteResearchChannel removes the channel and every evidence row recorded against it, in one transaction", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -1512,7 +1535,7 @@ test("deleteResearchChannel removes the channel and every evidence row recorded 
 // reference these tables) is proven by write-path-inventory.test.ts's PHASE9-INV-02, same as
 // research_channels/research_evidence above.
 test("market_channel_snapshots/market_video_snapshots round-trip through the real Drizzle schema, append-only, never fabricating a missing numeric field", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -1580,7 +1603,7 @@ test("market_channel_snapshots/market_video_snapshots round-trip through the rea
 // Phase 9 slice 9A -- widens the existing deleteResearchChannel cascade-delete test above to cover
 // the two new snapshot tables, which carry the identical FK onto researchChannels.id.
 test("deleteResearchChannel also cascade-deletes market_channel_snapshots/market_video_snapshots for the same channel", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -1617,7 +1640,7 @@ test("deleteResearchChannel also cascade-deletes market_channel_snapshots/market
 // fake in-memory store can only prove the fake is self-consistent, never that the underlying
 // `UPDATE ... WHERE ... RETURNING` statement is genuinely a compare-and-swap).
 test("claimStaleResearchChannelsForCollection: a second concurrent claim attempt gets nothing for a channel the first already claimed", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await isolatedDb.insert(researchChannels).values([
@@ -1658,7 +1681,7 @@ test("claimStaleResearchChannelsForCollection: a second concurrent claim attempt
   }));
 
 test("claimStaleResearchChannelsForCollection: a claim older than claimExpiryCutoff is treated as abandoned and can be reclaimed", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await isolatedDb.insert(researchChannels).values({ id: "UC_ABANDONED_CLAIM00000", reason: "r", createdVia: "web_ui" });
@@ -1689,7 +1712,7 @@ test("claimStaleResearchChannelsForCollection: a claim older than claimExpiryCut
   }));
 
 test("claimStaleResearchChannelsForCollection: excludeResearchChannelIds keeps a recently-failed channel out of the claimed set", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await isolatedDb.insert(researchChannels).values([
@@ -1711,7 +1734,7 @@ test("claimStaleResearchChannelsForCollection: excludeResearchChannelIds keeps a
   }));
 
 test("listRecentlyFailedResearchChannelIds: returns only channels whose most recent run is a failure within the window, deduped", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await isolatedDb.insert(researchChannels).values([
@@ -1753,7 +1776,7 @@ test("listRecentlyFailedResearchChannelIds: returns only channels whose most rec
   }));
 
 test("markResearchChannelAutoCollected + getMarketIntelligenceUnitsSpentSince round-trip through the real Drizzle schema", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await isolatedDb.insert(researchChannels).values({ id: "UC_UNITS_SPENT00000000", reason: "r", createdVia: "web_ui" });
@@ -1788,7 +1811,7 @@ test("markResearchChannelAutoCollected + getMarketIntelligenceUnitsSpentSince ro
 // is a LIFECYCLE table (rediscovery touches lastSeenAt only, never duplicates or resets status),
 // unlike the append-only snapshot tables above.
 test("market_discovery_candidates round-trips through the real Drizzle schema; rediscovery touches lastSeenAt only, never duplicates or resets status", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -1823,7 +1846,7 @@ test("market_discovery_candidates round-trips through the real Drizzle schema; r
 // Phase 13 slice 13.4 -- REVISED: since 2026-06-01 `search.list` has its own quota bucket, so the shared
 // unit budget sums collection runs only, and searches are counted separately (one row = one call).
 test("getMarketIntelligenceUnitsSpentSince counts collection runs only; countMarketDiscoverySearchesSince counts searches", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await isolatedDb.insert(researchChannels).values({ id: "UC_SHARED_BUDGET000000", reason: "r", createdVia: "web_ui" });
@@ -1844,7 +1867,7 @@ test("getMarketIntelligenceUnitsSpentSince counts collection runs only; countMar
 
 // Phase 9 slice 9E (docs/roadmap/plans/PHASE_9_SLICE_9E_PLAN.md) -- topics/assignments round-trip.
 test("market_topics/market_topic_assignments round-trip through the real Drizzle schema; the unique index rejects a duplicate (topic, subject) pair", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await isolatedDb.insert(researchChannels).values({ id: "UC_TOPIC_SUBJECT00000", reason: "r", createdVia: "web_ui" });
@@ -1875,7 +1898,7 @@ test("market_topics/market_topic_assignments round-trip through the real Drizzle
   }));
 
 test("deleteResearchChannel cascade-deletes channel-type market_topic_assignments for the same channel", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await isolatedDb.insert(researchChannels).values({ id: "UC_TOPIC_CASCADE00000", reason: "r", createdVia: "web_ui" });
@@ -1896,7 +1919,7 @@ test("deleteResearchChannel cascade-deletes channel-type market_topic_assignment
 // BL-156: a search hands its own clock time to every candidate it inserts, so one search's candidates share one
 // lastSeenAt (the list orders them by match count within it) whatever second each insert actually ran in.
 test("insertMarketDiscoveryCandidate stamps first/last seen with the given seenAt, not the insert's wall clock", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     const seenAt = new Date("2026-10-07T12:00:00.000Z");
@@ -1913,7 +1936,7 @@ test("insertMarketDiscoveryCandidate stamps first/last seen with the given seenA
 // status:"promoted" with no path back (promoteDiscoveryCandidate refuses re-promotion,
 // updateDiscoveryCandidateStatus refuses to touch an already-promoted row).
 test("deleteResearchChannel cascade-deletes a promoted market_discovery_candidates row sharing the same id, but never a non-promoted one", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await isolatedDb.insert(researchChannels).values({ id: "UC_PROMOTED_CASCADE0000", reason: "r", createdVia: "web_ui" });
@@ -1939,7 +1962,7 @@ test("deleteResearchChannel cascade-deletes a promoted market_discovery_candidat
   }));
 
 test("deleteMarketTopic cascades its own assignments and detaches (never deletes) trend candidates tagged with it", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await isolatedDb.insert(researchChannels).values({ id: "UC_TOPIC_DELETE000000", reason: "r", createdVia: "web_ui" });
@@ -1960,7 +1983,7 @@ test("deleteMarketTopic cascades its own assignments and detaches (never deletes
   }));
 
 test("deleteMarketTopicAssignment removes exactly one assignment", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await isolatedDb.insert(researchChannels).values({ id: "UC_TOPIC_REMOVE000000", reason: "r", createdVia: "web_ui" });
@@ -1977,7 +2000,7 @@ test("deleteMarketTopicAssignment removes exactly one assignment", () =>
   }));
 
 test("listMarketTopics orders by name; the real UNIQUE(name) index rejects an exact-duplicate topic name", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertMarketTopic({ id: "topic-b", name: "Beta", createdVia: "web_ui" }, isolatedDb);
@@ -1994,7 +2017,7 @@ test("listMarketTopics orders by name; the real UNIQUE(name) index rejects an ex
 // the lower-level single-table functions those wrap -- this proves the same schema/column
 // round-trip AND that the real call path services.ts uses actually works end-to-end.
 test("market_trend_candidates/market_trend_evidence round-trip through the real Drizzle schema; new candidates start as 'emerging'", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -2041,7 +2064,7 @@ test("market_trend_candidates/market_trend_evidence round-trip through the real 
 // also using `at` -- the same "two clock sources for one moment" bug class already fixed once for
 // firstObservedAt/lastObservedAt (see this file's own comment on insertMarketTrendCandidate).
 test("insertMarketTrendCandidateWithInitialEvidence/updateMarketTrendCandidateStatusWithEvidence: the evidence row's recordedAt uses the same injected `at`, never real wall-clock time", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     const createdAt = new Date("2020-01-01T00:00:00.000Z"); // far from real "now" -- proves it's not $defaultFn
@@ -2081,7 +2104,7 @@ test("insertMarketTrendCandidateWithInitialEvidence/updateMarketTrendCandidateSt
 // (`database.transaction(...)`) actually rolls back against the real libsql driver, not just
 // against a fake in-memory store that has no partial-write failure mode of its own.
 test("insertMarketTrendCandidateWithInitialEvidence: a failure on the evidence write rolls back the candidate insert too (real transaction, not two independent writes)", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -2109,7 +2132,7 @@ test("insertMarketTrendCandidateWithInitialEvidence: a failure on the evidence w
   }));
 
 test("updateMarketTrendCandidateStatusWithEvidence: a failure on the evidence write rolls back the status change too (real transaction)", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -2143,7 +2166,7 @@ test("updateMarketTrendCandidateStatusWithEvidence: a failure on the evidence wr
 // ---------------------------------------------------------------------------
 
 test("market_research_requests round-trip through the real Drizzle schema; new requests start as 'pending'", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -2162,7 +2185,7 @@ test("market_research_requests round-trip through the real Drizzle schema; new r
   }));
 
 test("insertMarketResearchRequest: an explicit `at` stamps createdAt instead of the column's real-wall-clock default (found by independent code review -- unlike insertMarketTrendCandidate, this had no injected-clock parameter at all)", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     const at = new Date("2020-01-01T00:00:00.000Z");
@@ -2180,7 +2203,7 @@ test("insertMarketResearchRequest: an explicit `at` stamps createdAt instead of 
 // about real atomicity. Forces two literally-concurrent calls (Promise.all, not two sequential
 // awaits) against the real libsql driver, asserting exactly one lands.
 test("approveMarketResearchRequestIfPending: two literally-concurrent calls for the same pending row -- exactly one succeeds, the other returns null", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertMarketResearchRequest(
@@ -2204,7 +2227,7 @@ test("approveMarketResearchRequestIfPending: two literally-concurrent calls for 
   }));
 
 test("rejectMarketResearchRequestIfPending: a second call after the row is already resolved returns null and changes nothing", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertMarketResearchRequest(
@@ -2225,7 +2248,7 @@ test("rejectMarketResearchRequestIfPending: a second call after the row is alrea
   }));
 
 test("recordMarketResearchRequestExecutionOutcome writes executed/execution_failed outcomes onto the row", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertMarketResearchRequest(
@@ -2255,7 +2278,7 @@ test("recordMarketResearchRequestExecutionOutcome writes executed/execution_fail
 // meant it could move a request straight from "pending" to "executed"/"execution_failed",
 // completely bypassing the approval gate this slice exists to enforce.
 test("recordMarketResearchRequestExecutionOutcome: a still-pending row (never approved) returns null and is left untouched", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertMarketResearchRequest(
@@ -2468,7 +2491,7 @@ test("copyLegacyDatabaseInto: a failure partway through rolls back every table, 
 // true singleton row, keyed internally on a fixed id -- never exposed to callers, who only ever
 // see "connected or not."
 test("getStoredCloudConnection: returns null before anything is ever connected", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -2476,7 +2499,7 @@ test("getStoredCloudConnection: returns null before anything is ever connected",
   }));
 
 test("upsertStoredCloudConnection then getStoredCloudConnection round-trips the stored fields", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -2493,7 +2516,7 @@ test("upsertStoredCloudConnection then getStoredCloudConnection round-trips the 
   }));
 
 test("upsertStoredCloudConnection called twice replaces the single row rather than inserting a second one", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -2514,7 +2537,7 @@ test("upsertStoredCloudConnection called twice replaces the single row rather th
   }));
 
 test("clearStoredCloudConnection removes the row -- a later getStoredCloudConnection sees disconnected", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -2534,7 +2557,7 @@ test("clearStoredCloudConnection removes the row -- a later getStoredCloudConnec
 // ---------------------------------------------------------------------------
 
 test("insertHypothesis/getHypothesisById/listHypotheses: round trip, including a channel-less (new-channel-concept) hypothesis", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -2556,7 +2579,7 @@ test("insertHypothesis/getHypothesisById/listHypotheses: round trip, including a
   }));
 
 test("insertExperiment/getExperimentById/listExperimentsByHypothesis: round trip, defaults status to proposed", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertHypothesis({ id: "hyp-1", statement: "s", evidenceNotes: "e", createdBy: "owner", createdVia: "web_ui" }, isolatedDb);
@@ -2585,7 +2608,7 @@ test("insertExperiment/getExperimentById/listExperimentsByHypothesis: round trip
   }));
 
 test("insertHypothesis/insertExperiment: an explicit `at` stamps createdAt, not real wall-clock time (two clock sources bug class, already fixed once for Phase 9 trend evidence -- not repeating it here)", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     const at = new Date("2020-01-01T00:00:00.000Z");
@@ -2613,7 +2636,7 @@ test("insertHypothesis/insertExperiment: an explicit `at` stamps createdAt, not 
   }));
 
 test("insertExperimentOutcome/listExperimentOutcomesByExperiment: append-only -- multiple outcome rows for one experiment all survive", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertHypothesis({ id: "hyp-1", statement: "s", evidenceNotes: "e", createdBy: "owner", createdVia: "web_ui" }, isolatedDb);
@@ -2645,7 +2668,7 @@ test("insertExperimentOutcome/listExperimentOutcomesByExperiment: append-only --
   }));
 
 test("insertHypothesisEvidence/listHypothesisEvidenceByHypothesis: round trip, append-only across source types", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertHypothesis({ id: "hyp-1", statement: "s", evidenceNotes: "e", createdBy: "owner", createdVia: "web_ui" }, isolatedDb);
@@ -2686,7 +2709,7 @@ test("insertHypothesisEvidence/listHypothesisEvidenceByHypothesis: round trip, a
   }));
 
 test("insertHypothesisEvidence: an explicit `at` stamps createdAt, not real wall-clock time (two clock sources bug class)", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertHypothesis({ id: "hyp-1", statement: "s", evidenceNotes: "e", createdBy: "owner", createdVia: "web_ui" }, isolatedDb);
@@ -2712,7 +2735,7 @@ test("insertHypothesisEvidence: an explicit `at` stamps createdAt, not real wall
 // literally-concurrent calls against the real libsql driver, exactly like
 // approveMarketResearchRequestIfPending's own race test.
 test("transitionExperimentStatusIfValid: two literally-concurrent approve attempts for the same proposed row -- exactly one succeeds", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertHypothesis({ id: "hyp-1", statement: "s", evidenceNotes: "e", createdBy: "owner", createdVia: "web_ui" }, isolatedDb);
@@ -2747,7 +2770,7 @@ test("transitionExperimentStatusIfValid: two literally-concurrent approve attemp
   }));
 
 test("transitionExperimentStatusIfValid: a call whose fromStatuses no longer matches the row's real status returns null and changes nothing", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertHypothesis({ id: "hyp-1", statement: "s", evidenceNotes: "e", createdBy: "owner", createdVia: "web_ui" }, isolatedDb);
@@ -2816,7 +2839,7 @@ async function insertExperimentForExecutionTests(
 }
 
 test("setExperimentChangeSetIfEligible: attaches when status is proposed/approved, returns null (no write) for running", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertExperimentForExecutionTests(isolatedDb);
@@ -2836,7 +2859,7 @@ test("setExperimentChangeSetIfEligible: attaches when status is proposed/approve
   }));
 
 test("claimExperimentForExecution: two literally-concurrent claims for the same approved+change-set-attached row -- exactly one succeeds", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertExperimentForExecutionTests(isolatedDb);
@@ -2861,7 +2884,7 @@ test("claimExperimentForExecution: two literally-concurrent claims for the same 
   }));
 
 test("claimExperimentForExecution: refuses when changeSetId no longer matches (concurrent detach)", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertExperimentForExecutionTests(isolatedDb);
@@ -2874,7 +2897,7 @@ test("claimExperimentForExecution: refuses when changeSetId no longer matches (c
   }));
 
 test("claimExperimentForExecution: an expired (stale) claim can be reclaimed", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertExperimentForExecutionTests(isolatedDb);
@@ -2893,7 +2916,7 @@ test("claimExperimentForExecution: an expired (stale) claim can be reclaimed", (
   }));
 
 test("releaseExperimentExecutionClaim: a released claim can be re-claimed afterward", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertExperimentForExecutionTests(isolatedDb);
@@ -2917,7 +2940,7 @@ test("releaseExperimentExecutionClaim: a released claim can be re-claimed afterw
   }));
 
 test("releaseExperimentExecutionClaim: a stale caller's release never clears a DIFFERENT, newer claim (independent review finding)", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertExperimentForExecutionTests(isolatedDb);
@@ -2956,7 +2979,7 @@ test("releaseExperimentExecutionClaim: a stale caller's release never clears a D
   }));
 
 test("transitionExperimentStatusIfValid/setExperimentChangeSetIfEligible: refuse while a FRESH execution claim is held (Abandon/detach during the claim window)", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertExperimentForExecutionTests(isolatedDb);
@@ -2991,7 +3014,7 @@ test("transitionExperimentStatusIfValid/setExperimentChangeSetIfEligible: refuse
   }));
 
 test("transitionExperimentStatusIfValid: requiredChangeSetId atomically re-verifies at write time, closing a concurrent-attach race (independent review finding)", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertExperimentForExecutionTests(isolatedDb);
@@ -3028,7 +3051,7 @@ test("transitionExperimentStatusIfValid: requiredChangeSetId atomically re-verif
   }));
 
 test("finalizeExperimentExecution: sets status to running, records the real Batch id, and clears the claim so running->concluded still works", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertExperimentForExecutionTests(isolatedDb);
@@ -3051,7 +3074,7 @@ test("finalizeExperimentExecution: sets status to running, records the real Batc
   }));
 
 test("finalizeExperimentExecution: returns false (not an exception) when the guard doesn't match, and never touches the row", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertExperimentForExecutionTests(isolatedDb);
@@ -3155,7 +3178,7 @@ test("logical_paths: seeds exactly the initial names without values; values are 
 // BL-130 (docs/roadmap/plans/AGENT_TOKEN_IMPORT_PLAN.md §2.3 rule 4): import must tell "active here" from
 // "revoked here", so the any-status lookup returns revoked rows with their revokedAt, and unknown hashes as null.
 test("find*TokenByHash return active and revoked rows (revokedAt set) and null for an unknown hash", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
 
@@ -3184,7 +3207,7 @@ test("find*TokenByHash return active and revoked rows (revokedAt set) and null f
 // Factory Operator access (docs/roadmap/plans/FACTORY_OPERATOR_ACCESS_PLAN.md AC-FO-10): at most one active
 // factory token, replaced atomically; revoked tokens are never found by hash; it lives in its own table.
 test("factory_agent_tokens: replace keeps one active token; revoke hides it; separate from channel tokens", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     assert.equal(await tableExists(client, "factory_agent_tokens"), true);
     const isolatedDb = createIsolatedDb(client);
@@ -3239,7 +3262,7 @@ test("factory_agent_tokens: migration v60 (v51 before the Phase 14 merge) on a d
 // Phase 12 (docs/roadmap/plans/PHASE_12_PLAN.md AC-P12-11): at most one active token per channel,
 // replaced atomically; revoked tokens are never found by hash.
 test("agent_channel_tokens: replace keeps one active token per channel; revoke hides it from lookup", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     assert.equal(await tableExists(client, "agent_channel_tokens"), true);
     const isolatedDb = createIsolatedDb(client);
@@ -3261,7 +3284,7 @@ test("agent_channel_tokens: replace keeps one active token per channel; revoke h
 // Phase 12 slice 12.4: channel_record_assignments -- set replaces a record's channel set atomically;
 // add is idempotent; reads are per (channel, kind).
 test("channel_record_assignments: set replaces, add is idempotent, reads scoped by channel and kind", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await setRecordAssignmentChannels("research_channel", "UCx", ["UC_A", "UC_B"], isolatedDb);
@@ -3281,7 +3304,7 @@ test("channel_record_assignments: set replaces, add is idempotent, reads scoped 
 // Phase 13 (review round 5): reads never return another channel's API-sourced rows older than 30 days,
 // even before the purge has run; operator-entered rows are unaffected.
 test("13.2: snapshot and evidence reads hide expired API-sourced rows but keep manual ones", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await client.execute("INSERT INTO research_channels (id, reason, created_via) VALUES ('UC_READ_FILTER00000000', 'r', 'web_ui')");
@@ -3309,7 +3332,7 @@ test("13.2: snapshot and evidence reads hide expired API-sourced rows but keep m
 const COLLECTION_REQUEST_BASE = { channelIdsJson: '["UC_A","UC_B"]', reason: "r", estimateJson: "{}", createdVia: "mcp" };
 
 test("claimStaleResearchChannelsForCollection: onlyResearchChannelIds restricts the claim to those channels (an empty list claims nothing); the stale rule still applies", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     const now = new Date("2026-09-27T12:00:00.000Z");
@@ -3333,7 +3356,7 @@ test("claimStaleResearchChannelsForCollection: onlyResearchChannelIds restricts 
   }));
 
 test("market_collection_requests: insert starts pending; reject only from pending; a second reject returns null", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertMarketCollectionRequest({ id: "cr-1", ...COLLECTION_REQUEST_BASE }, isolatedDb);
@@ -3347,7 +3370,7 @@ test("market_collection_requests: insert starts pending; reject only from pendin
   }));
 
 test("market_collection_requests: two literally-concurrent approvals of one pending request -- exactly one wins", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertMarketCollectionRequest({ id: "cr-race", ...COLLECTION_REQUEST_BASE }, isolatedDb);
@@ -3363,7 +3386,7 @@ test("market_collection_requests: two literally-concurrent approvals of one pend
   }));
 
 test("market_collection_requests: the lifecycle cannot skip a step (start needs approved, finish needs running, pending cannot jump to done)", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await insertMarketCollectionRequest({ id: "cr-2", ...COLLECTION_REQUEST_BASE }, isolatedDb);
@@ -3395,7 +3418,7 @@ test("market_collection_requests: the lifecycle cannot skip a step (start needs 
   }));
 
 test("findOpenMarketCollectionRequestForChannel: pending/approved/running count as open; done/rejected/failed do not; membership is exact", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     const at = new Date("2026-09-27T12:00:00.000Z");
@@ -3412,7 +3435,7 @@ test("findOpenMarketCollectionRequestForChannel: pending/approved/running count 
   }));
 
 test("failInterruptedMarketCollectionRequests: approved/running requests approved before the cutoff become failed 'interrupted'; newer ones, pending ones and finished ones are untouched", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     const now = new Date("2026-09-27T12:00:00.000Z");
@@ -3443,7 +3466,7 @@ test("failInterruptedMarketCollectionRequests: approved/running requests approve
   }));
 
 test("renewResearchChannelCollectionClaims: renews only claims still carrying the expected value; a reclaimed or released channel is left alone", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     const t0 = new Date("2026-09-27T12:00:00.000Z");
@@ -3466,7 +3489,7 @@ test("renewResearchChannelCollectionClaims: renews only claims still carrying th
 // BL-132 (FACTORY_MEDIA_CONTROL_PLAN.md §2.3, independent review): the factory upsert must NEVER overwrite an owner-imported
 // row with the same id -- checked here against the real database, not a fake store.
 test("BL-132 upsertFactoryMediaWorkflowTemplate: installs and replaces factory rows; an owner row with the same id is untouched and the call returns null", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     const factoryRow = (version: number, name: string) => ({ id: "flux-tpl", name, description: null, version, workflowJson: "{}", parametersJson: "[]", outputNodeIdsJson: "[]", nodeCount: 1, registrySha256: `sha-${version}`, modelsJson: "[]", gpuJson: null, minCudaVersion: null });
@@ -3490,7 +3513,7 @@ test("BL-132 upsertFactoryMediaWorkflowTemplate: installs and replaces factory r
 // BL-145 review: a search's pool units (channel counts, video views) are part of the Research unit budget; the search's own
 // bucket unit (units_spent) is not. Expected 3 + 2 = 5 by hand.
 test("getMarketIntelligenceUnitsSpentSince adds a search's pool units, not its search-bucket unit", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     await isolatedDb.insert(researchChannels).values({ id: "UC_BL145_BUDGET00000000", reason: "r", createdVia: "web_ui" });
@@ -3505,7 +3528,7 @@ test("getMarketIntelligenceUnitsSpentSince adds a search's pool units, not its s
 // never collected and stale are due; collected within 24 h, paused, claimed within 15 min and recently failed are not. Counting never
 // claims anything, and right after a claim nothing is due.
 test("AC-FS-04: countResearchChannelsDueForCollection counts what the claim would take, without claiming", () =>
-  withTempClient(async (client) => {
+  withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
     const now = new Date("2026-10-17T12:00:00.000Z");

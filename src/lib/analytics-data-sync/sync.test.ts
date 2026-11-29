@@ -9,6 +9,7 @@ import { exportAnalyticsShareRows, importAnalyticsShareRows, initializeDatabaseS
 import { isAnalyticsCollectionStale } from "@/lib/analytics/staleness";
 import { withTempDir } from "@/test-support/temp-dir";
 import { createAnalyticsDataSync } from "./services";
+import { migratedTestDbUrl } from "@/test-support/template-db";
 
 // BL-151 (docs/roadmap/plans/ANALYTICS_DATA_SHARING_PLAN.md). Two real databases stand for two computers sharing one Syncthing
 // folder. Requirements: after A collects a channel today, B has A's rows and its own "collected today?" check says current
@@ -19,7 +20,7 @@ const NOW = new Date("2026-10-07T12:00:00.000Z");
 const T = Math.floor(NOW.getTime() / 1000);
 
 async function computer(root: string, name: string) {
-  const client = createLibsqlClient({ url: `file:${path.join(root, `${name}.db`)}` });
+  const client = createLibsqlClient({ url: await migratedTestDbUrl(path.join(root, `${name}.db`)) });
   await initializeDatabaseSchema(client);
   const database = drizzle(client) as unknown as AppDb;
   await database.run(sql`INSERT INTO channels (id, title, uploads_playlist_id) VALUES ('UC1', 'Rural Japan', 'UU1')`);
