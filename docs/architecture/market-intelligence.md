@@ -434,7 +434,8 @@ YouTube's raw `snippet.categoryId`, mapped by `getPublicVideoSnapshots` from the
 (no extra quota, no new read category). Like duration, only `youtube.videos.list` rows carry it; `withKnownVideoDetails` puts the
 video's newest category within the 30-day window on its other rows at read time (never copied into storage). The details refresh
 rule (`videosWithFreshDetails`, 20 days) is deliberately unchanged, so videos stored before v129 get a category only when their
-details are read again. `null` = not captured; there is no category-name lookup and no per-channel default (the public Data API has
+details are read again: the first uploads page within about 20 days; deeper videos are snapshotted only once, so only when collection
+stores them anew (after they age out and `needsBackfill` walks deeper again) -- until then they read null. `null` = not captured; there is no category-name lookup and no per-channel default (the public Data API has
 none for other channels; callers aggregate over videos). Retention is the row's own (table-level `non_authorized`, whole rows
 deleted), and the device snapshot copies the table by its live columns, so neither needed a change.
 
