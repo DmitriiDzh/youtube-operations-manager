@@ -30,6 +30,7 @@ export const shell: Record<keyof typeof en, string> = {
   "tabs.research.videos": "Видео",
   "tabs.research.discover": "Поиск",
   "tabs.research.topics": "Темы и тренды",
+  "tabs.research.vidiq": "vidIQ",
   "tabs.analytics.overview": "Обзор",
   "tabs.analytics.content": "Контент",
   "tabs.analytics.audience": "Аудитория",

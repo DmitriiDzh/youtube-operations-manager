@@ -26,6 +26,7 @@ import {
 
 export {
   checkStaticCall,
+  costRuleOf,
   isAllowedTool,
   parseStatedCost,
   pinnedCostFor,
@@ -35,6 +36,7 @@ export {
   VIDIQ_CONTRACT_DATE,
   VIDIQ_TOOL_TTL_SECONDS,
   type CheckedCall,
+  type VidiqCostRule,
   type VidiqToolName,
 } from "./contract";
 

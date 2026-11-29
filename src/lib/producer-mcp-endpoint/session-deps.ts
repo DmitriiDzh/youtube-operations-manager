@@ -35,6 +35,12 @@ async function listChannels(): Promise<Array<{ channelId: string; title: string;
   return connected.map((channel) => ({ channelId: channel.channelId, title: channel.title, workspace: pathByChannel.get(channel.channelId) ?? null }));
 }
 
+/** BL-278 stage 2: the vidIQ module's one core, imported on first use. */
+async function vidiqCore() {
+  const { createVidiqResearchCore } = await import("@/lib/vidiq-research");
+  return createVidiqResearchCore();
+}
+
 /** The Google account a channel is connected under here (`resolveConnectedChannelUser`, the one definition). */
 const resolveChannelUser = resolveConnectedChannelUser;
 
@@ -250,6 +256,14 @@ export function createProducerSessionDeps(
     // BL-279 (owner TG 4964): the publishing fields check -- read-only.
     publishingCheck: {
       check: async (input) => ({ ...(await createVideoPublishingCheckCore().check(input, { kind: "producer" })) }),
+    },
+    // BL-278 stage 2 (ADR 0077 decisions 7 and 8): vidIQ research -- the module's Producer entries only (caller `producer`), loaded when
+    // called (AGENTS.md §M: a vidIQ module that is off, removed or failing answers only these three tools with its error). The one
+    // file outside the module and its own routes that imports it (vidiq-research/boundaries.test.ts).
+    vidiq: {
+      tools: async () => ({ ...(await (await vidiqCore()).listTools()) }),
+      call: async (input) => ({ ...(await (await vidiqCore()).producerCall(input)) }),
+      balance: async (input) => ({ ...(await (await vidiqCore()).producerBalance(input)) }),
     },
   };
 }

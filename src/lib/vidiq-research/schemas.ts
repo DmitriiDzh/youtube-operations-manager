@@ -14,7 +14,34 @@ export const updateSettingsInputSchema = z
   })
   .strict();
 
-export const callInputSchema = z.object({ caller: z.enum(["owner", "producer"]), tool: z.string().max(200), args: z.unknown().optional() }).strict();
+export const callInputSchema = z
+  .object({
+    caller: z.enum(["owner", "producer"]),
+    tool: z.string().max(200),
+    args: z.unknown().optional(),
+    refresh: z.boolean().optional(),
+    maxCredits: z.number().int().min(0).max(VIDIQ_MAX_MONTHLY_BUDGET).optional(),
+  })
+  .strict();
+
+/**
+ * Stage 2/3: a call request of the Producer (`producer_vidiq_call`) or of the owner (the Research sub-tab). No `caller`: the entry point
+ * stamps it. `args` is an object (checked against the pinned schema by the gateway's static check).
+ */
+export const callRequestSchema = z
+  .object({
+    tool: z.string().min(1).max(200),
+    args: z.record(z.string(), z.unknown()).optional(),
+    refresh: z.boolean().optional(),
+    maxCredits: z.number().int().min(0).max(VIDIQ_MAX_MONTHLY_BUDGET).optional(),
+  })
+  .strict();
+
+/** Stage 3: the forms' preview (cost and "from cache"). */
+export const previewInputSchema = z.object({ tool: z.string().min(1).max(200), args: z.record(z.string(), z.unknown()).optional() }).strict();
+
+/** Stage 2: `producer_vidiq_balance`. */
+export const producerBalanceInputSchema = z.object({ refresh: z.boolean().optional() }).strict();
 
 export const pollInputSchema = z.object({ caller: z.enum(["owner", "producer"]), mcpJobId: z.string().min(1).max(128) }).strict();
 

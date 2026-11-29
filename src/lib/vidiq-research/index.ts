@@ -10,7 +10,7 @@ import { createVidiqResearchServices, serialLock, type VidiqResearchServices } f
 // ---------------------------------------------------------------------------
 
 export * from "./contracts";
-export { argsSha256, canonicalArgs, createVidiqResearchServices, serialLock, type VidiqResearchDeps, type VidiqResearchServices } from "./services";
+export { argsSha256, canonicalArgs, canonicalArgsText, vidiqCacheKey, VIDIQ_CACHE_MAX_SECONDS, createVidiqResearchServices, serialLock, type VidiqResearchDeps, type VidiqResearchServices } from "./services";
 
 const CORE_KEY = Symbol.for("youtube-operations-manager.vidiq-research-core");
 

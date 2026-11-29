@@ -47,6 +47,7 @@ function producerTools(wait: ProducerSession["wait"], logged: string[]): Tools {
     videoPlaylists: { get: none },
     videoCategory: { fix: none },
     publishingCheck: { check: none },
+    vidiq: { tools: none, call: none, balance: none },
   };
   const server = createMcpServer(undefined, { connectionEnabled: true, producerSession: session });
   return (server as unknown as { _registeredTools: Tools })._registeredTools;

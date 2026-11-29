@@ -1,6 +1,6 @@
 > Index: ../SYSTEM_MAP.md
 
-### 2.9bt Исследование через vidIQ: шлюз, ключ, учёт кредитов и бюджет (BL-278, ADR 0077, `docs/roadmap/plans/VIDIQ_INTEGRATION_PLAN.md`) — **этап 1 IMPLEMENTED на ветке `feature/vidiq-integration`, не влито**
+### 2.9bt Исследование через vidIQ: шлюз, ключ, учёт кредитов и бюджет (BL-278, ADR 0077, `docs/roadmap/plans/VIDIQ_INTEGRATION_PLAN.md`) — **этап 1 IMPLEMENTED (влит в `dev` cb2812fd); этапы 2–3 IMPLEMENTED на ветке `feature/vidiq-stage2-3`, не влиты**
 
 - **Шлюз `src/lib/vidiq-gateway/`** (единственный путь к MCP-серверу vidIQ `https://mcp.vidiq.com/mcp`, ключ API в `Authorization:
   Bearer`, без OAuth): `client.ts` (на каждую операцию свежий SDK `Client` + `StreamableHTTPClientTransport`, одна операция за раз на
@@ -37,5 +37,35 @@
   `POST /api/vidiq/balance`, `POST /api/vidiq/check`, `POST /api/vidiq/overcharge-ack`. **Карточка** «vidIQ» в Настройки → Облачные API (`vidiq-settings.tsx`,
   свой `FeatureErrorBoundary`): ключ (`MaskedSecretInput`), выключатель, статус, «Проверить подключение», баланс с «Обновить»,
   бюджет, 20 последних строк журнала, список заблокированных переплатой инструментов с «Разблокировать». Тексты — область `vidiq` во всех языках.
-- **Не в этапе 1:** инструменты Продюсера, кэш, переходы заданий `job_poll` (completed/failed/refunded), передача в список
-  наблюдения, подвкладка «vidIQ» в Исследованиях (этапы 2–3, не назначены). Платных потребителей в этапе 1 нет.
+- **Этап 2 — кэш (schema v128, `vidiq_cache`):** ключ — SHA-256 инструмента и канонического JSON аргументов (`userGoal` и пустые
+  значения отброшены), TTL по инструменту из фикстуры (24 ч / 7 дней), не больше 30 дней (CHECK в таблице, `fetched_at`/`expires_at`
+  в секундах). Свежий ответ отдаётся на шаге 4 за 0 кредитов со строкой `cache_hit` — до сверки дрейфа, `maxCredits` и бюджета (ничего
+  не отправляется); `refresh: true` пропускает кэш. Ответ с `isError`, баланс и `job_poll` не кэшируются; хранится тело ответа без
+  `_credits` и `_meta`. Просроченные строки удаляются при записи и общим проходом удержания (`non_authorized`, часы `fetched_at`,
+  чистка бэкапов); только этот компьютер; не входит в research-export. Одинаковые вызовы последовательны под блокировкой процесса:
+  второй получает ответ из кэша (неудачный первый ничего не кэширует; `refresh` не объединяется).
+- **Этап 2 — задания:** начатое `vidiq_comment_insights` оставляет заглушку в кэше под ключом по id задания (`result_json` NULL,
+  инструмент и канонические аргументы начального вызова) — она никогда не отдаётся как ответ и не затирает кэшированный ответ того же
+  вызова (он остаётся, пока новое задание не завершится). Тот же вызов без `refresh`, пока задание идёт (в пределах TTL), отвечает этим
+  заданием за 0 кредитов (`cache_hit`). Опрос `vidiq_job_poll` разрешён для `job_pending` и для строки `failed` (коды
+  `vidiq_job_failed`/`vidiq_job_expired`), пока возврат не пришёл; опрос уже завершённого задания — `vidiq_job_completed`.
+  `completed` кладёт `result` задания в кэш под начальный вызов и помечает строку `ok`; `failed`/`expired` — `failed`; `refunded: true`
+  при любом статусе и статус `refunded` — 0 кредитов. Бесплатный вызов бюджет не отклоняет даже при перерасходе; сбой записи в кэш
+  не теряет ответ.
+- **Этап 2 — инструменты Продюсера** (Producer API 1.37.0, `PRODUCER_VIDIQ_TOOLS`, `producer-only`): `producer_vidiq_tools` (бесплатно:
+  правило цены, закреплённая схема без `userGoal`, TTL, состояние дрейфа), `producer_vidiq_call` (разрешение `VIDIQ_RESEARCH`;
+  `{ tool, args?, refresh?, maxCredits? }`; `maxCredits` проверяется после заявленной цены и до бюджета —
+  `vidiq_max_credits_exceeded`; ответ — конверт `{ source: "vidIQ (third-party estimate)", tool, cached, fetchedAt, creditsSpent,
+  isError, balance, budget, job?, data }`), `producer_vidiq_balance` (бесплатно: снимок, бюджет, 20 последних строк Продюсера). Сессия
+  Продюсера подключает модуль динамическим импортом при первом вызове (`producer-mcp-endpoint/session-deps.ts` — единственный файл вне
+  модуля и его маршрутов, который его импортирует). Каждый вызов — в `producer_call_log` и в журнале vidIQ. В список наблюдения
+  Продюсер отправляет канал существующим `producer_propose { kind: "watchlist.add" }` (владелец одобряет в Web UI). Ответы vidIQ —
+  недоверенный сторонний текст (RISK-162).
+- **Этап 3 — подвкладка «vidIQ» в Исследованиях** (`research-vidiq-panel.tsx`, `research-vidiq-model.ts`, свой `FeatureErrorBoundary`;
+  кнопка скрыта, пока модуль выключен; адрес `/research/vidiq` при выключенном модуле ведёт в «Каналы»): отдельные формы для
+  `channel_search`, `similar_channels`, `outliers`, `keyword_research`, общая форма для остальных — по закреплённым схемам
+  (`GET /api/vidiq/tools`); цена и «из кэша» до нажатия (`POST /api/vidiq/preview`: без сети и без строки журнала; пока задание того же вызова идёт — 0 кредитов и «задание уже выполняется — повтор бесплатный», та же функция поиска, что и в вызове); вызов
+  `POST /api/vidiq/call` от имени `owner` (ставится в модуле; тело с `caller` отклоняется). Результаты — таблица под меткой «Оценка
+  vidIQ (сторонние данные)», отдельно от собственных данных YTM; строка канала — «Добавить в список наблюдения» (обязательная
+  причина, ConfirmDialog) через существующий `POST /api/market-intelligence/channels` (`addToWatchlist`, `createdVia: web_ui`).
+  Логические значения формы — `ToggleSwitch` с видимой подписью. Тексты — область `vidiq` (ключи `vidiqResearch.*`) на en и ru.

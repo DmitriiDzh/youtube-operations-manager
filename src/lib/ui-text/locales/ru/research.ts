@@ -20,6 +20,7 @@ export const research: Record<keyof typeof en, string> = {
   "research.boundary.musicChart": "Исследования — музыкальный чарт",
   "research.boundary.topics": "Исследования — темы",
   "research.boundary.trends": "Исследования — тренды",
+  "research.boundary.vidiq": "Исследования — vidIQ",
 
   "watchlist.status.current": "Актуален",
   "watchlist.status.attention": "Устарел или неполный",

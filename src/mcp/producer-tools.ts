@@ -101,7 +101,10 @@
 // 1.36.0 (BL-280, FO-REQ-0062 B): every clip that producer_clip_review_submit / _list / _get / _withdraw answers gains
 // `source: { clipId, file, sha256, submittedAt }` -- the path given at submit and the SHA-256 of the bytes read then, as stored (null
 // only where the stored clip lacks a field); a clip decision file in the Inbox gains «Clip SHA-256» and «Submitted at». Additive.
-export const PRODUCER_API_VERSION = "1.36.0";
+// 1.37.0 (BL-278 stage 2, owner TG 4949/4953/4961, ADR 0077 decision 8): producer_vidiq_tools (READ, free), producer_vidiq_call
+// (permission VIDIQ_RESEARCH: spends vidIQ credits within the owner's monthly budget, through the cache, the ledger and the gateway's
+// allowlist) and producer_vidiq_balance (READ, free); producer_get_capabilities lists vidiqTools. Additive.
+export const PRODUCER_API_VERSION = "1.37.0";
 
 /** The channel agent's READ tools the Producer gets; each call names its channel and runs in that channel's agent scope. */
 export const PRODUCER_CHANNEL_TOOLS: Readonly<Record<string, { capability: string }>> = Object.freeze({
@@ -222,7 +225,19 @@ export const PRODUCER_ONLY_TOOLS = [
   // BL-279 (owner TG 4963/4964): the category fix (METADATA_WRITE) and the publishing fields check (a read).
   "producer_video_category_fix",
   "producer_video_publishing_check",
+  // BL-278 stage 2 (ADR 0077 decision 8): vidIQ research through YTM's one key, budget, cache and ledger.
+  "producer_vidiq_tools",
+  "producer_vidiq_call",
+  "producer_vidiq_balance",
 ] as const;
+
+/**
+ * BL-278 stage 2 (VIDIQ_INTEGRATION_PLAN.md §5 "Producer tools", ADR 0077 decision 8): the Producer's vidIQ tools -- exactly these
+ * three, the test pins the list. The list and the balance are free reads; producer_vidiq_call (permission VIDIQ_RESEARCH) spends vidIQ
+ * credits within the owner's monthly budget, through `src/lib/vidiq-research/` (switch, key, allowlist, cache, budget, ledger) and
+ * its one gateway. Channel agents and the factory get none of them. None writes to YouTube.
+ */
+export const PRODUCER_VIDIQ_TOOLS = ["producer_vidiq_tools", "producer_vidiq_call", "producer_vidiq_balance"] as const;
 
 /** BL-267 (ADR 0073 §5): the Producer's weekly-plan tools -- exactly these five, the test pins the list. */
 export const PRODUCER_PLAN_TOOLS = ["producer_week_template_get", "producer_week_template_propose", "producer_publishing_plan_get", "producer_publishing_plan_list", "producer_publishing_plan_move_slot"] as const;

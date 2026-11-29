@@ -10,7 +10,7 @@ import { createVidiqResearchCore, isDomainError, type VidiqResearchCore } from "
 // DomainError -> status. No answer ever carries the key (only its last 4 characters), and a non-domain failure answers a fixed
 // message, never the error's own text (it could quote a request). Never reachable from MCP.
 
-export type VidiqRouteCore = Pick<VidiqResearchCore, "getStatus" | "saveKey" | "clearKey" | "updateSettings" | "refreshBalance" | "checkConnection" | "acknowledgeOvercharges">;
+export type VidiqRouteCore = Pick<VidiqResearchCore, "getStatus" | "saveKey" | "clearKey" | "updateSettings" | "refreshBalance" | "checkConnection" | "acknowledgeOvercharges" | "listTools" | "preview" | "ownerCall">;
 
 export type VidiqRouteDeps = {
   getSession: () => Promise<{ user?: { id?: string | null } } | null>;
