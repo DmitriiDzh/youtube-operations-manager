@@ -58,6 +58,7 @@ export function buildVideoSnapshotRows(contexts: WatchlistContextForExport[]): V
       title: snapshot.title,
       durationSeconds: snapshot.durationSeconds ?? null,
       liveBroadcastContent: snapshot.liveBroadcastContent ?? null,
+      categoryId: snapshot.categoryId ?? null,
     }))
   );
 }
@@ -78,6 +79,8 @@ export function buildOwnVideoRows(channel: { channelId: string; title: string },
       title: video.title,
       durationSeconds: video.durationSeconds ?? null,
       liveBroadcastContent: video.liveBroadcastContent ?? null,
+      // Owner TG 2761: our videos' category is not stored by the channel sync, so the column stays empty here.
+      categoryId: null,
     }));
 }
 

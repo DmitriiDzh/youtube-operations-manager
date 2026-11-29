@@ -27,8 +27,11 @@ import {
   CHANNEL_BASELINE_DAY_OFFSET,
   CHANNEL_VELOCITY_WINDOW_DAYS,
   RECENT_VIDEO_WINDOW_DAYS,
+  CATEGORY_BACKFILL_MAX_CALLS_PER_CHANNEL,
   createMarketIntelligenceServices,
   describePublicChannelSnapshot,
+  videosNeedingCategory,
+  withKnownVideoDetails,
 } from "./services";
 import {
   DomainError,
@@ -205,6 +208,7 @@ type VideoSnapshotRow = {
   title: string | null;
   durationSeconds?: number | null;
   liveBroadcastContent?: string | null;
+  categoryId?: string | null;
   source: string;
   createdVia: string;
 };
@@ -372,6 +376,7 @@ function createFakeStore() {
       title?: string | null;
       durationSeconds?: number | null;
       liveBroadcastContent?: string | null;
+      categoryId?: string | null;
       source: string;
       createdVia: string;
     }) {
@@ -391,6 +396,7 @@ function createFakeStore() {
         title: input.title ?? null,
         durationSeconds: input.durationSeconds ?? null,
         liveBroadcastContent: input.liveBroadcastContent ?? null,
+        categoryId: input.categoryId ?? null,
         source: input.source,
         createdVia: input.createdVia,
       });
@@ -972,7 +978,9 @@ function createFixture(overrides?: {
   autoStats?: "batch" | "list";
   /** FO-REQ-0015 item 4: makes the details read (videos.list after a successful batch) fail, or answer with given details. */
   detailsError?: () => Error | null;
-  detailsFor?: (videoId: string) => { durationSeconds: number | null; liveBroadcastContent: string | null };
+  detailsFor?: (videoId: string) => { durationSeconds: number | null; liveBroadcastContent: string | null; categoryId?: string | null };
+  /** Owner TG 2761: videos the details read leaves out of its answer (as YouTube silently omits a deleted/private video). */
+  detailsOmit?: (videoId: string) => boolean;
 }) {
   const store = createFakeStore();
   const feedCalls: unknown[] = [];
@@ -1043,14 +1051,16 @@ function createFixture(overrides?: {
         if (overrides?.autoStats === "batch") {
           const failure = overrides.detailsError?.();
           if (failure) throw failure;
-          return args.videoIds.map((videoId) => ({
+          return args.videoIds.filter((videoId) => !overrides.detailsOmit?.(videoId)).map((videoId) => ({
             videoId,
+            // Like the real videos.list snippet: the video's own channel (the fixture's single watchlist channel).
+            channelId: VALID_CHANNEL_ID,
             title: "",
             publishedAt: null,
             viewCount: 1,
             likeCount: 1,
             commentCount: 1,
-            ...(overrides.detailsFor ? overrides.detailsFor(videoId) : { durationSeconds: 600, liveBroadcastContent: "none" }),
+            ...(overrides.detailsFor ? overrides.detailsFor(videoId) : { durationSeconds: 600, liveBroadcastContent: "none", categoryId: "10" }),
           }));
         }
         return overrides?.publicVideoSnapshots ?? [];
@@ -5565,6 +5575,290 @@ test("details: the read stores videos.list rows (600 s, none) and agents see the
   assert.equal(a1[0].thumbnailUrl, "https://i.ytimg.com/vi/a1/hqdefault.jpg");
 });
 
+// ---- Owner TG 2761: YouTube's snippet.categoryId on competitor video snapshots ----------------------------------------------------------
+
+test("owner TG 2761: the details read stores each video's categoryId as YouTube returned it, null when it returned none; agents see the newest on every row of the video", async () => {
+  const { store, services, setNow, videoSnapshotCalls } = createFixture({
+    now: T0,
+    publicSnapshot: FULL_SNAPSHOT_WITH_VIDEO,
+    playlistPages: [PAGE_A],
+    autoStats: "batch",
+    // a1 is Music ("10"), a2 comes back without a category, the rest are Gaming ("20").
+    detailsFor: (videoId) => ({ durationSeconds: 600, liveBroadcastContent: "none", ...(videoId === "a2" ? {} : { categoryId: videoId === "a1" ? "10" : "20" }) }),
+  });
+  store.setQuotaBudget(100);
+  await services.addToWatchlist({ channelId: VALID_CHANNEL_ID, reason: "r" }, { createdVia: "web_ui" });
+  await services.runCollectionIfStale(RUN_INPUT);
+  const stored = (videoId: string) => store.videoSnapshots.filter((row) => row.videoId === videoId).map((row) => [row.source, row.categoryId]);
+  assert.deepEqual(stored("a1"), [["youtube.videos.list", "10"]]);
+  assert.deepEqual(stored("a2"), [["youtube.videos.list", null]]);
+  assert.deepEqual(stored("a3"), [["youtube.videos.list", "20"]]);
+
+  // Next day the page refresh is batch-only: those rows store no category of their own. a2 still has none, but it got a row in this
+  // collection already, so the category backfill does not add a second one seconds later (owner TG 2761 review)...
+  setNow(new Date(T0.getTime() + DAY_MS));
+  const callsBefore = videoSnapshotCalls.length;
+  await services.runCollectionIfStale(RUN_INPUT);
+  assert.equal(videoSnapshotCalls.length, callsBefore, "no read for a video already snapshotted in this collection");
+  assert.ok(store.videoSnapshots.filter((row) => row.source === "youtube.videos.batchGetStats").every((row) => (row.categoryId ?? null) === null));
+  // ...but every row an agent reads carries the video's known category; a video YouTube gave none stays null.
+  const context = await services.getWatchlistEntryContext({ channelId: VALID_CHANNEL_ID });
+  const read = (videoId: string) => context.videoSnapshots.filter((row) => row.videoId === videoId).map((row) => row.categoryId);
+  assert.deepEqual(read("a1"), ["10", "10"]);
+  assert.deepEqual(read("a2"), [null, null]);
+  assert.deepEqual(read("a50"), ["20", "20"]);
+});
+
+test("owner TG 2761: the videos.list fallback stores categoryId too; a snapshot without one reads back null, never a guessed value", async () => {
+  const now = new Date("2026-09-27T12:00:00.000Z");
+  const viaList = createFixture({
+    now,
+    publicSnapshot: FULL_SNAPSHOT_WITH_VIDEO,
+    uploadsPlaylistVideoIds: ["v1", "v2"],
+    publicVideoSnapshots: [
+      { videoId: "v1", title: "V1", publishedAt: null, viewCount: 7, likeCount: null, commentCount: null, durationSeconds: 59, liveBroadcastContent: "none", categoryId: "22" },
+      { videoId: "v2", title: "V2", publishedAt: null, viewCount: 3, likeCount: null, commentCount: null, durationSeconds: 61, liveBroadcastContent: "none" },
+    ],
+  });
+  viaList.store.setQuotaBudget(100);
+  await viaList.services.addToWatchlist({ channelId: VALID_CHANNEL_ID, reason: "r" }, { createdVia: "web_ui" });
+  await viaList.services.runCollectionIfStale({ credentialRef: { userId: "u1" } });
+  assert.deepEqual(viaList.store.videoSnapshots.map((v) => [v.videoId, v.categoryId]), [["v1", "22"], ["v2", null]]);
+  const context = await viaList.services.getWatchlistEntryContext({ channelId: VALID_CHANNEL_ID });
+  assert.deepEqual(context.videoSnapshots.map((v) => [v.videoId, v.categoryId]), [["v1", "22"], ["v2", null]]);
+});
+
+test("owner TG 2761: withKnownVideoDetails carries the newest videos.list categoryId onto the video's other rows and never invents one", () => {
+  const row = (id: string, videoId: string, day: number, source: string, categoryId: string | null) => ({
+    id,
+    researchChannelId: "UCx",
+    videoId,
+    observedAt: new Date(Date.UTC(2026, 10, day)),
+    viewCount: 1,
+    likeCount: null,
+    commentCount: null,
+    publishedAt: null,
+    title: null,
+    durationSeconds: source === "youtube.videos.list" ? 100 : null,
+    liveBroadcastContent: source === "youtube.videos.list" ? "none" : null,
+    categoryId,
+    source,
+    createdVia: "web_ui",
+  });
+  const out = withKnownVideoDetails([
+    row("1", "a", 1, "youtube.videos.list", "10"),
+    row("2", "a", 2, "youtube.videos.list", "24"),
+    row("3", "a", 3, "youtube.videos.batchGetStats", null),
+    row("4", "b", 3, "youtube.videos.batchGetStats", null),
+  ]);
+  // Each videos.list row keeps its own value; the batch row of `a` gets the newest (day 2: "24"); `b` has none known.
+  assert.deepEqual(out.map((r) => [r.id, r.categoryId]), [["1", "10"], ["2", "24"], ["3", "24"], ["4", null]]);
+});
+
+// ---- Owner TG 2761 follow-up: bounded category backfill for stored videos that have none ----------------------------------------------
+
+test("category backfill: the next collection reads only stored videos with no category, at most the per-channel cap of calls (50 ids, 1 unit each); an omitted video stays null and is asked once per collection", async () => {
+  const yt: { category?: string } = {}; // the first collection gets no category (videos stored before v129)
+  const { store, services, setNow, videoSnapshotCalls } = createFixture({
+    now: T0,
+    publicSnapshot: FULL_SNAPSHOT_WITH_VIDEO,
+    playlistPages: [PAGE_A, PAGE_B, PAGE_C, ids("d", 1, 50), ids("e", 1, 50), ids("f", 1, 50)],
+    autoStats: "batch",
+    detailsFor: () => ({ durationSeconds: 600, liveBroadcastContent: "none", ...(yt.category ? { categoryId: yt.category } : {}) }),
+    detailsOmit: (videoId) => yt.category !== undefined && videoId === "b1",
+  });
+  store.setQuotaBudget(1000);
+  await services.addToWatchlist({ channelId: VALID_CHANNEL_ID, reason: "r" }, { createdVia: "web_ui" });
+  await services.setChannelCollectionDepth({ channelId: VALID_CHANNEL_ID, maxVideosPerChannel: 300, publishedAfter: null });
+  const first = await services.runCollectionIfStale(RUN_INPUT);
+  // 1 channels.list + 6 pages + 6 details reads; every video was asked in this collection, so no backfill yet.
+  assert.equal(first.unitsSpent, 13);
+  assert.equal(videoSnapshotCalls.length, 6);
+  assert.equal(distinctStored(store), 300);
+
+  // Next day YouTube returns categories. Page 1 (a1..a50) is refreshed batch-only (details fresh), so those already have a row in this
+  // collection; the backfill then takes the other 250 without a category, of which the cap allows 4 calls x 50 = 200 (b..e).
+  yt.category = "20";
+  setNow(new Date(T0.getTime() + DAY_MS));
+  videoSnapshotCalls.length = 0;
+  const second = await services.runCollectionIfStale(RUN_INPUT);
+  const asked2 = videoSnapshotCalls.map((c) => (c as { videoIds: string[] }).videoIds);
+  assert.equal(CATEGORY_BACKFILL_MAX_CALLS_PER_CHANNEL, 4);
+  assert.equal(asked2.length, 4);
+  assert.ok(asked2.every((batch) => batch.length === 50));
+  const askedIds2 = asked2.flat();
+  assert.equal(new Set(askedIds2).size, 200, "no video asked twice in one collection");
+  assert.equal(second.unitsSpent, 1 + 1 + 4, "channels.list + page 1 + 4 backfill calls, each counted");
+  assert.equal(store.collectionRuns.at(-1)?.unitsSpent, 6, "the ledger row carries the backfill units");
+  assert.ok(askedIds2.every((id) => !id.startsWith("a")), "no video snapshotted earlier in this collection");
+  // The new rows are detailed rows with the category as returned; the omitted b1 got no row and stays without a category.
+  const newRows = store.videoSnapshots.filter((row) => row.categoryId === "20");
+  assert.equal(newRows.length, 199);
+  assert.ok(newRows.every((row) => row.source === "youtube.videos.list" && askedIds2.includes(row.videoId)));
+  assert.ok(askedIds2.includes("b1"));
+  const context = await services.getWatchlistEntryContext({ channelId: VALID_CHANNEL_ID });
+  assert.ok(context.videoSnapshots.filter((row) => row.videoId === "b1").every((row) => row.categoryId === null));
+  // Kept apart from the page collection's counts (review): the ledger row's videosRequested / videosReturned count only page 1
+  // (50 / 50), so a video YouTube omits in the backfill raises no missing_snapshot flag.
+  assert.deepEqual([store.collectionRuns.at(-1)?.videosRequested, store.collectionRuns.at(-1)?.videosReturned], [50, 50]);
+  assert.ok(!context.dataQualityFlags.includes("missing_snapshot"));
+
+  // The day after: only the 51 still without a category (f1..f50 never asked + b1 again, once) -- never one that has a category.
+  setNow(new Date(T0.getTime() + 2 * DAY_MS));
+  videoSnapshotCalls.length = 0;
+  await services.runCollectionIfStale(RUN_INPUT);
+  const askedIds3 = videoSnapshotCalls.flatMap((c) => (c as { videoIds: string[] }).videoIds);
+  const withCategory = new Set(newRows.map((row) => row.videoId));
+  assert.equal(askedIds3.length, 51);
+  assert.equal(askedIds3.filter((id) => id === "b1").length, 1);
+  assert.ok(askedIds3.every((id) => !withCategory.has(id)));
+});
+
+test("category backfill: stops when the budget would dip below the reserve -- with 3 units left after the claim, one backfill call", async () => {
+  const yt: { category?: string } = {};
+  const { store, services, setNow, videoSnapshotCalls } = createFixture({
+    now: T0,
+    publicSnapshot: FULL_SNAPSHOT_WITH_VIDEO,
+    playlistPages: [PAGE_A, PAGE_B],
+    autoStats: "batch",
+    detailsFor: () => ({ durationSeconds: 600, liveBroadcastContent: "none", ...(yt.category ? { categoryId: yt.category } : {}) }),
+  });
+  store.setQuotaBudget(1000);
+  await services.addToWatchlist({ channelId: VALID_CHANNEL_ID, reason: "r" }, { createdVia: "web_ui" });
+  await services.setChannelCollectionDepth({ channelId: VALID_CHANNEL_ID, maxVideosPerChannel: 100, publishedAfter: null });
+  await services.runCollectionIfStale(RUN_INPUT);
+  yt.category = "10";
+  store.setQuotaBudget(3);
+  setNow(new Date(T0.getTime() + DAY_MS));
+  videoSnapshotCalls.length = 0;
+  const run = await services.runCollectionIfStale(RUN_INPUT);
+  assert.equal(videoSnapshotCalls.length, 1, "100 videos need a category, the budget allows one call");
+  assert.equal(run.unitsSpent, 3);
+});
+
+/** Day 1: two pages (a, b) stored without categories; day 2 YouTube returns them (page 1 is refreshed, page 2's 50 videos are backfilled). */
+async function backfillFixture(options: { budgetDay2: number; failOnDay2?: () => Error; secondChannel?: boolean }) {
+  const yt: { category?: string; fail?: () => Error } = {};
+  const fixture = createFixture({
+    now: T0,
+    publicSnapshot: FULL_SNAPSHOT_WITH_VIDEO,
+    playlistPages: [PAGE_A, PAGE_B],
+    autoStats: "batch",
+    detailsFor: () => ({ durationSeconds: 600, liveBroadcastContent: "none", ...(yt.category ? { categoryId: yt.category } : {}) }),
+    detailsError: () => (yt.fail ? yt.fail() : null),
+  });
+  fixture.store.setQuotaBudget(1000);
+  const channels = options.secondChannel ? [VALID_CHANNEL_ID, OTHER_VALID_CHANNEL_ID] : [VALID_CHANNEL_ID];
+  for (const channelId of channels) {
+    await fixture.services.addToWatchlist({ channelId, reason: "r" }, { createdVia: "web_ui" });
+    await fixture.services.setChannelCollectionDepth({ channelId, maxVideosPerChannel: 100, publishedAfter: null });
+  }
+  await fixture.services.runCollectionIfStale(RUN_INPUT);
+  yt.category = "10";
+  yt.fail = options.failOnDay2;
+  fixture.store.setQuotaBudget(options.budgetDay2);
+  fixture.setNow(new Date(T0.getTime() + DAY_MS));
+  fixture.videoSnapshotCalls.length = 0;
+  const rowsBefore = fixture.store.videoSnapshots.length;
+  const run = await fixture.services.runCollectionIfStale(RUN_INPUT);
+  return { ...fixture, run, rowsBefore };
+}
+
+test("category backfill review: a failed backfill call keeps the collection's success, charges its unit, stores nothing and raises no missing_snapshot", async () => {
+  const { store, services, run, videoSnapshotCalls, rowsBefore } = await backfillFixture({ budgetDay2: 100, failOnDay2: () => new Error("network (test)") });
+  assert.equal(videoSnapshotCalls.length, 1, "page 2's 50 videos: one backfill call");
+  assert.deepEqual([run.succeeded, run.failed, run.unitsSpent], [1, 0, 3]);
+  assert.equal(store.collectionRuns.at(-1)?.status, "success");
+  assert.deepEqual([store.collectionRuns.at(-1)?.videosRequested, store.collectionRuns.at(-1)?.videosReturned], [50, 50]);
+  assert.equal(store.videoSnapshots.length - rowsBefore, 50, "only page 1's refresh rows");
+  const context = await services.getWatchlistEntryContext({ channelId: VALID_CHANNEL_ID });
+  assert.ok(!context.dataQualityFlags.includes("missing_snapshot"));
+});
+
+test("category backfill review: an exhausted quota in the backfill keeps the collection's success and its progress; the channels still waiting are quota-limited", async () => {
+  const { store, run, videoSnapshotCalls } = await backfillFixture({
+    budgetDay2: 100,
+    secondChannel: true,
+    failOnDay2: () => new DomainError({ code: "youtube_quota_exceeded", message: "quota (test)" }),
+  });
+  assert.equal(videoSnapshotCalls.length, 1);
+  assert.deepEqual([run.attempted, run.succeeded, run.failed, run.quotaLimited], [2, 1, 0, 1]);
+  const day2Rows = store.collectionRuns.slice(-2).map((row) => row.status).sort();
+  assert.deepEqual(day2Rows, ["skipped_quota_limited", "success"]);
+  const collected = [...store.channels.values()].filter((c) => c.lastAutoCollectedAt?.getTime() === T0.getTime() + DAY_MS);
+  assert.equal(collected.length, 1, "the backfilled channel is marked collected (no failure backoff)");
+  assert.equal(collected[0].videosCompleteReason, "cap", "its collection progress (100 of 100) is kept");
+});
+
+test("category backfill review: the reserve for channels still waiting is kept -- with 5 units the first channel skips its backfill so the second still runs (and backfills with what is left)", async () => {
+  const { store, run, videoSnapshotCalls } = await backfillFixture({ budgetDay2: 5, secondChannel: true });
+  // First channel: 1 + 1 page = 2, leaving 3 = the second channel's reserve, so no backfill call (3 - 1 < 3). Second: 2, then one
+  // backfill call with the last unit (no channel waits after it).
+  assert.deepEqual([run.attempted, run.succeeded, run.quotaLimited, run.unitsSpent], [2, 2, 0, 5]);
+  assert.equal(videoSnapshotCalls.length, 1);
+  const units = store.collectionRuns.slice(-2).map((row) => row.unitsSpent);
+  assert.deepEqual(units, [2, 3]);
+});
+
+test("category backfill review: an answer naming another channel is never stored under this watchlist channel", async () => {
+  const { store, videoSnapshotCalls } = await backfillFixture({ budgetDay2: 100, secondChannel: true });
+  // The fixture's videos.list always answers channelId = VALID_CHANNEL_ID, so the second channel's backfill stores nothing.
+  assert.equal(videoSnapshotCalls.length, 2);
+  const other = store.videoSnapshots.filter((row) => row.researchChannelId === OTHER_VALID_CHANNEL_ID && row.categoryId !== null);
+  assert.equal(other.length, 0);
+  assert.equal(store.videoSnapshots.filter((row) => row.researchChannelId === VALID_CHANNEL_ID && row.categoryId === "10").length, 50);
+});
+
+test("category backfill review: withKnownVideoDetails shows a newer backfill row's category on an older details row read before categories existed", () => {
+  const row = (id: string, day: number, categoryId: string | null) => ({
+    id,
+    researchChannelId: "UCx",
+    videoId: "v",
+    observedAt: new Date(Date.UTC(2026, 10, day)),
+    viewCount: 1,
+    likeCount: null,
+    commentCount: null,
+    publishedAt: null,
+    title: null,
+    durationSeconds: 100,
+    liveBroadcastContent: "none",
+    categoryId,
+    source: "youtube.videos.list",
+    createdVia: "web_ui",
+  });
+  const out = withKnownVideoDetails([row("old", 1, null), row("new", 5, "10")]);
+  assert.deepEqual(out.map((r) => [r.id, r.categoryId]), [["old", "10"], ["new", "10"]]);
+});
+
+test("category backfill: videosNeedingCategory skips videos with a category on any row and excluded ones, most-viewed first, at most the limit", () => {
+  const row = (id: string, videoId: string, day: number, viewCount: number | null, categoryId: string | null) => ({
+    id,
+    researchChannelId: "UCx",
+    videoId,
+    observedAt: new Date(Date.UTC(2026, 10, day)),
+    viewCount,
+    likeCount: null,
+    commentCount: null,
+    publishedAt: null,
+    title: null,
+    categoryId,
+    source: "youtube.videos.batchGetStats",
+    createdVia: "web_ui",
+  });
+  const rows = [
+    row("1", "has", 1, 9000, "10"),
+    row("2", "has", 2, 9500, null), // another row of the same video has a category
+    row("3", "big", 1, 10, null),
+    row("4", "big", 2, 5000, null), // newest view count counts
+    row("5", "mid", 2, 300, null),
+    row("6", "unknown", 2, null, null),
+    row("7", "asked", 2, 99999, null),
+  ];
+  assert.deepEqual(videosNeedingCategory(rows, new Set(["asked"]), 10), ["big", "mid", "unknown"]);
+  assert.deepEqual(videosNeedingCategory(rows, new Set(), 2), ["asked", "big"]);
+  assert.deepEqual(videosNeedingCategory(rows, new Set(), 0), []);
+});
+
 test("details: a failed read keeps the batch rows (1 unit spent, the run still succeeds) and is tried again on the next run", async () => {
   let failing = true;
   const { store, services, setNow, videoSnapshotCalls } = createFixture({
@@ -5609,7 +5903,7 @@ test("details: a stream that is upcoming or live is read again on every run unti
     publicSnapshot: FULL_SNAPSHOT_WITH_VIDEO,
     playlistPages: [["s1"]],
     autoStats: "batch",
-    detailsFor: () => (live === "none" ? { durationSeconds: 5400, liveBroadcastContent: "none" } : { durationSeconds: null, liveBroadcastContent: live }),
+    detailsFor: () => (live === "none" ? { durationSeconds: 5400, liveBroadcastContent: "none", categoryId: "10" } : { durationSeconds: null, liveBroadcastContent: live, categoryId: "10" }),
   });
   store.setQuotaBudget(100);
   await services.addToWatchlist({ channelId: VALID_CHANNEL_ID, reason: "r" }, { createdVia: "web_ui" });

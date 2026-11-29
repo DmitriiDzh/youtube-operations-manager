@@ -48,6 +48,9 @@ export const VIDEO_SNAPSHOT_COLUMNS = [
   // Appended 2026-10-04 (operator request): raw values from YouTube, empty when unknown (never 0); no Shorts flag is derived here.
   "durationSeconds",
   "liveBroadcastContent",
+  // Appended 2026-11-29 (owner TG 2761): YouTube's raw snippet.categoryId of a competitor video, empty when not captured; always empty in
+  // own_video_snapshots (the channel sync does not store our videos' category).
+  "categoryId",
 ] as const;
 
 export type ExportDataset = "research_channel_snapshots" | "research_video_snapshots" | "own_video_snapshots";
@@ -92,6 +95,7 @@ export type WatchlistContextForExport = {
     title: string | null;
     durationSeconds?: number | null;
     liveBroadcastContent?: string | null;
+    categoryId?: string | null;
     source: string;
   }>;
   dataQualityFlags: string[];

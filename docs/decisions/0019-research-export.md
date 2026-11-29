@@ -70,6 +70,14 @@ The folder `99 Data Inbox` is replaced by `99 Data Exchange` with two fixed subf
 ## Amendment 2026-10-04 (operator request, owner approved): collection depth beyond 50 videos
 Competitor collection can now follow the uploads playlist deeper than one page. Settings: `maxVideosPerChannel` (integer 1..2000) and `publishedAfter` (`YYYY-MM-DD`), a global default in `app_settings` plus a per-channel override on `research_channels`; unset = 50 videos / no date, i.e. exactly the previous behaviour (one page, 2-3 units). A first or deeper collection (backfill) pages until the cap (distinct stored videos), the date, or the end of the playlist; a later collection reads page 1 and goes on only while pages hold unstored videos and the stored count is below the cap (steady state 2-3 units). Cost before running: 1 `channels.list` + 1 per page, +1 per page whose `batchGetStats` fails (shown in Settings and on each watchlist entry). Budget: a channel starts with the old 3-unit minimum; extra pages need 2 spare units and must leave 3 per channel still waiting. A budget-stopped backfill is a recorded success with a saved cursor (`research_channels.videos_next_page_token`, SCHEMA_MIGRATIONS v48) and resumes on the next stale run; a rejected token restarts from page 1's next page without re-snapshotting stored videos (page 1 is always refreshed). The completion state records why it ended (`exhausted`/`cap`/`date`) and the cap/date in force, so a raised cap or an earlier date starts a backfill again. The RSS fallback is unchanged but marked (`feed_fallback` on the run row, data-quality flag `feed_fallback_used`). `query_market_overview` returns `collection` per channel and `query_market_intelligence` returns `collectionProgress`. Retention (30 days, III.E.4.d) and the "nothing is computed from competitor statistics" rule are unchanged: videos backfilled deeper than page 1 are not refreshed daily, so their snapshots age out after 30 days and the channel re-backfills itself roughly monthly (RISK-103).
 
+## Amendment (owner TG 2761, 2026-11-29) — competitor video category
+
+`research_video_snapshots` and `own_video_snapshots` gain one last column, `categoryId`: YouTube's raw `snippet.categoryId` of the
+competitor video as `query_market_intelligence` returns it (schema v129, read by the same `videos.list` details call), empty when not
+captured. Our own rows leave it empty: the channel sync does not store our videos' category. The 30-day expiry of research files is
+unchanged. A collection also reads the category of up to 200 stored videos of the channel that have none (4 `videos.list` calls, most
+viewed first); those answers are new video-snapshot rows, so they appear in this file as rows too.
+
 ## Amendment (FO-REQ-0015 item 4, 2026-10-09) — competitor duration and live status
 
 Live data showed that `videos.batchGetStats` returns neither duration nor live status: none of 10,957 stored rows had them. A page now

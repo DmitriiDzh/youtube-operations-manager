@@ -87,7 +87,10 @@ export type PublicVideoSnapshot = {
   /** Raw video length; absent/null when the fetch did not return it (never 0). */
   durationSeconds?: number | null;
   /** YouTube's `snippet.liveBroadcastContent`; only the `videos.list` path returns it. */
-  liveBroadcastContent?: string | null;
+  liveBroadcastContent?: string | null;  /** YouTube's raw `snippet.categoryId`; only the `videos.list` path returns it (owner TG 2761). */
+  categoryId?: string | null;
+  /** The video's own channel (`snippet.channelId`); only the `videos.list` path returns it (owner TG 2761 review). */
+  channelId?: string | null;
 };
 
 // ---------------------------------------------------------------------------
@@ -125,6 +128,12 @@ export type MarketVideoSnapshot = {
   /** SCHEMA_MIGRATIONS v47 -- `null` = not captured (older snapshots, or a path that did not return it); never 0. */
   durationSeconds: number | null;
   liveBroadcastContent: string | null;
+  /**
+   * SCHEMA_MIGRATIONS v129 (owner TG 2761): YouTube's raw `snippet.categoryId` (e.g. "10"; no name lookup), the video's newest value read
+   * by `videos.list` within the retention window (carried onto rows from calls that do not return it); `null` = not captured. The public
+   * Data API has no per-channel default category for other channels: a caller aggregates over the videos itself.
+   */
+  categoryId: string | null;
   /**
    * FO-REQ-0015 item 6: YouTube's own image URL for the video (`i.ytimg.com/vi/<videoId>/hqdefault.jpg`), built from the id -- the image
    * itself is never fetched or stored here.
@@ -356,6 +365,11 @@ export type CollectionChannelResult = {
   /** When the channel snapshot written by this run was observed (ISO); null when nothing new was observed. */
   newSnapshotsObservedAt: string | null;
   unitsSpent: number;
+  /**
+   * Owner TG 2761: the category backfill of this collection -- videos asked about and snapshot rows it stored (kept apart from
+   * `videosStored`; its units are inside `unitsSpent`). Absent on results recorded before it existed and on channels not collected.
+   */
+  categoryBackfill?: { videosRequested: number; videosStored: number };
 };
 
 export type MarketCollectionRequest = {

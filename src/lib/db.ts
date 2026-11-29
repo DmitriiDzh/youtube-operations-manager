@@ -2793,6 +2793,10 @@ export const marketVideoSnapshots = sqliteTable(
     // column existed, or a collection path that did not return it); never 0 and never backfilled.
     durationSeconds: integer("duration_seconds"),
     liveBroadcastContent: text("live_broadcast_content"),
+    // SCHEMA_MIGRATIONS version 129 (owner TG 2761): YouTube's raw `snippet.categoryId` (e.g. "10"), only from a `videos.list` read;
+    // NULL = not captured (older snapshots, batchGetStats rows, or YouTube returned none) -- never guessed; existing rows are never
+    // updated (the collection's category backfill adds NEW rows).
+    categoryId: text("category_id"),
     source: text("source").notNull(),
     createdVia: text("created_via").notNull(),
   },
@@ -6373,6 +6377,18 @@ export const SCHEMA_MIGRATIONS: SchemaMigration[] = [
         expires_at INTEGER NOT NULL,
         CHECK (expires_at > fetched_at AND expires_at <= fetched_at + 2592000)
       )`);
+    },
+  },
+  {
+    version: 129,
+    description:
+      "market_video_snapshots.category_id -- owner TG 2761 (Producer request): YouTube's raw snippet.categoryId of a watchlist video, read by the same videos.list call that already reads duration (plus a category backfill of up to 4 units per channel per collection). Additive, nullable: existing rows stay NULL (not captured) and are not updated -- a backfill adds new rows; same 30-day retention as the rest of the row",
+    apply: async (client) => {
+      try {
+        await client.execute("ALTER TABLE market_video_snapshots ADD COLUMN category_id TEXT");
+      } catch (error) {
+        if (!isDuplicateColumnError(error)) throw error;
+      }
     },
   },
 ];
@@ -14397,6 +14413,8 @@ export type StoredMarketVideoSnapshot = {
   /** NULL = not captured (see the column's comment). */
   durationSeconds: number | null;
   liveBroadcastContent: string | null;
+  /** v129: YouTube's raw `snippet.categoryId`; NULL = not captured. */
+  categoryId: string | null;
   source: string;
   createdVia: string;
 };
@@ -14413,6 +14431,7 @@ export async function insertMarketVideoSnapshot(
     title?: string | null;
     durationSeconds?: number | null;
     liveBroadcastContent?: string | null;
+    categoryId?: string | null;
     source: string;
     createdVia: string;
   },
@@ -14429,6 +14448,7 @@ export async function insertMarketVideoSnapshot(
     title: input.title ?? null,
     durationSeconds: input.durationSeconds ?? null,
     liveBroadcastContent: input.liveBroadcastContent ?? null,
+    categoryId: input.categoryId ?? null,
     source: input.source,
     createdVia: input.createdVia,
   });

@@ -212,6 +212,8 @@ export const marketVideoSnapshotSchema = z
     // did not return it) -- never 0. `liveBroadcastContent` is YouTube's own value ("none" | "live" | "upcoming").
     durationSeconds: z.number().int().nonnegative().nullable(),
     liveBroadcastContent: z.string().nullable(),
+    // Additive (SCHEMA_MIGRATIONS v129, owner TG 2761): YouTube's raw snippet.categoryId (e.g. "10"); null = not captured.
+    categoryId: z.string().nullable(),
     thumbnailUrl: z.string(),
     source: z.string(),
   })
@@ -815,6 +817,8 @@ export const collectionChannelResultSchema = z
     videosStored: nonNegativeIntSchema,
     newSnapshotsObservedAt: z.string().nullable(),
     unitsSpent: nonNegativeIntSchema,
+    // Owner TG 2761 review (additive): the category backfill's own counts, apart from videosStored.
+    categoryBackfill: z.object({ videosRequested: nonNegativeIntSchema, videosStored: nonNegativeIntSchema }).strict().optional(),
   })
   .strict();
 

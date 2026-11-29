@@ -429,6 +429,26 @@ per-record "visible to agents" chip editor lives only in a drawer, lists show a 
 `VisibleToPill` in `market-channel-assignment.tsx`, one read per record kind). Web routes only: no MCP tool, schema
 or agent contract changed.
 
+**Competitor video category (owner TG 2761, 2026-11-29, schema v129).** `market_video_snapshots.category_id` (TEXT, nullable) holds
+YouTube's raw `snippet.categoryId`, mapped by `getPublicVideoSnapshots` from the `videos.list` call that already reads the duration
+(no new read category; apart from the backfill below, no extra quota). Like duration, only `youtube.videos.list` rows carry it; `withKnownVideoDetails` puts the
+video's newest category within the 30-day window on its other rows at read time (never copied into storage). The details refresh
+rule (`videosWithFreshDetails`, 20 days) is unchanged; instead a bounded category backfill runs at the end of each successful
+channel collection: stored videos (rows inside the window) with no category on any row and not yet asked about in this collection
+(`videosNeedingCategory`, most-viewed first) get the same `getPublicVideoSnapshots` read, at most
+`CATEGORY_BACKFILL_MAX_CALLS_PER_CHANNEL` (4) calls of 50 ids, 1 unit each, charged to the channel's run like the other calls and only
+while the reserve for the channels still waiting stays covered. Answers become ordinary `youtube.videos.list` rows (no partial rows, so
+reads that take a video's newest row keep full statistics); an omitted video gets no row and is asked again only in a later
+collection. Candidates come only from rows the collection read from YouTube and never include a video that got a row earlier in the
+same collection; an answer whose `snippet.channelId` is not this watchlist channel (or missing) is not stored. Any failed call ends the
+backfill without failing the collection; `youtube_quota_exceeded` also zeroes the run's budget, so the channels still waiting are
+recorded quota-limited. Its counts are its own (`categoryBackfill` on the channel result) and never enter the ledger's
+`videosRequested`/`videosReturned`, which drive `missing_snapshot`. `withKnownVideoDetails` carries the category on its own (a row's own
+value, else the video's newest non-null one in the window), independently of the duration/live carry.
+`estimateCollectionUnits` does not include it (up to 4 extra units per channel while categories are missing). `null` = not captured; there is no category-name lookup and no per-channel default (the public Data API has
+none for other channels; callers aggregate over videos). Retention is the row's own (table-level `non_authorized`, whole rows
+deleted), and the device snapshot copies the table by its live columns, so neither needed a change.
+
 ## 35. Watchlist hygiene and agent proposals (BL-163, FO-REQ-0014, ADR 0034 Amendment 1)
 
 Plan: `docs/roadmap/plans/WATCHLIST_HYGIENE_PROPOSALS_PLAN.md`. Schema v74.

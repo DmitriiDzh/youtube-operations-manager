@@ -706,7 +706,7 @@ test("getPublicVideoSnapshots requests snippet+statistics, parses stats, and nev
           items: [
             {
               id: "v1",
-              snippet: { title: "Video One", publishedAt: "2026-01-01T00:00:00.000Z", liveBroadcastContent: "none" },
+              snippet: { title: "Video One", publishedAt: "2026-01-01T00:00:00.000Z", liveBroadcastContent: "none", categoryId: "10", channelId: "UCowner1" },
               statistics: { viewCount: "100", likeCount: "10", commentCount: "2" },
               contentDetails: { duration: "PT2M5S" },
             },
@@ -725,8 +725,9 @@ test("getPublicVideoSnapshots requests snippet+statistics, parses stats, and nev
 
   assert.deepEqual(receivedArgs, { part: ["snippet", "statistics", "contentDetails"], id: ["v1", "v2"] });
   assert.deepEqual(snapshots, [
-    { videoId: "v1", title: "Video One", publishedAt: "2026-01-01T00:00:00.000Z", viewCount: 100, likeCount: 10, commentCount: 2, durationSeconds: 125, liveBroadcastContent: "none" },
-    { videoId: "v2", title: "Video Two", publishedAt: null, viewCount: null, likeCount: null, commentCount: null, durationSeconds: null, liveBroadcastContent: null },
+    // Owner TG 2761: categoryId is YouTube's raw snippet.categoryId ("10"), null when the response has none -- never guessed.
+    { videoId: "v1", title: "Video One", publishedAt: "2026-01-01T00:00:00.000Z", viewCount: 100, likeCount: 10, commentCount: 2, durationSeconds: 125, liveBroadcastContent: "none", categoryId: "10", channelId: "UCowner1" },
+    { videoId: "v2", title: "Video Two", publishedAt: null, viewCount: null, likeCount: null, commentCount: null, durationSeconds: null, liveBroadcastContent: null, categoryId: null, channelId: null },
   ]);
 });
 
