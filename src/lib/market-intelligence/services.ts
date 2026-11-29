@@ -267,6 +267,33 @@ export function withKnownVideoDetails<T extends StoredMarketVideoSnapshotForServ
 }
 
 /**
+ * Owner TG 2761 (category backfill): at most this many extra `videos.list` calls (50 ids each, 1 unit each) per channel per collection
+ * read the category of stored videos that have none yet -- 4 = up to 200 videos. Each call also stays inside the run's budget reserve.
+ */
+export const CATEGORY_BACKFILL_MAX_CALLS_PER_CHANNEL = 4;
+/** Ids per category-backfill call: the `videos.list` id limit (one call = 1 unit). */
+export const CATEGORY_BACKFILL_IDS_PER_CALL = 50;
+
+/**
+ * Owner TG 2761: the stored videos (rows inside the retention window) none of whose rows carries a category, minus `exclude` (videos this
+ * collection already asked YouTube about), most-viewed first (by the video's newest stored view count; unknown last) so a capped backfill
+ * reaches the successful videos first; at most `limit`. A selection order only, nothing is stored from it. Exported for its test.
+ */
+export function videosNeedingCategory(rows: StoredMarketVideoSnapshotForService[], exclude: ReadonlySet<string>, limit: number): string[] {
+  const hasCategory = new Set(rows.filter((row) => (row.categoryId ?? null) !== null).map((row) => row.videoId));
+  const newest = new Map<string, StoredMarketVideoSnapshotForService>();
+  for (const row of rows) {
+    if (hasCategory.has(row.videoId) || exclude.has(row.videoId)) continue;
+    const seen = newest.get(row.videoId);
+    if (!seen || row.observedAt.getTime() >= seen.observedAt.getTime()) newest.set(row.videoId, row);
+  }
+  return [...newest.values()]
+    .sort((a, b) => (b.viewCount ?? -1) - (a.viewCount ?? -1) || a.videoId.localeCompare(b.videoId))
+    .slice(0, Math.max(0, limit))
+    .map((row) => row.videoId);
+}
+
+/**
  * The videos of `rows` whose details were read within `days` of `now` and are settled (they need no new `videos.list`). A stream that is
  * `live` or `upcoming`, or a video with no known duration, is never settled: it is read again on every collection until it has its
  * duration (review: an ended stream otherwise kept showing "upcoming" for 20 days).
@@ -1464,6 +1491,9 @@ export function createMarketIntelligenceServices(deps: ServiceDependencies) {
         const storedRows = await listVideoSnapshots(researchChannelId);
         const knownIds = new Set(storedRows.map((row) => row.videoId));
         const freshDetails = videosWithFreshDetails(storedRows, deps.clock.now());
+        // Owner TG 2761: every video this collection already asked videos.list about (answered or omitted) -- never asked again by the
+        // category backfill below in the same collection.
+        const askedVideosList = new Set<string>();
         const knownAtStart = knownIds.size;
         const maxPages = pagesForCap(cap) + pagesForCap(knownAtStart) + 2;
         // A cursor on a playlist that now ends at page 1 is moot.
@@ -1524,6 +1554,7 @@ export function createMarketIntelligenceServices(deps: ServiceDependencies) {
               if (needDetails.length > 0) {
                 unitsSpentThisChannel += VIDEOS_LIST_UNIT_COST;
                 remaining -= VIDEOS_LIST_UNIT_COST;
+                for (const id of needDetails) askedVideosList.add(id);
                 try {
                   const detailed = await deps.youtubeApi.getPublicVideoSnapshots({ credentials, videoIds: needDetails });
                   for (const row of detailed) {
@@ -1541,6 +1572,7 @@ export function createMarketIntelligenceServices(deps: ServiceDependencies) {
               statsSource = "youtube.videos.list";
               unitsSpentThisChannel += VIDEOS_LIST_UNIT_COST;
               remaining -= VIDEOS_LIST_UNIT_COST;
+              for (const id of videoIds) askedVideosList.add(id);
               videoSnapshots = await deps.youtubeApi.getPublicVideoSnapshots({ credentials, videoIds });
             }
 
@@ -1658,6 +1690,58 @@ export function createMarketIntelligenceServices(deps: ServiceDependencies) {
           jumpingFromCursor = false;
           current = next;
           pendingToken = next.nextPageToken;
+        }
+
+        // Owner TG 2761 (category backfill): the owner wants the categories of SUCCESSFUL competitor videos, which are often older than
+        // the pages a collection refreshes. Stored videos (inside the 30-day window) with no category on any row get the same details
+        // read as above -- videos.list through the read gateway, 50 ids = 1 unit, charged like every other call -- at most
+        // CATEGORY_BACKFILL_MAX_CALLS_PER_CHANNEL calls, each only while the reserve for the channels still waiting stays covered. A
+        // video that already has a category, or that this collection already asked about, is never asked again; one YouTube omits stays
+        // without a category (no row, nothing guessed). A failed call ends the backfill and keeps the collection's success; an exhausted
+        // quota ends the run like the details read above.
+        {
+          const channelsAfterThis = claimedIds.length - i - 1;
+          const candidates = videosNeedingCategory(
+            await listVideoSnapshots(researchChannelId),
+            askedVideosList,
+            CATEGORY_BACKFILL_MAX_CALLS_PER_CHANNEL * CATEGORY_BACKFILL_IDS_PER_CALL
+          );
+          for (let start = 0; start < candidates.length; start += CATEGORY_BACKFILL_IDS_PER_CALL) {
+            if (remaining - VIDEOS_LIST_UNIT_COST < PER_CHANNEL_WORST_CASE_UNIT_COST * channelsAfterThis) break;
+            const batch = candidates.slice(start, start + CATEGORY_BACKFILL_IDS_PER_CALL);
+            unitsSpentThisChannel += VIDEOS_LIST_UNIT_COST;
+            remaining -= VIDEOS_LIST_UNIT_COST;
+            for (const id of batch) askedVideosList.add(id);
+            videosRequested = (videosRequested ?? 0) + batch.length;
+            let detailed: PublicVideoSnapshot[];
+            try {
+              detailed = await deps.youtubeApi.getPublicVideoSnapshots({ credentials, videoIds: batch });
+            } catch (error) {
+              if (isDomainError(error) && error.code === "youtube_quota_exceeded") throw error;
+              break;
+            }
+            const wanted = new Set(batch);
+            for (const videoSnapshot of detailed) {
+              if (!wanted.has(videoSnapshot.videoId)) continue;
+              const title = videoSnapshot.title;
+              await deps.insertMarketVideoSnapshot({
+                id: deps.idGenerator(),
+                researchChannelId,
+                videoId: videoSnapshot.videoId,
+                viewCount: videoSnapshot.viewCount,
+                likeCount: videoSnapshot.likeCount,
+                commentCount: videoSnapshot.commentCount,
+                publishedAt: videoSnapshot.publishedAt ? new Date(videoSnapshot.publishedAt) : null,
+                title: title.length > 0 ? title : null,
+                durationSeconds: videoSnapshot.durationSeconds ?? null,
+                liveBroadcastContent: videoSnapshot.liveBroadcastContent ?? null,
+                categoryId: videoSnapshot.categoryId ?? null,
+                source: VIDEO_DETAILS_SOURCE,
+                createdVia: "web_ui",
+              });
+              videosReturned = (videosReturned ?? 0) + 1;
+            }
+          }
         }
 
         // The audit row is written BEFORE the mark, not after (found by independent review): if

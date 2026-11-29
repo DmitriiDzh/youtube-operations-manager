@@ -433,9 +433,14 @@ or agent contract changed.
 YouTube's raw `snippet.categoryId`, mapped by `getPublicVideoSnapshots` from the `videos.list` call that already reads the duration
 (no extra quota, no new read category). Like duration, only `youtube.videos.list` rows carry it; `withKnownVideoDetails` puts the
 video's newest category within the 30-day window on its other rows at read time (never copied into storage). The details refresh
-rule (`videosWithFreshDetails`, 20 days) is deliberately unchanged, so videos stored before v129 get a category only when their
-details are read again: the first uploads page within about 20 days; deeper videos are snapshotted only once, so only when collection
-stores them anew (after they age out and `needsBackfill` walks deeper again) -- until then they read null. `null` = not captured; there is no category-name lookup and no per-channel default (the public Data API has
+rule (`videosWithFreshDetails`, 20 days) is unchanged; instead a bounded category backfill runs at the end of each successful
+channel collection: stored videos (rows inside the window) with no category on any row and not yet asked about in this collection
+(`videosNeedingCategory`, most-viewed first) get the same `getPublicVideoSnapshots` read, at most
+`CATEGORY_BACKFILL_MAX_CALLS_PER_CHANNEL` (4) calls of 50 ids, 1 unit each, charged to the channel's run like the other calls and only
+while the reserve for the channels still waiting stays covered. Answers become ordinary `youtube.videos.list` rows (no partial rows, so
+reads that take a video's newest row keep full statistics); an omitted video gets no row and is asked again only in a later
+collection. A failed call ends the backfill without failing the collection; `youtube_quota_exceeded` ends the run.
+`estimateCollectionUnits` does not include it (up to 4 extra units per channel while categories are missing). `null` = not captured; there is no category-name lookup and no per-channel default (the public Data API has
 none for other channels; callers aggregate over videos). Retention is the row's own (table-level `non_authorized`, whole rows
 deleted), and the device snapshot copies the table by its live columns, so neither needed a change.
 

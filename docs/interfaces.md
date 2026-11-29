@@ -954,9 +954,9 @@ Key MCP tools:
     watchlist. Local read only. Video category (owner TG 2761, schema v129, Agent API 4.31.0 / Producer 1.39.0, additive): every
     `videoSnapshots` row has `categoryId: string | null` -- YouTube's raw `snippet.categoryId` (e.g. `"10"`; no name lookup is done),
     read with the duration by the same `videos.list` details call (no extra quota), so a `youtube.videos.batchGetStats` row shows the
-    video's newest category read within the 30-day window; `null` = not captured (a video whose details were not read since v129 -- the
-    newest uploads page gets it within about 20 days, a deeper video only when collection stores it anew, so it may stay null -- or
-    YouTube returned none), never guessed. The public Data API has
+    video's newest category read within the 30-day window; `null` = not captured (a stored video whose category was not read yet -- each
+    collection reads the category of up to 200 such videos of the channel, most-viewed first, as new `youtube.videos.list` snapshot rows
+    -- or YouTube returned none), never guessed. The public Data API has
     no per-channel default category for another channel: callers aggregate over its videos. `confidence` on an evidence row is uncalibrated free text, not a
     statistical measure — a `fetchPublicSnapshot`-sourced row can read `"high"` even when every
     underlying count was hidden/absent (`docs/roadmap/plans/PHASE_9_PLAN.md` §8, still an open

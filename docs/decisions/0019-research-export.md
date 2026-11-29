@@ -75,7 +75,8 @@ Competitor collection can now follow the uploads playlist deeper than one page. 
 `research_video_snapshots` and `own_video_snapshots` gain one last column, `categoryId`: YouTube's raw `snippet.categoryId` of the
 competitor video as `query_market_intelligence` returns it (schema v129, read by the same `videos.list` details call), empty when not
 captured. Our own rows leave it empty: the channel sync does not store our videos' category. The 30-day expiry of research files is
-unchanged.
+unchanged. A collection also reads the category of up to 200 stored videos of the channel that have none (4 `videos.list` calls, most
+viewed first); those answers are new video-snapshot rows, so they appear in this file as rows too.
 
 ## Amendment (FO-REQ-0015 item 4, 2026-10-09) — competitor duration and live status
 
