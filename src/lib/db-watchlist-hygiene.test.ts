@@ -26,6 +26,7 @@ import {
   type NewAgentProposal,
 } from "@/lib/db";
 import { createMarketIntelligenceServices, monthsBefore, watchlistActivityOf } from "@/lib/market-intelligence/services";
+import { migratedTestDbUrl } from "@/test-support/template-db";
 
 // BL-163 (docs/roadmap/plans/WATCHLIST_HYGIENE_PROPOSALS_PLAN.md §3): the watchlist pause, the inactivity detector and the proposal
 // store against a real throwaway libSQL database. Expected values are worked out by hand from the plan's rules (N = 6 months,
@@ -38,7 +39,7 @@ const C = "UCcccccccccccccccccccccc"; // no snapshots -> unknown -> never inacti
 
 async function freshDb(): Promise<{ db: AppDb; db2: AppDb }> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "db-watchlist-hygiene-"));
-  const url = `file:${path.join(dir, "test.db")}`;
+  const url = await migratedTestDbUrl(path.join(dir, "test.db"));
   const a = createLibsqlClient({ url });
   await initializeDatabaseSchema(a);
   return { db: drizzle(a) as unknown as AppDb, db2: drizzle(createLibsqlClient({ url })) as unknown as AppDb };

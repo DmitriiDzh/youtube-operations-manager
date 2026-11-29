@@ -1,5 +1,8 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
+import { constants as fsConstants, existsSync } from "node:fs";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { createLibsqlClient } from "@/lib/libsql-client";
 import { initializeDatabaseSchema, SCHEMA_CURRENT_VERSION } from "@/lib/db";
@@ -17,16 +20,40 @@ import { missingTableOf, skippingAbsentDeviceLocalTables } from "@/lib/snapshot/
 // 2026-10-07 (owner's Windows computer, msg 1999): the same failure came back for every snapshot stamped 60..67
 // ("no such table: media_jobs" -- v66 alters it; logical_paths, media_sessions, generation_plan_results likewise).
 // Every older version is covered, so a future migration touching a device-local table cannot bring it back unnoticed.
-const stamps = Array.from({ length: SCHEMA_CURRENT_VERSION - 50 }, (_, i) => 50 + i);
-for (const stamp of stamps) test(`a scrubbed snapshot stamped schema ${stamp} (no device-local tables) migrates to the current schema`, () =>
-  withTempDir("staged-migration-", async (root) => {
-    const live = createLibsqlClient({ url: `file:${path.join(root, "live.db")}` });
+//
+// Test-suite audit 2026-11-29 (T2): the scrubbed copy is the same for every stamp (a live database freshly migrated with a
+// real initializeDatabaseSchema, one row, copied consistently and scrubbed like a published snapshot), so it is built ONCE per
+// file and each stamp starts from its own byte copy of it. Every stamp still checks the precondition, restamps and migrates.
+let scrubbedBase: Promise<string> | null = null;
+let scrubbedBaseDir: string | null = null;
+after(async () => {
+  if (scrubbedBaseDir) await rm(scrubbedBaseDir, { recursive: true, force: true });
+});
+function buildScrubbedBase(): Promise<string> {
+  scrubbedBase ??= (async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "staged-migration-base-"));
+    scrubbedBaseDir = dir;
+    const live = createLibsqlClient({ url: `file:${path.join(dir, "live.db")}` });
     await initializeDatabaseSchema(live);
     await live.execute("INSERT INTO research_channels (id, reason, created_via) VALUES ('UC1', 'r', 'web_ui')");
-    const staged = path.join(root, "staged.db");
+    const staged = path.join(dir, "staged.db");
     await copyDatabaseConsistently(live, staged);
     await scrubDatabaseCopy(live, staged);
     live.close();
+    return staged;
+  })();
+  return scrubbedBase;
+}
+
+const stamps = Array.from({ length: SCHEMA_CURRENT_VERSION - 50 }, (_, i) => 50 + i);
+for (const stamp of stamps) test(`a scrubbed snapshot stamped schema ${stamp} (no device-local tables) migrates to the current schema`, () =>
+  withTempDir("staged-migration-", async (root) => {
+    const base = await buildScrubbedBase();
+    const staged = path.join(root, "staged.db");
+    // The scrub writes through ATTACH (rollback journal); a sidecar left beside the base would be copied too.
+    for (const suffix of ["", "-wal", "-journal"]) {
+      if (existsSync(base + suffix)) await copyFile(base + suffix, staged + suffix, fsConstants.COPYFILE_EXCL);
+    }
 
     const copy = createLibsqlClient({ url: `file:${staged}` });
     const tables = (await copy.execute("SELECT name FROM sqlite_master WHERE type = 'table'")).rows.map((r) => String(r.name));

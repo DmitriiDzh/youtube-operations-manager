@@ -20,6 +20,7 @@ import { DomainError } from "@/lib/shared-domain";
 import { failureKind } from "@/lib/youtube-read-gateway";
 import { YOUTUBE_DATA_CLASSIFICATION } from "@/lib/youtube-data-policy/contracts";
 import { createVideoCommentServices, gateCommentCollection, type OwnVideo } from "./services";
+import { migratedTestDbUrl } from "@/test-support/template-db";
 
 // BL-171 (docs/roadmap/plans/VIDEO_COMMENTS_PLAN.md §3, AC-VC-01..12). Expectations by hand from the plan: once per Pacific day per
 // channel the fresh counts of the non-private videos are read, then the due videos (never read with a count above 0; collected/retry when
@@ -36,7 +37,7 @@ function googleError(status: number, reason: string): Error {
 
 async function freshDb(): Promise<AppDb> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "video-comments-"));
-  const client = createLibsqlClient({ url: `file:${path.join(dir, "t.db")}` });
+  const client = createLibsqlClient({ url: await migratedTestDbUrl(path.join(dir, "t.db")) });
   await initializeDatabaseSchema(client);
   return drizzle(client) as unknown as AppDb;
 }

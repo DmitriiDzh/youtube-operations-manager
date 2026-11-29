@@ -16,9 +16,10 @@ import {
 } from "./services";
 import { OperationLockError } from "@/lib/operation-lock";
 import { withTempDir } from "@/test-support/temp-dir";
+import { migratedTestDbUrl } from "@/test-support/template-db";
 
 async function makeClient(dir: string, name: string): Promise<Client> {
-  const client = createLibsqlClient({ url: `file:${path.join(dir, name)}` });
+  const client = createLibsqlClient({ url: await migratedTestDbUrl(path.join(dir, name)) });
   await initializeDatabaseSchema(client);
   return client;
 }

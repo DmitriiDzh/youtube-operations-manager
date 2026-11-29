@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { createLibsqlClient } from "@/lib/libsql-client";
 import { claimPublishingUpload, createIsolatedDb, getPublishingUpload, initializeDatabaseSchema, insertPublishingUploads, listPublishingUploads, stopPublishingUploadBeforeYoutube, updatePublishingUpload } from "@/lib/db";
+import { migratedTestDbUrl } from "@/test-support/template-db";
 
 // BL-182 stage 2 (ADR 0037 §4, "never twice"; PUBLISHING_PLAN.md §2 stage 2 items 5–6): the upload queue keeps at most one live row
 // per channel and video -- a second approval of the same package is refused whole -- and a failed or cancelled row lets the package
@@ -34,7 +35,7 @@ const row = (id: string, video: string, over: Record<string, unknown> = {}) => (
 
 async function withDb(fn: (db: ReturnType<typeof createIsolatedDb>) => Promise<void>) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "publishing-uploads-test-"));
-  const client = createLibsqlClient({ url: `file:${path.join(dir, "test.db")}` });
+  const client = createLibsqlClient({ url: await migratedTestDbUrl(path.join(dir, "test.db")) });
   try {
     await initializeDatabaseSchema(client);
     await fn(createIsolatedDb(client));
