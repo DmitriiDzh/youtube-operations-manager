@@ -15,6 +15,7 @@ import {
   tsxCacheFolderName,
   exitCodeFor,
   refusedRunnerArgs,
+  ramDiskFullWarning,
 } from "../../scripts/test-temp-root.mjs";
 
 // BL-237 (owner, Telegram 2026-10-30, msgs 3864-3866). Requirements: every temporary folder of a test run lives under ONE
@@ -187,6 +188,40 @@ test("the run's temp base: T9 when mounted on macOS, else the system temp folder
   assert.deepEqual(testRunBaseDir({ env: { YTM_TEST_TMP: "system" }, platform: "darwin", systemTmp: SYS, isOtherVolumeDir: mounted }), { base: SYS, source: "system" });
   assert.deepEqual(testRunBaseDir({ env: { YTM_TEST_TMP: "  " }, platform: "darwin", systemTmp: SYS, isOtherVolumeDir: mounted }), { base: T9_BASE, source: "t9" }, "blank means not set");
   assert.equal(testRunBaseDir({ env: { YTM_TEST_TMP: "rel/dir" }, platform: "linux", systemTmp: SYS, isOtherVolumeDir: absent }).base, path.resolve("rel/dir"));
+});
+
+// Test-suite audit 2026-11-29 (E1, owner TG 5152). Requirements: when the opt-in RAM disk `/Volumes/YTM-test-ram` is mounted and
+// writable (macOS), the run folder goes there, before the T9; `YTM_TEST_TMP` (a folder, or `system`) still wins; when it is not
+// usable, today's choice is unchanged (T9 when mounted, else the system temp folder); other systems never look for it. A RAM
+// disk that is (nearly) full at the end of a run gets a loud warning, never a different folder.
+const RAM = "/Volumes/YTM-test-ram";
+
+test("the run's temp base: the RAM disk when usable on macOS, before the T9; YTM_TEST_TMP still wins", () => {
+  const ramAsked: string[] = [];
+  const ramUp = (dir: string) => (ramAsked.push(dir), true);
+  const ramDown = () => false;
+  const t9 = () => true;
+  assert.deepEqual(testRunBaseDir({ env: {}, platform: "darwin", systemTmp: SYS, isOtherVolumeDir: t9, isUsableRamDisk: ramUp }), { base: RAM, source: "ramdisk" });
+  assert.deepEqual(ramAsked, [RAM]);
+  assert.deepEqual(testRunBaseDir({ env: {}, platform: "darwin", systemTmp: SYS, isOtherVolumeDir: () => false, isUsableRamDisk: ramUp }), { base: RAM, source: "ramdisk" }, "without the T9 too");
+  assert.deepEqual(testRunBaseDir({ env: {}, platform: "darwin", systemTmp: SYS, isOtherVolumeDir: t9, isUsableRamDisk: ramDown }), { base: T9_BASE, source: "t9" });
+  assert.deepEqual(testRunBaseDir({ env: {}, platform: "darwin", systemTmp: SYS, isOtherVolumeDir: () => false, isUsableRamDisk: ramDown }), { base: SYS, source: "system" });
+  assert.deepEqual(testRunBaseDir({ env: { YTM_TEST_TMP: "system" }, platform: "darwin", systemTmp: SYS, isOtherVolumeDir: t9, isUsableRamDisk: ramUp }), { base: SYS, source: "system" });
+  assert.deepEqual(testRunBaseDir({ env: { YTM_TEST_TMP: "/srv/t" }, platform: "darwin", systemTmp: SYS, isOtherVolumeDir: t9, isUsableRamDisk: ramUp }), { base: path.resolve("/srv/t"), source: "env" });
+  for (const platform of ["linux", "win32"]) {
+    assert.deepEqual(testRunBaseDir({ env: {}, platform, systemTmp: SYS, isOtherVolumeDir: t9, isUsableRamDisk: ramUp }), { base: SYS, source: "system" }, platform);
+  }
+});
+
+test("a (nearly) full RAM disk at the end of a run gets a loud warning; anything else gets none", () => {
+  const MB = 1024 * 1024;
+  const full = ramDiskFullWarning({ source: "ramdisk", freeBytes: 3 * MB, base: RAM });
+  assert.ok(full && full.includes(RAM) && /full/.test(full) && /ENOSPC/.test(full), String(full));
+  assert.ok(ramDiskFullWarning({ source: "ramdisk", freeBytes: 0, base: RAM }));
+  assert.equal(ramDiskFullWarning({ source: "ramdisk", freeBytes: 500 * MB, base: RAM }), null);
+  assert.equal(ramDiskFullWarning({ source: "ramdisk", freeBytes: null, base: RAM }), null, "unknown free space: no claim");
+  assert.equal(ramDiskFullWarning({ source: "t9", freeBytes: 0, base: T9_BASE }), null, "only the RAM disk");
+  assert.equal(ramDiskFullWarning({ source: "system", freeBytes: 0, base: SYS }), null);
 });
 
 /** Runs the real runner on one probe test that asserts where os.tmpdir() points. */

@@ -8,6 +8,9 @@
 // Owner, Telegram 4903 (2026-11-25): on the owner's Mac the temp base is the external T9 disk when it is mounted
 // (`<T9>/YouTube/00 Tools/_ytm-test-tmp/`), so test runs stop wearing the internal SSD; `YTM_TEST_TMP=<folder>` picks
 // another folder, `YTM_TEST_TMP=system` the system temp folder. Everywhere else it is the system temp folder (testRunBaseDir).
+// Test-suite audit 2026-11-29 (E1, owner TG 5152): when the opt-in RAM disk from `scripts/macos/test-ramdisk.sh up` is mounted
+// and writable (`/Volumes/YTM-test-ram`), it is used before the T9 (`YTM_TEST_TMP` still wins). The folder is chosen once, at
+// the start: a RAM disk that fills up fails tests with ENOSPC, and the runner then prints a warning; nothing moves mid-run.
 //
 //   npm test                                       the whole suite (src/**/*.test.ts)
 //   npm test -- src/lib/x.test.ts                  only these files or patterns
@@ -15,11 +18,11 @@
 //
 // Plain Node, no shell: it works the same on Windows.
 import { spawn } from "node:child_process";
-import { mkdirSync, rmdirSync, statSync, symlinkSync } from "node:fs";
+import { accessSync, constants as fsConstants, mkdirSync, rmdirSync, statfsSync, statSync, symlinkSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { exitCodeFor, refusedRunnerArgs, removeWithRetry, sweepStaleTestRunRoots, testRunBaseDir, testRunEnv, testRunnerArgs, testRunRootName, tsxCacheFolderName } from "./test-temp-root.mjs";
+import { exitCodeFor, ramDiskFullWarning, refusedRunnerArgs, removeWithRetry, sweepStaleTestRunRoots, testRunBaseDir, testRunEnv, testRunnerArgs, testRunRootName, tsxCacheFolderName } from "./test-temp-root.mjs";
 
 const refused = refusedRunnerArgs(process.argv.slice(2));
 if (refused) {
@@ -44,7 +47,17 @@ const isOtherVolumeDir = (dir) => {
     return false;
   }
 };
-let { base, source } = testRunBaseDir({ env: process.env, platform: process.platform, systemTmp, isOtherVolumeDir });
+// The RAM disk counts only as a real mount (another volume than the system temp folder) that this account can write to.
+const isUsableRamDisk = (dir) => {
+  if (!isOtherVolumeDir(dir)) return false;
+  try {
+    accessSync(dir, fsConstants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+let { base, source } = testRunBaseDir({ env: process.env, platform: process.platform, systemTmp, isOtherVolumeDir, isUsableRamDisk });
 if (source !== "system") {
   try {
     // The T9 folder is made only inside an existing `00 Tools` (never `recursive` above it); a chosen folder as given.
@@ -98,7 +111,22 @@ function removeT9BaseIfEmpty() {
   }
 }
 
+// A full RAM disk fails tests with ENOSPC (the folder is never switched mid-run); say so loudly at the end, before cleanup.
+function warnIfRamDiskFull() {
+  if (source !== "ramdisk") return;
+  let freeBytes = null;
+  try {
+    const stats = statfsSync(base);
+    freeBytes = Number(stats.bavail) * Number(stats.bsize);
+  } catch {
+    // unknown: no warning
+  }
+  const warning = ramDiskFullWarning({ source, freeBytes, base });
+  if (warning) console.error(warning);
+}
+
 child.on("exit", async (code, signal) => {
+  warnIfRamDiskFull();
   const removed = await removeWithRetry(root);
   if (!removed) console.warn(`[run-tests] could not remove ${root}; the next run removes it once it is 2 h old`);
   removeT9BaseIfEmpty();
