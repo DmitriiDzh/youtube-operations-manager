@@ -18,13 +18,14 @@ import {
   TRANSFERRED_CHANGE_TRIGGER_PREFIX,
   transferredChangeTriggerName,
 } from "./adapters/change-counter";
+import { migratedTestDbUrl } from "@/test-support/template-db";
 
 // BL-270 (owner TG 4662/4665). Requirements: automatic device sync must not read every transferred table every 30 s, yet a change
 // to transferred data must never be missed (DEVICE_AUTO_SYNC_PLAN.md §2: a missed change is a silent overwrite on the next import).
 // So: any write to a transferred table moves the cheap key; nothing else does; when in doubt the full fingerprint is computed.
 
 async function makeClient(dir: string, name = "live.db"): Promise<Client> {
-  const client = createLibsqlClient({ url: `file:${path.join(dir, name)}` });
+  const client = createLibsqlClient({ url: await migratedTestDbUrl(path.join(dir, name)) });
   await initializeDatabaseSchema(client);
   return client;
 }

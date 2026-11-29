@@ -25,6 +25,7 @@ import {
   type MilestoneState,
   type MilestoneVideo,
 } from "./milestones";
+import { migratedTestDbUrl } from "@/test-support/template-db";
 
 // BL-166 (docs/roadmap/plans/VIDEO_MILESTONES_PLAN.md §3, AC-VM-01..06). Expected values worked out by hand from the plan: windows in
 // Pacific dates, due 3 days after the window's last day, 2 queries per milestone, at most 25 per run, 3 attempts.
@@ -98,7 +99,7 @@ let lastClient: ReturnType<typeof createLibsqlClient> | null = null;
 
 async function freshDb(): Promise<AppDb> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "milestones-"));
-  const client = createLibsqlClient({ url: `file:${path.join(dir, "t.db")}` });
+  const client = createLibsqlClient({ url: await migratedTestDbUrl(path.join(dir, "t.db")) });
   await initializeDatabaseSchema(client);
   lastClient = client;
   return drizzle(client) as unknown as AppDb;

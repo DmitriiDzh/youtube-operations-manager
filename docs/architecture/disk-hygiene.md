@@ -7,7 +7,10 @@
   `TMPDIR`/`TMP`/`TEMP` = the run folder (every test process inherits it, so every `os.tmpdir()` — including the test-runner
   database singleton `youtube-ops-manager-test-singleton-<pid>` — lands inside), and removes the folder when the runner exits.
 - **Test temp base (owner TG 4903, 2026-11-25, SSD wear):** `testRunBaseDir` (`scripts/test-temp-root.mjs`) picks the folder the
-  run folder goes into: `YTM_TEST_TMP=<folder>` (made if missing; `system` = `os.tmpdir()`); else, on macOS, when
+  run folder goes into: `YTM_TEST_TMP=<folder>` (made if missing; `system` = `os.tmpdir()`); else, on macOS, the opt-in test
+  RAM disk `/Volumes/YTM-test-ram` when it is a real mount, writable and has >= 256 MB free (`isUsableRamDiskState`; `isUsableRamDisk` injected by `run-tests.mjs`;
+  made/removed by `scripts/macos/test-ramdisk.sh up|down`; test-suite audit 2026-11-29 E1; chosen once per run, a full RAM
+  disk fails tests with ENOSPC; free space is sampled every second (`createFreeSpaceTracker`) and a lowest value under 64 MB gives a `ramDiskFullWarning` at the end; never a mid-run switch); else, on macOS, when
   `/Volumes/Samsung T9/YouTube/00 Tools` exists on another volume than `os.tmpdir()` (a stale mountpoint folder does not count),
   `…/00 Tools/_ytm-test-tmp` (only that leaf is created; removed with `rmdir` when empty after the run); else `os.tmpdir()`.
   A folder that cannot be made falls back to `os.tmpdir()` with a warning. Stale run folders are swept in both the base and

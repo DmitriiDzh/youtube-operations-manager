@@ -29,6 +29,7 @@ import {
 } from "./search-terms";
 import type { BreakdownState } from "./breakdowns";
 import type { MilestoneVideo } from "./milestones";
+import { migratedTestDbUrl } from "@/test-support/template-db";
 
 // BL-169 (docs/roadmap/plans/VIDEO_SEARCH_TERMS_PLAN.md §3, AC-ST-01..16). Expected dates are worked out by hand from the plan: Pacific
 // dates; the latest day is yesterday (Pacific); a video's window is its first 90 days; while it runs a video is read once it has 7 days and
@@ -189,7 +190,7 @@ test("toSearchTermRows (AC-ST-11): a row without a term is skipped and a repeate
 
 async function freshDb(): Promise<AppDb> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "search-terms-"));
-  const client = createLibsqlClient({ url: `file:${path.join(dir, "t.db")}` });
+  const client = createLibsqlClient({ url: await migratedTestDbUrl(path.join(dir, "t.db")) });
   await initializeDatabaseSchema(client);
   return drizzle(client) as unknown as AppDb;
 }

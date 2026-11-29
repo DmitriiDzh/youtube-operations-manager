@@ -26,6 +26,7 @@ import {
   type BreakdownState,
 } from "./breakdowns";
 import type { MilestoneVideo } from "./milestones";
+import { migratedTestDbUrl } from "@/test-support/template-db";
 
 // BL-168 (docs/roadmap/plans/VIDEO_BREAKDOWNS_PLAN.md §3, AC-VB-01..17). Expected dates and sums are worked out by hand from the plan:
 // Pacific dates; the latest day is yesterday (Pacific); a video's window is its first 90 days; each collection rereads the last 7 days of
@@ -166,7 +167,7 @@ test("second review of BL-168: subjects whose last attempt failed come after eve
 
 async function freshDb(): Promise<AppDb> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "breakdowns-"));
-  const client = createLibsqlClient({ url: `file:${path.join(dir, "t.db")}` });
+  const client = createLibsqlClient({ url: await migratedTestDbUrl(path.join(dir, "t.db")) });
   await initializeDatabaseSchema(client);
   return drizzle(client) as unknown as AppDb;
 }

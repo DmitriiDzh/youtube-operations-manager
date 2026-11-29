@@ -8,6 +8,7 @@ import { initializeDatabaseSchema, SCHEMA_CURRENT_VERSION } from "@/lib/db";
 import { withTempDir } from "@/test-support/temp-dir";
 import { EMPTY_DEVICE_SYNC_STATUS, type DeviceSyncStatus } from "./contracts";
 import { createDeviceSyncRunner } from "./services";
+import { migratedTestDbUrl } from "@/test-support/template-db";
 
 // Review round 2: every earlier runner test shared ONE folder, so "propagation" was instant and no
 // ordering race could ever show. Here each device has its own folder and a Syncthing-like
@@ -31,7 +32,7 @@ type Device = {
 };
 
 async function makeDevice(root: string, name: string): Promise<Device> {
-  const client = createLibsqlClient({ url: `file:${path.join(root, `${name}.db`)}` });
+  const client = createLibsqlClient({ url: await migratedTestDbUrl(path.join(root, `${name}.db`)) });
   await initializeDatabaseSchema(client);
   const folder = path.join(root, `${name}-sync`);
   const backups = path.join(root, `${name}-backups`);

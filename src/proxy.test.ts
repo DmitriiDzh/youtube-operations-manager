@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock } from "node:test";
 import { NextRequest } from "next/server";
 import { proxy } from "./proxy";
 import { rawSqlClient } from "@/lib/db";
@@ -25,17 +25,33 @@ function readRequest(pathname: string) {
 }
 
 // AC-LOCK-01. Owner msg 4556: before refusing, the proxy waits up to 20 s for a live process's EXPORT lock (an import or a
-// migration is refused at once). This test keeps a live export lock, so it covers the whole wait-then-refuse path and takes
-// those 20 s. The other "gated like any other real mutation" tests below are about the gate itself, which treats every lock
-// the same; they hold an IMPORT lock so that each request does not wait 20 s (with export locks the file took ~11 min).
+// migration is refused at once). This test keeps a live export lock, so it covers the whole wait-then-refuse path. Test-suite
+// audit 2026-11-29 (T3): those 20 s run on mocked timers (setTimeout and Date), so the wait costs no real time; each poll of
+// the wait still reads the real database, so the loop below lets real I/O finish (setImmediate is not mocked) before it moves
+// the clock one poll (250 ms) forward. The other "gated like any other real mutation" tests below are about the gate itself,
+// which treats every lock the same; they hold an IMPORT lock so that each request does not wait 20 s.
 test("proxy rejects a mutating /api/** request while the operation lock is held", async () => {
   await acquireOperationLock(rawSqlClient, "export");
+  const startedAt = Date.now();
+  mock.timers.enable({ apis: ["setTimeout", "Date"], now: startedAt });
   try {
-    const response = await proxy(mutatingRequest("/api/channels/sync"));
+    let settled = false;
+    const pending = proxy(mutatingRequest("/api/channels/sync")).finally(() => {
+      settled = true;
+    });
+    // 20 s / 250 ms = 80 polls; the cap only turns a broken wait into a failure instead of a hang.
+    for (let pumps = 0; !settled; pumps++) {
+      assert.ok(pumps < 2_000, "the export-lock wait never ended");
+      for (let i = 0; i < 5 && !settled; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+      if (!settled) mock.timers.tick(250);
+    }
+    const response = await pending;
+    assert.ok(Date.now() - startedAt >= 20_000, "the proxy waited the whole 20 s for the live export lock before refusing");
     assert.equal(response.status, 409);
     const body = await response.json();
     assert.equal(body.error, "operation_lock_held");
   } finally {
+    mock.timers.reset();
     await releaseOperationLock(rawSqlClient);
   }
 });

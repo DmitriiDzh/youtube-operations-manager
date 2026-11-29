@@ -22,6 +22,7 @@ import {
 } from "@/lib/db";
 import { DomainError } from "@/lib/shared-domain";
 import { createAgentProposalServices, type AgentProposalStore, type StoredProposal, type WatchlistPort } from "./services";
+import { migratedTestDbUrl } from "@/test-support/template-db";
 
 // BL-163 (docs/roadmap/plans/WATCHLIST_HYGIENE_PROPOSALS_PLAN.md §3, AC-PR-01..07). The proposal store is the real one on a
 // throwaway libSQL database; the watchlist and the hypotheses are recording fakes, so each test states by hand which change the
@@ -37,7 +38,7 @@ const OWNER = "owner-user";
 
 async function freshDb(): Promise<AppDb> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "agent-proposals-"));
-  const client = createLibsqlClient({ url: `file:${path.join(dir, "test.db")}` });
+  const client = createLibsqlClient({ url: await migratedTestDbUrl(path.join(dir, "test.db")) });
   await initializeDatabaseSchema(client);
   return drizzle(client) as unknown as AppDb;
 }
