@@ -12,14 +12,18 @@
 # chosen ONCE when a run starts: if the RAM disk fills up during the run, tests fail with ENOSPC (loudly: the runner also
 # prints a warning about the full disk) -- nothing moves elsewhere mid-run.
 #
-# Size: the default (DEFAULT_MB below) is the measured peak of one full run's temporary folder plus a margin
-# (docs/DEVELOPMENT_PLAYBOOK.md, test section). The memory is taken only as files are written, up to that size, and is
-# given back by `down`. Never leave it mounted when it is not in use. No sudo needed.
+# Size: the default (DEFAULT_MB below, 1024 MB) is the measured peak of one full run's temporary folder plus a margin:
+# 2026-11-29, 7918 tests at --test-concurrency=2, peak 229 MB of run folder on the T9 (du every 10 s) and 307 MB used on the
+# RAM disk (df), so about 3x headroom. The memory is taken only as files are written, up to that size, and is given back by
+# `down`. Never leave it mounted when it is not in use. No sudo needed.
+# Measured the same day, one full suite each, back to back (`_slotrun.py ytm-fulltest 1 1 -- nice -n 10 taskpolicy -b npm test
+# -- --test-concurrency=2`, load average 3-4): T9 1437 s (7916 pass, 2 fail: the HFS+ mtime flake in
+# analytics-data-sync/sync.test.ts), RAM disk 1256 s (7918 pass) -- about 13% faster, and no test writes to either SSD.
 # Exit code: 0 = done (or status: mounted), 1 = refused or failed (status: not mounted).
 
 NAME="YTM-test-ram"
 MOUNT="/Volumes/$NAME"
-DEFAULT_MB=2048
+DEFAULT_MB=1024
 
 # The RAM device (/dev/diskN) behind the mount, or nothing. Only a device that `hdiutil info` lists as a ram:// image counts.
 ram_device() {
