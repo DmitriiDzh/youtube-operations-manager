@@ -29,6 +29,7 @@ import {
   RECENT_VIDEO_WINDOW_DAYS,
   createMarketIntelligenceServices,
   describePublicChannelSnapshot,
+  withKnownVideoDetails,
 } from "./services";
 import {
   DomainError,
@@ -205,6 +206,7 @@ type VideoSnapshotRow = {
   title: string | null;
   durationSeconds?: number | null;
   liveBroadcastContent?: string | null;
+  categoryId?: string | null;
   source: string;
   createdVia: string;
 };
@@ -372,6 +374,7 @@ function createFakeStore() {
       title?: string | null;
       durationSeconds?: number | null;
       liveBroadcastContent?: string | null;
+      categoryId?: string | null;
       source: string;
       createdVia: string;
     }) {
@@ -391,6 +394,7 @@ function createFakeStore() {
         title: input.title ?? null,
         durationSeconds: input.durationSeconds ?? null,
         liveBroadcastContent: input.liveBroadcastContent ?? null,
+        categoryId: input.categoryId ?? null,
         source: input.source,
         createdVia: input.createdVia,
       });
@@ -972,7 +976,7 @@ function createFixture(overrides?: {
   autoStats?: "batch" | "list";
   /** FO-REQ-0015 item 4: makes the details read (videos.list after a successful batch) fail, or answer with given details. */
   detailsError?: () => Error | null;
-  detailsFor?: (videoId: string) => { durationSeconds: number | null; liveBroadcastContent: string | null };
+  detailsFor?: (videoId: string) => { durationSeconds: number | null; liveBroadcastContent: string | null; categoryId?: string | null };
 }) {
   const store = createFakeStore();
   const feedCalls: unknown[] = [];
@@ -5563,6 +5567,85 @@ test("details: the read stores videos.list rows (600 s, none) and agents see the
   assert.equal(a1.length, 2);
   assert.ok(a1.every((row) => row.durationSeconds === 600 && row.liveBroadcastContent === "none"));
   assert.equal(a1[0].thumbnailUrl, "https://i.ytimg.com/vi/a1/hqdefault.jpg");
+});
+
+// ---- Owner TG 2761: YouTube's snippet.categoryId on competitor video snapshots ----------------------------------------------------------
+
+test("owner TG 2761: the details read stores each video's categoryId as YouTube returned it, null when it returned none; agents see the newest on every row of the video", async () => {
+  const { store, services, setNow, videoSnapshotCalls } = createFixture({
+    now: T0,
+    publicSnapshot: FULL_SNAPSHOT_WITH_VIDEO,
+    playlistPages: [PAGE_A],
+    autoStats: "batch",
+    // a1 is Music ("10"), a2 comes back without a category, the rest are Gaming ("20").
+    detailsFor: (videoId) => ({ durationSeconds: 600, liveBroadcastContent: "none", ...(videoId === "a2" ? {} : { categoryId: videoId === "a1" ? "10" : "20" }) }),
+  });
+  store.setQuotaBudget(100);
+  await services.addToWatchlist({ channelId: VALID_CHANNEL_ID, reason: "r" }, { createdVia: "web_ui" });
+  await services.runCollectionIfStale(RUN_INPUT);
+  const stored = (videoId: string) => store.videoSnapshots.filter((row) => row.videoId === videoId).map((row) => [row.source, row.categoryId]);
+  assert.deepEqual(stored("a1"), [["youtube.videos.list", "10"]]);
+  assert.deepEqual(stored("a2"), [["youtube.videos.list", null]]);
+  assert.deepEqual(stored("a3"), [["youtube.videos.list", "20"]]);
+
+  // Next day the refresh is batch-only (no extra videos.list call): the new rows store no category of their own...
+  setNow(new Date(T0.getTime() + DAY_MS));
+  const callsBefore = videoSnapshotCalls.length;
+  await services.runCollectionIfStale(RUN_INPUT);
+  assert.equal(videoSnapshotCalls.length, callsBefore, "the category costs no extra read");
+  assert.ok(store.videoSnapshots.filter((row) => row.source === "youtube.videos.batchGetStats").every((row) => (row.categoryId ?? null) === null));
+  // ...but every row an agent reads carries the video's known category; a video YouTube gave none stays null.
+  const context = await services.getWatchlistEntryContext({ channelId: VALID_CHANNEL_ID });
+  const read = (videoId: string) => context.videoSnapshots.filter((row) => row.videoId === videoId).map((row) => row.categoryId);
+  assert.deepEqual(read("a1"), ["10", "10"]);
+  assert.deepEqual(read("a2"), [null, null]);
+  assert.deepEqual(read("a50"), ["20", "20"]);
+});
+
+test("owner TG 2761: the videos.list fallback stores categoryId too; a snapshot without one reads back null, never a guessed value", async () => {
+  const now = new Date("2026-09-27T12:00:00.000Z");
+  const viaList = createFixture({
+    now,
+    publicSnapshot: FULL_SNAPSHOT_WITH_VIDEO,
+    uploadsPlaylistVideoIds: ["v1", "v2"],
+    publicVideoSnapshots: [
+      { videoId: "v1", title: "V1", publishedAt: null, viewCount: 7, likeCount: null, commentCount: null, durationSeconds: 59, liveBroadcastContent: "none", categoryId: "22" },
+      { videoId: "v2", title: "V2", publishedAt: null, viewCount: 3, likeCount: null, commentCount: null, durationSeconds: 61, liveBroadcastContent: "none" },
+    ],
+  });
+  viaList.store.setQuotaBudget(100);
+  await viaList.services.addToWatchlist({ channelId: VALID_CHANNEL_ID, reason: "r" }, { createdVia: "web_ui" });
+  await viaList.services.runCollectionIfStale({ credentialRef: { userId: "u1" } });
+  assert.deepEqual(viaList.store.videoSnapshots.map((v) => [v.videoId, v.categoryId]), [["v1", "22"], ["v2", null]]);
+  const context = await viaList.services.getWatchlistEntryContext({ channelId: VALID_CHANNEL_ID });
+  assert.deepEqual(context.videoSnapshots.map((v) => [v.videoId, v.categoryId]), [["v1", "22"], ["v2", null]]);
+});
+
+test("owner TG 2761: withKnownVideoDetails carries the newest videos.list categoryId onto the video's other rows and never invents one", () => {
+  const row = (id: string, videoId: string, day: number, source: string, categoryId: string | null) => ({
+    id,
+    researchChannelId: "UCx",
+    videoId,
+    observedAt: new Date(Date.UTC(2026, 10, day)),
+    viewCount: 1,
+    likeCount: null,
+    commentCount: null,
+    publishedAt: null,
+    title: null,
+    durationSeconds: source === "youtube.videos.list" ? 100 : null,
+    liveBroadcastContent: source === "youtube.videos.list" ? "none" : null,
+    categoryId,
+    source,
+    createdVia: "web_ui",
+  });
+  const out = withKnownVideoDetails([
+    row("1", "a", 1, "youtube.videos.list", "10"),
+    row("2", "a", 2, "youtube.videos.list", "24"),
+    row("3", "a", 3, "youtube.videos.batchGetStats", null),
+    row("4", "b", 3, "youtube.videos.batchGetStats", null),
+  ]);
+  // Each videos.list row keeps its own value; the batch row of `a` gets the newest (day 2: "24"); `b` has none known.
+  assert.deepEqual(out.map((r) => [r.id, r.categoryId]), [["1", "10"], ["2", "24"], ["3", "24"], ["4", null]]);
 });
 
 test("details: a failed read keeps the batch rows (1 unit spent, the run still succeeds) and is tried again on the next run", async () => {

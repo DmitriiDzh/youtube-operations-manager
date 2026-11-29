@@ -429,6 +429,15 @@ per-record "visible to agents" chip editor lives only in a drawer, lists show a 
 `VisibleToPill` in `market-channel-assignment.tsx`, one read per record kind). Web routes only: no MCP tool, schema
 or agent contract changed.
 
+**Competitor video category (owner TG 2761, 2026-11-29, schema v129).** `market_video_snapshots.category_id` (TEXT, nullable) holds
+YouTube's raw `snippet.categoryId`, mapped by `getPublicVideoSnapshots` from the `videos.list` call that already reads the duration
+(no extra quota, no new read category). Like duration, only `youtube.videos.list` rows carry it; `withKnownVideoDetails` puts the
+video's newest category within the 30-day window on its other rows at read time (never copied into storage). The details refresh
+rule (`videosWithFreshDetails`, 20 days) is deliberately unchanged, so videos stored before v129 get a category only when their
+details are read again. `null` = not captured; there is no category-name lookup and no per-channel default (the public Data API has
+none for other channels; callers aggregate over videos). Retention is the row's own (table-level `non_authorized`, whole rows
+deleted), and the device snapshot copies the table by its live columns, so neither needed a change.
+
 ## 35. Watchlist hygiene and agent proposals (BL-163, FO-REQ-0014, ADR 0034 Amendment 1)
 
 Plan: `docs/roadmap/plans/WATCHLIST_HYGIENE_PROPOSALS_PLAN.md`. Schema v74.

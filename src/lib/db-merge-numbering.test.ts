@@ -74,7 +74,8 @@ test("merge numbering: the current schema is 90 with both branches' tables", asy
   // v126: owner TG 4817 package_review_drafts (PACKAGE_REVIEW_PLAN.md AC-TC-03; renumbered from v124 at the merge after v124 producer_call_log and v125 videos.tags_json).
   // v127: BL-278 vidiq_ledger (ADR 0077, VIDIQ_INTEGRATION_PLAN.md stage 1: a new additive migration, not a renumbering).
   // v128: BL-278 stage 2 vidiq_cache (ADR 0077 decision 6, VIDIQ_INTEGRATION_PLAN.md stage 2: a new additive migration, not a renumbering).
-  assert.equal(SCHEMA_CURRENT_VERSION, 128);
+  // v129: owner TG 2761 market_video_snapshots.category_id (a new additive migration, not a renumbering).
+  assert.equal(SCHEMA_CURRENT_VERSION, 129);
   await withDb(async (client) => {
     await initializeDatabaseSchema(client);
     const t = await tables(client);

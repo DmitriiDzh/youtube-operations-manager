@@ -154,7 +154,11 @@ export const GRANTED_PERMISSIONS: readonly PermissionClass[] = ["READ", "DRAFT",
 // 4.30.0 (owner TG 2756): agent_publishing_plan_get / _list as factory_publishing_plan_get 1.57.0 -- a slot the week template dates
 // (dating.source template) reads approval approved_by_template instead of needs_approval: nothing waits for the owner, the upload
 // takes the template's date by itself. The dating rule and the gate are unchanged. Additive.
-export const AGENT_API_VERSION = "4.30.0";
+// 4.31.0 (owner TG 2761): query_market_intelligence -- each videoSnapshots row gains categoryId, YouTube's raw snippet.categoryId of the
+// watchlist video (e.g. "10"; no name lookup), read with its duration by the same videos.list (no extra quota), the newest value within
+// the 30-day window carried onto the video's other rows; null = not captured. The public Data API has no per-channel default category
+// for other channels: aggregate over the videos. research_video_snapshots export files gain the last column categoryId. Additive.
+export const AGENT_API_VERSION = "4.31.0";
 
 /**
  * One entry per capability an agent can actually call today -- never a speculative/planned entry

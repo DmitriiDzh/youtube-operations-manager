@@ -951,7 +951,12 @@ Key MCP tools:
     `getWatchlistEntry`/`listEvidence` separately, found by independent review to double the
     existence check and risk a non-deterministic error shape). Fails with
     `RESEARCH_CHANNEL_NOT_AVAILABLE` (`details: { channelId }`) if `channelId` is not on the
-    watchlist. Local read only. `confidence` on an evidence row is uncalibrated free text, not a
+    watchlist. Local read only. Video category (owner TG 2761, schema v129, Agent API 4.31.0 / Producer 1.39.0, additive): every
+    `videoSnapshots` row has `categoryId: string | null` -- YouTube's raw `snippet.categoryId` (e.g. `"10"`; no name lookup is done),
+    read with the duration by the same `videos.list` details call (no extra quota), so a `youtube.videos.batchGetStats` row shows the
+    video's newest category read within the 30-day window; `null` = not captured (a video whose details were not read since v129 --
+    filled in as its details are read again, within about 30 days -- or YouTube returned none), never guessed. The public Data API has
+    no per-channel default category for another channel: callers aggregate over its videos. `confidence` on an evidence row is uncalibrated free text, not a
     statistical measure — a `fetchPublicSnapshot`-sourced row can read `"high"` even when every
     underlying count was hidden/absent (`docs/roadmap/plans/PHASE_9_PLAN.md` §8, still an open
     vocabulary decision).
@@ -1169,6 +1174,7 @@ nothing. This replaces BL-091's per-capability zones, which are retired in
     device mutation gate first; another's hold → `not_found`; both logged in the worker log, the hold's id as the target).
     Timed comments (owner TG 4817, Agent API 4.29.0, additive): `agent_publishing_plan_get` / `_list` packages gain `reviewTimedComments: [{ atSeconds, time, text }]` as in Factory 1.56.0.
     Template-dated slots (owner TG 2756, Agent API 4.30.0, additive): `agent_publishing_plan_get` / `_list` -- a slot the week template dates reads `approval: "approved_by_template"` (not `needs_approval`) as in Factory 1.57.0.
+    Video category (owner TG 2761, Agent API 4.31.0, additive): `query_market_intelligence` `videoSnapshots` rows gain `categoryId` (see that tool above); `agent_export_research_data`'s video files gain the last column `categoryId` (always empty in `own_video_snapshots`).
     Wait (BL-271, ADR 0075, Agent API 4.25.0, additive): `agent_wait` is `factory_wait` (below) for the bound channel -- `channelId`
     put in when left out, another channel → `CHANNEL_NOT_ACTIVE`, another channel's upload / session / job / request / storyboard /
     render → `not_found` exactly like a missing id. READ; not logged in the worker log; not counted as an MCP call.
@@ -1596,7 +1602,8 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
 
 - **Transport:** as the factory endpoint, with `Authorization: Bearer ytom_pr_...` (the same checks and codes; a channel or factory token is
   401 `AGENT_TOKEN_INVALID` here, and a producer token on `/api/mcp` and `/api/mcp/factory`). Re-verified on every tool call.
-- **Producer API version:** `1.38.0` (owner TG 2756; additive: `producer_publishing_plan_get` / `_list` -- a slot the week template
+- **Producer API version:** `1.39.0` (owner TG 2761; additive: `query_market_intelligence` `videoSnapshots` rows gain `categoryId`,
+  YouTube's raw `snippet.categoryId`, `null` = not captured, as Agent API 4.31.0); `1.38.0` (owner TG 2756; additive: `producer_publishing_plan_get` / `_list` -- a slot the week template
   dates reads `approval: "approved_by_template"` instead of `needs_approval`, as Factory 1.57.0); `1.37.0` (BL-278 stage 2, ADR 0077 decision 8; additive: `producer_vidiq_tools`, `producer_vidiq_call` (permission
   `VIDIQ_RESEARCH`) and `producer_vidiq_balance`, `vidiqTools` in `producer_get_capabilities`, below); `1.36.0` (BL-280, FO-REQ-0062 B; additive: every clip of the clip review tools gains `source`, below; the
   clip decision file gains «Clip SHA-256» / «Submitted at»); `1.35.0` (BL-279, owner TG 4963/4964, ADR 0072 amendment 2; additive: `producer_video_category_fix`

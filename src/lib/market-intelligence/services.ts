@@ -260,6 +260,8 @@ export function withKnownVideoDetails<T extends StoredMarketVideoSnapshotForServ
       ...row,
       durationSeconds: row.durationSeconds ?? known.durationSeconds ?? null,
       liveBroadcastContent: row.liveBroadcastContent ?? known.liveBroadcastContent ?? null,
+      // Owner TG 2761: only a videos.list row carries the category, so the other rows of the video show its newest one.
+      categoryId: row.categoryId ?? known.categoryId ?? null,
     };
   });
 }
@@ -323,6 +325,7 @@ type StoredMarketVideoSnapshotForService = {
   title: string | null;
   durationSeconds?: number | null;
   liveBroadcastContent?: string | null;
+  categoryId?: string | null;
   source: string;
   createdVia: string;
 };
@@ -407,6 +410,7 @@ function toMarketVideoSnapshot(row: StoredMarketVideoSnapshotForService): Market
     title: row.title,
     durationSeconds: row.durationSeconds ?? null,
     liveBroadcastContent: row.liveBroadcastContent ?? null,
+    categoryId: row.categoryId ?? null,
     thumbnailUrl: youtubeThumbnailUrl(row.videoId),
     source: row.source,
   };
@@ -734,6 +738,7 @@ type ServiceDependencies = {
     title?: string | null;
     durationSeconds?: number | null;
     liveBroadcastContent?: string | null;
+    categoryId?: string | null;
     source: string;
     createdVia: string;
   }): Promise<void>;
@@ -1562,6 +1567,8 @@ export function createMarketIntelligenceServices(deps: ServiceDependencies) {
                 // Operator request 2026-10-04: raw values only, null when the fetch did not return them (never 0).
                 durationSeconds: videoSnapshot.durationSeconds ?? null,
                 liveBroadcastContent: videoSnapshot.liveBroadcastContent ?? null,
+                // Owner TG 2761: YouTube's raw snippet.categoryId from the same videos.list read (no extra quota); null when not returned.
+                categoryId: videoSnapshot.categoryId ?? null,
                 source: detailedIds.has(videoSnapshot.videoId) ? VIDEO_DETAILS_SOURCE : statsSource,
                 createdVia: "web_ui",
               });

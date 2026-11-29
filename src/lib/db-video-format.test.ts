@@ -18,6 +18,17 @@ test("a market video snapshot stores the raw duration and live state; one insert
   assert.equal(byId.s2.liveBroadcastContent, null);
 });
 
+test("owner TG 2761 (v129): a market video snapshot stores YouTube's raw categoryId; one inserted without it reads back NULL", async () => {
+  const researchChannelId = "UC_research_cat";
+  await insertResearchChannel({ id: researchChannelId, reason: "test", createdVia: "web_ui" });
+  await insertMarketVideoSnapshot({ id: "c1", researchChannelId, videoId: "v1", categoryId: "10", source: "youtube.videos.list", createdVia: "web_ui" });
+  await insertMarketVideoSnapshot({ id: "c2", researchChannelId, videoId: "v2", source: "youtube.videos.batchGetStats", createdVia: "web_ui" });
+  const rows = await listMarketVideoSnapshotsByChannel(researchChannelId);
+  const byId = Object.fromEntries(rows.map((r) => [r.id, r]));
+  assert.equal(byId.c1.categoryId, "10");
+  assert.equal(byId.c2.categoryId, null);
+});
+
 test("own video: liveBroadcastContent round-trips through the sync upsert and survives a video-details targeted patch", async () => {
   await upsertChannel({ channelId: "UC_vf", title: "T", thumbnailUrl: null, uploadsPlaylistId: "UU_vf", connectedUserId: null });
   await upsertVideos(

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { WatchlistContextForExport } from "./contracts";
+import { VIDEO_SNAPSHOT_COLUMNS, type WatchlistContextForExport } from "./contracts";
 import { buildChannelSnapshotRows, buildOwnVideoRows, buildVideoSnapshotRows, computeResearchFileExpiry, summarizeVideoSnapshots } from "./rows";
 
 // Fixture values and expected rows are written by hand (AGENTS.md §L); the 30-day arithmetic is done by hand: 2026-09-20 + 30 days = 2026-10-20.
@@ -73,6 +73,7 @@ test("video rows: one per snapshot with null kept as null; the channel label fal
     title: null,
     durationSeconds: null,
     liveBroadcastContent: null,
+    categoryId: null,
   });
   assert.equal(rows[2].channel, "UCnone");
   assert.equal(rows[2].videoId, "v9");
@@ -96,6 +97,7 @@ test("own channel rows: only public videos, published date normalised to ISO, ob
       title: "Pub",
       durationSeconds: null,
       liveBroadcastContent: null,
+      categoryId: null,
     },
   ]);
   assert.deepEqual(Object.keys(own[0]), Object.keys(buildVideoSnapshotRows([neiro])[0]));
@@ -136,4 +138,19 @@ test("operator request 2026-10-04: duration and live state are carried as stored
   ]);
   assert.equal(own[0].durationSeconds, 7200);
   assert.equal(own[0].liveBroadcastContent, "upcoming");
+});
+
+test("owner TG 2761: a competitor row carries the snapshot's categoryId as stored, empty (null) when not captured; own rows always null", () => {
+  const withCategory: WatchlistContextForExport = {
+    ...neiro,
+    videoSnapshots: [{ ...neiro.videoSnapshots[0], categoryId: "10" }, neiro.videoSnapshots[1]],
+  };
+  const rows = buildVideoSnapshotRows([withCategory]);
+  assert.equal(rows[0].categoryId, "10");
+  assert.equal(rows[1].categoryId, null);
+  assert.equal(VIDEO_SNAPSHOT_COLUMNS[VIDEO_SNAPSHOT_COLUMNS.length - 1], "categoryId", "appended after the existing columns");
+  const own = buildOwnVideoRows({ channelId: "UCown", title: "Mine" }, [
+    { videoId: "a", publishedAt: "2026-09-01T10:00:00Z", privacyStatus: "public", title: "Pub", viewCount: 1, likeCount: 0, commentCount: 0, lastSyncedAt: new Date("2026-10-03T12:00:00Z") },
+  ]);
+  assert.equal(own[0].categoryId, null);
 });
