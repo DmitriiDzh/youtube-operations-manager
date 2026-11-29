@@ -91,6 +91,7 @@ export async function sweepStaleTestRunRoots(baseDir, { now, isAlive = isPidAliv
  * Owner, Telegram 4903 (2026-11-25): test runs wrote ~60 GB per hour of testing to the Mac's internal SSD, almost all of it
  * temporary databases and folders. Where a test run's folder goes:
  *   - `YTM_TEST_TMP=<folder>`: that folder (created if missing); `YTM_TEST_TMP=system`: the system temp folder;
+ *   - otherwise, on macOS, when the opt-in test RAM disk is mounted and writable: `/Volumes/YTM-test-ram` (E1, below);
  *   - otherwise, on macOS, when the external T9 disk is mounted: `<T9>/YouTube/00 Tools/_ytm-test-tmp`;
  *   - otherwise the system temp folder (other computers, Windows, Linux, CI).
  * "Mounted" means the `00 Tools` folder exists and sits on another volume than the system temp folder: an unmounted disk
@@ -100,15 +101,68 @@ export const T9_TOOLS_DIR = "/Volumes/Samsung T9/YouTube/00 Tools";
 export const T9_TEST_TEMP_DIR_NAME = "_ytm-test-tmp";
 
 /**
- * @param {{ env: Record<string, string | undefined>; platform: string; systemTmp: string; isOtherVolumeDir: (dir: string) => boolean }} input
- * @returns {{ base: string; source: "env" | "t9" | "system" }}
+ * Test-suite audit 2026-11-29 (E1, owner TG 5152): an opt-in RAM disk for the run's folder, made and removed by
+ * `scripts/macos/test-ramdisk.sh up|down`. When it is mounted (a real mount, not a leftover folder on the internal disk),
+ * writable and has at least 256 MB free (isUsableRamDiskState), it comes before the T9; `YTM_TEST_TMP` still wins. The run
+ * folder goes directly inside the mount.
  */
-export function testRunBaseDir({ env, platform, systemTmp, isOtherVolumeDir }) {
+export const RAM_DISK_DIR = "/Volumes/YTM-test-ram";
+
+/**
+ * @param {{ env: Record<string, string | undefined>; platform: string; systemTmp: string; isOtherVolumeDir: (dir: string) => boolean; isUsableRamDisk?: (dir: string) => boolean }} input
+ * @returns {{ base: string; source: "env" | "ramdisk" | "t9" | "system" }}
+ */
+export function testRunBaseDir({ env, platform, systemTmp, isOtherVolumeDir, isUsableRamDisk = () => false }) {
   const override = (env.YTM_TEST_TMP ?? "").trim();
   if (override === "system") return { base: systemTmp, source: "system" };
   if (override !== "") return { base: path.resolve(override), source: "env" };
+  if (platform === "darwin" && isUsableRamDisk(RAM_DISK_DIR)) return { base: RAM_DISK_DIR, source: "ramdisk" };
   if (platform === "darwin" && isOtherVolumeDir(T9_TOOLS_DIR)) return { base: path.join(T9_TOOLS_DIR, T9_TEST_TEMP_DIR_NAME), source: "t9" };
   return { base: systemTmp, source: "system" };
+}
+
+/** A RAM disk with less free space than this when a run starts is not chosen (the T9 / system temp folder is used instead). */
+export const RAM_DISK_MIN_FREE_BYTES = 256 * 1024 * 1024;
+
+/**
+ * Whether the RAM disk may take this run: a real mount (another volume than the system temp folder), writable by this
+ * account, and with at least {@link RAM_DISK_MIN_FREE_BYTES} free (unknown free space counts as not enough).
+ * @param {{ otherVolume: boolean; writable: boolean; freeBytes: number | null }} state
+ */
+export function isUsableRamDiskState({ otherVolume, writable, freeBytes }) {
+  return otherVolume && writable && freeBytes !== null && freeBytes >= RAM_DISK_MIN_FREE_BYTES;
+}
+
+/** Below this much free space at any moment of a run, the runner warns that the RAM disk filled up (ENOSPC failures). */
+export const RAM_DISK_LOW_FREE_BYTES = 64 * 1024 * 1024;
+
+/**
+ * The lowest free space seen during a run. Tests remove their own temporary folders as they finish, so the free space at the
+ * end says nothing about whether the disk filled up meanwhile: the runner samples it every second and keeps the minimum.
+ * A failed reading (null) is ignored; `min()` is null until one reading succeeded.
+ */
+export function createFreeSpaceTracker() {
+  let lowest = null;
+  return {
+    /** @param {number | null} freeBytes */
+    observe(freeBytes) {
+      if (freeBytes === null || !Number.isFinite(freeBytes)) return;
+      if (lowest === null || freeBytes < lowest) lowest = freeBytes;
+    },
+    min: () => lowest,
+  };
+}
+
+/**
+ * The loud end-of-run message when the run's folder was on the RAM disk and it was (nearly) full at some point of the run,
+ * or null. A full RAM disk makes tests fail with ENOSPC; the run never moves elsewhere mid-run, so this only says why they
+ * failed.
+ * @param {{ source: string; minFreeBytes: number | null; base: string }} input
+ */
+export function ramDiskFullWarning({ source, minFreeBytes, base }) {
+  if (source !== "ramdisk" || minFreeBytes === null || minFreeBytes >= RAM_DISK_LOW_FREE_BYTES) return null;
+  const mb = Math.floor(minFreeBytes / (1024 * 1024));
+  return `[run-tests] WARNING: the test RAM disk ${base} was full during this run (lowest free space ${mb} MB): failures above may be ENOSPC, not real ones. Make it bigger (scripts/macos/test-ramdisk.sh down, then up <MB>) or run 'scripts/macos/test-ramdisk.sh down' to use the default folder.`;
 }
 
 /** The environment a test run gets: every name the system reads its temporary folder from points at the run's folder. */

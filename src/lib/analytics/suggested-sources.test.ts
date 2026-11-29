@@ -31,6 +31,7 @@ import { createSuggestedSourceServices, gateSuggestedSourceCollection, MAX_TITLE
 import { planDueTrafficDetails } from "./traffic-source-details";
 import type { BreakdownState } from "./breakdowns";
 import type { MilestoneVideo } from "./milestones";
+import { migratedTestDbUrl } from "@/test-support/template-db";
 
 // BL-191 (docs/roadmap/plans/SUGGESTED_SOURCES_PLAN.md §3, AC-SS-01..08). The schedule is BL-169's (VIDEO_SEARCH_TERMS_PLAN.md §3),
 // so the expected dates below are the ones worked out by hand there, now for the `suggested:` subjects: Pacific dates; the latest day is
@@ -109,7 +110,7 @@ test("AC-SS-02 (AC-ST-09, cap): at most 100 queries a run", () => {
 
 async function freshDb(): Promise<{ db: AppDb; client: ReturnType<typeof createLibsqlClient> }> {
   const dir = await mkdtemp(path.join(os.tmpdir(), "suggested-sources-"));
-  const client = createLibsqlClient({ url: `file:${path.join(dir, "t.db")}` });
+  const client = createLibsqlClient({ url: await migratedTestDbUrl(path.join(dir, "t.db")) });
   await initializeDatabaseSchema(client);
   return { db: drizzle(client) as unknown as AppDb, client };
 }

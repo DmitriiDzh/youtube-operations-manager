@@ -17,9 +17,10 @@ import { listPublishedSnapshotIds, createStagingDir, writeManifest } from "./ada
 import { copyDatabaseConsistently } from "@/lib/db-backup";
 import { SnapshotError, SNAPSHOT_DEVICE_LOCAL_TABLES, SNAPSHOT_TRANSFERRED_TABLES } from "./contracts";
 import { withTempDir } from "@/test-support/temp-dir";
+import { migratedTestDbUrl } from "@/test-support/template-db";
 
 async function makeClient(dir: string, name: string): Promise<Client> {
-  const client = createLibsqlClient({ url: `file:${path.join(dir, name)}` });
+  const client = createLibsqlClient({ url: await migratedTestDbUrl(path.join(dir, name)) });
   await initializeDatabaseSchema(client);
   return client;
 }
