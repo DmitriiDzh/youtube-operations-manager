@@ -65,7 +65,6 @@ export function VidiqSettings() {
       return body as T;
       function errorTextOf(value: unknown): string {
         const code = (value as { error?: unknown })?.error;
-        if (code === "remote_access_mac_only") return t("vidiq.key.macOnly");
         return typeof code === "string" && code.startsWith("vidiq_") ? t(`errors.${code}` as UiTextKey) : t("vidiq.failed");
       }
     },

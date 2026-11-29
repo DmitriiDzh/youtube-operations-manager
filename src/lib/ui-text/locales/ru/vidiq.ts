@@ -14,7 +14,6 @@ export const vidiq: Record<keyof typeof en, string> = {
   "vidiq.key.clearDescription": "Ключ будет удалён с этого компьютера, vidIQ выключится. Журнал останется.",
   "vidiq.key.removed": "Ключ удалён.",
   "vidiq.key.hint": "Ключ, оканчивающийся на {hint}",
-  "vidiq.key.macOnly": "Ключ можно ввести только на самом Маке.",
   "vidiq.key.fileMissing": "Файл ключа секретов этого компьютера отсутствует: введите ключ заново.",
   "vidiq.key.fileInvalid": "Файл ключа секретов этого компьютера повреждён: удалите ключ и введите его заново.",
   "vidiq.switch.label": "Использовать vidIQ на этом компьютере",
