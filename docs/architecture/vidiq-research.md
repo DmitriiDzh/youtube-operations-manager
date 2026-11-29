@@ -40,6 +40,55 @@ the ledger are the only gate); the key on the Mac only.
 - **Key handling.** Device-secret slot `vidiq` (ADR 0042), hint = last 4 characters, saved only after a free `vidiq_balance` with it
   succeeds; never in a log, an answer, an error, the ledger, `app_settings` or browser code (sentinel tests). The snapshot carries the
   slot's version, so a new key discards it. The key route is Mac-only (`src/proxy.ts`).
-- **Limits of stage 1.** No Producer tools, no cache, no job status transitions (a `job_pending` row counts its stated cost until stage
-  2 polls it), no Research sub-tab. The fixture is the 2026-11-26 contract; a vidIQ change refuses the affected tool until a new dated
-  fixture and reviewed pins land.
+- **Contract changes.** The fixture is the 2026-11-26 contract; a vidIQ change refuses the affected tool until a new dated fixture and
+  reviewed pins land.
+
+### Stage 2: the cache, jobs and the Producer tools
+
+- **Call order, step 4.** After the static checks (and, for `vidiq_job_poll`, the pollable-job check) a fresh row of `vidiq_cache`
+  for the same cache key answers at 0 credits with a `cache_hit` ledger row (`creditsUsed: 0`, stated 0), before the overcharge and
+  live drift checks, `maxCredits` and the budget: nothing is sent, so none of them applies (plan §5 stage 1, step 4). `refresh: true`
+  skips the lookup. After the stated cost, `maxCredits` refuses a call that would be sent (`vidiq_max_credits_exceeded`, before the
+  budget). A stage 1 test that repeated the same call to prove an overcharge block now passes `refresh: true` (a plain repeat is a hit).
+- **Cache key and storage.** `vidiqCacheKey` = SHA-256 of `tool + "\n" + canonical JSON` (sorted keys; null, undefined, empty strings
+  and top-level `userGoal` dropped -- the same canonical text whose hash the ledger stores). TTL per tool from `contract.ts`, capped at
+  30 days in the service and by the table's CHECK. `fetched_at` / `expires_at` are unix SECONDS, because the 30-day retention pass
+  (`youtube-data-policy`, classification `non_authorized`, clock `fetched_at`) compares in seconds; that pass and the backup scrub delete
+  rows past 30 days, and a write deletes rows already expired. Stored: vidIQ's body (structured content, or its JSON text) without
+  `_credits`; never `_meta`, never an `isError` answer, never `vidiq_balance` / `vidiq_job_poll`. Device-local, not synced, not in the
+  research export (vidIQ's terms §5(t) forbid redistributing).
+- **Single-flight.** Every call runs under the module's per-process lock, so an identical second call waits and then hits the cache. A
+  first call that fails caches nothing (the second is sent); `refresh: true` calls are each sent. An identical call (no `refresh`)
+  while its job is still running -- a `job_pending` row of the same tool and argument hash, recorded within the tool's TTL -- is
+  answered with that job at 0 credits (`cached: true`, `job: { mcpJobId, status: "inprogress" }`, a `cache_hit` row); nothing is sent.
+- **Asynchronous jobs.** A `vidiq_comment_insights` answer with `mcpJobId` makes its row `job_pending` and writes a placeholder cache
+  row keyed by the job id (`jobPlaceholderKey`: SHA-256 of `job\n<mcpJobId>`; `result_json` NULL, the starting call's tool and
+  canonical arguments), never served. Being keyed by the job, it never replaces the call's cached answer (that stays until a new job
+  completes, so `refresh` loses nothing) and each job settles only its own placeholder. It keeps the arguments out of the ledger
+  (hash-only by design) while surviving a restart. A poll is allowed for the newest row with that job id that is `job_pending`, or
+  `failed` with `vidiq_job_failed` / `vidiq_job_expired` while its credits are unknown or above 0 (the refund may still land); a poll
+  of a job that already completed is `vidiq_job_completed` (nothing sent; repeat the starting call to read the cached result), any
+  other id `vidiq_job_unknown`. The poll's `status`: `completed` stores `result` under the starting call's cache key (from the
+  placeholder's tool and canonical arguments), drops the placeholder and marks the row `ok`; `failed` / `expired` mark it `failed` and
+  drop the placeholder; `refunded: true` (with any status) or status `refunded` sets credits 0. The poll itself is a free `ok` row with
+  no job id. A free call (a poll, `trend_categories`) is never refused by the budget, even an over-spent one. A cache write that fails
+  is logged with fixed text and never loses the call's answer (its charge is already in the ledger).
+- **Producer tools.** `src/mcp/server.ts` registers `producer_vidiq_tools`, `producer_vidiq_call` and `producer_vidiq_balance`
+  (`producer-only`, `PRODUCER_VIDIQ_TOOLS`, Producer API 1.37.0, permission `VIDIQ_RESEARCH`); each calls `ProducerSession.vidiq.*`,
+  which `producer-mcp-endpoint/session-deps.ts` wires to the module's `listTools` / `producerCall` / `producerBalance` through a
+  dynamic import on first use (AGENTS.md §M: a failing module answers only these tools with its error). The general Producer wrapper
+  logs every call in `producer_call_log`. The answer is the envelope `{ source: "vidIQ (third-party estimate)", tool, cached,
+  fetchedAt, creditsSpent, isError, balance, budget, job?, data }`; `data` is untrusted third-party text (RISK-162). The tool list
+  publishes only the pinned schemas, never vidIQ's live descriptions. Send-to-watchlist is the existing `producer_propose
+  watchlist.add`; RISK-122 names vidIQ as a source of numbers a proposal's text may quote.
+
+### Stage 3: the Research sub-tab
+
+- **Routes** (Web session; not Mac-only, they never carry the key): `GET /api/vidiq/tools` (the module's `listTools`), `POST
+  /api/vidiq/preview` (static checks, a cache lookup and the same running-job lookup as the call path -- one function,
+  `runningJobFor`, so a join shows as 0 credits with `runningJob`; no network, no ledger row, so typing never fills the ledger), `POST
+  /api/vidiq/call` (`ownerCall`: caller `owner` stamped in the module; a body naming a caller is refused by the strict schema).
+- **UI.** `research-vidiq-panel.tsx` talks only to those routes and to the existing `POST /api/market-intelligence/channels`
+  (`addToWatchlist`, `createdVia: web_ui` stamped by that route) for «Добавить в список наблюдения» with a required reason; the pure
+  form and table helpers are in `research-vidiq-model.ts`. `research-tab.tsx` reads the switch from the local `GET /api/vidiq`, hides the
+  sub-tab button while it is off, and sends `/research/vidiq` to Channels then.

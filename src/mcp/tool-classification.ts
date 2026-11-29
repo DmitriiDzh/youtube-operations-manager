@@ -215,4 +215,8 @@ export const MCP_TOOL_CLASSIFICATION: Readonly<Record<string, McpToolClass>> = O
   // BL-279 (owner TG 4963/4964): the category fix (a YouTube write, METADATA_WRITE) and the publishing fields check (a read).
   producer_video_category_fix: "producer-only",
   producer_video_publishing_check: "producer-only",
+  // BL-278 stage 2 (ADR 0077 decision 8): vidIQ research for the Producer only; never a channel agent or the factory.
+  producer_vidiq_tools: "producer-only",
+  producer_vidiq_call: "producer-only",
+  producer_vidiq_balance: "producer-only",
 });

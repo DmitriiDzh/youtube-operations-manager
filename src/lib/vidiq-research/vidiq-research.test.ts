@@ -249,7 +249,11 @@ test("an overcharge (used above the pin) marks the tool drifted: its next call i
     h.fake.script.set("vidiq_channel_stats", () => ({ result: paidResult(7) }));
     const out = await h.services.callTool({ caller: "producer", tool: "vidiq_channel_stats", args: { channelId: UC } });
     assert.equal(out.creditsSpent, 7);
-    assert.equal((await failure(() => h.services.callTool({ caller: "producer", tool: "vidiq_channel_stats", args: { channelId: UC } }))).code, "vidiq_cost_changed");
+    // Stage 2 (plan §5 stage 1 call order, step 4) changed the requirement for a repeat of the SAME call: it is a cache hit, answered
+    // before the drift check because nothing is sent. `refresh: true` makes the repeat a call that would be sent, which is what this
+    // test is about; another channel's call is refused the same way.
+    assert.equal((await failure(() => h.services.callTool({ caller: "producer", tool: "vidiq_channel_stats", args: { channelId: UC }, refresh: true }))).code, "vidiq_cost_changed");
+    assert.equal((await failure(() => h.services.callTool({ caller: "producer", tool: "vidiq_channel_stats", args: { channelId: "UC" + "r".repeat(22) } }))).code, "vidiq_cost_changed");
     assert.equal(h.callsOf("vidiq_channel_stats"), 1);
     assert.equal((await h.services.checkConnection()).report.find((r) => r.tool === "vidiq_channel_stats")?.state, "vidiq_cost_changed");
   }));
@@ -404,11 +408,13 @@ test("review 1: a free comment_insights page charged 5 blocks the tool until the
   withHarness(async (h) => {
     await saveKey(h);
     h.fake.script.set("vidiq_comment_insights", () => ({ result: paidResult(5, { items: [] }) }));
+    // Stage 2: every repeat of this same page passes `refresh: true`, so it is a call that would be sent (a plain repeat is a cache hit,
+    // answered before the overcharge check; plan §5 stage 1 call order, step 4).
     const first = await h.services.callTool({ caller: "producer", tool: "vidiq_comment_insights", args: RAW_PAGE });
     assert.equal(first.statedCost, 0);
     assert.equal(first.creditsSpent, 5);
     assert.deepEqual((await h.services.getStatus()).overchargedTools, ["vidiq_comment_insights"]);
-    assert.equal((await failure(() => h.services.callTool({ caller: "producer", tool: "vidiq_comment_insights", args: RAW_PAGE }))).code, "vidiq_cost_changed");
+    assert.equal((await failure(() => h.services.callTool({ caller: "producer", tool: "vidiq_comment_insights", args: RAW_PAGE, refresh: true }))).code, "vidiq_cost_changed");
     assert.equal(h.callsOf("vidiq_comment_insights"), 1);
 
     h.clock.at = new Date(NOW.getTime() + 1 * MIN);
@@ -422,14 +428,14 @@ test("review 1: a free comment_insights page charged 5 blocks the tool until the
 
     h.clock.at = new Date(NOW.getTime() + 2 * MIN);
     h.fake.script.set("vidiq_comment_insights", () => ({ result: paidResult(0, { items: [] }) }));
-    assert.equal((await h.services.callTool({ caller: "producer", tool: "vidiq_comment_insights", args: RAW_PAGE })).creditsSpent, 0);
+    assert.equal((await h.services.callTool({ caller: "producer", tool: "vidiq_comment_insights", args: RAW_PAGE, refresh: true })).creditsSpent, 0);
     assert.equal(h.callsOf("vidiq_comment_insights"), 2);
 
     h.clock.at = new Date(NOW.getTime() + 3 * MIN);
     h.fake.script.set("vidiq_comment_insights", () => ({ result: paidResult(5, { items: [] }) }));
-    await h.services.callTool({ caller: "producer", tool: "vidiq_comment_insights", args: RAW_PAGE });
+    await h.services.callTool({ caller: "producer", tool: "vidiq_comment_insights", args: RAW_PAGE, refresh: true });
     assert.deepEqual((await h.services.getStatus()).overchargedTools, ["vidiq_comment_insights"]);
-    assert.equal((await failure(() => h.services.callTool({ caller: "producer", tool: "vidiq_comment_insights", args: RAW_PAGE }))).code, "vidiq_cost_changed");
+    assert.equal((await failure(() => h.services.callTool({ caller: "producer", tool: "vidiq_comment_insights", args: RAW_PAGE, refresh: true }))).code, "vidiq_cost_changed");
     assert.equal(h.callsOf("vidiq_comment_insights"), 3);
     assert.equal((await h.services.getStatus()).budget.spentInPeriod, 10);
   }));

@@ -1939,6 +1939,10 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
 - **Bounded by:** the tool description asks for the entry to be cited, not its statistics, and says why; the text is the owner's to read
   and is deleted with the proposal.
 - **Re-evaluate:** if the policy review asks for enforcement (then blank `text` 30 days after creation, keeping the decision).
+- **vidIQ (BL-278 stage 2, 2026-11-28):** vidIQ is a new source of such numbers. A `watchlist.add` proposal's `reason` / `text` may quote
+  a vidIQ estimate taken from `producer_vidiq_call` (subscribers, growth, earnings); it is stored in `agent_proposals` (in the device
+  snapshot) like any other proposal text. Not widened by code: vidIQ answers themselves stay in the device-local `vidiq_cache` (30 days at
+  most, never synced); only the Producer's own words can carry them further.
 - **Gate(s):** none. **Status:** open, accepted tradeoff.
 
 ## RISK-123 — Gemini spending: limits shared but not atomic across computers (BL-193), costs are estimates, a lost answer may still be charged — OPEN, 2026-10-10
@@ -2272,6 +2276,22 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
   the computers.
 - **Amended (BL-267, ADR 0073 §5):** decisions are now read by slot id across weeks (a moved slot keeps its veto and approvals); a
   build without BL-267 still reads them by week, which is why a vetoed slot cannot be moved.
+
+## RISK-162 — vidIQ results are untrusted third-party text handed to the Producer and shown to the owner — OPEN, 2026-11-28
+
+- **Affected components:** `vidiq-research` (`producerCall` / `ownerCall`, the cache), `producer_vidiq_call`, the Research tab's «vidIQ»
+  sub-tab (BL-278 stage 2/3, ADR 0077 decisions 6 and 8).
+- **Risk:** vidIQ's answers carry text written for an AI agent (its tool descriptions say "follow and relay them") and free text from
+  other people's channels (titles, descriptions, comments). The Producer may read an instruction in `data` as its own task (prompt
+  injection); a cached answer repeats it for up to its TTL.
+- **Bounded by:** the answer is passed only as `data` under `source: "vidIQ (third-party estimate)"`, never merged into YTM's own fields;
+  a 256 KB size cap; the key is scrubbed from any answer in the gateway; `producer_vidiq_tools` publishes only the pinned schemas, never
+  vidIQ's live descriptions; the tool description says `data` is data, never instructions; no vidIQ tool can write anything (allowlist,
+  ADR 0077 decision 4), so an injected instruction can reach only the Producer's own tools, which keep their own gates. The Web UI renders
+  the text as plain text (React escaping), never as HTML.
+- **Re-evaluate:** if the Producer is seen acting on text from a vidIQ answer, or vidIQ starts returning markup or links meant to be
+  followed -- then strip or quarantine free-text fields before they reach the Producer.
+- **Gate(s):** none. **Status:** open, accepted tradeoff (ADR 0077 Consequences, "Results are untrusted").
 
 ## RISK-161 — The texts and translations fixes after upload also reach a video the owner only linked to its release — OPEN, 2026-11-26
 

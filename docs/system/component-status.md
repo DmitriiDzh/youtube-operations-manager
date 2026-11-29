@@ -2,10 +2,11 @@
 
 ## 4. Статус компонентов
 
-### 2.9bs vidIQ (BL-278, ADR 0077) — **этап 1 IMPLEMENTED на ветке `feature/vidiq-integration`, не влито**
+### 2.9bs vidIQ (BL-278, ADR 0077) — **этап 1 IMPLEMENTED (в `dev` cb2812fd); этапы 2–3 IMPLEMENTED на ветке `feature/vidiq-stage2-3`, не влиты**
 - Шлюз `src/lib/vidiq-gateway/`, модуль `src/lib/vidiq-research/`, ключ в слоте `vidiq` (только Мак), журнал `vidiq_ledger` (v127),
-  бюджет и снимок баланса, карточка в Настройки → Облачные API (подробно `docs/system/vidiq-research.md` §2.9bt). Платных
-  потребителей нет; инструменты Продюсера, кэш и подвкладка Исследований — этапы 2–3 (**PLANNED**, не назначены).
+  бюджет и снимок баланса, карточка в Настройки → Облачные API (подробно `docs/system/vidiq-research.md` §2.9bt).
+- Этап 2: кэш `vidiq_cache` (v128), задания `comment_insights`, инструменты Продюсера `producer_vidiq_tools` / `_call` / `_balance`
+  (Producer API 1.37.0). Этап 3: подвкладка «vidIQ» в Исследованиях. Живая приёмка (§8 плана) — после влития и перезапуска.
 
 ### 2.9br2 Настройки публикации канала: статус (BL-279, ADR 0072 поправка 2) — **IMPLEMENTED на ветке** `feature/channel-publishing-defaults` (не в dev)
 - Защита загрузки `publishing_settings_not_saved`, исправление категории (`package-category.ts`, владелец на «Главной» и

@@ -13,6 +13,7 @@ import { MusicChartPanel } from "./music-chart-panel";
 import { AgentProposalsPanel } from "./agent-proposals-panel";
 import { MarketResearchRequestsPanel } from "./market-research-requests-panel";
 import { MarketCollectionRequestsPanel } from "./market-collection-requests-panel";
+import { ResearchVidiqPanel } from "./research-vidiq-panel";
 
 // BL-140 (docs/roadmap/plans/RESEARCH_TAB_REDESIGN_PLAN.md §4; owner, Telegram 2026-10-06, msgs 1821/1827/1829): the
 // Research tab as a summary line plus sub-tabs, instead of nine stacked panels. Every sub-tab stays mounted and is only
@@ -139,6 +140,30 @@ export function ResearchTab({
     setTab(next);
   }
 
+  // BL-278 stage 3: the «vidIQ» sub-tab exists only while the vidIQ module is on (its local status route; nothing is sent to vidIQ).
+  // null = not known yet. An address naming the sub-tab while the module is off opens Channels instead.
+  const [vidiqEnabled, setVidiqEnabled] = useState<boolean | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/vidiq");
+        const body = (await res.json().catch(() => null)) as { enabled?: unknown } | null;
+        const enabled = res.ok && body?.enabled === true;
+        if (cancelled) return;
+        setVidiqEnabled(enabled);
+        if (!enabled && tab === "vidiq") setTab("channels", { replace: true });
+      } catch {
+        if (cancelled) return;
+        setVidiqEnabled(false);
+        if (tab === "vidiq") setTab("channels", { replace: true });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, setTab]);
+
   const onChanged = useCallback(() => void refreshRef.current?.(), []);
 
   const pending = summary?.pending.total ?? 0;
@@ -172,7 +197,7 @@ export function ResearchTab({
       )}
 
       <div className="inline-flex flex-wrap gap-1 rounded-lg bg-zinc-950 p-1" role="tablist" aria-label={t("research.sections.aria")}>
-        {RESEARCH_TABS.map((item) => (
+        {RESEARCH_TABS.filter((item) => item.value !== "vidiq" || vidiqEnabled === true).map((item) => (
           <button
             key={item.value}
             type="button"
@@ -238,6 +263,13 @@ export function ResearchTab({
           </FeatureErrorBoundary>
         </div>
       </div>
+      {vidiqEnabled === true && (
+        <div className={tab === "vidiq" ? "space-y-6" : "hidden"}>
+          <FeatureErrorBoundary label={t("research.boundary.vidiq")}>
+            <ResearchVidiqPanel active={tab === "vidiq"} />
+          </FeatureErrorBoundary>
+        </div>
+      )}
     </div>
   );
 }

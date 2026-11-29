@@ -20,6 +20,7 @@ export const research = {
   "research.boundary.musicChart": "Research — Music chart",
   "research.boundary.topics": "Research — Topics",
   "research.boundary.trends": "Research — Trends",
+  "research.boundary.vidiq": "Research — vidIQ",
 
   // Watchlist (Channels sub-tab).
   "watchlist.status.current": "Up to date",

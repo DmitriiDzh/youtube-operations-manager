@@ -92,6 +92,9 @@ export const YOUTUBE_DATA_CLASSIFICATION: Readonly<Record<string, YoutubeDataCla
     "public statistics of watchlist channels from channels.list",
     { apiRowsWhere: apiSourceWhere }
   ),
+  // BL-278 stage 2 (ADR 0077 decision 6): vidIQ answers about other people's channels and videos (third-party estimates of YouTube data,
+  // under YouTube's terms per vidIQ's own terms): at most 30 days by fetched_at (seconds), every row.
+  vidiq_cache: nonAuthorized("fetched_at", "vidIQ answers (third-party estimates about other people's channels and videos), kept so a repeated question costs no credits (BL-278, ADR 0077 decision 6)"),
   suggested_video_titles: nonAuthorized("fetched_at", "titles and channels of other people's videos that suggested ours (BL-191, Data API videos.list)"),
   market_video_snapshots: nonAuthorized(
     "observed_at",
