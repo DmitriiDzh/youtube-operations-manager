@@ -155,7 +155,8 @@ export const GRANTED_PERMISSIONS: readonly PermissionClass[] = ["READ", "DRAFT",
 // (dating.source template) reads approval approved_by_template instead of needs_approval: nothing waits for the owner, the upload
 // takes the template's date by itself. The dating rule and the gate are unchanged. Additive.
 // 4.31.0 (owner TG 2761): query_market_intelligence -- each videoSnapshots row gains categoryId, YouTube's raw snippet.categoryId of the
-// watchlist video (e.g. "10"; no name lookup), read with its duration by the same videos.list (no extra quota), the newest value within
+// watchlist video (e.g. "10"; no name lookup), read with its duration by the same videos.list, plus a category backfill of up to 4 units per channel per collection for stored
+// videos without one (a collection request's channel result gains categoryBackfill { videosRequested, videosStored }), the newest value within
 // the 30-day window carried onto the video's other rows; null = not captured. The public Data API has no per-channel default category
 // for other channels: aggregate over the videos. research_video_snapshots export files gain the last column categoryId. Additive.
 export const AGENT_API_VERSION = "4.31.0";

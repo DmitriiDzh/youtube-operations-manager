@@ -89,6 +89,8 @@ export type PublicVideoSnapshot = {
   /** YouTube's `snippet.liveBroadcastContent`; only the `videos.list` path returns it. */
   liveBroadcastContent?: string | null;  /** YouTube's raw `snippet.categoryId`; only the `videos.list` path returns it (owner TG 2761). */
   categoryId?: string | null;
+  /** The video's own channel (`snippet.channelId`); only the `videos.list` path returns it (owner TG 2761 review). */
+  channelId?: string | null;
 };
 
 // ---------------------------------------------------------------------------
@@ -363,6 +365,11 @@ export type CollectionChannelResult = {
   /** When the channel snapshot written by this run was observed (ISO); null when nothing new was observed. */
   newSnapshotsObservedAt: string | null;
   unitsSpent: number;
+  /**
+   * Owner TG 2761: the category backfill of this collection -- videos asked about and snapshot rows it stored (kept apart from
+   * `videosStored`; its units are inside `unitsSpent`). Absent on results recorded before it existed and on channels not collected.
+   */
+  categoryBackfill?: { videosRequested: number; videosStored: number };
 };
 
 export type MarketCollectionRequest = {

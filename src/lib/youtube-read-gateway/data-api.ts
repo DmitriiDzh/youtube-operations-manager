@@ -389,6 +389,8 @@ export type PublicVideoSnapshot = {
   /** YouTube's `snippet.liveBroadcastContent` ("none" | "live" | "upcoming"); only the `videos.list` path returns it. */
   liveBroadcastContent?: string | null;  /** YouTube's raw `snippet.categoryId` (e.g. "10"); only the `videos.list` path returns it, `null`/absent otherwise (owner TG 2761). */
   categoryId?: string | null;
+  /** The video's channel (`snippet.channelId`), so a caller can refuse a video of another channel; `null`/absent when not returned. */
+  channelId?: string | null;
 };
 
 /**
@@ -420,6 +422,7 @@ export async function getPublicVideoSnapshots(youtube: youtube_v3.Youtube, video
         liveBroadcastContent: item.snippet?.liveBroadcastContent ?? null,
         // Owner TG 2761: already in this call's `snippet` part (no extra quota); an absent or empty value is null, never guessed.
         categoryId: item.snippet?.categoryId || null,
+        channelId: item.snippet?.channelId || null,
         viewCount: parseStatCount(item.statistics?.viewCount),
         likeCount: parseStatCount(item.statistics?.likeCount),
         commentCount: parseStatCount(item.statistics?.commentCount),

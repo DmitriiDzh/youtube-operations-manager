@@ -817,6 +817,8 @@ export const collectionChannelResultSchema = z
     videosStored: nonNegativeIntSchema,
     newSnapshotsObservedAt: z.string().nullable(),
     unitsSpent: nonNegativeIntSchema,
+    // Owner TG 2761 review (additive): the category backfill's own counts, apart from videosStored.
+    categoryBackfill: z.object({ videosRequested: nonNegativeIntSchema, videosStored: nonNegativeIntSchema }).strict().optional(),
   })
   .strict();
 

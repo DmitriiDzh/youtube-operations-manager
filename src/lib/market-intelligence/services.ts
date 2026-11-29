@@ -244,24 +244,34 @@ function hasVideoDetails(row: Pick<StoredMarketVideoSnapshotForService, "source"
   return row.source === VIDEO_DETAILS_SOURCE && ((row.durationSeconds ?? null) !== null || (row.liveBroadcastContent ?? null) !== null);
 }
 
-/** Each row with its video's newest details row's values where it has none of its own. Exported for its test. */
+/**
+ * Each row with its video's newest details row's duration and live status where it has none of its own, and (owner TG 2761) its own
+ * category or else the video's newest known category -- carried on its own, so an older details row read before the category existed
+ * still shows the category a later row read. Only rows the caller passes (inside the retention window) are used. Exported for its test.
+ */
 export function withKnownVideoDetails<T extends StoredMarketVideoSnapshotForService>(rows: T[]): T[] {
   const latest = new Map<string, T>();
+  const latestCategory = new Map<string, { at: number; categoryId: string }>();
   for (const row of rows) {
+    // `>=`: rows come oldest first, so on an equal time the later-stored row wins.
+    const categoryId = row.categoryId ?? null;
+    if (categoryId !== null) {
+      const seenCategory = latestCategory.get(row.videoId);
+      if (!seenCategory || row.observedAt.getTime() >= seenCategory.at) latestCategory.set(row.videoId, { at: row.observedAt.getTime(), categoryId });
+    }
     if (!hasVideoDetails(row)) continue;
     const seen = latest.get(row.videoId);
-    // `>=`: rows come oldest first, so on an equal time the later-stored row wins.
     if (!seen || row.observedAt.getTime() >= seen.observedAt.getTime()) latest.set(row.videoId, row);
   }
   return rows.map((row) => {
     const known = latest.get(row.videoId);
-    if (!known || hasVideoDetails(row)) return row;
+    const categoryId = row.categoryId ?? latestCategory.get(row.videoId)?.categoryId ?? null;
+    if (!known || hasVideoDetails(row)) return (row.categoryId ?? null) === categoryId ? row : { ...row, categoryId };
     return {
       ...row,
       durationSeconds: row.durationSeconds ?? known.durationSeconds ?? null,
       liveBroadcastContent: row.liveBroadcastContent ?? known.liveBroadcastContent ?? null,
-      // Owner TG 2761: only a videos.list row carries the category, so the other rows of the video show its newest one.
-      categoryId: row.categoryId ?? known.categoryId ?? null,
+      categoryId,
     };
   });
 }
@@ -273,6 +283,8 @@ export function withKnownVideoDetails<T extends StoredMarketVideoSnapshotForServ
 export const CATEGORY_BACKFILL_MAX_CALLS_PER_CHANNEL = 4;
 /** Ids per category-backfill call: the `videos.list` id limit (one call = 1 unit). */
 export const CATEGORY_BACKFILL_IDS_PER_CALL = 50;
+/** The `source` values the collection writes for video snapshot rows it read from YouTube (manual/AI rows are never backfill candidates). */
+const API_VIDEO_SNAPSHOT_SOURCES: ReadonlySet<string> = new Set(["youtube.videos.list", "youtube.videos.batchGetStats"]);
 
 /**
  * Owner TG 2761: the stored videos (rows inside the retention window) none of whose rows carries a category, minus `exclude` (videos this
@@ -283,6 +295,8 @@ export function videosNeedingCategory(rows: StoredMarketVideoSnapshotForService[
   const hasCategory = new Set(rows.filter((row) => (row.categoryId ?? null) !== null).map((row) => row.videoId));
   const newest = new Map<string, StoredMarketVideoSnapshotForService>();
   for (const row of rows) {
+    // Only videos the collection itself stored from YouTube -- never one known only from an operator's manual or AI-assisted row.
+    if (!API_VIDEO_SNAPSHOT_SOURCES.has(row.source)) continue;
     if (hasCategory.has(row.videoId) || exclude.has(row.videoId)) continue;
     const seen = newest.get(row.videoId);
     if (!seen || row.observedAt.getTime() >= seen.observedAt.getTime()) newest.set(row.videoId, row);
@@ -1410,6 +1424,10 @@ export function createMarketIntelligenceServices(deps: ServiceDependencies) {
       let unitsSpentThisChannel = 0;
       let videosRequested: number | null = null;
       let videosReturned: number | null = null;
+      // Owner TG 2761 review: the category backfill's own counters -- never folded into videosRequested/videosReturned (which feed the
+      // missing_snapshot data-quality flag and videosStored).
+      let categoryBackfillRequested = 0;
+      let categoryBackfillStored = 0;
       // True once the ~15-video RSS feed (not the uploads playlist) supplied this run's videos.
       let feedFallback = false;
       // Guards the catch block below against writing a SECOND collection-run row for the same
@@ -1494,6 +1512,9 @@ export function createMarketIntelligenceServices(deps: ServiceDependencies) {
         // Owner TG 2761: every video this collection already asked videos.list about (answered or omitted) -- never asked again by the
         // category backfill below in the same collection.
         const askedVideosList = new Set<string>();
+        // ...and every video that got a snapshot row in this collection (the backfill never adds a second row seconds later).
+        const snapshottedThisRun = new Set<string>();
+
         const knownAtStart = knownIds.size;
         const maxPages = pagesForCap(cap) + pagesForCap(knownAtStart) + 2;
         // A cursor on a playlist that now ends at page 1 is moot.
@@ -1605,6 +1626,7 @@ export function createMarketIntelligenceServices(deps: ServiceDependencies) {
                 createdVia: "web_ui",
               });
               knownIds.add(videoSnapshot.videoId);
+              snapshottedThisRun.add(videoSnapshot.videoId);
               videosReturned = (videosReturned ?? 0) + 1;
             }
           }
@@ -1696,14 +1718,17 @@ export function createMarketIntelligenceServices(deps: ServiceDependencies) {
         // the pages a collection refreshes. Stored videos (inside the 30-day window) with no category on any row get the same details
         // read as above -- videos.list through the read gateway, 50 ids = 1 unit, charged like every other call -- at most
         // CATEGORY_BACKFILL_MAX_CALLS_PER_CHANNEL calls, each only while the reserve for the channels still waiting stays covered. A
-        // video that already has a category, or that this collection already asked about, is never asked again; one YouTube omits stays
-        // without a category (no row, nothing guessed). A failed call ends the backfill and keeps the collection's success; an exhausted
-        // quota ends the run like the details read above.
+        // video that already has a category, that this collection already asked about or already stored a row for, is not asked; one
+        // YouTube omits stays without a category (no row, nothing guessed), and an answer naming another channel is not stored. Any
+        // failed call -- an exhausted quota too -- ends the backfill and keeps the collection's success; an exhausted quota also ends the
+        // run's budget (the channels still waiting are recorded as quota-limited). The backfill is optional work: it never turns a
+        // successful collection into a failed one, and its counts are kept apart from the page collection's.
         {
           const channelsAfterThis = claimedIds.length - i - 1;
+          const exclude = new Set([...askedVideosList, ...snapshottedThisRun]);
           const candidates = videosNeedingCategory(
             await listVideoSnapshots(researchChannelId),
-            askedVideosList,
+            exclude,
             CATEGORY_BACKFILL_MAX_CALLS_PER_CHANNEL * CATEGORY_BACKFILL_IDS_PER_CALL
           );
           for (let start = 0; start < candidates.length; start += CATEGORY_BACKFILL_IDS_PER_CALL) {
@@ -1712,17 +1737,19 @@ export function createMarketIntelligenceServices(deps: ServiceDependencies) {
             unitsSpentThisChannel += VIDEOS_LIST_UNIT_COST;
             remaining -= VIDEOS_LIST_UNIT_COST;
             for (const id of batch) askedVideosList.add(id);
-            videosRequested = (videosRequested ?? 0) + batch.length;
+            categoryBackfillRequested += batch.length;
             let detailed: PublicVideoSnapshot[];
             try {
               detailed = await deps.youtubeApi.getPublicVideoSnapshots({ credentials, videoIds: batch });
             } catch (error) {
-              if (isDomainError(error) && error.code === "youtube_quota_exceeded") throw error;
+              if (isDomainError(error) && error.code === "youtube_quota_exceeded") remaining = 0;
               break;
             }
             const wanted = new Set(batch);
             for (const videoSnapshot of detailed) {
               if (!wanted.has(videoSnapshot.videoId)) continue;
+              // Never store another channel's video under this watchlist channel (fail closed when YouTube did not say whose it is).
+              if ((videoSnapshot.channelId ?? null) !== researchChannelId) continue;
               const title = videoSnapshot.title;
               await deps.insertMarketVideoSnapshot({
                 id: deps.idGenerator(),
@@ -1739,7 +1766,7 @@ export function createMarketIntelligenceServices(deps: ServiceDependencies) {
                 source: VIDEO_DETAILS_SOURCE,
                 createdVia: "web_ui",
               });
-              videosReturned = (videosReturned ?? 0) + 1;
+              categoryBackfillStored += 1;
             }
           }
         }
@@ -1813,6 +1840,8 @@ export function createMarketIntelligenceServices(deps: ServiceDependencies) {
           videosStored: channelOutcome === "failed" ? 0 : (videosReturned ?? 0),
           newSnapshotsObservedAt: channelOutcome === "failed" ? null : await latestChannelObservationIso(researchChannelId),
           unitsSpent: unitsSpentThisChannel,
+          // Owner TG 2761 review: the category backfill's own counts (its units are inside unitsSpent).
+          categoryBackfill: { videosRequested: categoryBackfillRequested, videosStored: categoryBackfillStored },
         });
       }
     }
