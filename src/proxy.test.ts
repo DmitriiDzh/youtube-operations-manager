@@ -562,11 +562,18 @@ test("AC-RA-3: switch on -- MCP and Mac-only routes 403, CSRF origin enforced, t
   await remoteOn(true);
   const origin = { origin: "https://mac.tail1234.ts.net" };
   for (const p of ["/api/mcp", "/api/mcp/factory", "/api/agent-tokens", "/api/cloud-credentials/export", "/api/auth/signin/google",
-    "/api/gemini-media/key", "/api/elevenlabs-speech/key", "/api/media-generation/credentials", "/api/logical-paths/value",
+    "/api/media-generation/credentials", "/api/logical-paths/value",
     "/api/channel-connections/disconnect", "/api/social/meta/app", "/api/social/posting", "/api/social/disconnect"]) {
     const r = await proxy(remoteReq("POST", p, origin));
     assert.equal(r.status, 403, p);
     assert.equal((await r.json()).error, "remote_access_mac_only", p);
+  }
+  // ADR 0067 amendment 3 (owner TG 5161, 2026-11-29 -- the requirement changed): the cloud keys are entered from the owner's other
+  // devices too; past the Mac-only check, a request without a phone session is stopped by the session check (401), one without
+  // Origin by the CSRF check (403).
+  for (const p of ["/api/gemini-media/key", "/api/elevenlabs-speech/key", "/api/media-generation/hf-token", "/api/media-generation/github-token"]) {
+    assert.equal((await proxy(remoteReq("PUT", p, origin))).status, 401, p);
+    assert.equal((await proxy(remoteReq("PUT", p))).status, 403, `${p} without Origin`);
   }
   // AC-VQ-1.17 as amended (owner TG 5157, 2026-11-29 -- the requirement changed: the owner enters the vidIQ key from his other
   // devices too): the key route is not Mac-only; it still needs a same-origin request and a current phone session.
