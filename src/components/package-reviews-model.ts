@@ -182,6 +182,11 @@ export function issueFilterCounts(issues: readonly Pick<ReviewIssue, "state">[])
   return { open, closed: issues.length - open };
 }
 
+/** The video row's badge counts the same way as the chips: closed is every state but open (none known: zeros). */
+export function issueBadgeCounts(counts: IssueCounts | undefined): Record<IssueCategory, number> {
+  return { open: counts?.open ?? 0, closed: (counts?.resolved ?? 0) + (counts?.noted ?? 0) };
+}
+
 export const toggledIssueFilter = (filter: IssueFilter, category: IssueCategory): IssueFilter => ({ ...filter, [category]: !filter[category] });
 
 /** The remembered filter; anything not two booleans (nothing stored, an old or broken value) is the default. */

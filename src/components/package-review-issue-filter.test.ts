@@ -5,7 +5,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { ReviewIssue } from "@/lib/package-reviews/issues";
 import type { IssueAction } from "@/lib/package-reviews/timed-comments";
 import { IssueList } from "./package-review-workspace";
-import { decisionBody, DEFAULT_ISSUE_FILTER, issueFilterCounts, issueVisible, storedIssueFilter, toggledIssueFilter, type IssueFilter } from "./package-reviews-model";
+import { createTranslator } from "@/lib/ui-text";
+import { decisionBody, DEFAULT_ISSUE_FILTER, issueBadgeCounts, issueFilterCounts, issueVisible, storedIssueFilter, toggledIssueFilter, type IssueFilter } from "./package-reviews-model";
 
 // Owner TG 5166: in «Замечания с прошлых проверок» the counts «открыто» / «закрыто» are two chips filtering the list. Each click
 // switches its category; a category that is on shows its issues; at first only «открыто» is on. «закрыто» is every state but
@@ -116,4 +117,14 @@ test("TG 5166 render: a hidden category's issue with a waiting answer stays, say
   assert.doesNotMatch(render({ actions: [{ issueId: "a", kind: "resolved" }] }), /Shown because/);
   // The decision carries every waiting answer; the filter is not part of it.
   assert.deepEqual(decisionBody("f".repeat(64), "approved", "", [], null, actions).issueActions, actions);
+});
+
+test("TG 5166: the video row's badge counts like the chips -- closed is resolved plus noted", () => {
+  assert.deepEqual(issueBadgeCounts({ open: 2, resolved: 26, noted: 0 }), { open: 2, closed: 26 });
+  assert.deepEqual(issueBadgeCounts({ open: 1, resolved: 3, noted: 4 }), { open: 1, closed: 7 });
+  assert.deepEqual(issueBadgeCounts(undefined), { open: 0, closed: 0 });
+  // The chips' fixture: two open, one resolved, one noted.
+  assert.deepEqual(issueBadgeCounts({ open: 2, resolved: 1, noted: 1 }), issueFilterCounts(ISSUES));
+  assert.equal(createTranslator("ru")("packageReviews.issues.counts", issueBadgeCounts({ open: 2, resolved: 20, noted: 6 })), "открыто 2 · закрыто 26");
+  assert.equal(createTranslator("en")("packageReviews.issues.countsShort", issueBadgeCounts({ open: 2, resolved: 20, noted: 6 })), "2 open · 26 ✓");
 });
