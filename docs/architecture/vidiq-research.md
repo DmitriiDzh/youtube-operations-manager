@@ -4,7 +4,8 @@
 
 Stage 1 of `docs/roadmap/plans/VIDIQ_INTEGRATION_PLAN.md`: the gateway, the key, the credits ledger and budget, the Settings card.
 Owner answers TG 4961 (2026-11-26): earnings estimates shown as vidIQ estimates; credits are not a BL-228 paid call (the budget and
-the ledger are the only gate); the key on the Mac only.
+the ledger are the only gate); the key on the Mac only (stored there; since ADR 0077 amendment 2, TG 5157, it may be entered
+from the owner's other devices).
 
 - **Data flow.** Settings card → `/api/vidiq/*` (Web session) → `createVidiqResearchCore()` (one per process on `globalThis`) →
   `getVidiqGateway()` (one per process; its live `tools/list` cache is shared) → vidIQ's MCP server over Streamable HTTP. Nothing

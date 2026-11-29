@@ -2,7 +2,8 @@
 
 Status: Accepted (owner TG 4949 and 4953, 2026-11-26; the plan's open questions answered in TG 4961 the same day: earnings
 estimates shown and labelled a vidIQ estimate, vidIQ credits are not a BL-228 paid call so the budget and the ledger are the only
-gate, the key on the Mac only; see the plan's §10).
+gate, the key on the Mac only; see the plan's §10). Amendment 2 (owner TG 5157, 2026-11-29): the key may also be entered
+from the owner's other devices.
 
 **Date:** 2026-11-26. **Backlog:** BL-278. **Plan:** `docs/roadmap/plans/VIDIQ_INTEGRATION_PLAN.md`.
 
@@ -82,8 +83,8 @@ What this collides with in the repository:
    synced). The key is checked before it is saved, with the free `vidiq_balance`; a refused key is not stored
    (`vidiq_key_invalid`).
 
-   The key is entered on the Mac only, the way the Meta app secret is (ADR 0068 §3): its route is in `src/proxy.ts`
-   `REMOTE_BLOCKED_PREFIXES`. In Settings it is a `MaskedSecretInput`, never `type="password"`. Once saved, it never appears
+   The key is stored on the Mac only (its device-secret slot). Since amendment 2 it may be entered from the owner's other
+   devices too; until then its route was in `src/proxy.ts` `REMOTE_BLOCKED_PREFIXES`. In Settings it is a `MaskedSecretInput`, never `type="password"`. Once saved, it never appears
    in a log, an error message or its `details`, an API response, MCP output, the ledger, the cache or browser code (AGENTS.md
    §F). A sentinel-key test checks every one of those surfaces. The spike's `~/.ytm-vidiq-key` file is temporary, not a
    product mechanism, and nothing reads it.
@@ -282,3 +283,11 @@ contract.
    reads the ledger, `pending` rows older than 15 minutes become `unknown` with `vidiq_outcome_unknown`. Their credits stay
    unknown, so they keep counting at the stated cost (decision 5, "Uncertain outcomes"). A call takes at most about two minutes
    (the 60 s timeouts), so 15 minutes cannot catch a live one.
+
+## Amendment 2 — the key may be entered from the owner's other devices (2026-11-29)
+
+Owner TG 5157: «не делай такие блокировки "можно ввести только на этом маке"» -- he had to reach the Mac's local address to enter
+the key. `/api/vidiq/key` leaves `REMOTE_BLOCKED_PREFIXES`. A remote request still passes the remote gate in full: remote access
+switched on, the password session with the pinned Tailscale login, and a same-origin request. The key is still stored only in the
+Mac's device-secret slot `vidiq` and never leaves it except as its last 4 characters; every other rule of decision 3 is unchanged.
+AC-VQ-1.17 is amended accordingly. This answers the plan's Q4 only for *where it is typed*, not where it is stored.

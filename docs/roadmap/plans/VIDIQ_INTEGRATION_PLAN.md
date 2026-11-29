@@ -149,7 +149,7 @@ when the stage is built" (127 today); the Producer API version likewise (1.34.0 
 - **Slot.** A new device-secret slot `vidiq` (`DEVICE_SECRET_NAMES`; hint: the last 4 characters).
 - **Saving.** Save means verify with `balance`, then write. A refused key is not stored. Clearing deletes the slot and turns the
   switch off.
-- **Routes.** `src/app/api/vidiq/*`. The key route is in `REMOTE_BLOCKED_PREFIXES` (Mac only, like `/api/cloud-credentials`).
+- **Routes.** `src/app/api/vidiq/*`. The key route was in `REMOTE_BLOCKED_PREFIXES` (Mac only) until ADR 0077 amendment 2 (owner TG 5157, 2026-11-29): it may now be called from the owner's other devices behind the remote gate; the key is still stored on the Mac only.
   The status read never returns the key, only `state` and the hint.
 
 **Feature module, `src/lib/vidiq-research/`** (`contracts`, `schemas`, `services`, `adapters`, `index`).
@@ -316,7 +316,7 @@ Expected values come from ADR 0077, the fixture and vidIQ's stated contract, nev
   makes the inventory test fail. The test skips `.test.` files like the existing inventory tests, so its matchers are proved over
   sample strings.
   `vidiq-research` and the gateway import nothing from `write-context`, `youtube-write-gateway` or `youtube-read-gateway`.
-- **AC-VQ-1.17** **Mac only.** A remote (non-loopback) request to the key route is refused by `src/proxy.ts`.
+- **AC-VQ-1.17** ~~**Mac only.**~~ Amended 2026-11-29 (owner TG 5157, ADR 0077 amendment 2): a remote request to the key route is not refused as Mac-only; it still needs a same-origin request and a current phone session (`src/proxy.ts` remote gate).
 - **AC-VQ-1.18** **Interface text.** Every text of the card is a key in every language (ui-text tests). The key input is a
   `MaskedSecretInput`.
 
