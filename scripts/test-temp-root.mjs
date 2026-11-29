@@ -102,8 +102,9 @@ export const T9_TEST_TEMP_DIR_NAME = "_ytm-test-tmp";
 
 /**
  * Test-suite audit 2026-11-29 (E1, owner TG 5152): an opt-in RAM disk for the run's folder, made and removed by
- * `scripts/macos/test-ramdisk.sh up|down`. When it is mounted (a real mount, not a leftover folder on the internal disk) and
- * writable, it comes before the T9; `YTM_TEST_TMP` still wins. The run folder goes directly inside the mount.
+ * `scripts/macos/test-ramdisk.sh up|down`. When it is mounted (a real mount, not a leftover folder on the internal disk),
+ * writable and has at least 256 MB free (isUsableRamDiskState), it comes before the T9; `YTM_TEST_TMP` still wins. The run
+ * folder goes directly inside the mount.
  */
 export const RAM_DISK_DIR = "/Volumes/YTM-test-ram";
 
@@ -120,18 +121,48 @@ export function testRunBaseDir({ env, platform, systemTmp, isOtherVolumeDir, isU
   return { base: systemTmp, source: "system" };
 }
 
-/** Below this much free space at the end of a run, the runner warns that the RAM disk filled up (ENOSPC failures). */
+/** A RAM disk with less free space than this when a run starts is not chosen (the T9 / system temp folder is used instead). */
+export const RAM_DISK_MIN_FREE_BYTES = 256 * 1024 * 1024;
+
+/**
+ * Whether the RAM disk may take this run: a real mount (another volume than the system temp folder), writable by this
+ * account, and with at least {@link RAM_DISK_MIN_FREE_BYTES} free (unknown free space counts as not enough).
+ * @param {{ otherVolume: boolean; writable: boolean; freeBytes: number | null }} state
+ */
+export function isUsableRamDiskState({ otherVolume, writable, freeBytes }) {
+  return otherVolume && writable && freeBytes !== null && freeBytes >= RAM_DISK_MIN_FREE_BYTES;
+}
+
+/** Below this much free space at any moment of a run, the runner warns that the RAM disk filled up (ENOSPC failures). */
 export const RAM_DISK_LOW_FREE_BYTES = 64 * 1024 * 1024;
 
 /**
- * The loud end-of-run message when the run's folder was on the RAM disk and it is (nearly) full, or null. A full RAM disk
- * makes tests fail with ENOSPC; the run never moves elsewhere mid-run, so this only says why they failed.
- * @param {{ source: string; freeBytes: number | null; base: string }} input
+ * The lowest free space seen during a run. Tests remove their own temporary folders as they finish, so the free space at the
+ * end says nothing about whether the disk filled up meanwhile: the runner samples it every second and keeps the minimum.
+ * A failed reading (null) is ignored; `min()` is null until one reading succeeded.
  */
-export function ramDiskFullWarning({ source, freeBytes, base }) {
-  if (source !== "ramdisk" || freeBytes === null || freeBytes >= RAM_DISK_LOW_FREE_BYTES) return null;
-  const mb = Math.floor(freeBytes / (1024 * 1024));
-  return `[run-tests] WARNING: the test RAM disk ${base} is full (${mb} MB free): failures above may be ENOSPC, not real ones. Make it bigger (scripts/macos/test-ramdisk.sh down, then up <MB>) or run 'scripts/macos/test-ramdisk.sh down' to use the default folder.`;
+export function createFreeSpaceTracker() {
+  let lowest = null;
+  return {
+    /** @param {number | null} freeBytes */
+    observe(freeBytes) {
+      if (freeBytes === null || !Number.isFinite(freeBytes)) return;
+      if (lowest === null || freeBytes < lowest) lowest = freeBytes;
+    },
+    min: () => lowest,
+  };
+}
+
+/**
+ * The loud end-of-run message when the run's folder was on the RAM disk and it was (nearly) full at some point of the run,
+ * or null. A full RAM disk makes tests fail with ENOSPC; the run never moves elsewhere mid-run, so this only says why they
+ * failed.
+ * @param {{ source: string; minFreeBytes: number | null; base: string }} input
+ */
+export function ramDiskFullWarning({ source, minFreeBytes, base }) {
+  if (source !== "ramdisk" || minFreeBytes === null || minFreeBytes >= RAM_DISK_LOW_FREE_BYTES) return null;
+  const mb = Math.floor(minFreeBytes / (1024 * 1024));
+  return `[run-tests] WARNING: the test RAM disk ${base} was full during this run (lowest free space ${mb} MB): failures above may be ENOSPC, not real ones. Make it bigger (scripts/macos/test-ramdisk.sh down, then up <MB>) or run 'scripts/macos/test-ramdisk.sh down' to use the default folder.`;
 }
 
 /** The environment a test run gets: every name the system reads its temporary folder from points at the run's folder. */

@@ -16,6 +16,9 @@ import {
   exitCodeFor,
   refusedRunnerArgs,
   ramDiskFullWarning,
+  createFreeSpaceTracker,
+  isUsableRamDiskState,
+  RAM_DISK_MIN_FREE_BYTES,
 } from "../../scripts/test-temp-root.mjs";
 
 // BL-237 (owner, Telegram 2026-10-30, msgs 3864-3866). Requirements: every temporary folder of a test run lives under ONE
@@ -213,15 +216,53 @@ test("the run's temp base: the RAM disk when usable on macOS, before the T9; YTM
   }
 });
 
-test("a (nearly) full RAM disk at the end of a run gets a loud warning; anything else gets none", () => {
+test("a (nearly) full RAM disk at any moment of a run gets a loud warning; anything else gets none", () => {
   const MB = 1024 * 1024;
-  const full = ramDiskFullWarning({ source: "ramdisk", freeBytes: 3 * MB, base: RAM });
+  const full = ramDiskFullWarning({ source: "ramdisk", minFreeBytes: 3 * MB, base: RAM });
   assert.ok(full && full.includes(RAM) && /full/.test(full) && /ENOSPC/.test(full), String(full));
-  assert.ok(ramDiskFullWarning({ source: "ramdisk", freeBytes: 0, base: RAM }));
-  assert.equal(ramDiskFullWarning({ source: "ramdisk", freeBytes: 500 * MB, base: RAM }), null);
-  assert.equal(ramDiskFullWarning({ source: "ramdisk", freeBytes: null, base: RAM }), null, "unknown free space: no claim");
-  assert.equal(ramDiskFullWarning({ source: "t9", freeBytes: 0, base: T9_BASE }), null, "only the RAM disk");
-  assert.equal(ramDiskFullWarning({ source: "system", freeBytes: 0, base: SYS }), null);
+  assert.ok(ramDiskFullWarning({ source: "ramdisk", minFreeBytes: 0, base: RAM }));
+  assert.equal(ramDiskFullWarning({ source: "ramdisk", minFreeBytes: 500 * MB, base: RAM }), null);
+  assert.equal(ramDiskFullWarning({ source: "ramdisk", minFreeBytes: null, base: RAM }), null, "unknown free space: no claim");
+  assert.equal(ramDiskFullWarning({ source: "t9", minFreeBytes: 0, base: T9_BASE }), null, "only the RAM disk");
+  assert.equal(ramDiskFullWarning({ source: "system", minFreeBytes: 0, base: SYS }), null);
+});
+
+// Review 2026-11-29: tests delete their temp folders as they finish, so a disk that ran full mid-run looks empty again at the
+// end. Requirement: the LOWEST free space seen during the run decides the warning; a failed reading changes nothing.
+test("the free-space tracker keeps the lowest reading of the run, ignoring failed readings", () => {
+  const MB = 1024 * 1024;
+  const tracker = createFreeSpaceTracker();
+  assert.equal(tracker.min(), null, "no reading yet");
+  tracker.observe(null);
+  assert.equal(tracker.min(), null, "a failed reading is not a reading");
+  tracker.observe(900 * MB);
+  tracker.observe(2 * MB); // full in the middle of the run
+  tracker.observe(Number.NaN);
+  tracker.observe(null);
+  tracker.observe(1000 * MB); // tests cleaned up again before the end
+  assert.equal(tracker.min(), 2 * MB);
+  assert.ok(ramDiskFullWarning({ source: "ramdisk", minFreeBytes: tracker.min(), base: RAM }), "a disk full mid-run still warns at the end");
+  const roomy = createFreeSpaceTracker();
+  for (const free of [900, 700, 800]) roomy.observe(free * MB);
+  assert.equal(roomy.min(), 700 * MB);
+  assert.equal(ramDiskFullWarning({ source: "ramdisk", minFreeBytes: roomy.min(), base: RAM }), null);
+});
+
+// Review 2026-11-29: a RAM disk that is already (nearly) full when a run starts is not chosen; the T9 / system folder is.
+// Requirement: a real mount, writable, at least 256 MB free; unknown free space is not enough.
+test("the RAM disk is usable only as a writable real mount with at least 256 MB free", () => {
+  const MB = 1024 * 1024;
+  assert.equal(RAM_DISK_MIN_FREE_BYTES, 256 * MB);
+  assert.equal(isUsableRamDiskState({ otherVolume: true, writable: true, freeBytes: 1000 * MB }), true);
+  assert.equal(isUsableRamDiskState({ otherVolume: true, writable: true, freeBytes: 256 * MB }), true, "exactly the minimum");
+  assert.equal(isUsableRamDiskState({ otherVolume: true, writable: true, freeBytes: 256 * MB - 1 }), false, "one byte short");
+  assert.equal(isUsableRamDiskState({ otherVolume: true, writable: true, freeBytes: 0 }), false);
+  assert.equal(isUsableRamDiskState({ otherVolume: true, writable: true, freeBytes: null }), false, "unknown free space");
+  assert.equal(isUsableRamDiskState({ otherVolume: true, writable: false, freeBytes: 1000 * MB }), false, "not writable");
+  assert.equal(isUsableRamDiskState({ otherVolume: false, writable: true, freeBytes: 1000 * MB }), false, "a leftover folder on the internal disk");
+  // Not usable -> today's choice: the T9 when mounted.
+  const full = (dir: string) => isUsableRamDiskState({ otherVolume: dir === RAM, writable: true, freeBytes: 10 * MB });
+  assert.deepEqual(testRunBaseDir({ env: {}, platform: "darwin", systemTmp: SYS, isOtherVolumeDir: () => true, isUsableRamDisk: full }), { base: T9_BASE, source: "t9" });
 });
 
 /** Runs the real runner on one probe test that asserts where os.tmpdir() points. */

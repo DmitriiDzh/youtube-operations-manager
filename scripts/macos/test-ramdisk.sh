@@ -7,10 +7,11 @@
 #   scripts/macos/test-ramdisk.sh status         is it mounted, which device, how full
 #   scripts/macos/test-ramdisk.sh down           unmount it and give the memory back (refused while a test run uses it)
 #
-# While it is mounted (a real mount, writable), `npm test` puts its run folder there (scripts/test-temp-root.mjs,
-# testRunBaseDir): `YTM_TEST_TMP` still wins, then this RAM disk, then the T9, then the system temp folder. The folder is
-# chosen ONCE when a run starts: if the RAM disk fills up during the run, tests fail with ENOSPC (loudly: the runner also
-# prints a warning about the full disk) -- nothing moves elsewhere mid-run.
+# While it is mounted (a real mount, writable, at least 256 MB free), `npm test` puts its run folder there
+# (scripts/test-temp-root.mjs, testRunBaseDir): `YTM_TEST_TMP` still wins, then this RAM disk, then the T9, then the system
+# temp folder. The folder is chosen ONCE when a run starts: if the RAM disk fills up during the run, tests fail with ENOSPC
+# (loudly: the runner samples the free space every second and warns at the end when the lowest value fell under 64 MB) --
+# nothing moves elsewhere mid-run.
 #
 # Size: the default (DEFAULT_MB below, 1024 MB) is the measured peak of one full run's temporary folder plus a margin:
 # 2026-11-29, 7918 tests at --test-concurrency=2, peak 229 MB of run folder on the T9 (du every 10 s) and 307 MB used on the
@@ -55,9 +56,23 @@ case "$1" in
     MB="${2:-$DEFAULT_MB}"
     case "$MB" in ''|*[!0-9]*) echo "[ERROR] size must be a number of MB, got '$MB'"; exit 1 ;; esac
     if [ "$MB" -lt 256 ]; then echo "[ERROR] $MB MB is too small (at least 256)"; exit 1; fi
-    if is_mounted || [ -e "$MOUNT" ]; then
-      echo "[ERROR] $MOUNT already exists -- see '$0 status' (or '$0 down' first)"
+    if is_mounted; then
+      echo "[ERROR] $MOUNT is already mounted -- see '$0 status' (or '$0 down' first)"
       exit 1
+    fi
+    if [ -e "$MOUNT" ]; then
+      # Not mounted, yet the path exists: a folder left behind (e.g. after a crash). An EMPTY one is removed; anything else is
+      # left alone for the user to look at.
+      if [ -d "$MOUNT" ] && [ -z "$(ls -A "$MOUNT" 2>/dev/null)" ] && rmdir "$MOUNT" 2>/dev/null; then
+        echo "Removed the empty leftover folder $MOUNT (it was not mounted)."
+      elif [ -d "$MOUNT" ] && [ -z "$(ls -A "$MOUNT" 2>/dev/null)" ]; then
+        echo "[ERROR] $MOUNT is an empty leftover folder (not mounted) that this account cannot remove; remove it with:"
+        echo "  sudo rmdir \"$MOUNT\""
+        exit 1
+      else
+        echo "[ERROR] $MOUNT exists but is not mounted and is not an empty folder; look at it and remove it, then run '$0 up' again"
+        exit 1
+      fi
     fi
     SECTORS=$((MB * 2048))
     DEV="$(hdiutil attach -nomount "ram://$SECTORS" | tr -d '[:space:]')"
