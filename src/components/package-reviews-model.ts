@@ -164,3 +164,46 @@ export const notesCount = (comments: readonly unknown[], actions: readonly Issue
 
 /** Owner TG 4846: `I1`, `I2`... -- an issue's label on the timeline and in the list (new draft comments are 1, 2...). */
 export const issueLabel = (index: number) => `I${index + 1}`;
+
+/**
+ * Owner TG 5166: the earlier issues' list is filtered by two chips, «открыто» (`open`) and «закрыто» (every other state: `resolved`
+ * and `noted`); each click switches its category on or off; at first only «открыто» is on. View-only (nothing is sent or saved on the
+ * server), remembered per browser under `ISSUE_FILTER_KEY`.
+ */
+export type IssueFilter = { open: boolean; closed: boolean };
+export type IssueCategory = keyof IssueFilter;
+export const DEFAULT_ISSUE_FILTER: IssueFilter = { open: true, closed: false };
+export const ISSUE_FILTER_KEY = "ytm.packageReviews.issueFilter";
+
+export const issueCategory = (issue: Pick<ReviewIssue, "state">): IssueCategory => (issue.state === "open" ? "open" : "closed");
+
+export function issueFilterCounts(issues: readonly Pick<ReviewIssue, "state">[]): Record<IssueCategory, number> {
+  const open = issues.filter((i) => issueCategory(i) === "open").length;
+  return { open, closed: issues.length - open };
+}
+
+export const toggledIssueFilter = (filter: IssueFilter, category: IssueCategory): IssueFilter => ({ ...filter, [category]: !filter[category] });
+
+/** The remembered filter; anything not two booleans (nothing stored, an old or broken value) is the default. */
+export function storedIssueFilter(raw: string | null): IssueFilter {
+  if (!raw) return DEFAULT_ISSUE_FILTER;
+  try {
+    const value = JSON.parse(raw) as unknown;
+    if (value && typeof value === "object" && typeof (value as IssueFilter).open === "boolean" && typeof (value as IssueFilter).closed === "boolean") {
+      return { open: (value as IssueFilter).open, closed: (value as IssueFilter).closed };
+    }
+  } catch {
+    // not JSON: the default
+  }
+  return DEFAULT_ISSUE_FILTER;
+}
+
+/**
+ * Whether an issue's row shows. Its category being on shows it; an issue whose answer waits in the draft (sent with the decision
+ * whatever the filter), the one being followed up, or the one picked on the timeline always shows, so a queued answer never goes
+ * unseen and keeps its undo.
+ */
+export function issueVisible(issue: Pick<ReviewIssue, "id" | "state">, filter: IssueFilter, pinned: { actions: readonly IssueAction[]; editing: string | null; active: string | null }): boolean {
+  if (filter[issueCategory(issue)]) return true;
+  return pinned.actions.some((a) => a.issueId === issue.id) || pinned.editing === issue.id || pinned.active === issue.id;
+}

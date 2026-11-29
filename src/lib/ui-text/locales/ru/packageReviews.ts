@@ -120,5 +120,10 @@ export const packageReviews: Record<keyof typeof en, string> = {
   "packageReviews.issues.pendingFollowUp": "Уйдёт с вашим решением: «{text}»",
   "packageReviews.issues.undo": "Отменить",
   "packageReviews.issues.willSend": "{count, plural, one {Вместе с ним уйдёт # ответ по прошлым замечаниям.} few {Вместе с ним уйдут # ответа по прошлым замечаниям.} many {Вместе с ним уйдут # ответов по прошлым замечаниям.} other {Вместе с ним уйдут # ответа по прошлым замечаниям.}}",
+  "packageReviews.issues.filter.label": "Какие замечания показать",
+  "packageReviews.issues.filter.open": "открыто",
+  "packageReviews.issues.filter.closed": "закрыто",
+  "packageReviews.issues.filter.none": "Выберите, какие замечания показать.",
+  "packageReviews.issues.filter.pinned": "Показано, потому что ваш ответ уйдёт с решением.",
   "packageReviews.error.package_review_issue_unknown": "Одно из прошлых замечаний больше не относится к этому видео: список обновлён. Проверьте и примите решение ещё раз.",
 };

@@ -103,6 +103,10 @@ mp4, same video code), answers each issue in the new manifest, and the owner see
   notes for the future, not counted as open). Its time: the agent's latest `atSeconds`, else the original.
 - AC-IS-06 Re-review: issues are violet flags at their current time; each shows the thread (owner and agent turns, the agent's
   status). The card shows the open / resolved counts.
+  Owner TG 5166: in the review screen the list's header has two chips, «открыто» (open) and «закрыто» (resolved + noted), each
+  with its count; each click switches its category on or off, at first only «открыто» is on (remembered per browser, view only).
+  An issue with an answer waiting in the draft, the one being followed up and the one picked on the timeline stay visible whatever
+  the chips, so a queued answer is never sent unseen; both chips off shows a hint. The timeline flags are not filtered.
 - AC-IS-07 Agents read per issue id, time, state and thread: the wake file section «Issues» (as of that decision, the same bytes on
   either computer; absent without issues) and the plan package `reviewIssues` + `reviewIssueCounts` (Factory 1.56.0 / Agent 4.29.0 /
   Producer 1.32.0, unreleased).
