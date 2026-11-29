@@ -31,9 +31,11 @@ import {
 import { REACH_BASIC_REPORT_TYPE_ID } from "./contracts";
 import { migratedTestDbUrl } from "@/test-support/template-db";
 
-async function withDb(fn: (db: ReturnType<typeof createIsolatedDb>, client: Client) => Promise<void>) {
+// `fresh`: a real fresh initializeDatabaseSchema (the schema test below); otherwise a copy of the migrated template (audit T1).
+async function withDb(fn: (db: ReturnType<typeof createIsolatedDb>, client: Client) => Promise<void>, { fresh = false } = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "reach-store-test-"));
-  const client = createLibsqlClient({ url: await migratedTestDbUrl(path.join(dir, "test.db")) });
+  const file = path.join(dir, "test.db");
+  const client = createLibsqlClient({ url: fresh ? `file:${file}` : await migratedTestDbUrl(file) });
   try {
     await initializeDatabaseSchema(client);
     await fn(createIsolatedDb(client), client);
@@ -71,7 +73,7 @@ test("migration creates the BL-114 tables", () =>
       const result = await client.execute({ sql: "SELECT name FROM sqlite_master WHERE type='table' AND name=?", args: [name] });
       assert.equal(result.rows.length, 1, name);
     }
-  }));
+  }, { fresh: true }));
 
 test("importReachReport stores rows and the ledger entry; coverage reflects them", () =>
   withDb(async (db) => {

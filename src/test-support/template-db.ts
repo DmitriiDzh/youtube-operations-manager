@@ -1,4 +1,4 @@
-import { constants as fsConstants, rmSync } from "node:fs";
+import { constants as fsConstants, existsSync, rmSync, statSync } from "node:fs";
 import { copyFile, mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -38,10 +38,15 @@ async function buildTemplate(): Promise<string> {
   const client = createLibsqlClient({ url: `file:${file}` });
   try {
     await initializeDatabaseSchema(client);
-    await client.execute("PRAGMA wal_checkpoint(TRUNCATE)");
+    // A partial checkpoint (busy = 1) would leave committed pages in `-wal`, which the copy would miss: fail loudly.
+    const checkpoint = await client.execute("PRAGMA wal_checkpoint(TRUNCATE)");
+    const busy = Number(checkpoint.rows[0]?.[0] ?? checkpoint.rows[0]?.busy);
+    if (busy !== 0) throw new Error(`template database: wal_checkpoint(TRUNCATE) was not complete (busy=${busy})`);
   } finally {
     client.close();
   }
+  const walBytes = existsSync(`${file}-wal`) ? statSync(`${file}-wal`).size : 0;
+  if (walBytes !== 0) throw new Error(`template database: ${walBytes} bytes still in ${file}-wal after checkpoint and close`);
   return file;
 }
 
