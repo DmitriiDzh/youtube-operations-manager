@@ -103,10 +103,10 @@ export const packageReviews = {
   "packageReviews.timed.notSent": "Your {count, plural, one {# comment} other {# comments}} at moments stay in the draft: they go only with «Approve» or «Return».",
   // Owner TG 4856: the watching keys.
   "packageReviews.keysHint": "← → 5 s · Space: pause · < > speed",
-  "packageReviews.issues.countsShort": "{open} open · {resolved} ✓",
+  "packageReviews.issues.countsShort": "{open} open · {closed} ✓",
   // Owner TG 4846 (AC-IS-04..07): issues across package versions.
   "packageReviews.issues.title": "Issues from earlier reviews",
-  "packageReviews.issues.counts": "open {open} · resolved {resolved}",
+  "packageReviews.issues.counts": "open {open} · closed {closed}",
   "packageReviews.issues.state.open": "open",
   "packageReviews.issues.state.resolved": "resolved",
   "packageReviews.issues.state.noted": "for the future",
@@ -124,5 +124,11 @@ export const packageReviews = {
   "packageReviews.issues.pendingFollowUp": "Goes with your decision: «{text}»",
   "packageReviews.issues.undo": "Undo",
   "packageReviews.issues.willSend": "{count, plural, one {# answer on earlier issues goes with it.} other {# answers on earlier issues go with it.}}",
+  // Owner TG 5166: chips filtering the earlier issues (the number is shown beside the word).
+  "packageReviews.issues.filter.label": "Which issues to show",
+  "packageReviews.issues.filter.open": "open",
+  "packageReviews.issues.filter.closed": "closed",
+  "packageReviews.issues.filter.none": "Choose which issues to show.",
+  "packageReviews.issues.filter.pinned": "Shown because your answer goes with the decision.",
   "packageReviews.error.package_review_issue_unknown": "One of the earlier issues is not this video's any more: the list was reloaded. Check and decide again.",
 } as const;

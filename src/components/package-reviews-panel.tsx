@@ -14,6 +14,7 @@ import {
   decisionReady,
   notesCount,
   durationLabel,
+  issueBadgeCounts,
   mediaSrcOf,
   type DraftSaveState,
   type PackageReviewDraftDto,
@@ -333,8 +334,8 @@ export function PackageReviewsPanel({ channelId, visible, onWaiting }: { channel
           {(item.issues ?? []).length > 0 && (
             <>
               {/* Review 2 #10: on a phone a compact count, so a folded card still says what is open. */}
-              <span className="shrink-0 rounded bg-violet-500/15 px-1.5 py-0.5 text-[11px] tabular-nums text-violet-200 sm:hidden">{t("packageReviews.issues.countsShort", { open: item.issueCounts?.open ?? 0, resolved: item.issueCounts?.resolved ?? 0 })}</span>
-              <span className="hidden shrink-0 rounded bg-violet-500/15 px-1.5 py-0.5 text-[11px] text-violet-200 sm:inline">{t("packageReviews.issues.counts", { open: item.issueCounts?.open ?? 0, resolved: item.issueCounts?.resolved ?? 0 })}</span>
+              <span className="shrink-0 rounded bg-violet-500/15 px-1.5 py-0.5 text-[11px] tabular-nums text-violet-200 sm:hidden">{t("packageReviews.issues.countsShort", issueBadgeCounts(item.issueCounts))}</span>
+              <span className="hidden shrink-0 rounded bg-violet-500/15 px-1.5 py-0.5 text-[11px] text-violet-200 sm:inline">{t("packageReviews.issues.counts", issueBadgeCounts(item.issueCounts))}</span>
             </>
           )}
           <span className="shrink-0 text-xs tabular-nums text-zinc-500">{durationLabel(item.durationSeconds)}</span>

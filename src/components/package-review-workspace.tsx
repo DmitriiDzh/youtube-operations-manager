@@ -6,8 +6,28 @@ import type { DraftTimedComment, IssueAction } from "@/lib/package-reviews/timed
 import { formatPlayerTime } from "./media-review-player";
 import { MediaVideoPlayer, type VideoFlag, type VideoPlayerHandle } from "./media-video-player";
 import { frameOf } from "./media-frame";
-import { issueLabel, newCommentId, nextMoment, oneLineText, withComment, withEditedComment, withIssueAction, withoutComment, withoutIssueAction, type DraftSaveState } from "./package-reviews-model";
-import { useT } from "./ui-text-provider";
+import {
+  DEFAULT_ISSUE_FILTER,
+  ISSUE_FILTER_KEY,
+  issueCategory,
+  issueFilterCounts,
+  issueLabel,
+  issueVisible,
+  newCommentId,
+  nextMoment,
+  oneLineText,
+  storedIssueFilter,
+  toggledIssueFilter,
+  withComment,
+  withEditedComment,
+  withIssueAction,
+  withoutComment,
+  withoutIssueAction,
+  type DraftSaveState,
+  type IssueCategory,
+  type IssueFilter,
+} from "./package-reviews-model";
+import { useT, useUiText } from "./ui-text-provider";
 
 // Owner TG 4817 (PACKAGE_REVIEW_PLAN.md AC-TC-01..09; the audio review's "mark at the playhead with its note", plan-review-screen):
 // one package's video in the app's own review player, large, with the owner's comments bound to moments. He clicks into the comment
@@ -282,6 +302,15 @@ export function PackageReviewWorkspace({
   );
 }
 
+function rememberedIssueFilter(): IssueFilter {
+  if (typeof window === "undefined") return DEFAULT_ISSUE_FILTER;
+  try {
+    return storedIssueFilter(window.localStorage.getItem(ISSUE_FILTER_KEY));
+  } catch {
+    return DEFAULT_ISSUE_FILTER; // storage unavailable
+  }
+}
+
 const STATE_KEYS = { open: "packageReviews.issues.state.open", resolved: "packageReviews.issues.state.resolved", noted: "packageReviews.issues.state.noted" } as const;
 const STATUS_KEYS = { fixed: "packageReviews.issues.status.fixed", not_fixed: "packageReviews.issues.status.not_fixed", partly: "packageReviews.issues.status.partly" } as const;
 const STATE_STYLE = { open: "bg-violet-500/15 text-violet-200", resolved: "bg-emerald-500/15 text-emerald-300", noted: "bg-zinc-700/50 text-zinc-300" } as const;
@@ -291,13 +320,14 @@ const STATE_STYLE = { open: "bg-violet-500/15 text-violet-200", resolved: "bg-em
  * (status, text, the moment after the edit) and his own later turns. Per issue: «Исправлено, принимаю» or a follow-up, both waiting in
  * the draft until his next approve / return (shown as such, with an undo).
  */
-function IssueList({
+export function IssueList({
   issues,
   actions,
   canAct,
   active,
   onSeek,
   onActions,
+  initialFilter,
 }: {
   issues: ReviewIssue[];
   actions: IssueAction[];
@@ -305,19 +335,56 @@ function IssueList({
   active: string | null;
   onSeek: (id: string, seconds: number) => void;
   onActions: (next: IssueAction[]) => void;
+  /** The chips' state to start with instead of this browser's remembered one (tests render a given one). */
+  initialFilter?: IssueFilter;
 }) {
-  const t = useT();
+  const { t, formatNumber } = useUiText();
   const [followUp, setFollowUp] = useState<{ id: string; text: string } | null>(null);
-  const counts = { open: issues.filter((i) => i.state === "open").length, resolved: issues.filter((i) => i.state === "resolved").length };
+  // Owner TG 5166: «открыто» / «закрыто» chips filter the rows (view only). The list only renders once the issues have been fetched
+  // in the browser, so the remembered choice is read on its first render (no server render to mismatch).
+  const [filter, setFilter] = useState<IssueFilter>(() => initialFilter ?? rememberedIssueFilter());
+  const toggle = (category: IssueCategory) =>
+    setFilter((current) => {
+      const next = toggledIssueFilter(current, category);
+      try {
+        window.localStorage.setItem(ISSUE_FILTER_KEY, JSON.stringify(next));
+      } catch {
+        // not remembered on this browser
+      }
+      return next;
+    });
+  const counts = issueFilterCounts(issues);
+  // The label keeps the issue's place in the whole list (`I3` on the timeline is `I3` here, whatever is hidden).
+  const rows = issues.map((issue, i) => ({ issue, i })).filter(({ issue }) => issueVisible(issue, filter, { actions, editing: followUp?.id ?? null, active }));
   return (
     <div className="space-y-1.5 border-t border-zinc-800 pt-2">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs font-medium text-zinc-300">{t("packageReviews.issues.title")}</p>
-        <span className="text-[11px] text-zinc-400">{t("packageReviews.issues.counts", { open: counts.open, resolved: counts.resolved })}</span>
+        <div role="group" aria-label={t("packageReviews.issues.filter.label")} className="flex gap-1.5">
+          {(["open", "closed"] as const).map((category) => {
+            const on = filter[category];
+            const onStyle = category === "open" ? "border-violet-500/70 bg-violet-500/20 text-violet-100" : "border-zinc-400/70 bg-zinc-700/60 text-zinc-100";
+            return (
+              <button
+                key={category}
+                type="button"
+                aria-pressed={on}
+                onClick={() => toggle(category)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 md:py-0.5 ${on ? onStyle : "border-zinc-700 text-zinc-500 hover:border-zinc-500 hover:text-zinc-300"} ${counts[category] === 0 ? "opacity-60" : ""}`}
+              >
+                <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${on ? "bg-current" : "border border-current"}`} />
+                {t(category === "open" ? "packageReviews.issues.filter.open" : "packageReviews.issues.filter.closed")}
+                <span className="tabular-nums">{formatNumber(counts[category])}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
+      {rows.length === 0 && <p className="text-xs text-zinc-500">{t("packageReviews.issues.filter.none")}</p>}
       <ol className="space-y-2">
-        {issues.map((issue, i) => {
+        {rows.map(({ issue, i }) => {
           const pending = actions.find((a) => a.issueId === issue.id) ?? null;
+          const pinned = pending !== null && !filter[issueCategory(issue)];
           return (
             <li key={issue.id} data-comment={issue.id} className={`space-y-1 rounded-md px-1.5 py-1.5 ${active === issue.id ? "bg-violet-500/10 ring-1 ring-violet-500/40" : "bg-zinc-900/40"}`}>
               <div className="flex items-start gap-2">
@@ -355,6 +422,7 @@ function IssueList({
                       {t("packageReviews.issues.undo")}
                     </button>
                   )}
+                  {pinned && <span className="basis-full text-[11px] text-zinc-500">{t("packageReviews.issues.filter.pinned")}</span>}
                 </p>
               ) : canAct ? (
                 followUp?.id === issue.id ? (
