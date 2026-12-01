@@ -398,6 +398,38 @@ export function reviewChangesHoldOf(s: ReviewChangesState): ReviewChangesHold | 
 export type ReviewChangesHold = { code: typeof OWNER_REVIEW_CHANGES_CHECKING } | { code: typeof OWNER_REVIEW_CHANGES_UNCOMMENTED; params: { uncovered: number; segments: number } };
 
 /**
+ * BL-281 stage 3 (plan §5.5 "The plan package"): the counts of one package's changes state for the weekly plan, so the Producer sees
+ * why a slot waits -- `uncommented` (held: something detected is not covered), `checking` (held: the comparison runs), `covered`
+ * (every detected change and packaging difference covered: waits for the owner as before), `unavailable` («сверка недоступна» with its
+ * reason: shown to the owner, not held). Null when the package is not in review for an mp4 change (gate off, first review, same media).
+ */
+export type ReviewChangesSummary = {
+  state: "uncommented" | "checking" | "covered" | "unavailable";
+  reason?: ReviewChangesUnavailableReason;
+  segments: number;
+  uncoveredSegments: number;
+  packagingDifferences: number;
+  uncoveredPackaging: number;
+};
+
+export function reviewChangesSummaryOf(s: ReviewChangesState): ReviewChangesSummary | null {
+  const none = { segments: 0, uncoveredSegments: 0, packagingDifferences: 0, uncoveredPackaging: 0 };
+  if (s.state === "checking") return { state: "checking", ...none };
+  if (s.state === "unavailable") return { state: "unavailable", reason: s.reason, ...none };
+  if (s.state !== "ready") return null;
+  const c = s.coverage;
+  const uncoveredSegments = c.segments.filter((x) => !x.covered).length;
+  const uncoveredPackaging = c.packaging.filter((x) => !x.covered).length;
+  return {
+    state: uncoveredSegments + uncoveredPackaging > 0 ? "uncommented" : "covered",
+    segments: c.segments.length,
+    uncoveredSegments,
+    packagingDifferences: c.packaging.length,
+    uncoveredPackaging,
+  };
+}
+
+/**
  * The package scan's gate port with the hold composed in (ADR 0078 §1-§2; AC-RC-15 by construction): the owner's rule answers first,
  * and only its `owner_review_pending` may become a hold code -- an approval (null) or a return is never touched, and nothing here can
  * return null for a package the rule holds. Any failure of the changes read leaves `owner_review_pending` (the hold fails open).

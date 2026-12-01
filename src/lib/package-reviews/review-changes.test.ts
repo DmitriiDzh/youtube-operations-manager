@@ -7,6 +7,7 @@ import {
   REVIEW_CHANGES_LIMITS,
   reviewChangesCoverage,
   reviewChangesStateOf,
+  reviewChangesSummaryOf,
   reviewGateWithChanges,
   strictReviewChanges,
   type DetectedSegment,
@@ -387,4 +388,27 @@ test("a rewritten manifest whose snapshot is not recorded yet waits (bounded), n
   assert.equal(problemOf(state, rewritten(null), k)?.code, "owner_review_changes_checking");
   assert.equal(problemOf(state, rewritten(NOW - 60_000), k)?.code, "owner_review_changes_checking");
   assert.deepEqual(problemOf(state, rewritten(NOW - REVIEW_CHANGES_LIMITS.checkingMs), k), { code: "owner_review_pending" });
+});
+
+// ---- BL-281 stage 3: the plan package's counts (plan §5.5) -------------------------------------------------------------------
+
+test("stage 3: the plan package's counts -- uncommented / covered with segments and packaging apart, checking, unavailable, none", () => {
+  const state = gateState([returnedOld]);
+  const titled = compared([pic(0, 8.6), pic(34.2, 52.4)], { sources: { [SHA("1")]: { videoSha256: OLD, packaging }, [SHA("2")]: { videoSha256: NEW, packaging: { ...packaging, title: "B" } } } });
+  const of = (w: World, k: ReviewChangesKey = key()) => reviewChangesSummaryOf(reviewChangesStateOf(state, k, inputs(w)));
+  // Two picture segments, one covered; the title changed, not covered: 1 + 1 uncovered.
+  assert.deepEqual(of(titled, key({ reviewChanges: [timed(0, 8.5, ["picture"])] })), { state: "uncommented", segments: 2, uncoveredSegments: 1, packagingDifferences: 1, uncoveredPackaging: 1 });
+  assert.deepEqual(of(titled, key({ reviewChanges: [timed(0, 8.5, ["picture"]), timed(34, 52, ["picture"]), { areas: ["packaging"], fields: ["title"], text: "Новый заголовок." }] })), {
+    state: "covered",
+    segments: 2,
+    uncoveredSegments: 0,
+    packagingDifferences: 1,
+    uncoveredPackaging: 0,
+  });
+  assert.deepEqual(of(compared([], { diffs: {}, fingerprints: { [OLD]: { state: "ready" }, [NEW]: { state: "running" } } })), { state: "checking", segments: 0, uncoveredSegments: 0, packagingDifferences: 0, uncoveredPackaging: 0 });
+  assert.deepEqual(of(compared([], { fingerprints: { [NEW]: { state: "ready" } } })), { state: "unavailable", reason: "no_baseline", segments: 0, uncoveredSegments: 0, packagingDifferences: 0, uncoveredPackaging: 0 });
+  // Not in review for an mp4 change: nothing to show.
+  assert.equal(reviewChangesSummaryOf({ state: "first_review" }), null);
+  assert.equal(reviewChangesSummaryOf({ state: "same_media" }), null);
+  assert.equal(reviewChangesSummaryOf({ state: "not_required" }), null);
 });

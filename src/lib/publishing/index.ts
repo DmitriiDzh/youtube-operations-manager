@@ -288,8 +288,16 @@ export async function ownerReviewStateFor(channelId: string) {
  */
 export async function ownerReviewGateFor(channelId: string) {
   const state = await ownerReviewStateFor(channelId);
-  const inputs = state.required ? await readReviewChangesInputs(channelId, { formatVersion: FINGERPRINT_FORMAT_VERSION, maxAttempts: FINGERPRINT_MAX_ATTEMPTS }) : null;
-  return reviewGateWithChanges(state, inputs);
+  return reviewGateWithChanges(state, await reviewChangesInputsFor(channelId, state));
+}
+
+/**
+ * BL-281 (ADR 0078 §1-§2): what this computer recorded for the channel's changes since the owner's last review, in the current
+ * fingerprint format -- the one read the gate, the weekly plan's counts and the agents' check share. Null when the gate is off or the
+ * rows cannot be read (never a hold).
+ */
+export async function reviewChangesInputsFor(channelId: string, state: { required: boolean }) {
+  return state.required ? readReviewChangesInputs(channelId, { formatVersion: FINGERPRINT_FORMAT_VERSION, maxAttempts: FINGERPRINT_MAX_ATTEMPTS }) : null;
 }
 
 /** BL-265 (ADR 0072 §6): package-reviews' tried keys in the publishing module's spelling. */

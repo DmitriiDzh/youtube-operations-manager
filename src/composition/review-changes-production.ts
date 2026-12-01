@@ -17,9 +17,10 @@ import { compareFingerprintFiles, extractFingerprint, FINGERPRINT_FORMAT_VERSION
 import { reviewChangesBaselineOf } from "@/lib/package-reviews";
 import { invalidatePlanPackages } from "@/lib/publishing-plan-progress";
 import { getProductionAppPaths } from "@/lib/platform-paths/runtime";
-import { createPackageScanCore, ownerReviewStateFor, type ScannedPackage } from "@/lib/publishing";
+import { createPackageScanCore, ownerReviewStateFor, reviewChangesInputsFor, type ScannedPackage } from "@/lib/publishing";
 import { createDefaultLogger } from "@/lib/shared-logger";
 import { createFingerprintJob, type FingerprintIndexRow, type JobPackage } from "./review-changes";
+import { createReviewChangesCheck, type CheckPackage, type ReviewChangesCheck } from "./review-changes-check";
 
 // BL-281 stage 1 (ADR 0078 §5): the fingerprint job wired to this computer -- connected channels, the owner-review gate, the
 // publishing scan, the v130 index rows, ffmpeg and `<app data>/media-fingerprints`. One job per process (globalThis); the server's
@@ -158,4 +159,50 @@ export function nudgeFingerprintJob(channelId: string): void {
   } catch {
     // never fails the caller
   }
+}
+
+// BL-281 stage 3 (plan §5.5, ADR 0078 §6): the agents' read-only check wired to this computer -- the channel list, the publishing scan,
+// the owner's review state, the recorded rows, and a hash of the package folder's mp4 kept by its file stamp (one store for every
+// check and wait poll, so a wait re-reads the 900 MB file only when it changed). It never extracts or compares: it wakes the job.
+const HASHES_KEY = Symbol.for("ytom.reviewChanges.checkHashes");
+type GlobalWithHashes = typeof globalThis & { [HASHES_KEY]?: Map<string, string> };
+
+/** The scan's packages as the check needs them. Pure. */
+export function checkPackagesOf(packages: readonly ScannedPackage[]): CheckPackage[] {
+  return packages.flatMap((p) =>
+    p.pkg
+      ? [
+          {
+            video: p.pkg.video,
+            manifestSha256: p.manifestSha256,
+            videoSha256: typeof p.pkg.sha256 === "string" ? p.pkg.sha256.toLowerCase() : null,
+            sizeBytes: Number.isSafeInteger(p.pkg.sizeBytes) ? (p.pkg.sizeBytes as number) : null,
+            uploaded: p.youtube !== null,
+            videoRelativePath: p.pkg.files.video ? `${p.folder}/${p.pkg.files.video}` : null,
+            reviewChanges: p.pkg.reviewChanges,
+          },
+        ]
+      : []
+  );
+}
+
+export function createProductionReviewChangesCheck(): ReviewChangesCheck {
+  const scan = createPackageScanCore();
+  const hashes = ((globalThis as GlobalWithHashes)[HASHES_KEY] ??= new Map());
+  return createReviewChangesCheck({
+    channelConnected: async (channelId) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === channelId),
+    async packages(channelId) {
+      const result = await scan.scan(channelId);
+      if (result.status === "no_workspace") return "no_workspace";
+      if (result.status !== "ok") return "workspace_unavailable";
+      return checkPackagesOf(result.packages);
+    },
+    resolve: async (channelId, relativePath) => (await scan.resolvePackageFile(channelId, relativePath))?.path ?? null,
+    reviewState: (channelId) => ownerReviewStateFor(channelId),
+    inputs: (channelId, state) => reviewChangesInputsFor(channelId, state),
+    statStamp: (p) => statFileStamp(p),
+    hashFile: (p) => cachedSha256OfFile({ store: hashes, absolutePath: p }),
+    now: () => Date.now(),
+    wake: (channelId) => nudgeFingerprintJob(channelId),
+  });
 }

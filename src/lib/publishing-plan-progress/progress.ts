@@ -2,7 +2,7 @@
 // composition between `publishing` (the scan) and `publishing-plans` (the plan), so neither feature module imports the other. Pure:
 // the scanned packages and the channel's AI-flag setting come in; the slot statuses go out.
 
-import type { PlanMediaReview, PlanReviewIssue, PlanSlotProgress } from "@/lib/publishing-plans";
+import type { PlanMediaReview, PlanReviewChanges, PlanReviewIssue, PlanSlotProgress } from "@/lib/publishing-plans";
 
 /** BL-267 (plan §3.4): the owner's media review of a package by its key, as the composition computes it (package-reviews' rule). */
 export type MediaReviewKey = { manifestSha256: string | null; video: string; videoSha256: string | null; videoSizeBytes: number | null };
@@ -13,6 +13,8 @@ export type MediaReviewOf = ((key: MediaReviewKey) => PlanMediaReview) & {
   approvalComment?: (key: MediaReviewKey) => string | null;
   /** Owner TG 4846 (AC-IS-07): the video's issues across its package versions, with this package's raw `reviewReplies`. */
   issues?: (video: string, rawReplies: unknown, manifestSha256: string | null) => { issues: PlanReviewIssue[]; counts: { open: number; resolved: number; noted: number } };
+  /** BL-281 stage 3 (ADR 0078): the changes counts of a package not uploaded yet, with its raw `reviewChanges` (null: not in review for an mp4 change). */
+  reviewChanges?: (key: MediaReviewKey & { reviewChanges?: unknown }) => PlanReviewChanges | null;
 };
 import { uploadTimeOf, VIDEO_DELETED_ON_YOUTUBE } from "@/lib/shared-video-presence";
 import type { ScannedPackage } from "@/lib/publishing";
@@ -64,6 +66,8 @@ export function progressOfPackage(scanned: ScannedPackage, channelSyntheticMedia
   const reviewKey = { manifestSha256: scanned.manifestSha256, video: pkg.video, videoSha256, videoSizeBytes: pkg.sizeBytes ?? null };
   const timed = reviewOf?.timedComments?.(reviewKey) ?? [];
   const issues = reviewOf?.issues?.(pkg.video, pkg.reviewReplies, scanned.manifestSha256) ?? null;
+  // BL-281 stage 3: only a package not on YouTube yet can be in review for an mp4 change.
+  const changes = scanned.youtube === null ? (reviewOf?.reviewChanges?.({ ...reviewKey, reviewChanges: pkg.reviewChanges }) ?? null) : null;
   // BL-257: a return's comment (gate on); owner TG 4836: else the standing approval's notes for future videos.
   const returnComment = reviewCommentOf(scanned);
   // Review 2 #8: a comment written from the timed comments and follow-ups is marked so by the gate (`generated: 1`).
@@ -101,6 +105,8 @@ export function progressOfPackage(scanned: ScannedPackage, channelSyntheticMedia
       ...(timed.length > 0 ? { reviewTimedComments: timed } : {}),
       // Owner TG 4846 (AC-IS-07): the issues with their threads and counts, only when there are some.
       ...(issues && issues.issues.length > 0 ? { reviewIssues: issues.issues, reviewIssueCounts: issues.counts } : {}),
+      // BL-281 stage 3: the changes counts, only while the package is in review for an mp4 change.
+      ...(changes ? { reviewChanges: changes } : {}),
     },
   };
 }

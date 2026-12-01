@@ -1,5 +1,5 @@
-import { createPackageScanCore, createPublishingSettingsCore, listChannelUploads, ownerReviewStateFor, packageScanFilesSignature, packageScanSignature, removedVideosOf } from "@/lib/publishing";
-import { decisionsOfVideo, issueCounts, issuesOf, issuesReadout, standingDecision, timedCommentsReadout, wellFormedReplies } from "@/lib/package-reviews";
+import { createPackageScanCore, createPublishingSettingsCore, listChannelUploads, ownerReviewStateFor, packageScanFilesSignature, packageScanSignature, removedVideosOf, reviewChangesInputsFor } from "@/lib/publishing";
+import { decisionsOfVideo, issueCounts, issuesOf, issuesReadout, reviewChangesStateOf, reviewChangesSummaryOf, standingDecision, timedCommentsReadout, wellFormedReplies, type ReviewChangesInputs } from "@/lib/package-reviews";
 import type { PlanProgressResult, PlanSlotProgress, PublishingPlansPorts } from "@/lib/publishing-plans";
 import { createPackagesReader, invalidatePackagesEntry, type PackagesEntry } from "./packages-cache";
 import { deletedVideosBySlot, progressOfSlots, progressWithUploads, type MediaReviewOf } from "./progress";
@@ -9,7 +9,11 @@ import { deletedVideosBySlot, progressOfSlots, progressWithUploads, type MediaRe
  * for every package, uploaded ones included -- `not_required` when the channel has no gate; `unreadable` when the review state cannot
  * be read (counts as not approved: fail closed).
  */
-export async function mediaReviewReaderOf(channelId: string, read: (channelId: string) => ReturnType<typeof ownerReviewStateFor> = ownerReviewStateFor): Promise<MediaReviewOf> {
+export async function mediaReviewReaderOf(
+  channelId: string,
+  read: (channelId: string) => ReturnType<typeof ownerReviewStateFor> = ownerReviewStateFor,
+  readChanges: (channelId: string, state: { required: boolean }) => Promise<ReviewChangesInputs | null> = reviewChangesInputsFor
+): Promise<MediaReviewOf> {
   try {
     const state = await read(channelId);
     // Owner TG 4817 (AC-TC-08): the standing decision's timed comments, also on a channel without the gate (he may still decide).
@@ -31,6 +35,18 @@ export async function mediaReviewReaderOf(channelId: string, read: (channelId: s
       const standing = standingDecision(state, key);
       return standing?.kind === "approved" && (standing.comment ?? "").trim() !== "" ? standing.comment : null;
     };
+    // BL-281 stage 3 (ADR 0078): the changes counts by package-reviews' rule over what this computer recorded -- read once per
+    // channel; an unreadable record gives no counts (never a wrong one), exactly as the gate then holds nothing.
+    const changes = await readChanges(channelId, state).catch(() => null);
+    if (changes) {
+      reader.reviewChanges = (key) => {
+        try {
+          return reviewChangesSummaryOf(reviewChangesStateOf(state, key, changes));
+        } catch {
+          return null;
+        }
+      };
+    }
     return reader;
   } catch {
     return () => "unreadable";
