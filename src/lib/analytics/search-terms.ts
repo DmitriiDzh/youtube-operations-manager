@@ -156,7 +156,16 @@ export type StoredSearchTermsWeek = {
   terms?: SearchTermValue[];
 };
 export type ListStoredSearchTermsResult =
-  | { channelId: string; videos: StoredSearchTermsVideo[] }
+  | {
+      channelId: string;
+      videos: StoredSearchTermsVideo[];
+      /** BL-282: echo of the `contentFormat` filter (only that format's videos are listed). */
+      contentFormat?: "shorts" | "live" | "regular" | "unknown";
+      /** BL-282: without a filter, per format the listed videos and their terms summed per term. */
+      byFormat?: Record<"shorts" | "live" | "regular" | "unknown", { videos: number; terms: SearchTermValue[] }>;
+      /** BL-282: listed videos without a format, counted before any filter (always set by the service). */
+      unknownFormatVideos?: number;
+    }
   | {
       channelId: string;
       startDate: string;
@@ -166,6 +175,9 @@ export type ListStoredSearchTermsResult =
       weeks: StoredSearchTermsWeek[];
       /** Only with `groupBy: "total"`: each term summed over the weeks that were read (a sum of weekly top-25 lists). */
       terms?: SearchTermValue[];
+      /** BL-282: the channel weeks are read for all formats together (per format: a later stage). */
+      byFormat?: null;
+      byFormatReason?: "not_collected_per_format";
     };
 
 export function createSearchTermServices(deps: SearchTermDependencies) {
@@ -193,7 +205,18 @@ export function createSearchTermServices(deps: SearchTermDependencies) {
     async listStoredSearchTerms(input: unknown): Promise<ListStoredSearchTermsResult> {
       const result = await engine.listStored(input);
       if ("videos" in result) {
-        return { channelId: result.channelId, videos: result.videos.map(({ rows, ...video }) => ({ ...video, terms: rows.map(toTerm) })) };
+        const { videos, byFormat, ...rest } = result;
+        return {
+          ...rest,
+          videos: videos.map(({ rows, ...video }) => ({ ...video, terms: rows.map(toTerm) })),
+          ...(byFormat
+            ? {
+                byFormat: Object.fromEntries(
+                  Object.entries(byFormat).map(([bucket, entry]) => [bucket, { videos: entry.videos, terms: entry.rows.map(toTerm) }])
+                ) as NonNullable<Extract<ListStoredSearchTermsResult, { videos: unknown }>["byFormat"]>,
+              }
+            : {}),
+        };
       }
       const { rows, weeks, ...base } = result;
       return {

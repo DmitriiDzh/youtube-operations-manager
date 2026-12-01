@@ -555,6 +555,21 @@ test("AC-VB-13: reads sum each value over the days asked for (or list them by da
         devices: [{ value: "TV", label: "TV", views: 3, estimatedMinutesWatched: 100 }],
       },
     ],
+    // BL-282 (PRD-REQ-0212 adds per-format blocks): v1 has no label -> its rows are the `unknown` bucket; the other formats are empty.
+    byFormat: {
+      shorts: { videos: 0, trafficSources: [], devices: [] },
+      live: { videos: 0, trafficSources: [], devices: [] },
+      regular: { videos: 0, trafficSources: [], devices: [] },
+      unknown: {
+        videos: 1,
+        trafficSources: [
+          { value: "SUBSCRIBER", label: "Home feed or subscriptions", views: 20, estimatedMinutesWatched: 481 },
+          { value: "YT_SEARCH", label: "YouTube search", views: 1, estimatedMinutesWatched: 5 },
+        ],
+        devices: [{ value: "TV", label: "TV", views: 3, estimatedMinutesWatched: 100 }],
+      },
+    },
+    unknownFormatVideos: 1,
   });
 
   const oneDay = await services.listStoredBreakdowns({ channelId: "UC_ours", videoIds: ["v1"], startDate: "2026-10-01", endDate: "2026-10-01" });
@@ -608,4 +623,70 @@ test("AC-VB-17: the three tables are own-channel Analytics data (authorized) and
     assert.equal(YOUTUBE_DATA_CLASSIFICATION[table]?.kind, "authorized", table);
     assert.ok(SNAPSHOT_DEVICE_LOCAL_TABLES[table], table);
   }
+});
+
+// BL-282 stage 2 (docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md §4/§5; PRD-REQ-0212 "a format filter / breakdown in the traffic ...
+// reads"), by hand: s1 and s2 are Shorts, r1 regular, u1 not labelled. byFormat sums each format's videos (also per day); a filter keeps
+// one format and still counts the unknown videos it may miss; the channel form carries byFormat null and refuses a filter.
+test("BL-282: stored breakdowns -- byFormat sums per format, contentFormat keeps one format, unknowns counted before it, channel form null", async () => {
+  const db = await freshDb();
+  const save = (videoId: string, traffic: Array<[string, string, number, number]>) =>
+    saveCollectedAnalyticsBreakdown(
+      {
+        channelId: "UC_ours",
+        subject: videoId,
+        videoId,
+        rangeStart: "2026-09-01",
+        from: "2026-09-01",
+        to: "2026-10-09",
+        fresh: true,
+        rows: { traffic_source: traffic.map(([day, value, views, minutes]) => ({ day, value, views, estimatedMinutesWatched: minutes })), device_type: [] },
+        collectedOn: "2026-10-10",
+        at: NOW,
+      },
+      db
+    );
+  await save("s1", [["2026-10-01", "SHORTS", 100, 50]]);
+  await save("s2", [["2026-10-01", "SHORTS", 40, 20], ["2026-10-02", "SUBSCRIBER", 5, 9]]);
+  await save("r1", [["2026-10-01", "YT_SEARCH", 7, 30]]);
+  await save("u1", [["2026-10-01", "YT_SEARCH", 1, 2]]);
+  const labelled = (videoId: string, contentFormat: "shorts" | "regular" | null) => ({ ...published(videoId, "2026-09-01T12:00:00Z"), contentFormat });
+  const { services } = setup(db, { videos: [labelled("s1", "shorts"), labelled("s2", "shorts"), labelled("r1", "regular"), labelled("u1", null)] } as never);
+  const input = { channelId: "UC_ours", videoIds: ["s1", "s2", "r1", "u1"], startDate: "2026-10-01", endDate: "2026-10-02" };
+
+  const all = await services.listStoredBreakdowns(input);
+  assert.equal(all.byFormat!.shorts.videos, 2);
+  // SHORTS 100 + 40 views, 50 + 20 minutes; SUBSCRIBER 5 / 9 from s2.
+  assert.deepEqual(
+    all.byFormat!.shorts.trafficSources.map((row) => [row.value, row.views, row.estimatedMinutesWatched]),
+    [["SHORTS", 140, 70], ["SUBSCRIBER", 5, 9]]
+  );
+  assert.deepEqual(all.byFormat!.regular.trafficSources.map((row) => [row.value, row.views]), [["YT_SEARCH", 7]]);
+  assert.deepEqual(all.byFormat!.unknown.trafficSources.map((row) => [row.value, row.views]), [["YT_SEARCH", 1]]);
+  assert.deepEqual(all.byFormat!.live, { videos: 0, trafficSources: [], devices: [] });
+  assert.equal(all.unknownFormatVideos, 1);
+
+  const byDay = await services.listStoredBreakdowns({ ...input, groupBy: "day" });
+  assert.deepEqual(
+    byDay.byFormat!.shorts.trafficSources.map((row) => [row.day, row.value, row.views]),
+    [["2026-10-01", "SHORTS", 140], ["2026-10-02", "SUBSCRIBER", 5]]
+  );
+
+  const shorts = await services.listStoredBreakdowns({ ...input, contentFormat: "shorts" });
+  assert.deepEqual(shorts.videos!.map((video) => video.videoId).sort(), ["s1", "s2"]);
+  assert.equal(shorts.contentFormat, "shorts");
+  assert.equal(shorts.byFormat, undefined);
+  assert.equal(shorts.unknownFormatVideos, 1);
+
+  const channel = await services.listStoredBreakdowns({ channelId: "UC_ours", startDate: "2026-10-01", endDate: "2026-10-02" });
+  assert.equal(channel.byFormat, null);
+  assert.equal(channel.byFormatReason, "not_collected_per_format");
+  await assert.rejects(
+    () => services.listStoredBreakdowns({ channelId: "UC_ours", startDate: "2026-10-01", endDate: "2026-10-02", contentFormat: "shorts" }),
+    (error: unknown) => error instanceof DomainError && error.code === "validation_failed"
+  );
+  await assert.rejects(
+    () => services.listStoredBreakdowns({ ...input, contentFormat: "video" }),
+    (error: unknown) => error instanceof DomainError && error.code === "validation_failed"
+  );
 });
