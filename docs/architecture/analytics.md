@@ -755,4 +755,3 @@ stages. Stage 1 collects and measures. Stage 2 would show provisional values, an
   own live path or with a `contentFormat` filter), else `unavailable` with a reason. The Overview page's live read and every stored-data
   read make no new call (tested, criterion 8).
 - **Device-local:** neither table is in the snapshot or the analytics sharing file (`formatVersion: 1` stays as is; RISK-163).
-

@@ -107,4 +107,3 @@
 - **Чего нет (этап 2+):** UI (отдельные графики по форматам по умолчанию), `producer_portfolio_overview`, `producer_upload_milestones`,
   похожие видео, недельный отчёт, `agent_query_channel_breakdown` с форматом; фильтр/`byFormat` у трёх хранимых чтений; обмен данными между
   устройствами (RISK-163).
-

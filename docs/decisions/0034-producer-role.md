@@ -155,4 +155,3 @@ every channel's reads without a worker per channel, and nothing else.
 - Both are own-channel Analytics reads through the read gateway during the existing collection (III.E.4.b, device-local); the labelled
   all-formats totals stay in every answer.
 - **Not changed:** no new tool, writer, gateway, role or permission; the closed list of channel tools and the per-call channel scope.
-
