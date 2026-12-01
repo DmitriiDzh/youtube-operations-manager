@@ -2,11 +2,6 @@
 
 ## 4. Статус компонентов
 
-### 2.9bu Аналитика по форматам (BL-282, PRD-REQ-0212) — **этапы 1–2 IMPLEMENTED на ветке `feature/bl-282-analytics-by-format`, не влиты**
-- Формат видео и итоги канала по форматам (схема v130), фильтр `contentFormat` и `byFormat` в Agent API 4.32.0 / Producer API 1.40.0;
-  раздел «Аналитика» открывается на отдельных графиках по форматам (подробно `docs/system/analytics.md` §2.9bu). После влития нужен
-  перезапуск; метки заполняются по 100 видео на канал за сбор (RISK-163).
-
 ### 2.9bs vidIQ (BL-278, ADR 0077) — **этап 1 IMPLEMENTED (в `dev` cb2812fd); этапы 2–3 IMPLEMENTED на ветке `feature/vidiq-stage2-3`, не влиты**
 - Шлюз `src/lib/vidiq-gateway/`, модуль `src/lib/vidiq-research/`, ключ в слоте `vidiq` (только Мак), журнал `vidiq_ledger` (v127),
   бюджет и снимок баланса, карточка в Настройки → Облачные API (подробно `docs/system/vidiq-research.md` §2.9bt).
