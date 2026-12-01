@@ -51,6 +51,8 @@ const syncedVideoSchema = z
     durationSeconds: z.number().int().nullable().optional(),
     liveBroadcastContent: z.string().nullable().optional(),
     tags: z.array(z.string()).nullable(),
+    /** BL-282: `shorts` | `live` | `regular`; null = unknown. */
+    contentFormat: z.enum(["shorts", "live", "regular"]).nullable().optional(),
   })
   .strict();
 
@@ -105,6 +107,7 @@ export const SYNCED_VIDEO_FIELDS = [
   "durationSeconds",
   "liveBroadcastContent",
   "tags",
+  "contentFormat",
 ] as const;
 
 export const listSyncedVideosInputSchema = z

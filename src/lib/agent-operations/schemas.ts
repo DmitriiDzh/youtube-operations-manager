@@ -177,6 +177,8 @@ const videoMetadataContextSchema = z
     durationSeconds: z.number().int().nullable(),
     liveBroadcastContent: z.string().nullable(),
     tags: z.array(z.string()).nullable(),
+    /** BL-282: `shorts` | `live` | `regular`; null = unknown. */
+    contentFormat: z.enum(["shorts", "live", "regular"]).nullable(),
   })
   .strict();
 
@@ -340,6 +342,8 @@ export const queryVideoAnalyticsInputSchema = z
     metricNames: z.array(z.string().min(1)).min(1).optional(),
     /** `long` (default): one row per metric per day. `wide`: one row per video per day with a column per metric (`wideRows`; `rows` is then empty). */
     format: z.enum(["long", "wide"]).optional(),
+    /** BL-282: only the rows of videos with this content format (`unknown`: format not known yet, or the video is not in this copy). */
+    contentFormat: z.enum(CONTENT_FORMAT_FILTERS).optional(),
   })
   .strict();
 
@@ -348,7 +352,7 @@ export const videoAnalyticsContextOutputSchema = z
     channelId: z.string().min(1),
     period: z.object({ startDate: z.string().nullable(), endDate: z.string().nullable() }).strict(),
     filters: z
-      .object({ videoId: z.string().nullable(), metricNames: z.array(z.string()).nullable() })
+      .object({ videoId: z.string().nullable(), metricNames: z.array(z.string()).nullable(), contentFormat: z.enum(CONTENT_FORMAT_FILTERS).optional() })
       .strict(),
     metricDefinitions: z.array(metricDefinitionSchema),
     freshness: analyticsFreshnessSchema,
@@ -359,9 +363,20 @@ export const videoAnalyticsContextOutputSchema = z
           metricDate: z.string(),
           metricName: z.string(),
           metricValue: z.number(),
+          /** BL-282: the video's content format; null = unknown. */
+          contentFormat: z.enum(["shorts", "live", "regular"]).nullable(),
         })
         .strict()
     ),
+    /**
+     * BL-282: without `contentFormat`, per format the distinct videos in `rows` and the sums of the additive count metrics present
+     * (views, watch minutes, subscribers, likes, comments, shares); averages and rates are never summed.
+     */
+    byFormat: z
+      .record(z.enum(CONTENT_FORMAT_FILTERS), z.object({ videos: z.number().int().nonnegative(), totals: z.record(z.string(), z.number()) }).strict())
+      .optional(),
+    /** BL-282: distinct videos in the answer whose format is unknown. */
+    unknownFormatVideos: z.number().int().nonnegative(),
     /** Echo of the requested layout; present only when the caller asked for one. */
     format: z.enum(["long", "wide"]).optional(),
     /** Present only with `format: "wide"`: `{ videoId, metricDate, <metricName>: value | null, ... }`. */

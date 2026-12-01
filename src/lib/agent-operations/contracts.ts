@@ -354,6 +354,8 @@ export type VideoMetadataContext = {
   liveBroadcastContent: string | null;
   /** FO-REQ-0056: YouTube's `snippet.tags` as of the last sync (`[]` = none); null = not read yet (synced before tags were stored). */
   tags: string[] | null;
+  /** BL-282: the video's content format (`shorts` | `live` | `regular`); null = unknown, never guessed. */
+  contentFormat?: "shorts" | "live" | "regular" | null;
 };
 
 export type VideoContext = {
@@ -457,14 +459,17 @@ export type ChannelAnalyticsContext = {
 export type VideoAnalyticsContext = {
   channelId: string;
   period: { startDate: string | null; endDate: string | null };
-  filters: { videoId: string | null; metricNames: string[] | null };
+  filters: { videoId: string | null; metricNames: string[] | null; contentFormat?: "shorts" | "live" | "regular" | "unknown" };
   metricDefinitions: MetricDefinition[];
   freshness: AnalyticsFreshness;
   /** FACT: raw already-collected rows, exactly as `analyticsCore.listMetrics` returns them --
    * never aggregated/derived here (an agent that needs a sum/average computes it itself from
    * these rows, per owner spec §9: "Provide raw-enough structured data for independent agent
    * reasoning. Do not only return pre-written human summaries"). */
-  rows: Array<{ videoId: string; metricDate: string; metricName: string; metricValue: number }>;
+  rows: Array<{ videoId: string; metricDate: string; metricName: string; metricValue: number; contentFormat?: "shorts" | "live" | "regular" | null }>;
+  /** BL-282: per format (no `contentFormat` asked): distinct videos and sums of the additive count metrics. */
+  byFormat?: Partial<Record<"shorts" | "live" | "regular" | "unknown", { videos: number; totals: Record<string, number> }>>;
+  unknownFormatVideos?: number;
   /** Echo of the requested layout; present only when the caller asked for one. */
   format?: "long" | "wide";
   /** Only with `format: "wide"` (then `rows` is empty): one row per video per day, a column per metric, `null` where a metric has no row that day. */

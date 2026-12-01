@@ -1191,7 +1191,8 @@ test("queryVideoAnalytics forwards input unchanged to listMetrics and wraps the 
   // has exactly 28 entries -- omitting `metricNames` must describe all of them, not a subset.
   assert.equal(result.metricDefinitions.length, 28);
   assert.equal(result.freshness.source, "local_collected_data");
-  assert.deepEqual(result.rows, [{ videoId: "v1", metricDate: "2026-09-01", metricName: "views", metricValue: 42 }]);
+  // BL-282 (PRD-REQ-0212): each row also carries its video's content format -- null here, the fixture video has no label (unknown).
+  assert.deepEqual(result.rows, [{ videoId: "v1", metricDate: "2026-09-01", metricName: "views", metricValue: 42, contentFormat: null }]);
 });
 
 test("queryVideoAnalytics with format wide returns one row per video per day with a column per requested metric, rows empty, and does not forward `format` to listMetrics", async () => {
@@ -1219,8 +1220,9 @@ test("queryVideoAnalytics with format wide returns one row per video per day wit
   assert.equal(result.format, "wide");
   assert.deepEqual(result.rows, []);
   assert.deepEqual(result.wideRows, [
-    { videoId: "v1", metricDate: "2026-09-01", views: 3, estimatedMinutesWatched: 10 },
-    { videoId: "v1", metricDate: "2026-09-02", views: 4, estimatedMinutesWatched: null },
+    // BL-282: plus the video's content format (no label in this fixture -> null).
+    { videoId: "v1", metricDate: "2026-09-01", views: 3, estimatedMinutesWatched: 10, contentFormat: null },
+    { videoId: "v1", metricDate: "2026-09-02", views: 4, estimatedMinutesWatched: null, contentFormat: null },
   ]);
 });
 
@@ -1613,4 +1615,46 @@ test("BL-282: a live all-formats answer (refresh) allows the one live per-format
   assert.equal(formatCalls[0].allowLive, true);
   assert.equal(formatCalls[0].preferLocal, false);
   assert.equal(result.formatCoverage?.source, "live_youtube_analytics_api");
+});
+
+// BL-282 criterion 11: the metadata section carries the video's content format, null when unknown; another channel's video is still rejected.
+test("BL-282: getVideoContext metadata carries contentFormat (null when unknown); another channel's video is rejected whatever its format", async () => {
+  const { services } = createFixture({
+    videosByChannel: {
+      UC_A: [fakeVideo({ videoId: "v1", contentFormat: "live" } as never), fakeVideo({ videoId: "v2" })],
+      UC_B: [fakeVideo({ videoId: "b1", channelId: "UC_B", contentFormat: "shorts" } as never)],
+    },
+  });
+  assert.equal((await services.getVideoContext({ channelId: "UC_A", videoId: "v1", include: ["metadata"] })).metadata!.contentFormat, "live");
+  assert.equal((await services.getVideoContext({ channelId: "UC_A", videoId: "v2", include: ["metadata"] })).metadata!.contentFormat, null);
+  await assert.rejects(() => services.getVideoContext({ channelId: "UC_A", videoId: "b1", include: ["metadata"] }));
+});
+
+// BL-282 (ANALYTICS_BY_FORMAT_PLAN.md §5 criterion 5 for per-video rows, by hand): rows carry their video's format; byFormat sums only the
+// additive counts per format (averages never); contentFormat keeps one format; a video not in this copy is unknown.
+test("BL-282: queryVideoAnalytics -- contentFormat on rows, byFormat without a filter (counts summed, averages not), a filter keeps one format", async () => {
+  const rows = [
+    { videoId: "s1", metricDate: "2026-09-01", metricName: "views", metricValue: 900 },
+    { videoId: "s1", metricDate: "2026-09-01", metricName: "averageViewPercentage", metricValue: 80 },
+    { videoId: "r1", metricDate: "2026-09-01", metricName: "views", metricValue: 40 },
+    { videoId: "gone", metricDate: "2026-09-01", metricName: "views", metricValue: 5 },
+  ];
+  const fixture = () =>
+    createFixture({
+      videosByChannel: { UC_A: [fakeVideo({ videoId: "s1", contentFormat: "shorts" } as never), fakeVideo({ videoId: "r1", contentFormat: "regular" } as never)] },
+      listMetrics: async () => ({ channelId: "UC_A", rows }),
+    }).services;
+  const all = await fixture().queryVideoAnalytics({ credentialRef: { userId: "u1" }, channelId: "UC_A" });
+  assert.deepEqual(all.rows.map((r) => [r.videoId, r.contentFormat]), [["s1", "shorts"], ["s1", "shorts"], ["r1", "regular"], ["gone", null]]);
+  assert.deepEqual(all.byFormat?.shorts, { videos: 1, totals: { views: 900 } });
+  assert.deepEqual(all.byFormat?.regular, { videos: 1, totals: { views: 40 } });
+  assert.deepEqual(all.byFormat?.live, { videos: 0, totals: {} });
+  assert.deepEqual(all.byFormat?.unknown, { videos: 1, totals: { views: 5 } });
+  assert.equal(all.unknownFormatVideos, 1);
+
+  const shorts = await fixture().queryVideoAnalytics({ credentialRef: { userId: "u1" }, channelId: "UC_A", contentFormat: "shorts" });
+  assert.deepEqual(shorts.rows.map((r) => r.videoId), ["s1", "s1"]);
+  assert.equal(shorts.byFormat, undefined);
+  assert.deepEqual(shorts.filters, { videoId: null, metricNames: null, contentFormat: "shorts" });
+  await assert.rejects(() => fixture().queryVideoAnalytics({ credentialRef: { userId: "u1" }, channelId: "UC_A", contentFormat: "video" }), (error: unknown) => error instanceof DomainError && error.code === "validation_failed");
 });

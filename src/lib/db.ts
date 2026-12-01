@@ -7283,6 +7283,8 @@ export type StoredVideo = {
   liveBroadcastContent?: string | null;
   /** FO-REQ-0056: `snippet.tags` as of the last sync (`[]` = none); null = not read since the column existed. */
   tags: string[] | null;
+  /** BL-282: the video's content format (v130); null = unknown. */
+  contentFormat: "shorts" | "live" | "regular" | null;
   publishAt: string | null;
   lastSyncedAt: Date;
 };
@@ -7324,6 +7326,7 @@ function mapStoredVideo(row: typeof videos.$inferSelect): StoredVideo {
     durationSeconds: row.durationSeconds,
     liveBroadcastContent: row.liveBroadcastContent,
     tags: row.tagsJson === null ? null : (JSON.parse(row.tagsJson) as string[]),
+    contentFormat: asStoredContentFormat(row.contentFormat),
     publishAt: row.publishAt,
     lastSyncedAt: row.lastSyncedAt,
   };

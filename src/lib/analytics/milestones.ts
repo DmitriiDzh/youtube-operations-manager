@@ -119,6 +119,8 @@ export type VideoMilestone = {
   collectedAt: string | null;
   /** The video's stored length, so a reader can place a time on the curve (null when unknown). */
   durationSeconds: number | null;
+  /** BL-282: the video's content format (`shorts` | `live` | `regular`); null = unknown, never guessed. */
+  contentFormat: "shorts" | "live" | "regular" | null;
   totals: { views: number | null; estimatedMinutesWatched: number | null; averageViewDuration: number | null; averageViewPercentage: number | null };
   /** As returned (up to 100 points, 0.01 .. 1.00); empty when YouTube returned none or the milestone is not collected. */
   retention: RetentionPoint[];
@@ -146,7 +148,9 @@ export type VideoMilestoneDependencies = {
   clock: { now(): Date };
   authResolver: { resolve(args: { credentialRef: unknown; requiredScopes: readonly string[] }): Promise<ResolvedCredentials> };
   channelAccess: { assertActiveChannel(args: { userId: string | null | undefined; channelId: string }): Promise<string> };
-  videoStore: { listVideos(channelId: string): Promise<Array<MilestoneVideo & { durationSeconds: number | null }>> };
+  videoStore: {
+    listVideos(channelId: string): Promise<Array<MilestoneVideo & { durationSeconds: number | null; contentFormat?: "shorts" | "live" | "regular" | null }>>;
+  };
   youtubeApi: {
     queryChannelBreakdownReport(args: {
       credentials: ResolvedCredentials;
@@ -337,6 +341,7 @@ export function createVideoMilestoneServices(deps: VideoMilestoneDependencies) {
             lastError: row.lastError,
             collectedAt: row.collectedAt ? row.collectedAt.toISOString() : null,
             durationSeconds: durationOf.get(row.videoId) ?? null,
+            contentFormat: videoOf.get(row.videoId)?.contentFormat ?? null,
             totals: {
               views: row.views,
               estimatedMinutesWatched: row.estimatedMinutesWatched,

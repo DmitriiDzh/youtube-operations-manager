@@ -62,6 +62,7 @@ import type { CreatedVia } from "@/lib/shared-provenance";
 import { bucketDailyRows, describePreviousPeriod } from "@/lib/analytics/granularity";
 import type { ChannelFormatOverview } from "@/lib/analytics/content-format-overview";
 import { rangesStraddleViewCountingChange } from "@/lib/youtube-quota";
+import { CONTENT_FORMAT_BUCKETS, bucketOf, matchesContentFormat } from "@/lib/content-format";
 import type { OperationsWorkspaceFileResult, OperationsWorkspaceListResult } from "@/lib/operations-instructions";
 import type { FindComparableVideosResult } from "@/lib/comparable-content";
 import type { ListAssetPerformanceResult } from "@/lib/asset-performance";
@@ -1058,6 +1059,7 @@ type StoredVideoForContext = {
   durationSeconds?: number | null;
   liveBroadcastContent?: string | null;
   tags?: string[] | null;
+  contentFormat?: "shorts" | "live" | "regular" | null;
 };
 
 type StoredEditorialProfileForContext = {
@@ -1159,6 +1161,20 @@ type ServiceDependencies = {
   // (AGENTS.md §D). Same non-channel-checking convention as `findComparableVideos` above.
   listAssetPerformance(input: unknown): Promise<ListAssetPerformanceResult>;
 };
+
+/** BL-282: the count metrics a per-format sum may add up; averages and rates (averageViewDuration, averageViewPercentage, ...) never. */
+const ADDITIVE_VIDEO_METRICS = new Set(["views", "engagedViews", "redViews", "estimatedMinutesWatched", "estimatedRedMinutesWatched", "subscribersGained", "subscribersLost", "likes", "dislikes", "comments", "shares"]);
+
+function videoRowsByFormat(rows: ReadonlyArray<{ videoId: string; metricName: string; metricValue: number; contentFormat: "shorts" | "live" | "regular" | null }>) {
+  const out = {} as Record<"shorts" | "live" | "regular" | "unknown", { videos: number; totals: Record<string, number> }>;
+  for (const bucket of CONTENT_FORMAT_BUCKETS) {
+    const inBucket = rows.filter((row) => bucketOf(row.contentFormat) === bucket);
+    const totals: Record<string, number> = {};
+    for (const row of inBucket) if (ADDITIVE_VIDEO_METRICS.has(row.metricName)) totals[row.metricName] = (totals[row.metricName] ?? 0) + row.metricValue;
+    out[bucket] = { videos: new Set(inBucket.map((row) => row.videoId)).size, totals };
+  }
+  return out;
+}
 
 export function createAgentOperationsServices(deps: ServiceDependencies) {
   return {
@@ -1305,6 +1321,8 @@ export function createAgentOperationsServices(deps: ServiceDependencies) {
           liveBroadcastContent: video.liveBroadcastContent ?? null,
           // FO-REQ-0056: stored by the sync; null when not read yet.
           tags: video.tags ?? null,
+          // BL-282: from YouTube Analytics or an app-run broadcast; null = unknown, never guessed.
+          contentFormat: video.contentFormat ?? null,
         };
       }
 
@@ -1497,14 +1515,20 @@ export function createAgentOperationsServices(deps: ServiceDependencies) {
     async queryVideoAnalytics(input: unknown): Promise<VideoAnalyticsContext> {
       const parsedInput = parseWithSchema(queryVideoAnalyticsInputSchema, input, "query video analytics input");
 
-      const { format, ...listInput } = parsedInput;
+      const { format, contentFormat, ...listInput } = parsedInput;
       const result = await deps.listMetrics(listInput);
       const metricNames = parsedInput.metricNames ?? ANALYTICS_METRIC_NAMES;
+      // BL-282: each row's video format from the stored labels (listMetrics already checked the active channel); null = unknown.
+      const formatOf = new Map((await deps.channelStore.listVideosByChannel(result.channelId)).map((video) => [video.videoId, video.contentFormat ?? null]));
+      const labelled = result.rows
+        .map((row) => ({ ...row, contentFormat: formatOf.get(row.videoId) ?? null }))
+        .filter((row) => !contentFormat || matchesContentFormat(row.contentFormat, contentFormat));
+      const unknownFormatVideos = new Set(labelled.filter((row) => row.contentFormat === null).map((row) => row.videoId)).size;
 
       const output: VideoAnalyticsContext = {
         channelId: result.channelId,
         period: { startDate: parsedInput.startDate ?? null, endDate: parsedInput.endDate ?? null },
-        filters: { videoId: parsedInput.videoId ?? null, metricNames: parsedInput.metricNames ?? null },
+        filters: { videoId: parsedInput.videoId ?? null, metricNames: parsedInput.metricNames ?? null, ...(contentFormat ? { contentFormat } : {}) },
         metricDefinitions: getMetricDefinitions(parsedInput.metricNames ?? ANALYTICS_METRIC_NAMES),
         freshness: {
           source: "local_collected_data",
@@ -1512,9 +1536,13 @@ export function createAgentOperationsServices(deps: ServiceDependencies) {
           note:
             "Reflects whatever was last collected locally (via 'Collect now' or daily auto-collection), not a live read. Call the existing analytics_data_quality tool for exact per-date coverage of this range.",
         },
-        rows: format === "wide" ? [] : result.rows,
+        rows: format === "wide" ? [] : labelled,
+        ...(contentFormat ? {} : { byFormat: videoRowsByFormat(labelled) }),
+        unknownFormatVideos,
         ...(format ? { format } : {}),
-        ...(format === "wide" ? { wideRows: toWideMetricRows(result.rows, metricNames) } : {}),
+        ...(format === "wide"
+          ? { wideRows: toWideMetricRows(labelled, metricNames).map((row) => ({ ...row, contentFormat: formatOf.get(String(row.videoId)) ?? null })) }
+          : {}),
       };
 
       return parseWithSchema(videoAnalyticsContextOutputSchema, output, "query video analytics output");

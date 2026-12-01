@@ -73,6 +73,7 @@ export function createVideoMilestoneStoreAdapter() {
           privacyStatus: record.privacyStatus ?? null,
           liveBroadcastContent: record.liveBroadcastContent ?? null,
           durationSeconds: record.durationSeconds ?? null,
+          contentFormat: record.contentFormat ?? null,
         }));
       },
     },
