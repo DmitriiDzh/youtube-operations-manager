@@ -1,0 +1,321 @@
+# Changes since the owner's last review (BL-281, ADR 0078 draft)
+
+Owner: Telegram 2026-12-01, TG 5304/5308 (relayed by the coordinator). Stage 0 (this document, the spike and the ADR draft) only;
+nothing is built. Builds on `PACKAGE_REVIEW_PLAN.md` (BL-257/BL-275: «Видео на проверку», timed comments, issues, `reviewReplies`)
+and `MEDIA_GATE_PLAN.md` (BL-265: the gate covers the media only).
+
+## 1. Requirement (owner's words, paraphrased by the coordinator)
+
+When a video comes back for a second review, the owner sees only the agent's replies to his timed comments, but the agent may have
+changed other places too. He wants every change between the version he last decided on and the new one listed with a timecode he can
+jump to, like his comments, each with the agent's comment on what was changed there. Both ways together:
+
+1. the factory writes a changes list into the new manifest (time or range, area, comment);
+2. the program finds changed segments itself (per-second picture and sound fingerprints, no LLM, no tokens), with whole-video shift
+   detection (3 s inserted at the start must not mark everything changed).
+
+Hard rule: **no bare system marks** -- every detected change must be covered by an agent comment. Promised to the owner: while any
+detected change is not covered, the video does not reach his review («ждёт комментариев агента»); the agent gets a read-only check that
+lists the uncovered places so it comments everything in one pass. Coverage is computed by the program, never asserted by the agent; one
+blanket 0:00–end comment does not count. Detected changes are never sent to agents as wake files.
+
+## 2. Stage 0 answers
+
+### 2.1 A. Baseline availability (evidence: code and the WWE folders on T9, read only)
+
+- **The factory overwrites the package mp4 in place.** A package is `04 Videos/<MM Month>/<MMDD Vn>/Vn_release.json` with its mp4
+  named in `files.video` in the same folder (`package-scan.ts` `findManifests`, `packages.ts`). Re-packaging after a return writes the
+  same folder and the same file name: `1207 V33/V33 Wonderful World Explained.mp4` and `1209 V34/V34 …mp4` (both returned and fixed,
+  `33_review_replies.json` / `34_review_replies.json` present) are single files rewritten on 29.11 13:57 and 14:48, with no older copy in
+  the folder or its `work/`.
+- **Older renders survive only by factory habit, not by contract.** `08 Pieces/<EP>/renders/` keeps some earlier renders
+  (`EP-0009_1e2_returned_pr_cb18.mp4` next to `EP-0009_1f.mp4`; `EP-0004_v6..v9`), others are gone (V34 = EP-0012: only `v10`).
+  The V31 manifest's `sha256` (`a0dbfa1b…`) equals `EP-0009_1f.mp4`, so the package mp4 was the render copied in place. YTM must not
+  depend on `08 Pieces` (an operational folder layout, AGENTS.md §B).
+- **The recode (BL-263) changes no mp4 bytes** (`release-recode.ts`: files renamed, manifest rewritten; ADR 0070 §4 amendment), so a
+  recoded package has the same `videoSha256` and its media decision follows the alias (ADR 0072 §1). It gives 0 changes trivially; the
+  alias matters only for finding the baseline decision. The stricter "same content, different bytes" case is the full re-encode in §3.
+- **After upload** the local mp4 may be deleted (`V31 … .mp4.deleted.json`); irrelevant here (the comparison is before upload).
+- **Conclusion -- when to fingerprint:** in the background as soon as a package of a gated channel is seen waiting (not uploaded,
+  `videoSha256` stated, no fingerprint for that sha yet), and at once when the owner decides (his decision already requires this
+  computer's mp4 to hash to the manifest `sha256`, ADR 0070 §3), keyed by `videoSha256`. The **baseline** is the fingerprint of the mp4
+  of the owner's latest gate decision (approved or returned) on this video (code or recode alias). Between "package appears" and "factory
+  re-renders" there are normally hours (the owner reviews first), and an extraction takes minutes (§2.2).
+- **No baseline** -- first review of the video; decisions made before this feature (their mp4 is already overwritten); a legacy
+  manifest-only decision (BL-257) whose mp4 sha this computer never recorded; a decision made on the other computer for media this one
+  never fingerprinted; the file missing or unreadable: the screen says «сверка недоступна» with the reason and **does not hold** the
+  package (AC-RC-08/09).
+
+### 2.2 B. Fingerprint robustness spike (scratch scripts, not in the repo)
+
+Method (Node script over ffmpeg raw output, no LLM):
+- **Picture:** ffmpeg (`-hwaccel videotoolbox`) → 64×36 grey frames (area scaling). A frame matches when no pixel differs by more than
+  12 levels (0–255) against the old frame at the aligned position, ±1 frame, or lies between two neighbouring old frames (motion).
+- **Sound:** mono 8 kHz → 12 log bands (100–3800 Hz) per 100 ms window with a 25 ms hop, −60 dB floor; a 100 ms step matches when the
+  mean band difference is ≤ 6 dB at the best of ±4 hops (±100 ms).
+- **Alignment:** candidate offsets voted by an 8×8 mean-hash of a new frame every 0.5 s against every old frame (only distinctive
+  matches vote); then a Viterbi path over the candidate offsets (switch cost 30 steps), **separately for picture and sound** (sound may
+  shift against the picture). A frame that does not match under its path's offset is changed; every path jump of ≥ 2 steps is a timing
+  change ("inserted" / "removed N s", a point on the new timeline). Runs shorter than 0.3 s are dropped unless they are a jump; runs
+  closer than 1 s merge.
+
+| Pair (all real WWE renders or variants of `EP-0009_1f.mp4`, 927.3 s, 1080p30) | Expected | Found |
+|---|---|---|
+| Real returned → fixed, V31: `1e2_returned` → `1f` (factory log: t01 fridge closed + door swing, Person A redrawn empty-handed; replies at 0.7 s and 39.4 s) | 2 places | `0.0–8.5 picture`, `34.2–52.4 picture`; nothing else, even at hypersensitive thresholds |
+| Real older pair EP-0004 `v8` → `v9` (369 s) | unknown | `202.7–211.6 picture` (thermometer and props moved; checked on frames) |
+| Full re-encode by another encoder (`h264_videotoolbox` 4 Mb/s, AAC 128k) | 0 | **0** (picture noise 0 pixels > 12 levels; sound p99.9 1.5 dB, max 2.7 dB) |
+| Edited: 3 s inserted at 0 (copy of 600–603), picture 300–305 replaced, sound 400–410 silenced, 500–504 cut, 40×40 white box on beige (≈ 20 levels) 700–703, 400×30 bar 720–725 | 0–3, 303–308, 403–413 sound, cut at 503, 699–702, 719–724 | exactly these six (cut reported as "removed 3.8–3.9 s"); no false segment |
+| Subtle + off-grid shift (7 source frames = 0.233 s inserted at 100 s, 31 frames cut at 400 s; 120×120 patch moved 25 px; 60×60 patch moved 10 px; brightness +3 %) | see §3.3 | see §3.3 |
+
+Numbers (Mac mini M4, 10 cores; file on the T9 over USB). **The table above is the 10 fps picture run; the chosen format samples the
+picture at the source frame rate (30 fps), because 10 fps fails on shifts that are not multiples of 100 ms (§3.3).**
+- **Runtime:** extraction is decoding-bound -- 10 fps picture + sound: 57–63 s per 15.5 min (≈ 4 min per hour); 30 fps picture:
+  80–110 s per 15.5 min (≈ 7 min per hour; GPU scaling `scale_vt` is untested and may cut it). Comparison 0.3–6.5 s per 15.5 min pair.
+- **Storage per hour of video** (compressed, this animation style): picture at 30 fps ≈ 15 MB/h gzip (≈ 10 MB/h zstd); sound bands
+  ≈ 1.7 MB/h. Camera footage compresses worse (estimate up to 4×; not measured -- no such channel uses the gate).
+- **Thresholds:** picture 12 levels / 1 pixel (8 levels gave a 0.4 s false segment on the re-encode; 28 levels missed the low-contrast
+  box); sound 6 dB (re-encode max 2.7 dB). A 32×18 grid missed the bar, so 64×36 stays.
+- **Sensitivity floor (measured):** detected a 40×40 px patch at ≈ 20 levels contrast, a 400×30 px bar at 60 % white, a 120×120 patch
+  moved 25 px and a 60×60 patch moved 10 px, each for 3–5 s on a 1920×1080 frame. Missed: a global brightness change of +3 % (≈ 8
+  levels). Not guaranteed: changes under 12 levels after 30×30 px averaging, or shorter than 0.3 s. The V34 shoe fix (≈ 25 px shift of
+  a shoe outline) has no surviving baseline to test; the patch moves of §3.3 are the stand-in.
+- **Verdict:** robust enough for the hold on this channel's renders -- zero false segments on every pair at the chosen format and
+  thresholds, every synthetic edit above the floor found, shifts and cuts reported as single timing points. The promise depends on the
+  floor (§8 Q4) and on fingerprinting before the factory overwrites the mp4 (§2.1).
+
+### 2.3 C. Packaging changes and ADR 0072
+
+ADR 0072 made the gate media-only: a packaging-only re-package never needs or resets an approval, so it never returns for review.
+Proposed and drafted in ADR 0078 §4: **only mp4 segments hold the package.** When a package is under review for a media change, title,
+description, tags, thumbnail, translations and caption files that differ from the baseline version are listed in a separate untimed
+block «Упаковка тоже изменилась» (with the agent's entry when there is one, area `packaging`), never as timeline marks, and never hold.
+This does not contradict ADR 0070/0072 (no gate on packaging; the approval still covers the media). Caveat for the owner (§8 Q3): an
+uncommented packaging difference is still a "system" line in that block -- the owner's no-bare-marks rule is honoured for the
+timeline, and the packaging block can either be required-to-be-commented but non-holding, or hold too. Showing packaging differences
+needs a snapshot of the baseline's packaging fields (stored with the fingerprint index row; the old manifest is overwritten too).
+
+## 3. Spike details
+
+### 3.1 Scripts (scratchpad, not committed)
+`extract.sh` (10 fps picture + 8 kHz sound), `extract30.sh` (30 fps picture), `diff.mjs` (votes, two Viterbi paths, runs, jumps),
+`make_synth.sh` / `make_edited.sh` / `make_subtle.sh` (variants of a real render, written only to the scratchpad).
+
+### 3.2 What changed during the spike (lessons for the implementation)
+- One joint picture+sound path produced hundreds of false sound segments after a joint where AAC padding moved the sound by a
+  fraction of 100 ms; separate paths plus 25 ms sound hops fixed it (0 false segments).
+- Without jump reporting a pure cut or a copied insert produced no segment at all; every offset jump must be a change.
+- Candidate offsets voted once per second missed the post-cut offset on the coarse grid; voting every 0.5 s fixed it.
+
+### 3.3 Off-grid shift (the decisive result: picture at the source frame rate)
+The first runs sampled the picture at 10 fps. Every shift that is a multiple of 100 ms (all of the "edited" variant) was clean, but a
+0.233 s insert (7 source frames) put every later sample 33 ms off the old ones, and moving scenes then produced ~25 false picture
+segments between 100 s and 400 s (up to 50 levels on ~30 of 2304 pixels at the best offset; the "between two neighbours" tolerance
+removed only some). After the 31-frame cut the residual returned to a multiple of 100 ms and the rest was clean again.
+Sampling the picture at the source's 30 fps (offsets in whole source frames; renders are constant-frame-rate, so a factory edit is
+always whole frames) fixed it:
+
+| Pair, picture at 30 fps (sound unchanged: 25 ms hops) | Expected (new timeline) | Found |
+|---|---|---|
+| Re-encode | 0 | 0 (picture noise max 0 px; sound max 2.1 dB) |
+| Edited (six edits, see §2.2) | the six | the six (cut "removed 3.93 s" for 4.0) |
+| Subtle: insert 0.233 s at 100 s; 120×120 patch moved 25 px 200.23–205.23; 60×60 patch moved 10 px 250.23–255.23; brightness +3 % 300.23–305.23; cut 1.033 s at 400.23 | 5 edits | insert at 100.0 ("0.20 s"), `200.3–205.3`, `250.3–255.3`, cut at 400.2–400.4 ("1.00 s"); **brightness +3 % (≈ 8 levels) not detected** (below the 12-level floor); **no false segment** |
+| Real V31 `1e2 → 1f` | 2 places | `0.0–8.6 picture`, `34.2–52.4 picture`; nothing else (§3.4) |
+
+So the fingerprint format is **picture 64×36 grey at the source frame rate (≤ 30 fps), sound 12 bands at 25 ms hops**:
+- extraction ≈ 7 minutes per hour of 1080p30 on the M4 (80–110 s per 15.5 min, decoding on the GPU, scaling on the CPU);
+- comparison 2–6.5 s per 15.5 min pair in single-threaded Node (offset voting grows with the product of lengths: ≈ 10–40 s for an
+  hour, to be measured in stage 1; it runs in the background job, never in a request);
+- storage ≈ 15 MB per hour gzip (64 MB raw per 15.5 min → 3.9 MB gzip; zstd −19: 2.5 MB), plus ≈ 1.7 MB per hour of sound bands.
+
+### 3.4 Real pair at 30 fps
+
+The real V31 pair at the chosen format gives the same two places as at 10 fps (`0.0–8.6`, `34.2–52.4`, picture only; the factory's
+replies at 0.7 s and 39.4 s fall inside them), no timing jump and no sound segment. Sound max 4.9 dB at one step against the 6 dB
+threshold is the smallest margin seen; stage 1 fixtures watch it. Analysis 2.2 s. EP-0004 `v8 → v9` was run at 10 fps only (its shift
+is 0, so 10 fps is exact there).
+
+## 4. Contract: the manifest field `reviewChanges`
+
+`yt-release-package/2` gains an optional array written by whoever re-packages after an owner decision:
+
+```json
+"reviewChanges": [
+  { "fromSeconds": 0.0, "toSeconds": 8.5, "areas": ["picture"], "text": "Холодильник в начале закрыт, дверь открывается 0.7–1.2 с.", "issueIds": ["pr_cb18ec8803f645d0.1"] },
+  { "fromSeconds": 503.0, "toSeconds": 503.0, "areas": ["timing"], "text": "Убрал 4 с паузы перед сменой сцены." },
+  { "areas": ["packaging"], "fields": ["title", "thumbnail"], "text": "Короче заголовок, обложка с холодильником." }
+]
+```
+
+- Timed entry: `fromSeconds` (0 ≤ x ≤ 24 h, one decimal), `toSeconds` (≥ `fromSeconds`; a point is allowed), `areas` (non-empty
+  subset of `picture`, `sound`, `on_screen_text`, `subtitles` (burned in), `timing`), `text` (1–2000 characters, no control
+  characters), `issueIds?` (the owner's issues this change answers; unknown ids are ignored).
+- Packaging entry: `areas: ["packaging"]`, `fields` ⊂ `title | description | tags | thumbnail | localizations | captions | chapters`,
+  `text`; no times.
+- At most 200 entries. Times are on the NEW video's timeline.
+- **Read twice:** leniently for display and for the package scan (a malformed field or entry is never a package problem, like
+  `reviewReplies`, AC-IS-03); **strictly for coverage** (a malformed entry covers nothing and is listed with its reason by the check
+  tool). This divergence from AC-IS-03 is deliberate: display is forgiving, the hold is not.
+- `reviewReplies` (answers to issues) stay as they are and **do not count as coverage**: a reply has one moment, a change has a range.
+  An agent answering an issue with a picture fix writes both (the reply, and a `reviewChanges` entry with `issueIds`).
+
+## 5. Design
+
+### 5.1 Modules (AGENTS.md §M, §D)
+- `src/lib/ffmpeg-host/`: a new streaming runner (spawn with stdout as a stream, low priority `nice`/`taskpolicy -b` on the Mac, abort,
+  idle and total timeouts, stderr scrubbed). `runTool` stays the short-probe path; no feature spawns ffmpeg itself (ADR 0036).
+- `src/lib/media-fingerprints/` (new shared leaf, no knowledge of reviews): `extract(path)` → fingerprint (format v1: 64×36 grey at
+  the source rate, max 30 fps; 12-band sound at 25 ms hops), `store` (files + index rows), pure `compare(old, new)` → segments
+  `[{ fromSeconds, toSeconds, kinds: picture|sound|timing, removedSeconds?, insertedSeconds? }]`. Format version in every file and
+  row; a new version recomputes, never mixes.
+- `src/lib/package-reviews/`: pure `reviewChanges` strict/lenient read, the coverage rule (§5.4) and the hold state; it takes segments
+  as plain data and imports no fingerprint code.
+- `src/composition/review-changes.ts`: the background worker (which packages to fingerprint, one extraction at a time per computer),
+  the baseline lookup (package-reviews decisions + fingerprint index), and the port the package scan and the review screen read.
+  `src/lib/publishing/index.ts` composes `ownerReview` today (`reviewGateOf(ownerReviewStateFor(...))`); the hold is added there through
+  a read-only port that returns stored results only (the scan never computes).
+
+### 5.2 Storage (schema 130 -- the next number on `dev` 38c813d0 is 130; renumber if another branch merges first)
+- `media_fingerprints` (device-local): `video_sha256` PK, `size_bytes`, `duration_seconds`, `format_version`, `state`
+  (`queued|running|ready|failed`), `error_code`, `file_name`, `bytes`, `extract_ms`, `created_at`, `updated_at`.
+- `media_fingerprint_sources`: (`channel_id`, `video_code`, `manifest_sha256`) → `video_sha256`, `first_seen_at`, `packaging_json`
+  (title, description hash and text, tags, thumbnail sha, localization languages + hash, captions sha, chapters) -- the baseline's
+  packaging snapshot and the map that gives a legacy manifest-keyed decision its mp4.
+- `review_change_diffs`: (`old_sha256`, `new_sha256`, `format_version`) PK → `segments_json`, `computed_at`.
+- Fingerprint bodies are files under `<app data>/media-fingerprints/<sha256>.fp1` (gzip), not blobs: the DB is ~178 MB and five
+  full pre-migration copies are kept (`db-backup`); ≈ 17 MB per hour of video (animation; up to ~4× for camera footage) would multiply there. Pruning: a body whose
+  sha is neither the current mp4 nor the latest decided mp4 of any package of the last 90 days goes (disk hygiene, BL-237 style).
+- **Bound to the bytes:** stat (BL-277 `file-fingerprint` stamp) → SHA-256 → extract → stat again; stored only if the stamp is
+  unchanged and the hash is the one asked for. An overwrite during extraction discards the result.
+- Nothing goes to the synced `package_reviews` document; nothing leaves the computer.
+
+### 5.3 The hold (ADR 0078 §1–§2)
+For a package the gate would mark `owner_review_pending` (gate on, not uploaded, no other problem, no standing decision for its media):
+1. Baseline = the latest gate decision (approved/returned) of this video (code or recode alias) whose media key differs from the
+   package's. None → no hold (first review). Its mp4 sha: the decision's `videoSha256`, else the sources map by its `manifestSha256`.
+2. Baseline fingerprint not `ready` (missing, failed, other computer) → «сверка недоступна» (`no_baseline`), no hold.
+3. Current fingerprint or diff not ready → `owner_review_changes_checking` while it is queued/running and less than 60 minutes old
+   since the package was first seen with this sha; failed or older → «сверка недоступна» (`check_failed` / `check_timeout`), no hold.
+4. Diff ready → coverage (§5.4). Any uncovered segment → `owner_review_changes_uncommented` `{ uncovered, segments }`; none →
+   `owner_review_pending` as today.
+- Both new codes: `not_ready` everywhere `owner_review_pending` is (plan, automatic upload, queue add, upload approval, runner
+  re-check); listed in `OWNER_REVIEW_PROBLEM_CODES`; **not** in `view().waiting`, the bell or the Media badge; no wake file.
+- The owner can still open a held package (shown under «Ждёт комментариев агента», muted) -- whether he may also decide on it is Q1.
+
+### 5.4 Coverage rule (program-computed)
+A detected segment S is covered when at least one well-formed timed entry E satisfies all of:
+- **overlap:** `[E.from − 1 s, E.to + 1 s]` intersects S (a timing point S at t needs `E.from − 1 ≤ t ≤ E.to + 1`);
+- **area fits:** picture ← `picture | on_screen_text | subtitles`; sound ← `sound`; timing ← `timing | picture | sound`; a
+  picture+sound segment needs both a picture-family and a sound area (one entry or two);
+- **tight:** E is at most 30 s long, or at least 25 % of `[E.from, E.to]` is detected change (union of segments, a timing point counts
+  1 s). A 0:00–end comment on a video with 26 s of change in 927 s (2.8 %) covers nothing; the factory's real "8:00–14:30 explanations
+  moved to the plain background" covers its range when most of it changed.
+Entries with no detected segment under them are shown as ❔ («программа здесь изменений не нашла») and never hold.
+
+### 5.5 Agent tools (read-only; contracts only, AGENTS.md §B)
+- `factory_review_changes_check` (Factory API), `agent_review_changes_check` (Agent API, own channel, pinned deps),
+  `producer_review_changes_check` (Producer API). Input: `{ video, changes? }` -- `changes` is a draft `reviewChanges` array tested
+  instead of the manifest's (the pre-submit pass). The current mp4 is the package folder's file as it is now (hashed; it may already
+  differ from the manifest's `sha256` before the manifest is rewritten). Output: `state` (`first_review | same_media | no_baseline |
+  checking | ready | unavailable`), `jobId` while checking, `baseline { videoSha256, decision kind, decidedAt }`, `current {
+  videoSha256 }`, `segments [{ id, fromSeconds, toSeconds, kinds, removedSeconds?, covered, coveredBy[] }]`, `entries [{ index, valid,
+  problems[], tight, segments[] }]`, `uncovered`. Cached by the sha pair; starting a check queues the fingerprint job (one per
+  computer, deduplicated). New `*_wait` target `review_changes` (ADR 0075) so the agent waits without tokens.
+- The plan package (`*_publishing_plan_get`) gains `reviewChangesState` and `reviewChangesUncovered` (counts only).
+- API bumps (additive; numbers at merge time): Factory 1.58.0, Agent 4.32.0, Producer 1.40.0 on `dev` 38c813d0.
+- No tool writes the manifest or the review document; no wake file carries segments (AC-PR-08 holds).
+
+### 5.6 Review screen
+- Second flag colour on the timeline for changes (amber; the owner's issues stay violet); a range shows as a band.
+- List «Изменения с прошлой проверки»: ✅ detected and commented (time range, areas, the agent's text, linked issues); ⚠️ detected,
+  not commented (visible only on a held package the owner opens, or when coverage is not computed); ❔ the agent described a change the
+  program did not find; banner «сверка недоступна: <причина>» / «сверка идёт…».
+- «Следующее изменение» (seek to the next segment start, paused) and «Только изменения» (play each segment with 2 s before and after,
+  skipping the rest); phone width works (AC-PR-15).
+- «Упаковка тоже изменилась»: field, before → after (short), agent text.
+- Every text in `src/lib/ui-text/locales/en|ru/` (BL-152).
+
+### 5.7 Which computer computes
+The one whose scan sees the package files (today the Mac with the T9). Results are local. Whether the second computer holds the same
+package folders is not settled by the code read in stage 0 (Q5): if it does not, it shows «сверка недоступна» and does not hold; the
+uploads run on the Mac, which holds.
+
+## 6. Stages (one branch `feature/bl-281-review-changes`, one merge on the owner's yes)
+
+1. `ffmpeg-host` streaming runner; `media-fingerprints` (extract, format v1, store, compare) with the stage-0 cases as fixtures
+   (short synthetic clips generated in tests, never the owner's files); schema 130.
+2. Background worker + baseline lookup + hold codes in the scan; `reviewChanges` read and coverage rule in package-reviews; alerts
+   exclude the hold.
+3. Agent tools, wait target, plan package fields, API bumps, interfaces docs.
+4. Review screen (flags, list, next/only-changes, packaging block), texts en/ru.
+5. Docs (SYSTEM_MAP 2.9bl, ARCHITECTURE BL-281 row, publishing system/architecture, persistence schema, TECHNICAL_DEBT: the hold
+   fails open; sensitivity floor), ROADMAP_STATUS after acceptance.
+
+## 7. Acceptance criteria (written from the requirement before any code; AGENTS.md §L)
+
+Detection (pure `compare`, synthetic fixtures with hand-stated expectations):
+- AC-RC-01 Identical content, different bytes (full re-encode by another encoder, other bitrate) → 0 segments.
+- AC-RC-02 N seconds inserted at the start (N = 3 and N = 0.233) → one segment at 0–N (or a timing point at 0 with `insertedSeconds`
+  ≈ N ± 0.1), nothing else changed.
+- AC-RC-03 A cut of k seconds in the middle → one timing point at the cut with `removedSeconds` ≈ k ± 0.2; nothing after it is
+  changed.
+- AC-RC-04 Picture replaced over 5 s with the sound kept → one picture segment of 5 ± 0.2 s; sound replaced or silenced with the
+  picture kept → one sound segment.
+- AC-RC-05 A small local change (≥ 40×40 px at ≥ 20 levels contrast, ≥ 3 s, on 1920×1080) → detected at its time ± 0.3 s.
+- AC-RC-06 The sound moved by up to 100 ms against the picture at a joint (encoder padding) → no sound segment.
+- AC-RC-07 Static stretches (identical frames for minutes) and silence do not produce segments or spurious offset jumps.
+Baseline and hold (package-reviews + composition, with fake stores):
+- AC-RC-08 First review (no gate decision on this video) → no comparison, no hold, no list.
+- AC-RC-09 Baseline missing (no fingerprint for the decided sha, legacy manifest-only decision with no known mp4, other computer) →
+  «сверка недоступна» with the reason, `owner_review_pending` as today.
+- AC-RC-10 Same media as the standing decision (incl. a BL-263 recode alias with identical bytes) → no comparison, no hold.
+- AC-RC-11 A detected segment not covered → `owner_review_changes_uncommented`, package `not_ready` in plan, automatic upload, queue
+  add, upload approval and runner re-check; not counted in `waiting`, the bell or the badge; no wake file written.
+- AC-RC-12 All segments covered → `owner_review_pending`, counted as waiting exactly as today; the owner's approval alone makes it ready.
+- AC-RC-13 Comparison running → `owner_review_changes_checking` (not waiting); after 60 min or on failure → unavailable, no hold.
+- AC-RC-14 An approved package whose mp4 changed before upload → pending again, compared against the approved mp4.
+- AC-RC-15 The hold never makes a package ready: with every hold input forced "covered", a package without the owner's approval stays
+  `not_ready` (`owner_review_pending`).
+- AC-RC-16 The fingerprint is stored only when the file stamp is unchanged from the hash to the end of extraction; an overwrite during
+  extraction discards it and the sha is retried.
+Coverage (pure rule, hand-written cases):
+- AC-RC-17 Entry 2:00–2:10 `picture` over a picture segment 2:03–2:06 → covered.
+- AC-RC-18 Malformed entry (no `text`, `toSeconds < fromSeconds`, unknown area only, text > 2000, control characters, not an object)
+  → covers nothing; the check tool lists it with its reason; the package scan reports no problem for it.
+- AC-RC-19 Entry 1:00–1:20 over a segment at 3:00–3:05 (no overlap, beyond ±1 s) → segment uncovered; the entry shows as ❔.
+- AC-RC-20 Blanket 0:00–end entry, 26 s detected in 927 s → covers nothing (all segments uncovered).
+- AC-RC-21 A long entry over a long real change (≥ 25 % of its range detected) → covers it.
+- AC-RC-22 Sound-only segment with a `picture`-only entry → uncovered; with `sound` → covered.
+- AC-RC-23 Timing point (cut) at 8:23 covered by a point entry at 8:23 `timing` (±1 s).
+- AC-RC-24 An agent entry with no detected segment under it (e.g. a colour change below the sensitivity floor) → ❔, never holds.
+- AC-RC-25 `reviewReplies` alone (with `atSeconds`) never cover a segment.
+- AC-RC-26 Coverage is recomputed from the manifest on disk; nothing the agent sends to a tool can mark a segment covered in the gate
+  (the tool's `changes` draft affects only that call's answer).
+Tools and screen:
+- AC-RC-27 `*_review_changes_check` is read-only (boundaries test: no write to the review document, the manifest or the decisions),
+  channel-scoped (another channel's video → not found), returns `checking` + `jobId` for a long video and the cached result on the
+  next call; `review_changes` wait returns on the final state.
+- AC-RC-28 A draft `changes` with all segments covered answers `uncovered: 0`; the same draft written into the manifest releases the
+  hold on the next scan.
+- AC-RC-29 The screen lists ✅/⚠️/❔ rows with times; a click seeks there paused; «Следующее изменение» walks segments in order;
+  «Только изменения» plays only the segments (±2 s); works at < 768 px; texts exist in every UI language.
+- AC-RC-30 Packaging differences appear only in the untimed block and never hold (ADR 0072).
+- AC-RC-31 A package of a gate-off channel is never fingerprinted and never held.
+- AC-RC-32 Detected changes never appear in a wake file; the Producer's existing review wake files are byte-identical.
+
+## 8. Open questions for the owner (plain words, with the default)
+
+- Q1. Пока агент не прокомментировал все изменения, видео стоит в «Ждёт комментариев агента». Вы сами можете его открыть — разрешить
+  вам при этом одобрить или вернуть его, не дожидаясь комментариев? **По умолчанию: да, можно** (решаете всегда вы).
+- Q2. Если программе не удалось сравнить (нет старой версии, ошибка, дольше часа) — показывать видео вам сразу с пометкой «сверка
+  недоступна»? **По умолчанию: да, не задерживать.**
+- Q3. Изменения упаковки (название, описание, теги, обложка, переводы, субтитры-файлы) — показывать отдельным списком без отметок
+  на шкале и не задерживать видео? **По умолчанию: да.** Требовать ли на них комментарий агента (без задержки)? **По умолчанию: нет.**
+- Q4. Очень мелкие правки (меньше примерно 40×40 точек и слабый контраст, короче 0,3 с) программа может не заметить; их покажет только
+  комментарий агента (значок ❔ не ставится — он для обратного случая). Устраивает? **По умолчанию: да.**
+- Q5. Второй компьютер: лежат ли на нём те же папки с видео? Если нет — там сверка будет «недоступна». **По умолчанию: сверяет Mac.**
+
+## 9. Risks
+- The hold fails open (by design) -- recorded in ADR 0078 §2; TECHNICAL_DEBT entry in stage 5.
+- Sensitivity floor (§2.2): a tiny low-contrast edit can pass undetected; the agent's own list still shows it.
+- Camera footage and heavy grain were not measured (no gated channel has them); thresholds are format-versioned for retuning.
+- CPU and disk on the Mac: ≈ 7 min of background decoding and ≈ 17 MB per hour of video; one job at a time, low priority.

@@ -1,0 +1,81 @@
+# 0078. Changes since the owner's last review: detected media changes must carry the agent's comment before the package reaches him
+
+Status: Proposed (stage 0 draft, BL-281; nothing is built). The requirement is the owner's (Telegram 2026-12-01, TG 5304/5308,
+relayed by the coordinator). The coordinator promised him the hold («ждёт комментариев агента») and the pre-submit check; the open
+questions in `docs/roadmap/plans/REVIEW_CHANGES_PLAN.md` §8 go to him before stage 1.
+
+**Date:** 2026-12-01.
+- **Plan:** `docs/roadmap/plans/REVIEW_CHANGES_PLAN.md`, acceptance AC-RC-01..32. Backlog BL-281.
+- **Builds on / amends:** ADR 0070 (owner package review; §2 the gate in the package scan), ADR 0072 (the gate covers the media only;
+  packaging never needs or resets an approval), ADR 0070's issues amendment (`reviewReplies`, AC-IS-03), ADR 0075 (wait tools),
+  BL-277 (`file-fingerprint`, file stamps on whole-second file systems), ADR 0036 (`ffmpeg-host`, the one place that runs ffmpeg).
+
+## Context
+
+When a package comes back for a second review (the factory re-rendered the mp4 after a return, or after an approval but before the
+upload), the owner sees only the agent's replies to his timed comments. The agent may have changed other places too. The owner wants
+every change between the version he last decided on and the new one listed with a timecode he can jump to, each with the agent's
+comment, and no change shown as a bare system mark.
+
+Stage 0 measured (plan §3): the factory overwrites the package mp4 in place (same folder and file name), so the old version can be
+compared only if the program fingerprinted it while it was there. A per-frame 64×36 grey picture fingerprint at the source frame rate (30 fps) and a 12-band
+sound fingerprint at 25 ms hops, aligned with offset tracking, found exactly the factory's own fixes on two real returned-then-fixed
+pairs and nothing else, and no false change on a full re-encode by another encoder.
+
+## Decision
+
+1. **A new hold ahead of the owner, never a substitute for his approval.** On a channel with the owner's review on, a package that is
+   not uploaded, has no other problem and whose media has no standing decision (today `owner_review_pending`) is first held by
+   `owner_review_changes_uncommented` while a change the program detected since the owner's last gate decision on this video is not
+   covered by a well-formed agent entry in the manifest, or by `owner_review_changes_checking` while the comparison is still running
+   (bounded, plan §5.3). Both codes keep the package `not_ready` exactly like `owner_review_pending`; neither is counted in the
+   owner's waiting number, bell or Media badge, and neither writes a wake file. When the hold ends the package is
+   `owner_review_pending` as today: only the owner's approval makes it ready (ADR 0070 §2 and ADR 0072 §1 unchanged).
+2. **The hold fails open, the approval does not.** No baseline (first review, a decision on media this computer never fingerprinted,
+   a legacy manifest-only decision with no known mp4, the file missing) or a comparison that failed or ran past its bound shows the
+   owner «сверка недоступна» with the reason and does not hold the package. This is deliberate: the hold is a promise about what the
+   owner sees first, not a safety gate; the approval stays fail-closed (AC-PR-07).
+3. **Coverage is computed by the program, never asserted by the agent.** The manifest field `reviewChanges` (plan §4) is read
+   strictly for coverage: a malformed entry covers nothing; an entry covers a detected segment only when its time range overlaps it
+   (±1 s), its areas fit the segment's kind, and the entry is tight (at most 30 s long, or at least 25 % of its range is detected
+   change), so one blanket 0:00–end comment does not count. The field is otherwise read leniently (never a package problem by itself),
+   like `reviewReplies`. Agent replies to issues (`reviewReplies`) do not count as coverage: they have a moment, not a range.
+4. **Only the media gates.** Title, description, tags, thumbnail, translations and caption files are shown as a separate, untimed
+   «упаковка тоже изменилась» block (with the agent's entry when he wrote one, area `packaging`) and never hold the package (ADR 0072:
+   packaging neither needs nor resets an approval; a packaging-only re-package never returns for review at all).
+5. **Fingerprints are local, keyed by the mp4's SHA-256, and bound to the bytes.** Taken in the background when a package of a gated
+   channel is first seen waiting, and at once when the owner decides (his decision already requires this computer's mp4 to hash to
+   the manifest's `sha256`). A fingerprint is stored only if the file's stamp (BL-277 rule) did not change between the hash and the
+   end of extraction. Device-local SQLite rows (schema 130) index files under `<app data>/media-fingerprints/`; nothing goes into the
+   synced `package_reviews` document and no fingerprint leaves the computer.
+6. **Agents read, never decide.** `factory_/agent_/producer_review_changes_check` (read-only, job-shaped, cached by the SHA-256 pair)
+   lists every detected segment with its coverage, every entry with what is wrong with it, and accepts a draft list to test before
+   writing the manifest, so the agent comments everything in one pass. A `review_changes` target joins the `*_wait` tools. No MCP
+   path writes the review document (AC-PR-08 holds); no detected change is ever sent as a wake file.
+7. **One ffmpeg place.** The long extraction runs through a new streaming runner in `src/lib/ffmpeg-host/` (low priority, one at a
+   time per computer, abortable), never a private `spawn("ffmpeg")`.
+
+## Alternatives
+
+- **Only the factory's own list:** an unlisted change would reach the owner unseen. Rejected (requirement: both ways).
+- **Only the program's detection, shown as system marks:** the owner forbade bare marks. Rejected.
+- **The agent asserts "all covered":** not verifiable. Rejected; coverage is computed.
+- **Ask the factory to keep the previous render as the baseline:** its `08 Pieces/<EP>/renders` copies are a habit, not a contract.
+  Rejected as a dependency; the program fingerprints at first sight instead.
+- **Fingerprints inside the SQLite database:** about 17 MB an hour (animation; more for camera footage) of video, multiplied by the five kept migration backups. Rejected;
+  files plus index rows.
+- **Hold the package fail-closed when no baseline exists:** every package reviewed before this feature, and every first review on the
+  other computer, would stop. Rejected; «сверка недоступна».
+
+## Consequences
+
+- New problem codes in the package scan and the calendar tools; new read tools; Factory, Agent and Producer minor bumps (additive).
+- The review screen gains a second flag colour, the changes list and «следующее изменение» / «только изменения» (texts in every UI
+  language).
+- CPU: about 7 minutes of background decoding per hour of video on the Mac M4 (plan §3.3), at low priority.
+
+## Compatibility / migration impact
+
+Schema 130 adds device-local tables only (additive). The manifest field is optional and additive (`yt-release-package/2`); a build
+without this feature ignores it and does not hold. Both computers update together; a computer without the fingerprints shows
+«сверка недоступна» and does not hold (plan §8 Q5).
