@@ -534,3 +534,63 @@ test("rejects performanceMetric without credentialRef", async () => {
     (error: unknown) => error instanceof DomainError && error.code === "validation_failed"
   );
 });
+
+// BL-282 AC13 (docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md §5, PRD-REQ-0212 "a group must hold only one format"), by hand: a shorts
+// anchor returns only shorts candidates; contentFormat "regular" returns only regular ones; an unknown anchor returns unfiltered
+// candidates with formatApplied null and a warning. Unlabelled candidates are counted, never guessed into a format.
+function formatVideos(anchorFormat: "shorts" | "live" | "regular" | null) {
+  return [
+    video({ videoId: "anchor", title: "Anchor", contentFormat: anchorFormat }),
+    video({ videoId: "s1", title: "Short one", contentFormat: "shorts" }),
+    video({ videoId: "s2", title: "Short two", contentFormat: "shorts" }),
+    video({ videoId: "r1", title: "Long one", contentFormat: "regular" }),
+    video({ videoId: "l1", title: "Stream", contentFormat: "live" }),
+    video({ videoId: "u1", title: "Not labelled" }),
+  ];
+}
+
+test("BL-282 AC13: a shorts anchor returns only shorts candidates (formatApplied from the anchor), unlabelled ones counted", async () => {
+  const { services } = createFixture({ videos: formatVideos("shorts") });
+  const result = await services.findComparableVideos({ channelId: "UC_A", anchorVideoId: "anchor", sort: "publicationProximity" });
+  assert.deepEqual(result.candidates.map((c) => [c.videoId, c.contentFormat]).sort(), [["s1", "shorts"], ["s2", "shorts"]]);
+  assert.equal(result.anchor.contentFormat, "shorts");
+  assert.equal(result.formatApplied, "shorts");
+  assert.equal(result.formatSource, "anchor");
+  assert.deepEqual(result.warnings, []);
+  // Before the format filter: 2 shorts, 1 live, 1 regular, 1 unknown; the unknown one could not be shown to be a Short.
+  assert.deepEqual(result.byFormat, { shorts: { candidates: 2 }, live: { candidates: 1 }, regular: { candidates: 1 }, unknown: { candidates: 1 } });
+  assert.equal(result.unknownFormatVideos, 1);
+  assert.equal(result.excludedForMissingData.format, 1);
+});
+
+test("BL-282 AC13: contentFormat regular overrides the anchor's format and returns only regular candidates", async () => {
+  const { services } = createFixture({ videos: formatVideos("shorts") });
+  const result = await services.findComparableVideos({ channelId: "UC_A", anchorVideoId: "anchor", sort: "publicationProximity", contentFormat: "regular" });
+  assert.deepEqual(result.candidates.map((c) => c.videoId), ["r1"]);
+  assert.equal(result.formatApplied, "regular");
+  assert.equal(result.formatSource, "request");
+  // contentFormat "unknown" lists the unlabelled ones (and excludes nothing for missing data).
+  const unknown = await services.findComparableVideos({ channelId: "UC_A", anchorVideoId: "anchor", sort: "publicationProximity", contentFormat: "unknown" });
+  assert.deepEqual(unknown.candidates.map((c) => c.videoId), ["u1"]);
+  assert.equal(unknown.excludedForMissingData.format, 0);
+});
+
+test("BL-282 AC13: an unknown anchor returns unfiltered candidates with formatApplied null and a warning", async () => {
+  const { services } = createFixture({ videos: formatVideos(null) });
+  const result = await services.findComparableVideos({ channelId: "UC_A", anchorVideoId: "anchor", sort: "publicationProximity" });
+  assert.deepEqual(result.candidates.map((c) => c.videoId).sort(), ["l1", "r1", "s1", "s2", "u1"]);
+  assert.equal(result.anchor.contentFormat, null);
+  assert.equal(result.formatApplied, null);
+  assert.equal(result.formatSource, null);
+  assert.equal(result.warnings.length, 1);
+  assert.match(result.warnings[0], /not known/);
+  assert.equal(result.excludedForMissingData.format, 0);
+});
+
+test("BL-282: contentFormat 'video' is not a value -> validation_failed", async () => {
+  const { services } = createFixture({ videos: formatVideos("shorts") });
+  await assert.rejects(
+    () => services.findComparableVideos({ channelId: "UC_A", anchorVideoId: "anchor", sort: "publicationProximity", contentFormat: "video" }),
+    (error: unknown) => error instanceof DomainError && error.code === "validation_failed"
+  );
+});

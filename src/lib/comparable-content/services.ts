@@ -1,4 +1,5 @@
 import { DomainError } from "./contracts";
+import { CONTENT_FORMAT_BUCKETS, bucketOf, matchesContentFormat, type ByFormat, type ContentFormat } from "@/lib/content-format";
 import type { ComparableVideoCandidate, FindComparableVideosResult } from "./contracts";
 import {
   findComparableVideosInputSchema,
@@ -43,6 +44,8 @@ export type VideoRecordForComparison = {
   title: string;
   publishedAt: string;
   durationSeconds: number | null;
+  /** BL-282: the stored content format; null/absent = unknown. */
+  contentFormat?: ContentFormat | null;
 };
 
 export type ServiceDependencies = {
@@ -166,6 +169,19 @@ export function createComparableContentServices(deps: ServiceDependencies) {
       let excludedForMissingDataDuration = 0;
       let excludedForMissingDataPerformance = 0;
 
+      // BL-282: candidates of one format only -- the request's, else the anchor's own; an unknown anchor gets no format filter.
+      const anchorFormat = anchor.contentFormat ?? null;
+      const formatApplied = parsedInput.contentFormat ?? anchorFormat;
+      const formatSource = parsedInput.contentFormat ? "request" : anchorFormat ? "anchor" : null;
+      const warnings: string[] = [];
+      if (formatApplied === null) {
+        warnings.push(
+          "The anchor video's content format (shorts / live / regular) is not known yet, so candidates of every format are listed; pass contentFormat to limit them to one."
+        );
+      }
+      const byFormat = Object.fromEntries(CONTENT_FORMAT_BUCKETS.map((bucket) => [bucket, { candidates: 0 }])) as ByFormat<{ candidates: number }>;
+      let excludedForMissingDataFormat = 0;
+
       const candidates: ComparableVideoCandidate[] = [];
       for (const video of allVideos) {
         if (video.videoId === anchor.videoId) continue;
@@ -214,6 +230,14 @@ export function createComparableContentServices(deps: ServiceDependencies) {
           }
         }
 
+        const candidateFormat = video.contentFormat ?? null;
+        byFormat[bucketOf(candidateFormat)].candidates += 1;
+        if (formatApplied !== null && !matchesContentFormat(candidateFormat, formatApplied)) {
+          // A candidate without a label cannot be shown to match a known format: counted, never guessed.
+          if (candidateFormat === null && formatApplied !== "unknown") excludedForMissingDataFormat += 1;
+          continue;
+        }
+
         candidates.push({
           videoId: video.videoId,
           title: video.title,
@@ -223,6 +247,7 @@ export function createComparableContentServices(deps: ServiceDependencies) {
           durationDistanceSeconds,
           performanceMetricValue,
           sharedTitleTokens: sharedTokens(anchorTokens, tokenizeTitle(video.title)),
+          contentFormat: candidateFormat,
         });
       }
 
@@ -270,13 +295,19 @@ export function createComparableContentServices(deps: ServiceDependencies) {
             publishedAt: anchor.publishedAt,
             durationSeconds: anchor.durationSeconds,
             performanceMetricValue: anchorPerformanceMetricValue,
+            contentFormat: anchorFormat,
           },
           performanceAlignment: parsedInput.performanceMetric
             ? { metricName: parsedInput.performanceMetric, dayOffset: ageAlignmentDays }
             : null,
           candidates: limited,
-          excludedForMissingData: { duration: excludedForMissingDataDuration, performance: excludedForMissingDataPerformance },
+          excludedForMissingData: { duration: excludedForMissingDataDuration, performance: excludedForMissingDataPerformance, format: excludedForMissingDataFormat },
           truncated,
+          formatApplied,
+          formatSource,
+          byFormat,
+          unknownFormatVideos: byFormat.unknown.candidates,
+          warnings,
         },
         "find comparable videos output"
       );

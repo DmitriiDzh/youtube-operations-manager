@@ -5467,11 +5467,17 @@ test("CLI agent find-comparable-videos forwards channelId/anchorVideoId/sort aft
       captured = input;
       return {
         anchorVideoId: "v1",
-        anchor: { videoId: "v1", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: null, performanceMetricValue: null },
+        anchor: { videoId: "v1", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: null, performanceMetricValue: null, contentFormat: null },
         performanceAlignment: null,
         candidates: [],
-        excludedForMissingData: { duration: 0, performance: 0 },
+        excludedForMissingData: { duration: 0, performance: 0, format: 0 },
         truncated: false,
+        // BL-282: the comparable answer carries its format fields.
+        formatApplied: null,
+        formatSource: null,
+        byFormat: { shorts: { candidates: 0 }, live: { candidates: 0 }, regular: { candidates: 0 }, unknown: { candidates: 0 } },
+        unknownFormatVideos: 0,
+        warnings: [],
         metricDefinitions: null,
         freshness: null,
       };
@@ -5528,11 +5534,17 @@ test("CLI agent find-comparable-videos converts numeric flags (publicationWindow
       captured = input;
       return {
         anchorVideoId: "v1",
-        anchor: { videoId: "v1", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: null, performanceMetricValue: null },
+        anchor: { videoId: "v1", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: null, performanceMetricValue: null, contentFormat: null },
         performanceAlignment: null,
         candidates: [],
-        excludedForMissingData: { duration: 0, performance: 0 },
+        excludedForMissingData: { duration: 0, performance: 0, format: 0 },
         truncated: false,
+        // BL-282: the comparable answer carries its format fields.
+        formatApplied: null,
+        formatSource: null,
+        byFormat: { shorts: { candidates: 0 }, live: { candidates: 0 }, regular: { candidates: 0 }, unknown: { candidates: 0 } },
+        unknownFormatVideos: 0,
+        warnings: [],
         metricDefinitions: null,
         freshness: null,
       };
@@ -5749,11 +5761,17 @@ test("CLI agent find-comparable-videos is never blocked by the operation lock (r
       operationsWorkspaceGetFile: async () => { throw new Error("not used"); },
       findComparableVideos: async () => ({
         anchorVideoId: "v1",
-        anchor: { videoId: "v1", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: null, performanceMetricValue: null },
+        anchor: { videoId: "v1", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: null, performanceMetricValue: null, contentFormat: null },
         performanceAlignment: null,
         candidates: [],
-        excludedForMissingData: { duration: 0, performance: 0 },
+        excludedForMissingData: { duration: 0, performance: 0, format: 0 },
         truncated: false,
+        // BL-282: the comparable answer carries its format fields.
+        formatApplied: null,
+        formatSource: null,
+        byFormat: { shorts: { candidates: 0 }, live: { candidates: 0 }, regular: { candidates: 0 }, unknown: { candidates: 0 } },
+        unknownFormatVideos: 0,
+        warnings: [],
         metricDefinitions: null,
         freshness: null,
       }),

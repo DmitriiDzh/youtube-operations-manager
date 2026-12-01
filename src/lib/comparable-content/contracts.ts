@@ -8,6 +8,7 @@ import {
 } from "@/lib/shared-domain";
 
 export type { DomainErrorCode, DomainErrorShape };
+import type { ByFormat, ContentFormat, ContentFormatFilter } from "@/lib/content-format";
 export { DomainError, isDomainError, parseWithSchema, formatZodError };
 
 /**
@@ -73,6 +74,8 @@ export type FindComparableVideosInput = {
   /** Capped at `MAX_COMPARABLE_VIDEOS_LIMIT`; a request exceeding it is silently capped, with
    * `truncated: true` reported, never an unbounded response (owner spec §23). */
   limit?: number;
+  /** BL-282: candidates of this format only; omitted = the anchor's own format (none when the anchor's format is unknown). */
+  contentFormat?: ContentFormatFilter;
 };
 
 export type ComparableVideoCandidate = {
@@ -101,6 +104,8 @@ export type ComparableVideoCandidate = {
    * as semantic "topic similarity" (owner spec §10 forbids embeddings/vector search for a first
    * implementation; this is neither). */
   sharedTitleTokens: string[];
+  /** BL-282: the candidate's content format; null = unknown, never guessed. */
+  contentFormat: ContentFormat | null;
 };
 
 export type FindComparableVideosAnchor = {
@@ -118,6 +123,8 @@ export type FindComparableVideosAnchor = {
    * began for its channel, `analytics_comparable_age`'s own tool description documents the same
    * situation) -- never a fabricated `0` either way. */
   performanceMetricValue: number | null;
+  /** BL-282: the anchor's content format; null = unknown. */
+  contentFormat: ContentFormat | null;
 };
 
 export type FindComparableVideosResult = {
@@ -138,6 +145,17 @@ export type FindComparableVideosResult = {
   /** Never a silently shrunk result set -- every filter-driven exclusion due to a candidate
    * lacking the data a requested filter needs is counted here, separate from ordinary filter
    * non-matches. */
-  excludedForMissingData: { duration: number; performance: number };
+  excludedForMissingData: { duration: number; performance: number; format: number };
   truncated: boolean;
+  /**
+   * BL-282 (PRD-REQ-0212 "a group must hold only one format"): the format the candidates were limited to -- the request's
+   * `contentFormat`, else the anchor's own format; null when the anchor's format is unknown and none was asked (then `warnings` says so).
+   */
+  formatApplied: ContentFormatFilter | null;
+  formatSource: "anchor" | "request" | null;
+  /** BL-282: the candidates passing every other filter, per format, before the format filter and `limit`. */
+  byFormat: ByFormat<{ candidates: number }>;
+  /** BL-282: those candidates whose format is unknown (before the format filter). */
+  unknownFormatVideos: number;
+  warnings: string[];
 };

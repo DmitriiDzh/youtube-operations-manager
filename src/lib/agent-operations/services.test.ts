@@ -106,6 +106,7 @@ type FakeFindComparableVideosResult = {
     publishedAt: string;
     durationSeconds: number | null;
     performanceMetricValue: number | null;
+    contentFormat: "shorts" | "live" | "regular" | null;
   };
   performanceAlignment: { metricName: string; dayOffset: number } | null;
   candidates: Array<{
@@ -117,9 +118,15 @@ type FakeFindComparableVideosResult = {
     durationDistanceSeconds: number | null;
     performanceMetricValue: number | null;
     sharedTitleTokens: string[];
+    contentFormat: "shorts" | "live" | "regular" | null;
   }>;
-  excludedForMissingData: { duration: number; performance: number };
+  excludedForMissingData: { duration: number; performance: number; format: number };
   truncated: boolean;
+  formatApplied: "shorts" | "live" | "regular" | "unknown" | null;
+  formatSource: "anchor" | "request" | null;
+  byFormat: Record<"shorts" | "live" | "regular" | "unknown", { candidates: number }>;
+  unknownFormatVideos: number;
+  warnings: string[];
 };
 
 type FakeListAssetPerformanceResult = {
@@ -869,7 +876,7 @@ test("findComparableVideos forwards its (schema-validated) input unchanged and e
   let captured: unknown;
   const fakeResult: FakeFindComparableVideosResult = {
     anchorVideoId: "vid-anchor",
-    anchor: { videoId: "vid-anchor", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: 630, performanceMetricValue: null },
+    anchor: { videoId: "vid-anchor", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: 630, performanceMetricValue: null, contentFormat: null },
     performanceAlignment: null,
     candidates: [
       {
@@ -881,10 +888,17 @@ test("findComparableVideos forwards its (schema-validated) input unchanged and e
         durationDistanceSeconds: 30,
         performanceMetricValue: null,
         sharedTitleTokens: ["candidate"],
+        contentFormat: null,
       },
     ],
-    excludedForMissingData: { duration: 0, performance: 0 },
+    excludedForMissingData: { duration: 0, performance: 0, format: 0 },
     truncated: false,
+    // BL-282: the comparable answer carries its format fields.
+    formatApplied: null,
+    formatSource: null,
+    byFormat: { shorts: { candidates: 0 }, live: { candidates: 0 }, regular: { candidates: 0 }, unknown: { candidates: 0 } },
+    unknownFormatVideos: 0,
+    warnings: [],
   };
   const { services } = createFixture({
     findComparableVideos: async (input) => {
@@ -902,11 +916,17 @@ test("findComparableVideos forwards its (schema-validated) input unchanged and e
 test("findComparableVideos populates metricDefinitions/freshness when the raw result carries a performanceAlignment", async () => {
   const fakeResult: FakeFindComparableVideosResult = {
     anchorVideoId: "vid-anchor",
-    anchor: { videoId: "vid-anchor", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: 630, performanceMetricValue: 40 },
+    anchor: { videoId: "vid-anchor", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: 630, performanceMetricValue: 40, contentFormat: null },
     performanceAlignment: { metricName: "views", dayOffset: 3 },
     candidates: [],
-    excludedForMissingData: { duration: 0, performance: 0 },
+    excludedForMissingData: { duration: 0, performance: 0, format: 0 },
     truncated: false,
+    // BL-282: the comparable answer carries its format fields.
+    formatApplied: null,
+    formatSource: null,
+    byFormat: { shorts: { candidates: 0 }, live: { candidates: 0 }, regular: { candidates: 0 }, unknown: { candidates: 0 } },
+    unknownFormatVideos: 0,
+    warnings: [],
   };
   const { services } = createFixture({
     findComparableVideos: async () => fakeResult,
