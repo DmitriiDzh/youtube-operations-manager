@@ -1,3 +1,4 @@
+import { CONTENT_FORMAT_BUCKETS, bucketOf, matchesContentFormat, splitReachByFormat, type ContentFormat } from "@/lib/content-format";
 import type { ChannelAccessService } from "@/lib/channel-access";
 import { credentialUserIdFor, errorCodeOf } from "@/lib/channel-fanout/policy";
 import type { ReportingJob, ReportingReport } from "@/lib/youtube-read-gateway";
@@ -123,6 +124,39 @@ function summed(rows: ReadonlyArray<TrafficSourceMetrics>): TrafficSourceMetrics
   return { views: sumMetric(rows, "views"), engagedViews: sumMetric(rows, "engagedViews"), watchTimeMinutes: sumMetric(rows, "watchTimeMinutes") };
 }
 
+/** BL-282: distinct real videos (not the "" remainder) among the rows whose stored format is unknown or that are not in this copy. */
+function countUnknownVideos(rows: ReadonlyArray<{ videoId: string }>, labels: ReadonlyMap<string, ContentFormat | null>): number {
+  return new Set(rows.filter((row) => row.videoId !== "" && (labels.get(row.videoId) ?? null) === null).map((row) => row.videoId)).size;
+}
+
+/** BL-282: traffic rows split by format: per bucket the summed metrics and per-code totals (most views first). */
+function trafficByFormat<R extends { videoId: string; trafficSourceType: number } & TrafficSourceMetrics>(
+  rows: readonly R[],
+  formatOf: (videoId: string) => ContentFormat | null,
+  labels: ReadonlyMap<string, ContentFormat | null>,
+): { byFormat: NonNullable<GetReportingTrafficSourcesResult["byFormat"]>; unknownFormatVideos: number } {
+  const groups = new Map<string, R[]>(CONTENT_FORMAT_BUCKETS.map((bucket) => [bucket, []]));
+  for (const row of rows) groups.get(bucketOf(formatOf(row.videoId)))!.push(row);
+  const byFormat = {} as NonNullable<GetReportingTrafficSourcesResult["byFormat"]>;
+  for (const bucket of CONTENT_FORMAT_BUCKETS) {
+    const group = groups.get(bucket)!;
+    const byCode = new Map<number, R[]>();
+    // Review (BL-282): pushed in place, like getReportingTrafficSources -- copying the group per row was quadratic (~600k rows a year on WWE).
+    for (const row of group) {
+      const codeRows = byCode.get(row.trafficSourceType);
+      if (codeRows) codeRows.push(row);
+      else byCode.set(row.trafficSourceType, [row]);
+    }
+    byFormat[bucket] = {
+      ...summed(group),
+      totals: [...byCode.entries()]
+        .map(([code, codeRows]) => ({ trafficSourceType: code, label: labelOf(code), ...summed(codeRows) }))
+        .sort((a, b) => (b.views ?? -1) - (a.views ?? -1) || a.trafficSourceType - b.trafficSourceType),
+    };
+  }
+  return { byFormat, unknownFormatVideos: countUnknownVideos(rows, labels) };
+}
+
 function labelOf(code: number): string | null {
   return TRAFFIC_SOURCE_TYPE_LABELS[code] ?? null;
 }
@@ -190,6 +224,10 @@ export type ReachReportsDependencies = {
   clock: { now(): Date };
   /** BL-181: report types synced after Reach in the same call; none by default. */
   otherReportTypes?: readonly OtherReportType[];
+  /** BL-282: each stored video's content format (null = unknown), for the per-format split; optional (absent = no split). */
+  contentFormatStore?: {
+    listVideoContentFormats(channelId: string): Promise<ReadonlyMap<string, ContentFormat | null>>;
+  };
   /** BL-181 (owner msg 2702): the stored traffic-source rows, for `getReportingTrafficSources`. */
   trafficSourceStore?: {
     listDaily(
@@ -253,6 +291,26 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
     // types' are device-local, so the other computer checking Reach must not hold back this computer's own downloads.
     const othersCheckedAt = await Promise.all(otherTypes.map((type) => checkedRecentlyAt(type.reportTypeId)));
     return { reachCheckedAt, dueOtherTypes: otherTypes.filter((_, index) => othersCheckedAt[index] === null) };
+  }
+
+  /** BL-282: the stored video labels; null when unreadable. A filter needs them, so then the read fails rather than return unfiltered rows. */
+  async function readLabels(channelId: string, required: boolean): Promise<ReadonlyMap<string, ContentFormat | null> | null> {
+    if (!deps.contentFormatStore) {
+      if (required) throw new DomainError({ code: "content_format_unavailable", message: "Content formats are not available in this build." });
+      return null;
+    }
+    try {
+      return await deps.contentFormatStore.listVideoContentFormats(channelId);
+    } catch (error) {
+      // Review of stage 1: under a filter a failed label read is `content_format_unavailable`, never the raw store error.
+      if (required) {
+        throw new DomainError({
+          code: "content_format_unavailable",
+          message: `The stored content formats could not be read: ${error instanceof Error ? error.message : "unknown error"}`,
+        });
+      }
+      return null;
+    }
   }
 
   async function assertChannel(credentialRef: unknown, channelId: string) {
@@ -533,7 +591,10 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
       ]);
 
       const state: ReachState = !job ? "no_job" : coverage.importedFiles === 0 ? "waiting_for_first_report" : "ready";
-      const scoped = parsed.videoId ? rows.filter((row) => row.videoId === parsed.videoId) : rows;
+      const labels = await readLabels(parsed.channelId, parsed.contentFormat !== undefined);
+      const byVideo = parsed.videoId ? rows.filter((row) => row.videoId === parsed.videoId) : rows;
+      const scoped = parsed.contentFormat && labels ? byVideo.filter((row) => matchesContentFormat(labels.get(row.videoId) ?? null, parsed.contentFormat!)) : byVideo;
+      const split = !parsed.contentFormat && labels ? splitReachByFormat(scoped, labels) : null;
       const videoDaily = parsed.groupBy === "video_day" ? toVideoDayPoints(scoped) : null;
       return {
         channelId: parsed.channelId,
@@ -544,6 +605,9 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
         endDate: parsed.endDate,
         ...aggregateReach(scoped),
         ...(parsed.videoId ? { videoId: parsed.videoId } : {}),
+        // Review of stage 1: unknowns counted BEFORE the format filter, so a filtered answer shows how much it may be missing.
+        ...(parsed.contentFormat ? { contentFormat: parsed.contentFormat, unknownFormatVideos: countUnknownVideos(byVideo, labels!) } : {}),
+        ...(split ? { byFormat: split.byFormat, unknownFormatVideos: split.unknownFormatVideos } : {}),
         ...(videoDaily ? { videoDaily: videoDaily.points, videoDailyTruncated: videoDaily.truncated } : {}),
       };
     },
@@ -598,7 +662,11 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
         store.listFiles(parsed.channelId, range),
       ]);
       // Review S1: the SQL already narrows to `videoId`; grouping appends in place (a year of a large channel is ~600k rows).
-      const rows = parsed.videoId ? stored.filter((row) => row.videoId === parsed.videoId) : stored;
+      const byVideo = parsed.videoId ? stored.filter((row) => row.videoId === parsed.videoId) : stored;
+      // BL-282: the channel-level / deleted-video remainder (videoId "") has no format: it is `unknown`, never counted as a video.
+      const labels = await readLabels(parsed.channelId, parsed.contentFormat !== undefined);
+      const formatOf = (videoId: string) => (videoId === "" ? null : labels?.get(videoId) ?? null);
+      const rows = parsed.contentFormat && labels ? byVideo.filter((row) => matchesContentFormat(formatOf(row.videoId), parsed.contentFormat!)) : byVideo;
 
       const byDayAndCode = new Map<string, typeof rows>();
       const byCode = new Map<number, typeof rows>();
@@ -635,6 +703,8 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
         totals,
         files: files.map((file) => ({ date: file.startTime.slice(0, 10), createTime: file.createTime, lagHours: hoursBetween(file.endTime, file.createTime) })),
         ...(parsed.videoId ? { videoId: parsed.videoId } : {}),
+        ...(parsed.contentFormat ? { contentFormat: parsed.contentFormat, unknownFormatVideos: countUnknownVideos(byVideo, labels!) } : {}),
+        ...(!parsed.contentFormat && labels ? trafficByFormat(rows, formatOf, labels) : {}),
         ...(videoDaily ? { videoDaily: videoDaily.slice(0, MAX_VIDEO_DAY_ROWS), videoDailyTruncated: videoDaily.length > MAX_VIDEO_DAY_ROWS } : {}),
       };
     },

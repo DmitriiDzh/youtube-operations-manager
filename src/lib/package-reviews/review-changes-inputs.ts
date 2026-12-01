@@ -1,6 +1,6 @@
 import type { DetectedSegment, ReviewChangesInputs } from "./review-changes";
 
-// BL-281 stage 2 (REVIEW_CHANGES_PLAN.md §5.2-§5.3): the hold's inputs built from this computer's recorded rows (schema 130), as
+// BL-281 stage 2 (REVIEW_CHANGES_PLAN.md §5.2-§5.3): the hold's inputs built from this computer's recorded rows (schema 131), as
 // plain data. Pure apart from `observed`, the process's memory of when a read first met an mp4 or a manifest the job has not
 // recorded yet -- so the checking bound holds without a row (a restart starts that clock again; it is bounded either way).
 

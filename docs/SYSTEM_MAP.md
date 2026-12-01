@@ -129,9 +129,10 @@ YouTube Read Gateway (src/lib/youtube-read-gateway/, googleapis) + Write Gateway
 | 2.9bp | Плейлисты из релиз-пакета при загрузке, чтение Продюсера | IMPLEMENTED | `docs/system/publishing.md` |
 | 2.9br | Настройки публикации канала: защита загрузки, исправление категории, проверка Продюсера, перенос на «Главную» | IMPLEMENTED на ветке | `docs/system/publishing.md` |
 | 2.9bq | Кэши по отметке файла на ФС с секундным mtime (`file-fingerprint`) | IMPLEMENTED на ветке | `docs/system/media-review.md` |
+| 2.9bu | Аналитика по форматам: Shorts / эфиры / обычные (BL-282, этапы 1-2) | этапы 1-2 IMPLEMENTED на ветке `feature/bl-282-analytics-by-format` | `docs/system/analytics.md` |
 | 2.9bt | Исследование через vidIQ: шлюз, ключ, учёт кредитов и бюджет, кэш, инструменты Продюсера, подвкладка Исследований (BL-278) | этап 1 в dev; этапы 2–3 IMPLEMENTED на ветке | `docs/system/vidiq-research.md` |
 | 2.9bs | vidIQ (BL-278), статус компонента | этап 1 в dev; этапы 2–3 IMPLEMENTED на ветке | `docs/system/component-status.md` |
-| 2.9bu | Сверка изменений между версиями видео на проверке (BL-281): отпечатки mp4, их задание, сравнение, удержание до комментариев агента | этапы 1–4 IMPLEMENTED на ветке `feature/bl-281-review-changes` (этап 3: `*_review_changes_check`, цель ожидания `review_changes`, счётчики в пакете плана; этап 4: экран владельца — флаги и список изменений, упаковка, «следующее / только изменения») | `docs/system/publishing.md` |
+| 2.9bv | Сверка изменений между версиями видео на проверке (BL-281): отпечатки mp4, их задание, сравнение, удержание до комментариев агента | этапы 1–4 IMPLEMENTED на ветке `feature/bl-281-review-changes` (этап 3: `*_review_changes_check`, цель ожидания `review_changes`, счётчики в пакете плана; этап 4: экран владельца — флаги и список изменений, упаковка, «следующее / только изменения») | `docs/system/publishing.md` |
 | 2.9bh | Решения владельца будят Продюсера | IMPLEMENTED, влито в `dev` (`b598da19`) | `docs/system/agent-operations.md` |
 | 2.9bo2 | Теги видео только на чтение | IMPLEMENTED | `docs/system/component-status.md` |
 | 2.9br2 | Настройки публикации канала: статус | IMPLEMENTED на ветке | `docs/system/component-status.md` |

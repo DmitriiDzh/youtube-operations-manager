@@ -182,7 +182,7 @@ is the cross-check that nothing was left out. The contract text in the interface
   `src/lib/publishing/index.ts` composes `ownerReview` today (`reviewGateOf(ownerReviewStateFor(...))`); the hold is added there through
   a read-only port that returns stored results only (the scan never computes).
 
-### 5.2 Storage (schema 130 -- the next number on `dev` 38c813d0 is 130; renumber if another branch merges first)
+### 5.2 Storage (schema 131 -- renumbered from 130 at the merge after BL-282, which took 130 on `dev` c4b0a3b5)
 - `media_fingerprints` (device-local): `video_sha256` PK, `size_bytes`, `format_version`, `state` (`queued|running|ready|failed`),
   `error_code`, `attempts`, `duration_seconds`, `frame_rate`, `file_name`, `bytes`, `extract_ms`, `created_at`, `updated_at`,
   `last_seen_at` (as built in stage 1).
@@ -247,7 +247,7 @@ Packaging differences (§2.3) are covered by a `packaging` entry whose `fields` 
   problems[], tight, segments[] }]`, `uncovered`. Cached by the sha pair; starting a check queues the fingerprint job (one per
   computer, deduplicated). New `*_wait` target `review_changes` (ADR 0075) so the agent waits without tokens.
 - The plan package (`*_publishing_plan_get`) gains `reviewChangesState` and `reviewChangesUncovered` (counts only).
-- API bumps (additive; numbers at merge time): Factory 1.58.0, Agent 4.32.0, Producer 1.40.0 on `dev` 38c813d0.
+- API bumps (additive; numbers at merge time): Factory 1.58.0, Agent ~~4.32.0~~ 4.33.0, Producer ~~1.40.0~~ 1.41.0 (renumbered at the merge after BL-282, `dev` c4b0a3b5).
 - No tool writes the manifest or the review document; no wake file carries segments (AC-PR-08 holds).
 
 ### 5.6 Review screen
@@ -269,14 +269,14 @@ uploads run on the Mac, which holds.
 ## 6. Stages (one branch `feature/bl-281-review-changes`, one merge on the owner's yes)
 
 1. `ffmpeg-host` streaming runner; `media-fingerprints` (extract, format v1, store, compare) with the stage-0 cases as fixtures
-   (short synthetic clips generated in tests, never the owner's files); schema 130; the background fingerprint job (which packages,
+   (short synthetic clips generated in tests, never the owner's files); schema 131; the background fingerprint job (which packages,
    one extraction at a time, the stamp rule, the baseline packaging snapshot) and its nudge on the owner's decision (moved here from
    stage 2 by the coordinator's stage 1 brief).
 2. Baseline lookup, the diff job and hold codes in the scan; `reviewChanges` read and coverage rule (mp4 segments and packaging
    differences) in package-reviews; alerts exclude the hold; the held package hidden from the owner.
 3. Agent tools, wait target, plan package fields, API bumps, interfaces docs.
 4. Review screen (flags, list, next/only-changes, packaging block), texts en/ru.
-5. Docs (SYSTEM_MAP 2.9bl, ARCHITECTURE BL-281 row, publishing system/architecture, persistence schema, interfaces, TECHNICAL_DEBT:
+5. Docs (SYSTEM_MAP 2.9bv, ARCHITECTURE BL-281 row, publishing system/architecture, persistence schema, interfaces, TECHNICAL_DEBT:
    the hold fails open; sensitivity floor), `docs/WRITE_AUTHORIZATIONS.md` «Owner package review» (the hold; still not a writer),
    `docs/PROJECT_SPEC.md` if it has gained a paragraph on the gate by then (none in stage 0), ROADMAP_STATUS after acceptance.
 
@@ -386,9 +386,9 @@ Added in stage 1 (from the stage 0 risks, §9):
 ## 10. Stage 1 (built on the branch, 2026-12-01)
 
 - **Built:** `ffmpeg-host` `runToolStream`; `src/lib/media-fingerprints/` (format v1, `<sha256>.fp1` gzip files, `extractFingerprint`,
-  `compareFingerprints`); schema 130 (`media_fingerprints` with an added `attempts` and `last_seen_at`, `media_fingerprint_sources`,
+  `compareFingerprints`); schema 131 (`media_fingerprints` with an added `attempts` and `last_seen_at`, `media_fingerprint_sources`,
   `review_change_diffs` holding the whole result as `result_json`); the fingerprint job (`src/composition/review-changes.ts`,
-  wiring `review-changes-production.ts`, loop in `src/instrumentation.ts`, nudge from the owner's decision). Docs: SYSTEM_MAP 2.9bu,
+  wiring `review-changes-production.ts`, loop in `src/instrumentation.ts`, nudge from the owner's decision). Docs: SYSTEM_MAP 2.9bv,
   `docs/system/publishing.md`, `docs/architecture/publishing.md`, `docs/system/persistence-tests.md`.
 - **AC covered by tests:** AC-RC-01..07 (synthetic fingerprints in `compare.test.ts`; generated ffmpeg clips in `extract.test.ts`),
   AC-RC-16, AC-RC-31 (never fingerprinted half), AC-RC-33..36. AC-RC-05 amended (above).
@@ -407,7 +407,7 @@ Added in stage 1 (from the stage 0 risks, §9):
 
 - **Built:** `package-reviews/review-changes.ts` (pure: strict and lenient `reviewChanges` read, coverage rule, packaging
   differences, `reviewChangesStateOf`, `reviewChangesHoldOf`, `reviewGateWithChanges`, `reviewChangesBaselineOf`) and
-  `review-changes-inputs.ts` (the inputs from the v130 rows; `readReviewChangesInputs` in the module's index); the codes
+  `review-changes-inputs.ts` (the inputs from the v131 rows; `readReviewChangesInputs` in the module's index); the codes
   `owner_review_changes_uncommented` / `owner_review_changes_checking` in `OWNER_REVIEW_PROBLEM_CODES` and composed into the scan's
   and the runner's gate (`publishing` `ownerReviewGateFor`); the runner treats them as the owner's gate (cancel
   `owner_review_withdrawn`); the owner surface hides held packages (the list, `waiting`, the bell and the badge;
@@ -452,7 +452,7 @@ Added in stage 1 (from the stage 0 risks, §9):
   `producer_review_changes_check`; the wait target `review_changes` (id = the video code, `channelId` required, read every 15 s) for
   `factory_wait` / `agent_wait` / `producer_wait`; the plan packages' `reviewChanges` counts (`reviewChangesSummaryOf` in
   package-reviews, read once per channel by `publishing-plan-progress` through publishing's `reviewChangesInputsFor`); the error
-  code `review_changes_video_not_found`; Factory 1.58.0, Agent 4.32.0, Producer 1.40.0; contract in `docs/interfaces.md` (tools,
+  code `review_changes_video_not_found`; Factory 1.58.0, Agent 4.33.0, Producer 1.41.0 (renumbered after BL-282); contract in `docs/interfaces.md` (tools,
   errors, the manifest field `reviewChanges`, the scan codes); ADR 0075 amended (the target), ADR 0078 status.
 - **Output shape:** `state` (`not_required | uploaded | first_review | same_media | no_baseline | checking | ready | unavailable`
   with `reason`), `jobId` / `wait` / `checkingUntil` while checking, `baseline`, `current`, `changesSource`, `segments` (ids `s1…`,
@@ -466,7 +466,7 @@ Added in stage 1 (from the stage 0 risks, §9):
 - **Decisions:** the §5.5 amendment above; the state set gains `not_required` and `uploaded`; `no_baseline` is a state (not an
   `unavailable` reason); the plan fields are one object `reviewChanges` (not two flat fields) and appear only while the package is
   in review for an mp4 change; tool descriptions carry no version numbers (the bump lives in the three constants only).
-- **Version clash:** BL-282 (`feature/bl-282-analytics-by-format`, not merged) also takes Agent 4.32.0 / Producer 1.40.0 and schema
+- **Version clash (resolved 2026-12-01: BL-282 merged first at `dev` c4b0a3b5; BL-281 is schema 131, Agent 4.33.0, Producer 1.41.0):** BL-282 (`feature/bl-282-analytics-by-format`) also took Agent 4.32.0 / Producer 1.40.0 and schema
   130. The second branch to merge renumbers: the three constants (`src/mcp/factory-server.ts`, `src/lib/agent-operations/contracts.ts`,
   `src/mcp/producer-tools.ts`), their pins in `src/mcp/factory-server.test.ts`, `src/lib/factory-mcp-endpoint/factory-mcp-endpoint.test.ts`,
   `src/lib/agent-operations/services.test.ts`, `src/mcp/server.test.ts`, `src/lib/producer-mcp-endpoint/producer-mcp-endpoint.test.ts`,
@@ -486,6 +486,6 @@ Added in stage 1 (from the stage 0 risks, §9):
   (`review-changes-view.test.ts`).
 - **Visual check:** a temporary uncommitted preview page with fixture data on `next dev` with a fresh temporary HOME (not a copy of
   the real DB: booting a full server on a copy would start its upload, live-stream, Telegram and sync runners with real credentials).
-- **Stage 5 docs:** `docs/WRITE_AUTHORIZATIONS.md` «Owner package review» amendment, ADR 0078 status, SYSTEM_MAP 2.9bu,
+- **Stage 5 docs:** `docs/WRITE_AUTHORIZATIONS.md` «Owner package review» amendment, ADR 0078 status, SYSTEM_MAP 2.9bv,
   ARCHITECTURE BL-281 row, `docs/system/publishing.md`, `docs/architecture/publishing.md`, `docs/interfaces.md` (the owner list),
-  `docs/TECHNICAL_DEBT.md` (RISK-164; RISK-163 is taken by BL-282, not merged).
+  `docs/TECHNICAL_DEBT.md` (RISK-164; RISK-163 is BL-282's).

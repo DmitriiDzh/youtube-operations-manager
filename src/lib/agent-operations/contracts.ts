@@ -159,12 +159,22 @@ export const GRANTED_PERMISSIONS: readonly PermissionClass[] = ["READ", "DRAFT",
 // videos without one (a collection request's channel result gains categoryBackfill { videosRequested, videosStored }), the newest value within
 // the 30-day window carried onto the video's other rows; null = not captured. The public Data API has no per-channel default category
 // for other channels: aggregate over the videos. research_video_snapshots export files gain the last column categoryId. Additive.
-// 4.32.0 (BL-281 stage 3, REVIEW_CHANGES_PLAN.md §5.5, ADR 0078 §6): agent_review_changes_check (READ, as factory_review_changes_check
+// 4.32.0 (BL-282, PRD-REQ-0212, owner TG 2809): content format -- Shorts / live (streams and their replays) / regular -- never one mixed
+// number. contentFormat ("shorts" | "live" | "regular", null = unknown, never guessed) on video rows: channel_video_list (also in `fields`),
+// agent_get_video_context metadata, agent_get_video_milestones, agent_query_video_analytics rows, the videos of agent_get_stored_breakdowns /
+// _search_terms / _suggested_sources. A contentFormat filter ("unknown" too) and a byFormat block { shorts, live, regular, unknown } with
+// unknownFormatVideos on agent_query_channel_analytics (labelled all-formats totals kept, totalsScope, formatCoverage), agent_query_channel_reach,
+// agent_get_reporting_traffic_sources and agent_query_video_analytics. Error content_format_unavailable. Stage 2 (same version, released
+// together): contentFormat filter + byFormat on agent_get_video_milestones, agent_find_comparable_videos (anchor's format by default,
+// formatApplied / warnings), the weekly report answer (byFormat in new reports) and the videos form of the three stored-data reads (channel
+// form byFormat null); unknownFormatVideos counted before any filter; formatCoverage.errorCode. Additive in shape, with one behaviour
+// change: agent_find_comparable_videos now returns only the anchor's format by default (before: every format); contentFormat restores
+// a chosen format, and an anchor of unknown format is unfiltered as before.
+// 4.33.0 (BL-281 stage 3, REVIEW_CHANGES_PLAN.md §5.5, ADR 0078 §6): agent_review_changes_check (READ, as factory_review_changes_check
 // 1.58.0, this channel only) -- a package's changes since the owner's last decision with their coverage by reviewChanges; agent_wait
 // target review_changes; agent_publishing_plan_get / _list -- a slot's package gains reviewChanges (counts); the calendar and plan problem
 // codes owner_review_changes_uncommented / owner_review_changes_checking; yt-release-package/2 documents reviewChanges. Additive.
-// NOTE: BL-282 (feature/bl-282-analytics-by-format, not merged) also takes 4.32.0 -- the second of the two to merge renumbers.
-export const AGENT_API_VERSION = "4.32.0";
+export const AGENT_API_VERSION = "4.33.0";
 
 /**
  * One entry per capability an agent can actually call today -- never a speculative/planned entry
@@ -359,6 +369,8 @@ export type VideoMetadataContext = {
   liveBroadcastContent: string | null;
   /** FO-REQ-0056: YouTube's `snippet.tags` as of the last sync (`[]` = none); null = not read yet (synced before tags were stored). */
   tags: string[] | null;
+  /** BL-282: the video's content format (`shorts` | `live` | `regular`); null = unknown, never guessed. */
+  contentFormat?: "shorts" | "live" | "regular" | null;
 };
 
 export type VideoContext = {
@@ -407,6 +419,8 @@ export type AnalyticsFreshness = {
   note: string;
 };
 
+type ChannelTotals = { views: number; estimatedMinutesWatched: number; subscribersGained: number; subscribersLost: number };
+
 export type ChannelAnalyticsContext = {
   channelId: string;
   /** BL-118: the date (YYYY-MM-DD, UTC) the channel was created; null until a sync recorded it. */
@@ -430,7 +444,19 @@ export type ChannelAnalyticsContext = {
    * `metricNames`) -- always an empty object here. Present for shape-parity with
    * `VideoAnalyticsContext.filters` and to satisfy owner spec §9's "every result must include...
    * dimensional filters" literally even when there are none to report. */
-  filters: Record<string, never>;
+  /** BL-282: `contentFormat` when one was asked (the answer then holds that format only). */
+  filters: { contentFormat?: "shorts" | "live" | "regular" | "unknown" };
+  /** BL-282: what the daily rows and totals hold -- every format together (`all_formats`) or the one asked for. */
+  totalsScope?: "all_formats" | "shorts" | "live" | "regular" | "unknown";
+  byFormat?: Record<"shorts" | "live" | "regular" | "unknown", { currentTotals: ChannelTotals; previousTotals: ChannelTotals | null }> | null;
+  formatCoverage?: {
+    status: "ok" | "unavailable";
+    reason: "not_collected" | "partially_collected" | "query_failed" | null;
+    source: "local_collected_data" | "live_youtube_analytics_api" | null;
+    coveredRanges: Array<{ startDate: string; endDate: string }>;
+    errorCode?: string | null;
+  };
+  unknownFormatVideos?: number | null;
   metricDefinitions: MetricDefinition[];
   freshness: AnalyticsFreshness;
   /** FACT: one row per day, as collected/reported -- never zero-filled to hide a real gap beyond
@@ -449,14 +475,17 @@ export type ChannelAnalyticsContext = {
 export type VideoAnalyticsContext = {
   channelId: string;
   period: { startDate: string | null; endDate: string | null };
-  filters: { videoId: string | null; metricNames: string[] | null };
+  filters: { videoId: string | null; metricNames: string[] | null; contentFormat?: "shorts" | "live" | "regular" | "unknown" };
   metricDefinitions: MetricDefinition[];
   freshness: AnalyticsFreshness;
   /** FACT: raw already-collected rows, exactly as `analyticsCore.listMetrics` returns them --
    * never aggregated/derived here (an agent that needs a sum/average computes it itself from
    * these rows, per owner spec §9: "Provide raw-enough structured data for independent agent
    * reasoning. Do not only return pre-written human summaries"). */
-  rows: Array<{ videoId: string; metricDate: string; metricName: string; metricValue: number }>;
+  rows: Array<{ videoId: string; metricDate: string; metricName: string; metricValue: number; contentFormat?: "shorts" | "live" | "regular" | null }>;
+  /** BL-282: per format (no `contentFormat` asked): distinct videos and sums of the additive count metrics. */
+  byFormat?: Partial<Record<"shorts" | "live" | "regular" | "unknown", { videos: number; totals: Record<string, number> }>>;
+  unknownFormatVideos?: number;
   /** Echo of the requested layout; present only when the caller asked for one. */
   format?: "long" | "wide";
   /** Only with `format: "wide"` (then `rows` is empty): one row per video per day, a column per metric, `null` where a metric has no row that day. */

@@ -1205,6 +1205,9 @@ export async function runCliCommand(args: {
         const performanceThresholdOperator = optionalStringFlag(parsedArgs.flags, "performanceThresholdOperator");
         const performanceThresholdValueFlag = optionalStringFlag(parsedArgs.flags, "performanceThresholdValue");
         const limitFlag = optionalStringFlag(parsedArgs.flags, "limit");
+        // BL-282: candidates of this format only (shorts | live | regular | unknown); omitted = the anchor's own format. The domain
+        // schema validates the value.
+        const contentFormat = optionalStringFlag(parsedArgs.flags, "contentFormat");
 
         // Never silently drop half of a threshold request (this codebase's own "never silently
         // shrink/ignore a request" convention, e.g. excludedForMissingData below) -- giving only
@@ -1229,6 +1232,7 @@ export async function runCliCommand(args: {
               : undefined,
           sort: requiredStringFlag(parsedArgs.flags, "sort"),
           limit: limitFlag === undefined ? undefined : Number(limitFlag),
+          ...(contentFormat !== undefined ? { contentFormat } : {}),
         });
         writeStdout(serializeSuccess(result));
         return 0;

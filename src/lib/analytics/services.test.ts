@@ -4,6 +4,7 @@ import { createChannelAccessService } from "@/lib/channel-access";
 import { DomainError } from "./contracts";
 import { createAnalyticsServices } from "./services";
 import type { ResolvedCredentials } from "./contracts";
+import type { ContentFormatStore } from "./content-format-collection";
 
 function createFakeChannelAccess() {
   const selections = new Map<string, string>();
@@ -28,7 +29,8 @@ function createServicesFixture(opts: {
   videosByChannel: Record<string, FakeVideo[]>;
   analyticsResponses: Record<string, FakeAnalyticsRow[] | Error>;
   channelAnalyticsResponses?: Record<string, FakeAnalyticsRow[] | Error>;
-  channelBreakdownResponses?: Record<string, FakeBreakdownRow[] | Error>;
+  /** `"hang"`: the request never answers (BL-282: a hung format step). */
+  channelBreakdownResponses?: Record<string, FakeBreakdownRow[] | Error | "hang">;
   videoDetailsByChannel?: Record<string, FakeVideoDetail[]>;
   syncSettings?: { localTime: string; timezone: string };
   now?: Date;
@@ -37,6 +39,9 @@ function createServicesFixture(opts: {
   channelPublishedAt?: Record<string, string>;
   /** BL-245: the stored hourly freshness probes; absent = no probe store (the dependency is optional). */
   freshnessProbes?: Array<{ channelId: string; probedAt: Date; requestedStartDate: string; requestedEndDate: string; newestChannelDate: string | null }>;
+  /** BL-282: the content-format store; absent = no per-format collection (the dependency is optional). */
+  contentFormatStore?: ContentFormatStore;
+  contentFormatRequestTimeoutMs?: number;
 }) {
   const channelAccess = createFakeChannelAccess();
   const analyticsCalls: Array<{ channelId: string; videoId: string }> = [];
@@ -98,6 +103,7 @@ function createServicesFixture(opts: {
       });
       const response = (opts.channelBreakdownResponses ?? {})[args.dimensions];
       if (response instanceof Error) throw response;
+      if (response === "hang") return new Promise<FakeBreakdownRow[]>(() => {});
       return response ?? [];
     },
   };
@@ -247,6 +253,8 @@ function createServicesFixture(opts: {
 
   const services = createAnalyticsServices({
     channelMetricStore,
+    contentFormatStore: opts.contentFormatStore,
+    ...(opts.contentFormatRequestTimeoutMs !== undefined ? { contentFormatRequestTimeoutMs: opts.contentFormatRequestTimeoutMs } : {}),
     historyStore,
     authResolver,
     youtubeApi,
@@ -2335,3 +2343,381 @@ test("BL-245: the data quality report's returnLag uses the stored freshness prob
   ]);
   assert.equal(report.newestReturned, null);
 });
+
+// BL-282 acceptance criterion 9 (ANALYTICS_BY_FORMAT_PLAN.md §5): the per-format and labelling requests fail -> the existing per-video
+// and channel collection still stores its rows and records its run; labels stay null; collectMetrics does not throw.
+function contentFormatMemoryStore() {
+  const saved: Array<{ startDate: string; endDate: string; rows: unknown[] }> = [];
+  const labels: Array<{ videoId: string; format: string | null }> = [];
+  const store: ContentFormatStore = {
+    async saveChannelFormatMetrics(input) {
+      saved.push({ startDate: input.startDate, endDate: input.endDate, rows: input.rows });
+    },
+    async listCoverage() {
+      return saved;
+    },
+    async getEarliestChannelMetricDate() {
+      return null;
+    },
+    async listVideoStates() {
+      return [
+        { videoId: "v1", privacyStatus: "public", publishedAt: "2026-08-01T00:00:00Z", liveBroadcastContent: "none", removed: false, contentFormat: null, contentFormatSource: null, checkedAt: null, attempts: 0 },
+      ];
+    },
+    async listAppBroadcastIds() {
+      return [];
+    },
+    async saveVideoLabel(input) {
+      labels.push({ videoId: input.videoId, format: input.format });
+    },
+  };
+  return { store, saved, labels };
+}
+
+for (const failing of [true, false]) {
+  test(`collectMetrics with the content-format store, format requests ${failing ? "failing (AC9)" : "answering"}: existing rows and run are stored`, async () => {
+    const formats = contentFormatMemoryStore();
+    const fixture = createServicesFixture({
+      videosByChannel: { UC_A: [{ videoId: "v1", channelId: "UC_A" }] },
+      analyticsResponses: { v1: [{ date: "2026-09-01", metrics: { views: 100 } }] },
+      channelAnalyticsResponses: { "2026-09-01|2026-09-01": [{ date: "2026-09-01", metrics: { views: 120 } }] },
+      channelBreakdownResponses: failing
+        ? { "day,creatorContentType": new Error("The query is not supported."), creatorContentType: new Error("Quota exceeded") }
+        : {
+            "day,creatorContentType": [{ dimensionValues: ["2026-09-01", "videoOnDemand"], metrics: { views: 120 } }],
+            creatorContentType: [{ dimensionValues: ["videoOnDemand"], metrics: { views: 100 } }],
+          },
+      contentFormatStore: formats.store,
+    });
+    await fixture.channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+    const result = await fixture.services.collectMetrics({ credentialRef: { userId: "user-1" }, channelId: "UC_A", startDate: "2026-09-01", endDate: "2026-09-01" });
+    assert.equal(result.upsertsIssued, 1);
+    assert.deepEqual(fixture.channelMetricRows, [{ channelId: "UC_A", metricDate: "2026-09-01", metricName: "views", metricValue: 120 }]);
+    assert.equal(fixture.collectionRuns.length, 1);
+    assert.equal(fixture.collectionRuns[0].channelLevel, true);
+    if (failing) {
+      assert.equal(formats.saved.length, 0);
+      assert.deepEqual(formats.labels, [{ videoId: "v1", format: null }]);
+    } else {
+      assert.deepEqual(formats.saved, [{ startDate: "2026-09-01", endDate: "2026-09-01", rows: [{ metricDate: "2026-09-01", contentTypeRaw: "videoOnDemand", metricName: "views", metricValue: 120 }] }]);
+      assert.deepEqual(formats.labels, [{ videoId: "v1", format: "regular" }]);
+    }
+  });
+}
+
+// Review of stage 1 (should-fix 2, AC9): the format step runs only AFTER the run is marked and recorded, so a slow, hung or interrupted
+// format step never affects the existing collection. "Interrupted" is checked at the moment the step starts: the run is already recorded
+// and the channel marked collected, so nothing is lost if the process stops there.
+test("AC9: a hung format step times out; collectMetrics still returns, the run is recorded and the channel marked", async () => {
+  const formats = contentFormatMemoryStore();
+  const fixture = createServicesFixture({
+    videosByChannel: { UC_A: [{ videoId: "v1", channelId: "UC_A" }] },
+    analyticsResponses: { v1: [{ date: "2026-09-01", metrics: { views: 100 } }] },
+    channelAnalyticsResponses: { "2026-09-01|2026-09-01": [{ date: "2026-09-01", metrics: { views: 120 } }] },
+    channelBreakdownResponses: { "day,creatorContentType": "hang", creatorContentType: "hang" },
+    contentFormatStore: formats.store,
+    contentFormatRequestTimeoutMs: 20,
+  });
+  await fixture.channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+  const result = await fixture.services.collectMetrics({ credentialRef: { userId: "user-1" }, channelId: "UC_A", startDate: "2026-09-01", endDate: "2026-09-01" });
+  assert.equal(result.upsertsIssued, 1);
+  assert.equal(fixture.collectionRuns.length, 1);
+  assert.ok(fixture.lastAutoCollectedAtByChannel.has("UC_A"));
+  assert.equal(formats.saved.length, 0);
+  assert.deepEqual(formats.labels, [{ videoId: "v1", format: null }]);
+});
+
+test("AC9: when the format step starts, the run is already recorded and marked; a store failure inside it is swallowed", async () => {
+  const seenAtStart: Array<{ runs: number; marked: boolean }> = [];
+  let fixtureRef: ReturnType<typeof createServicesFixture> | null = null;
+  const base = contentFormatMemoryStore();
+  const interrupted: ContentFormatStore = {
+    ...base.store,
+    async saveChannelFormatMetrics() {
+      seenAtStart.push({ runs: fixtureRef!.collectionRuns.length, marked: fixtureRef!.lastAutoCollectedAtByChannel.has("UC_A") });
+      throw new Error("SQLITE_IOERR: disk I/O error");
+    },
+    async listVideoStates() {
+      throw new Error("SQLITE_IOERR: disk I/O error");
+    },
+  };
+  const fixture = createServicesFixture({
+    videosByChannel: { UC_A: [{ videoId: "v1", channelId: "UC_A" }] },
+    analyticsResponses: { v1: [{ date: "2026-09-01", metrics: { views: 100 } }] },
+    channelAnalyticsResponses: { "2026-09-01|2026-09-01": [{ date: "2026-09-01", metrics: { views: 120 } }] },
+    channelBreakdownResponses: { "day,creatorContentType": [{ dimensionValues: ["2026-09-01", "shorts"], metrics: { views: 120 } }] },
+    contentFormatStore: interrupted,
+  });
+  fixtureRef = fixture;
+  await fixture.channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+  const result = await fixture.services.collectMetrics({ credentialRef: { userId: "user-1" }, channelId: "UC_A", startDate: "2026-09-01", endDate: "2026-09-01" });
+  assert.equal(result.upsertsIssued, 1);
+  assert.deepEqual(seenAtStart, [{ runs: 1, marked: true }]);
+  assert.equal(fixture.collectionRuns.length, 1);
+});
+
+// BL-282 (ANALYTICS_BY_FORMAT_PLAN.md §3.6, criteria 4, 6, 8): getChannelFormatOverview -- stored per-format days when they cover the
+// period (no call); else one live request only when allowed; else unavailable with a reason, never zeros.
+function formatReadStore(over: { coverage: Array<{ startDate: string; endDate: string }>; earliest: string | null; latest: string | null }) {
+  const rows = [
+    { metricDate: "2026-09-10", contentTypeRaw: "shorts", metricName: "views", metricValue: 1000 },
+    { metricDate: "2026-09-10", contentTypeRaw: "videoOnDemand", metricName: "views", metricValue: 400 },
+    { metricDate: "2026-09-11", contentTypeRaw: "creatorContentTypeUnspecified", metricName: "views", metricValue: 5 },
+    { metricDate: "2026-09-08", contentTypeRaw: "shorts", metricName: "views", metricValue: 9 },
+  ];
+  const store: ContentFormatStore = {
+    async saveChannelFormatMetrics() {},
+    async listCoverage() {
+      return over.coverage;
+    },
+    async getEarliestChannelMetricDate() {
+      return over.earliest;
+    },
+    async getLatestChannelMetricDate() {
+      return over.latest;
+    },
+    async listMetricsInRange(_channelId, range) {
+      return rows.filter((r) => r.metricDate >= range.startDate && r.metricDate <= range.endDate);
+    },
+    async listVideoStates() {
+      return [
+        { videoId: "a", privacyStatus: "public", publishedAt: "2026-09-01T00:00:00Z", liveBroadcastContent: "none", removed: false, contentFormat: "shorts", contentFormatSource: "analytics", checkedAt: null, attempts: 1 },
+        { videoId: "b", privacyStatus: "public", publishedAt: "2026-09-01T00:00:00Z", liveBroadcastContent: "none", removed: false, contentFormat: null, contentFormatSource: null, checkedAt: null, attempts: 0 },
+        { videoId: "c", privacyStatus: "public", publishedAt: "2026-09-01T00:00:00Z", liveBroadcastContent: "none", removed: true, contentFormat: null, contentFormatSource: null, checkedAt: null, attempts: 0 },
+      ];
+    },
+    async listAppBroadcastIds() {
+      return [];
+    },
+    async saveVideoLabel() {},
+  };
+  return store;
+}
+
+const FORMAT_INPUT = { credentialRef: { userId: "user-1" }, channelId: "UC_A", startDate: "2026-09-10", endDate: "2026-09-11", preferLocal: true };
+
+test("getChannelFormatOverview: covered stored days -> local buckets, no call; unknownFormatVideos counts only not-removed unknown videos", async () => {
+  const fixture = createServicesFixture({
+    videosByChannel: {},
+    analyticsResponses: {},
+    contentFormatStore: formatReadStore({ coverage: [{ startDate: "2026-08-01", endDate: "2026-09-11" }], earliest: "2026-08-01", latest: "2026-09-11" }),
+  });
+  fixture.collectionRuns.push({ channelId: "UC_A", requestedStartDate: "2026-08-01", requestedEndDate: "2026-09-11", videoCount: 0, upsertsIssued: 0, skippedVideoIds: [], channelLevel: true, ranAt: new Date("2026-09-12T10:00:00Z") });
+  await fixture.channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+  const result = await fixture.services.getChannelFormatOverview({ ...FORMAT_INPUT, allowLive: true });
+  assert.equal(result.status, "ok");
+  assert.equal(result.source, "local");
+  assert.equal(result.current?.shorts.totals.views, 1000);
+  assert.equal(result.current?.regular.totals.views, 400);
+  assert.equal(result.current?.unknown.totals.views, 5);
+  assert.equal(result.current?.live.totals.views, 0);
+  assert.equal(result.previous?.shorts.views, 9);
+  assert.equal(result.unknownFormatVideos, 1);
+  assert.equal(fixture.channelBreakdownCalls.length, 0);
+});
+
+test("getChannelFormatOverview: days after the last stored all-formats day need no per-format read; a gap inside does", async () => {
+  const covered = createServicesFixture({
+    videosByChannel: {},
+    analyticsResponses: {},
+    contentFormatStore: formatReadStore({ coverage: [{ startDate: "2026-08-01", endDate: "2026-09-10" }], earliest: "2026-08-01", latest: "2026-09-10" }),
+  });
+  covered.collectionRuns.push({ channelId: "UC_A", requestedStartDate: "2026-08-01", requestedEndDate: "2026-09-11", videoCount: 0, upsertsIssued: 0, skippedVideoIds: [], channelLevel: true, ranAt: new Date("2026-09-12T10:00:00Z") });
+  await covered.channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+  assert.equal((await covered.services.getChannelFormatOverview(FORMAT_INPUT)).status, "ok");
+
+  const gap = createServicesFixture({
+    videosByChannel: {},
+    analyticsResponses: {},
+    contentFormatStore: formatReadStore({ coverage: [{ startDate: "2026-08-01", endDate: "2026-09-10" }], earliest: "2026-08-01", latest: "2026-09-11" }),
+  });
+  gap.collectionRuns.push({ channelId: "UC_A", requestedStartDate: "2026-08-01", requestedEndDate: "2026-09-11", videoCount: 0, upsertsIssued: 0, skippedVideoIds: [], channelLevel: true, ranAt: new Date("2026-09-12T10:00:00Z") });
+  await gap.channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+  const result = await gap.services.getChannelFormatOverview(FORMAT_INPUT);
+  assert.deepEqual({ status: result.status, reason: result.reason, current: result.current }, { status: "unavailable", reason: "partially_collected", current: null });
+  assert.equal(gap.channelBreakdownCalls.length, 0);
+});
+
+test("getChannelFormatOverview: not covered + allowLive -> ONE live day,creatorContentType request for both periods; a failure -> query_failed", async () => {
+  const live = createServicesFixture({
+    videosByChannel: {},
+    analyticsResponses: {},
+    channelBreakdownResponses: { "day,creatorContentType": [{ dimensionValues: ["2026-09-10", "shorts"], metrics: { views: 1000 } }, { dimensionValues: ["2026-09-09", "shorts"], metrics: { views: 4 } }] },
+    contentFormatStore: formatReadStore({ coverage: [], earliest: "2026-08-01", latest: "2026-09-11" }),
+  });
+  await live.channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+  const result = await live.services.getChannelFormatOverview({ ...FORMAT_INPUT, allowLive: true });
+  assert.equal(result.source, "live");
+  assert.equal(result.current?.shorts.totals.views, 1000);
+  assert.equal(result.previous?.shorts.views, 4);
+  assert.deepEqual(live.channelBreakdownCalls.map((c) => [c.dimensions, c.startDate, c.endDate]), [["day,creatorContentType", "2026-09-08", "2026-09-11"]]);
+
+  const failing = createServicesFixture({
+    videosByChannel: {},
+    analyticsResponses: {},
+    channelBreakdownResponses: { "day,creatorContentType": new Error("The query is not supported.") },
+    contentFormatStore: formatReadStore({ coverage: [], earliest: "2026-08-01", latest: "2026-09-11" }),
+  });
+  await failing.channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+  const failed = await failing.services.getChannelFormatOverview({ ...FORMAT_INPUT, allowLive: true });
+  assert.deepEqual({ status: failed.status, reason: failed.reason }, { status: "unavailable", reason: "query_failed" });
+});
+
+test("getChannelFormatOverview: a channel that is not active fails closed", async () => {
+  const fixture = createServicesFixture({ videosByChannel: {}, analyticsResponses: {}, contentFormatStore: formatReadStore({ coverage: [], earliest: null, latest: null }) });
+  await assert.rejects(() => fixture.services.getChannelFormatOverview(FORMAT_INPUT), (error: unknown) => error instanceof DomainError && error.code === "CHANNEL_NOT_ACTIVE");
+});
+
+// BL-282 criterion 8 (ANALYTICS_BY_FORMAT_PLAN.md §5): the work adds no gateway call on page open or to a stored-data read. With the
+// content-format store wired, the Overview's live read (the page-open path) still makes exactly its two channel queries and no
+// per-format request; the stored per-video list makes none.
+test("BL-282 AC8: with the content-format store wired, page-open and stored reads make the same calls as before (no creatorContentType request)", async () => {
+  const fixture = createServicesFixture({
+    videosByChannel: { UC_A: [{ videoId: "v1", channelId: "UC_A" }] },
+    analyticsResponses: {},
+    contentFormatStore: formatReadStore({ coverage: [], earliest: null, latest: null }),
+  });
+  await fixture.channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+  await fixture.services.getChannelOverview({ credentialRef: { userId: "user-1" }, channelId: "UC_A", startDate: "2026-09-01", endDate: "2026-09-07" });
+  await fixture.services.listMetrics({ credentialRef: { userId: "user-1" }, channelId: "UC_A" });
+  assert.equal(fixture.channelAnalyticsCalls.length, 2);
+  assert.equal(fixture.channelBreakdownCalls.length, 0);
+  assert.equal(fixture.analyticsCalls.length, 0);
+});
+
+test("getChannelFormatOverview: per-format days stored but the all-formats runs do not cover the period -> no local answer; one live read when allowed", async () => {
+  const fixture = createServicesFixture({
+    videosByChannel: {},
+    analyticsResponses: {},
+    channelBreakdownResponses: { "day,creatorContentType": [{ dimensionValues: ["2026-09-10", "shorts"], metrics: { views: 1000 } }] },
+    contentFormatStore: formatReadStore({ coverage: [{ startDate: "2026-08-01", endDate: "2026-09-11" }], earliest: "2026-08-01", latest: "2026-09-11" }),
+  });
+  await fixture.channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+  const local = await fixture.services.getChannelFormatOverview(FORMAT_INPUT);
+  assert.deepEqual({ status: local.status, reason: local.reason }, { status: "unavailable", reason: "partially_collected" });
+  assert.equal(fixture.channelBreakdownCalls.length, 0);
+  const live = await fixture.services.getChannelFormatOverview({ ...FORMAT_INPUT, allowLive: true });
+  assert.equal(live.source, "live");
+  assert.equal(fixture.channelBreakdownCalls.length, 1);
+});
+
+// BL-282 AC14 (ANALYTICS_BY_FORMAT_PLAN.md §5; the weekly report API answer carries byFormat, Producer 2026-12-01), by hand: a new
+// report made with the content-format store has byFormat (labels and the per-format channel days of a covered week); a report stored
+// before stage 2 still reads, unchanged, with no byFormat.
+test("BL-282 AC14: a new weekly report carries byFormat through get/list; a report stored before stage 2 reads unchanged", async () => {
+  const formatStore: ContentFormatStore = {
+    async saveChannelFormatMetrics() {},
+    async listCoverage() {
+      return [{ startDate: "2026-09-01", endDate: "2026-09-20" }];
+    },
+    async getEarliestChannelMetricDate() {
+      return "2026-09-01";
+    },
+    async listMetricsInRange(_channelId, range) {
+      return [
+        { metricDate: "2026-09-14", contentTypeRaw: "shorts", metricName: "views", metricValue: 30 },
+        { metricDate: "2026-09-15", contentTypeRaw: "videoOnDemand", metricName: "views", metricValue: 12 },
+        { metricDate: "2026-09-10", contentTypeRaw: "shorts", metricName: "views", metricValue: 7 },
+      ].filter((row) => row.metricDate >= range.startDate && row.metricDate <= range.endDate);
+    },
+    async listVideoStates() {
+      return [
+        { videoId: "v1", privacyStatus: "public", publishedAt: "2026-09-01T00:00:00Z", liveBroadcastContent: "none", removed: false, contentFormat: "shorts", contentFormatSource: "analytics", checkedAt: null, attempts: 1 },
+      ];
+    },
+    async listAppBroadcastIds() {
+      return [];
+    },
+    async saveVideoLabel() {},
+  };
+  const { services, channelAccess, upsertedRows, weeklyReports } = createServicesFixture({
+    videosByChannel: {},
+    analyticsResponses: {},
+    videoDetailsByChannel: { UC_A: [{ videoId: "v1", title: "Video 1", publishedAt: "2026-09-01T00:00:00Z" }] },
+    now: new Date("2026-09-21T13:00:00Z"),
+    contentFormatStore: formatStore,
+  });
+  await channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+  upsertedRows.push({ channelId: "UC_A", videoId: "v1", metricDate: "2026-09-14", metricName: "views", metricValue: 42 });
+  // An older stored report (week 09-07), written before stage 2: no byFormat, no contentFormat on its top content.
+  const oldReport = {
+    reportFormatVersion: 1,
+    channelId: "UC_A",
+    weekStartDate: "2026-09-07",
+    weekEndDate: "2026-09-13",
+    generatedAt: "2026-09-14T13:00:00.000Z",
+    status: "final",
+    source: "local video_metrics_daily rows for currently-synced videos -- no live YouTube API call",
+    metricDefinitions: {},
+    syncedVideoTotals: { views: 1, estimatedMinutesWatched: 0, subscribersGained: 0, subscribersLost: 0 },
+    previousWeekTotals: { views: 0, estimatedMinutesWatched: 0, subscribersGained: 0, subscribersLost: 0 },
+    percentChange: null,
+    currentWeekDataQuality: { coveredDates: [], uncoveredDates: [], tooRecentDates: [], videosWithSkips: [] },
+    previousWeekDataQuality: { coveredDates: [], uncoveredDates: [], tooRecentDates: [], videosWithSkips: [] },
+    topContent: [{ videoId: "v1", title: "Video 1", views: 1 }],
+  };
+  weeklyReports.push({ channelId: "UC_A", weekStartDate: "2026-09-07", weekEndDate: "2026-09-13", status: "final", reportJson: JSON.stringify(oldReport), generatedAt: new Date("2026-09-14T13:00:00Z") });
+
+  const generated = await services.runWeeklyReportIfDue({ credentialRef: { userId: "user-1" }, channelId: "UC_A" });
+  assert.equal(generated.generated, true);
+  const fresh = await services.getWeeklyReport({ credentialRef: { userId: "user-1" }, channelId: "UC_A", weekStartDate: "2026-09-14" });
+  const report = fresh.report!.report;
+  assert.equal(report.syncedVideoTotals.views, 42);
+  assert.equal(report.byFormat!.syncedVideoTotals.shorts.views, 42);
+  assert.equal(report.byFormat!.syncedVideoTotals.regular.views, 0);
+  // Channel per-format days of the covered week (09-14..09-20) and of the previous week (09-07..09-13).
+  assert.equal(report.byFormat!.channelTotals!.shorts.views, 30);
+  assert.equal(report.byFormat!.channelTotals!.regular.views, 12);
+  assert.equal(report.byFormat!.previousWeekChannelTotals!.shorts.views, 7);
+  assert.equal(report.unknownFormatVideos, 0);
+
+  const old = await services.getWeeklyReport({ credentialRef: { userId: "user-1" }, channelId: "UC_A", weekStartDate: "2026-09-07" });
+  assert.equal(old.report!.report.byFormat, undefined);
+  assert.deepEqual(old.report!.report.topContent, [{ videoId: "v1", title: "Video 1", views: 1 }]);
+  const listed = await services.listWeeklyReports({ credentialRef: { userId: "user-1" }, channelId: "UC_A" });
+  assert.deepEqual(listed.reports.map((entry) => [entry.weekStartDate, entry.report.byFormat === undefined]), [["2026-09-14", false], ["2026-09-07", true]]);
+});
+
+// BL-282 AC8 (ANALYTICS_BY_FORMAT_PLAN.md §5: no gateway call on page open): the Analytics page's overview route asks the per-format
+// figures with preferLocal and WITHOUT allowLive. Whatever the stored coverage, that read never reaches the (fake) YouTube API: covered
+// -> local figures; not covered -> unavailable with the reason, never a live call and never zeros.
+test("BL-282 AC8: the page-open per-format read (allowLive off) makes no Analytics call, covered or not", async () => {
+  for (const coverage of [[], [{ startDate: "2026-08-01", endDate: "2026-09-10" }], [{ startDate: "2026-08-01", endDate: "2026-09-11" }]]) {
+    const fixture = createServicesFixture({
+      videosByChannel: {},
+      analyticsResponses: {},
+      contentFormatStore: formatReadStore({ coverage, earliest: "2026-08-01", latest: "2026-09-11" }),
+    });
+    fixture.collectionRuns.push({ channelId: "UC_A", requestedStartDate: "2026-08-01", requestedEndDate: "2026-09-11", videoCount: 0, upsertsIssued: 0, skippedVideoIds: [], channelLevel: true, ranAt: new Date("2026-09-12T10:00:00Z") });
+    await fixture.channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+    const result = await fixture.services.getChannelFormatOverview({ ...FORMAT_INPUT, allowLive: false });
+    assert.equal(fixture.channelBreakdownCalls.length, 0);
+    assert.equal(fixture.channelAnalyticsCalls.length, 0);
+    assert.equal(fixture.analyticsCalls.length, 0);
+    if (coverage.length === 0) assert.deepEqual([result.status, result.reason, result.current], ["unavailable", "not_collected", null]);
+    else if (coverage[0].endDate === "2026-09-10") assert.deepEqual([result.status, result.reason, result.current], ["unavailable", "partially_collected", null]);
+    else assert.equal(result.status, "ok");
+  }
+});
+
+// Review of stage 1 (minor 3): the live per-format read's own error code is kept. The read gateway throws a shared DomainError
+// `analytics_reads_disabled` when the Analytics reads switch is off (youtube-read-gateway/analytics-api.ts) and `youtube_quota_exceeded`
+// for a Google 403 quotaExceeded (error-classification.ts); a plain error stays a generic query_failed with no code.
+for (const [label, thrown, expected] of [
+  ["reads switched off", new DomainError({ code: "analytics_reads_disabled", message: "YouTube Analytics API reads are disabled" }), "analytics_reads_disabled"],
+  ["quota spent", new DomainError({ code: "youtube_quota_exceeded", message: "quota" }), "youtube_quota_exceeded"],
+  ["refused shape", new Error("The query is not supported."), null],
+] as const) {
+  test(`getChannelFormatOverview live read failing (${label}) -> query_failed with errorCode ${expected}`, async () => {
+    const fixture = createServicesFixture({
+      videosByChannel: {},
+      analyticsResponses: {},
+      channelBreakdownResponses: { "day,creatorContentType": thrown },
+      contentFormatStore: formatReadStore({ coverage: [], earliest: "2026-08-01", latest: "2026-09-11" }),
+    });
+    await fixture.channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+    const result = await fixture.services.getChannelFormatOverview({ ...FORMAT_INPUT, allowLive: true });
+    assert.equal(fixture.channelBreakdownCalls.length, 1);
+    assert.deepEqual([result.status, result.reason, result.errorCode], ["unavailable", "query_failed", expected]);
+  });
+}

@@ -266,6 +266,15 @@ export const videos = sqliteTable("videos", {
   // this video missing from the channel's uploads on YouTube. Set = hidden from every list; the row stays; NULL again when the
   // video reappears in a sync.
   removedOnYoutubeAt: integer("removed_on_youtube_at", { mode: "timestamp" }),
+  // Additive, SCHEMA_MIGRATIONS version 130 (BL-282, PRD-REQ-0212, docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md §3.3): the video's
+  // content format (`shorts` | `live` | `regular`; NULL = unknown, never guessed), the raw YouTube Analytics `creatorContentType`
+  // value that decided it, where it came from (`analytics` | `app_broadcast`), when Analytics was last asked and how many answers
+  // had no known format (the wait before asking again, `src/lib/content-format/`). Device-local; never written by a channel sync.
+  contentFormat: text("content_format"),
+  contentFormatRaw: text("content_format_raw"),
+  contentFormatSource: text("content_format_source"),
+  contentFormatCheckedAt: integer("content_format_checked_at", { mode: "timestamp" }),
+  contentFormatAttempts: integer("content_format_attempts").notNull().default(0),
 });
 
 export const changeSets = sqliteTable("change_sets", {
@@ -2166,7 +2175,7 @@ export const packageReviewDrafts = sqliteTable(
 );
 
 /**
- * SCHEMA_MIGRATIONS version 130 (BL-281 stage 1, ADR 0078 §5, REVIEW_CHANGES_PLAN.md §5.2): this computer's index of media
+ * SCHEMA_MIGRATIONS version 131 (BL-281 stage 1, ADR 0078 §5, REVIEW_CHANGES_PLAN.md §5.2): this computer's index of media
  * fingerprints, one row per mp4 SHA-256. The body is a file `<app data>/media-fingerprints/<file_name>` (never a blob). `state`:
  * queued | running | ready | failed; `attempts` counts failed extractions (bounded retries); `last_seen_at` -- when a package last
  * named this sha (pruning). Device-local.
@@ -2189,7 +2198,7 @@ export const mediaFingerprints = sqliteTable("media_fingerprints", {
 });
 
 /**
- * SCHEMA_MIGRATIONS version 130 (BL-281 stage 1): which mp4 a release-package manifest stated when this computer saw it, with a
+ * SCHEMA_MIGRATIONS version 131 (BL-281 stage 1): which mp4 a release-package manifest stated when this computer saw it, with a
  * snapshot of its packaging fields (the factory overwrites the manifest and the mp4 in place, so the baseline's packaging and a
  * manifest-keyed decision's mp4 can be known only from here). Device-local.
  */
@@ -2209,7 +2218,7 @@ export const mediaFingerprintSources = sqliteTable(
   (table) => [primaryKey({ columns: [table.channelId, table.manifestSha256] }), index("media_fingerprint_sources_video_sha_idx").on(table.videoSha256)]
 );
 
-/** SCHEMA_MIGRATIONS version 130 (BL-281): a computed comparison of two fingerprints (same format), cached by the sha pair. Device-local. */
+/** SCHEMA_MIGRATIONS version 131 (BL-281): a computed comparison of two fingerprints (same format), cached by the sha pair. Device-local. */
 export const reviewChangeDiffs = sqliteTable(
   "review_change_diffs",
   {
@@ -2282,6 +2291,39 @@ export const channelMetricsDaily = sqliteTable(
       .$defaultFn(() => new Date()),
   },
   (table) => [primaryKey({ columns: [table.channelId, table.metricDate, table.metricName] })]
+);
+
+/**
+ * SCHEMA_MIGRATIONS version 130 (BL-282, PRD-REQ-0212, docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md §3.1): CHANNEL daily totals per
+ * YouTube Analytics `creatorContentType`, as returned (`dimensions=day,creatorContentType`, the four overview metrics), so the totals
+ * of Shorts, live streams and regular videos are never one mixed number. The raw value is stored and mapped on read
+ * (`src/lib/content-format/`). YouTube omits zero rows, so which days were asked is kept in `channel_format_coverage`. Device-local.
+ */
+export const channelFormatMetricsDaily = sqliteTable(
+  "channel_format_metrics_daily",
+  {
+    channelId: text("channel_id").notNull(),
+    metricDate: text("metric_date").notNull(),
+    contentTypeRaw: text("content_type_raw").notNull(),
+    metricName: text("metric_name").notNull(),
+    metricValue: real("metric_value").notNull(),
+    collectedAt: integer("collected_at", { mode: "timestamp" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => [primaryKey({ columns: [table.channelId, table.metricDate, table.contentTypeRaw, table.metricName] })]
+);
+
+/** v130 (BL-282): each Pacific date range whose per-format channel totals were read successfully (a missing row inside one = zero). */
+export const channelFormatCoverage = sqliteTable(
+  "channel_format_coverage",
+  {
+    channelId: text("channel_id").notNull(),
+    startDate: text("start_date").notNull(),
+    endDate: text("end_date").notNull(),
+    collectedAt: integer("collected_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.channelId, table.startDate, table.endDate] })]
 );
 
 /**
@@ -6452,6 +6494,44 @@ export const SCHEMA_MIGRATIONS: SchemaMigration[] = [
   {
     version: 130,
     description:
+      "videos.content_format(_raw/_source/_checked_at/_attempts) + channel_format_metrics_daily + channel_format_coverage -- BL-282 (PRD-REQ-0212): the content format of each own video (shorts / live / regular, NULL = unknown) from YouTube Analytics creatorContentType or an app-run broadcast, and the channel's daily totals per creatorContentType with the ranges read. Additive, device-local; existing rows stay NULL (unknown) until labelled",
+    apply: async (client) => {
+      for (const column of [
+        "content_format TEXT",
+        "content_format_raw TEXT",
+        "content_format_source TEXT",
+        "content_format_checked_at INTEGER",
+        "content_format_attempts INTEGER NOT NULL DEFAULT 0",
+      ]) {
+        try {
+          await client.execute(`ALTER TABLE videos ADD COLUMN ${column}`);
+        } catch (error) {
+          if (!isDuplicateColumnError(error)) throw error;
+        }
+      }
+      await client.execute(
+        "CREATE TABLE IF NOT EXISTS channel_format_metrics_daily (" +
+          "channel_id TEXT NOT NULL, " +
+          "metric_date TEXT NOT NULL, " +
+          "content_type_raw TEXT NOT NULL, " +
+          "metric_name TEXT NOT NULL, " +
+          "metric_value REAL NOT NULL, " +
+          "collected_at INTEGER NOT NULL DEFAULT (unixepoch()), " +
+          "PRIMARY KEY (channel_id, metric_date, content_type_raw, metric_name))"
+      );
+      await client.execute(
+        "CREATE TABLE IF NOT EXISTS channel_format_coverage (" +
+          "channel_id TEXT NOT NULL, " +
+          "start_date TEXT NOT NULL, " +
+          "end_date TEXT NOT NULL, " +
+          "collected_at INTEGER NOT NULL, " +
+          "PRIMARY KEY (channel_id, start_date, end_date))"
+      );
+    },
+  },
+  {
+    version: 131,
+    description:
       "media_fingerprints + media_fingerprint_sources + review_change_diffs -- BL-281 stage 1 (ADR 0078 §5, REVIEW_CHANGES_PLAN.md §5.2): this computer's index of mp4 fingerprints by SHA-256 (bodies are files under app data, never blobs), which mp4 and packaging each seen manifest stated, and cached comparisons by sha pair. Additive (three new tables and one index), device-local",
     apply: async (client) => {
       await client.execute(`CREATE TABLE IF NOT EXISTS media_fingerprints (
@@ -7304,6 +7384,8 @@ export type StoredVideo = {
   liveBroadcastContent?: string | null;
   /** FO-REQ-0056: `snippet.tags` as of the last sync (`[]` = none); null = not read since the column existed. */
   tags: string[] | null;
+  /** BL-282: the video's content format (v130); null = unknown. */
+  contentFormat: "shorts" | "live" | "regular" | null;
   publishAt: string | null;
   lastSyncedAt: Date;
 };
@@ -7345,6 +7427,7 @@ function mapStoredVideo(row: typeof videos.$inferSelect): StoredVideo {
     durationSeconds: row.durationSeconds,
     liveBroadcastContent: row.liveBroadcastContent,
     tags: row.tagsJson === null ? null : (JSON.parse(row.tagsJson) as string[]),
+    contentFormat: asStoredContentFormat(row.contentFormat),
     publishAt: row.publishAt,
     lastSyncedAt: row.lastSyncedAt,
   };
@@ -11109,6 +11192,170 @@ export async function listChannelMetricsInRange(
     )
     .orderBy(asc(channelMetricsDaily.metricDate), asc(channelMetricsDaily.metricName));
   return rows.map((r) => ({ channelId: r.channelId, metricDate: r.metricDate, metricName: r.metricName, metricValue: r.metricValue }));
+}
+
+// --- BL-282: content format (channel totals per creatorContentType, per-video labels) ------------------------------------
+
+export type StoredChannelFormatMetric = { metricDate: string; contentTypeRaw: string; metricName: string; metricValue: number };
+
+/**
+ * One successful per-format read of `startDate`..`endDate`, atomically: the range's stored rows are replaced by the answer (a value
+ * YouTube no longer returns for a reread day is gone too) and the range is recorded as covered.
+ */
+export async function saveChannelFormatMetrics(
+  input: { channelId: string; startDate: string; endDate: string; rows: StoredChannelFormatMetric[]; at: Date },
+  database: AppDb = db
+): Promise<void> {
+  const writes: Array<BatchItem<"sqlite">> = [
+    database
+      .delete(channelFormatMetricsDaily)
+      .where(
+        and(
+          eq(channelFormatMetricsDaily.channelId, input.channelId),
+          gte(channelFormatMetricsDaily.metricDate, input.startDate),
+          lte(channelFormatMetricsDaily.metricDate, input.endDate)
+        )
+      ),
+  ];
+  const values = input.rows.map((row) => ({ channelId: input.channelId, ...row, collectedAt: input.at }));
+  for (let i = 0; i < values.length; i += 400) {
+    writes.push(database.insert(channelFormatMetricsDaily).values(values.slice(i, i + 400)).onConflictDoNothing());
+  }
+  writes.push(
+    database
+      .insert(channelFormatCoverage)
+      .values({ channelId: input.channelId, startDate: input.startDate, endDate: input.endDate, collectedAt: input.at })
+      .onConflictDoUpdate({
+        target: [channelFormatCoverage.channelId, channelFormatCoverage.startDate, channelFormatCoverage.endDate],
+        set: { collectedAt: input.at },
+      })
+  );
+  await database.batch(writes as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]);
+}
+
+/** Inclusive Pacific date range; oldest first. */
+export async function listChannelFormatMetricsInRange(
+  channelId: string,
+  range: { startDate: string; endDate: string },
+  database: AppDb = db
+): Promise<StoredChannelFormatMetric[]> {
+  const rows = await database
+    .select()
+    .from(channelFormatMetricsDaily)
+    .where(
+      and(
+        eq(channelFormatMetricsDaily.channelId, channelId),
+        gte(channelFormatMetricsDaily.metricDate, range.startDate),
+        lte(channelFormatMetricsDaily.metricDate, range.endDate)
+      )
+    )
+    .orderBy(asc(channelFormatMetricsDaily.metricDate), asc(channelFormatMetricsDaily.contentTypeRaw), asc(channelFormatMetricsDaily.metricName));
+  return rows.map((r) => ({ metricDate: r.metricDate, contentTypeRaw: r.contentTypeRaw, metricName: r.metricName, metricValue: r.metricValue }));
+}
+
+/** The ranges whose per-format channel totals were read (overlaps possible). */
+export async function listChannelFormatCoverage(
+  channelId: string,
+  database: AppDb = db
+): Promise<Array<{ startDate: string; endDate: string; collectedAt: Date }>> {
+  const rows = await database.select().from(channelFormatCoverage).where(eq(channelFormatCoverage.channelId, channelId));
+  return rows.map((r) => ({ startDate: r.startDate, endDate: r.endDate, collectedAt: r.collectedAt }));
+}
+
+/** The latest stored all-formats channel day, or null. */
+export async function getLatestChannelMetricDate(channelId: string, database: AppDb = db): Promise<string | null> {
+  const [row] = await database
+    .select({ last: sql<string | null>`MAX(${channelMetricsDaily.metricDate})` })
+    .from(channelMetricsDaily)
+    .where(eq(channelMetricsDaily.channelId, channelId));
+  return row?.last ?? null;
+}
+
+/** The earliest stored all-formats channel day, or null (the per-format backfill starts there). */
+export async function getEarliestChannelMetricDate(channelId: string, database: AppDb = db): Promise<string | null> {
+  const [row] = await database
+    .select({ first: sql<string | null>`MIN(${channelMetricsDaily.metricDate})` })
+    .from(channelMetricsDaily)
+    .where(eq(channelMetricsDaily.channelId, channelId));
+  return row?.first ?? null;
+}
+
+export type StoredVideoContentFormatState = {
+  videoId: string;
+  privacyStatus: string;
+  publishedAt: string;
+  liveBroadcastContent: string | null;
+  removed: boolean;
+  contentFormat: "shorts" | "live" | "regular" | null;
+  contentFormatSource: string | null;
+  checkedAt: Date | null;
+  attempts: number;
+};
+
+function asStoredContentFormat(value: string | null): "shorts" | "live" | "regular" | null {
+  return value === "shorts" || value === "live" || value === "regular" ? value : null;
+}
+
+/** Every stored video of the channel (removed ones flagged) with its content-format state. */
+export async function listVideoContentFormatStates(channelId: string, database: AppDb = db): Promise<StoredVideoContentFormatState[]> {
+  const rows = await database
+    .select({
+      videoId: videos.id,
+      privacyStatus: videos.privacyStatus,
+      publishedAt: videos.publishedAt,
+      liveBroadcastContent: videos.liveBroadcastContent,
+      removedOnYoutubeAt: videos.removedOnYoutubeAt,
+      contentFormat: videos.contentFormat,
+      contentFormatSource: videos.contentFormatSource,
+      checkedAt: videos.contentFormatCheckedAt,
+      attempts: videos.contentFormatAttempts,
+    })
+    .from(videos)
+    .where(eq(videos.channelId, channelId));
+  return rows.map((r) => ({
+    videoId: r.videoId,
+    privacyStatus: r.privacyStatus,
+    publishedAt: r.publishedAt,
+    liveBroadcastContent: r.liveBroadcastContent,
+    removed: r.removedOnYoutubeAt !== null,
+    contentFormat: asStoredContentFormat(r.contentFormat),
+    contentFormatSource: r.contentFormatSource,
+    checkedAt: r.checkedAt,
+    attempts: r.attempts ?? 0,
+  }));
+}
+
+/** videoId -> content format (null = unknown) for every stored video of the channel, removed ones included (their old days still count). */
+export async function listVideoContentFormats(channelId: string, database: AppDb = db): Promise<Map<string, "shorts" | "live" | "regular" | null>> {
+  const rows = await database.select({ id: videos.id, format: videos.contentFormat }).from(videos).where(eq(videos.channelId, channelId));
+  return new Map(rows.map((r) => [r.id, asStoredContentFormat(r.format)]));
+}
+
+/**
+ * Records one labelling answer for a video of the channel: a known format sets it for good; an answer without one keeps the format
+ * NULL, stamps `checked_at` and counts the attempt. Scoped to the channel: another channel's video is never touched.
+ */
+export async function saveVideoContentFormat(
+  input: {
+    channelId: string;
+    videoId: string;
+    format: "shorts" | "live" | "regular" | null;
+    raw: string | null;
+    source: "analytics" | "app_broadcast" | null;
+    at: Date;
+  },
+  database: AppDb = db
+): Promise<void> {
+  await database
+    .update(videos)
+    .set({
+      contentFormat: input.format,
+      contentFormatRaw: input.raw,
+      contentFormatSource: input.source,
+      contentFormatCheckedAt: input.at,
+      contentFormatAttempts: sql`${videos.contentFormatAttempts} + 1`,
+    })
+    .where(and(eq(videos.id, input.videoId), eq(videos.channelId, input.channelId)));
 }
 
 /** The latest time any channel-level row of this channel was collected (for the freshness note), or null. */

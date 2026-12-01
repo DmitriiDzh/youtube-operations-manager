@@ -5467,11 +5467,17 @@ test("CLI agent find-comparable-videos forwards channelId/anchorVideoId/sort aft
       captured = input;
       return {
         anchorVideoId: "v1",
-        anchor: { videoId: "v1", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: null, performanceMetricValue: null },
+        anchor: { videoId: "v1", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: null, performanceMetricValue: null, contentFormat: null },
         performanceAlignment: null,
         candidates: [],
-        excludedForMissingData: { duration: 0, performance: 0 },
+        excludedForMissingData: { duration: 0, performance: 0, format: 0 },
         truncated: false,
+        // BL-282: the comparable answer carries its format fields.
+        formatApplied: null,
+        formatSource: null,
+        byFormat: { shorts: { candidates: 0 }, live: { candidates: 0 }, regular: { candidates: 0 }, unknown: { candidates: 0 } },
+        unknownFormatVideos: 0,
+        warnings: [],
         metricDefinitions: null,
         freshness: null,
       };
@@ -5528,11 +5534,17 @@ test("CLI agent find-comparable-videos converts numeric flags (publicationWindow
       captured = input;
       return {
         anchorVideoId: "v1",
-        anchor: { videoId: "v1", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: null, performanceMetricValue: null },
+        anchor: { videoId: "v1", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: null, performanceMetricValue: null, contentFormat: null },
         performanceAlignment: null,
         candidates: [],
-        excludedForMissingData: { duration: 0, performance: 0 },
+        excludedForMissingData: { duration: 0, performance: 0, format: 0 },
         truncated: false,
+        // BL-282: the comparable answer carries its format fields.
+        formatApplied: null,
+        formatSource: null,
+        byFormat: { shorts: { candidates: 0 }, live: { candidates: 0 }, regular: { candidates: 0 }, unknown: { candidates: 0 } },
+        unknownFormatVideos: 0,
+        warnings: [],
         metricDefinitions: null,
         freshness: null,
       };
@@ -5569,6 +5581,42 @@ test("CLI agent find-comparable-videos converts numeric flags (publicationWindow
     sort: "performanceMetric",
     limit: 5,
   });
+});
+
+// BL-282 (review of stage 2, finding 5): the CLI offers the same contentFormat choice as agent_find_comparable_videos -- forwarded as
+// given; without the flag nothing is sent, so the anchor's own format applies.
+test("CLI agent find-comparable-videos forwards --contentFormat, and sends none without the flag", async () => {
+  const captured: unknown[] = [];
+  const agentOperationsCore = new Proxy(
+    {
+      findComparableVideos: async (input: unknown) => {
+        captured.push(input);
+        return { candidates: [] };
+      },
+    } as Record<string, unknown>,
+    {
+      get(target, name) {
+        if (name in target) return target[name as string];
+        return async () => {
+          throw new Error("not used");
+        };
+      },
+    }
+  );
+  for (const extra of [["--contentFormat", "regular"], []]) {
+    const exitCode = await runCliCommand({
+      operatorCliEnabled: OPERATOR_MODE,
+      argv: ["agent", "find-comparable-videos", "--channelId", "UC_1", "--userId", "u1", "--anchorVideoId", "v1", "--sort", "publicationProximity", ...extra],
+      core: makeCoreStub(),
+      auth: makeAuthStub(),
+      channelAccessCore: makeChannelAccessCoreStub(),
+      agentOperationsCore: agentOperationsCore as unknown as Parameters<typeof runCliCommand>[0]["agentOperationsCore"],
+      writeStdout: () => undefined,
+    });
+    assert.equal(exitCode, 0);
+  }
+  assert.equal((captured[0] as { contentFormat?: string }).contentFormat, "regular");
+  assert.equal("contentFormat" in (captured[1] as object), false);
 });
 
 test("CLI agent find-comparable-videos rejects --performanceThresholdOperator given without --performanceThresholdValue (never a silently ignored threshold)", async () => {
@@ -5749,11 +5797,17 @@ test("CLI agent find-comparable-videos is never blocked by the operation lock (r
       operationsWorkspaceGetFile: async () => { throw new Error("not used"); },
       findComparableVideos: async () => ({
         anchorVideoId: "v1",
-        anchor: { videoId: "v1", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: null, performanceMetricValue: null },
+        anchor: { videoId: "v1", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: null, performanceMetricValue: null, contentFormat: null },
         performanceAlignment: null,
         candidates: [],
-        excludedForMissingData: { duration: 0, performance: 0 },
+        excludedForMissingData: { duration: 0, performance: 0, format: 0 },
         truncated: false,
+        // BL-282: the comparable answer carries its format fields.
+        formatApplied: null,
+        formatSource: null,
+        byFormat: { shorts: { candidates: 0 }, live: { candidates: 0 }, regular: { candidates: 0 }, unknown: { candidates: 0 } },
+        unknownFormatVideos: 0,
+        warnings: [],
         metricDefinitions: null,
         freshness: null,
       }),

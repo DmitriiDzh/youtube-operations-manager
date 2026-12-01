@@ -2,6 +2,7 @@ import { z } from "zod";
 import { COMPARABLE_VIDEOS_SORT_MODES, PERFORMANCE_THRESHOLD_OPERATORS } from "./contracts";
 import { CUMULATIVE_COMPARISON_METRIC_NAMES } from "@/lib/analytics/comparable-age";
 import { credentialRefSchema } from "@/lib/video-metadata/schemas";
+import { CONTENT_FORMATS, CONTENT_FORMAT_FILTERS } from "@/lib/content-format";
 export { parseWithSchema, formatZodError } from "./contracts";
 
 
@@ -44,6 +45,11 @@ export const findComparableVideosBaseObjectSchema = z
     // rejecting it at the schema layer would contradict "never an unbounded response, always
     // truncated" by making an oversized limit a validation_failed error instead.
     limit: z.number().int().positive().optional(),
+    /**
+     * BL-282: candidates of this content format only (`unknown`: not labelled yet). Omitted: the anchor's own format; an anchor whose
+     * format is unknown gets no format filter (`formatApplied: null` and a warning).
+     */
+    contentFormat: z.enum(CONTENT_FORMAT_FILTERS).optional(),
   })
   .strict();
 
@@ -71,6 +77,7 @@ const comparableVideoCandidateSchema = z
     durationDistanceSeconds: z.number().int().nullable(),
     performanceMetricValue: z.number().nullable(),
     sharedTitleTokens: z.array(z.string()),
+    contentFormat: z.enum(CONTENT_FORMATS).nullable(),
   })
   .strict();
 
@@ -81,6 +88,7 @@ const findComparableVideosAnchorSchema = z
     publishedAt: z.string(),
     durationSeconds: z.number().int().nullable(),
     performanceMetricValue: z.number().nullable(),
+    contentFormat: z.enum(CONTENT_FORMATS).nullable(),
   })
   .strict();
 
@@ -100,9 +108,22 @@ export const findComparableVideosOutputSchema = z
       .object({
         duration: z.number().int().nonnegative(),
         performance: z.number().int().nonnegative(),
+        format: z.number().int().nonnegative(),
       })
       .strict(),
     truncated: z.boolean(),
+    formatApplied: z.enum(CONTENT_FORMAT_FILTERS).nullable(),
+    formatSource: z.enum(["anchor", "request"]).nullable(),
+    byFormat: z
+      .object({
+        shorts: z.object({ candidates: z.number().int().nonnegative() }).strict(),
+        live: z.object({ candidates: z.number().int().nonnegative() }).strict(),
+        regular: z.object({ candidates: z.number().int().nonnegative() }).strict(),
+        unknown: z.object({ candidates: z.number().int().nonnegative() }).strict(),
+      })
+      .strict(),
+    unknownFormatVideos: z.number().int().nonnegative(),
+    warnings: z.array(z.string()),
   })
   .strict();
 

@@ -23,7 +23,7 @@ import { createFingerprintJob, type FingerprintIndexRow, type JobPackage } from 
 import { createReviewChangesCheck, type CheckPackage, type ReviewChangesCheck } from "./review-changes-check";
 
 // BL-281 stage 1 (ADR 0078 §5): the fingerprint job wired to this computer -- connected channels, the owner-review gate, the
-// publishing scan, the v130 index rows, ffmpeg and `<app data>/media-fingerprints`. One job per process (globalThis); the server's
+// publishing scan, the v131 index rows, ffmpeg and `<app data>/media-fingerprints`. One job per process (globalThis); the server's
 // loop (src/instrumentation.ts) ticks it, the owner's decision nudges it (`nudgeFingerprintJob`, from package-reviews' afterChange).
 
 const JOB_KEY = Symbol.for("ytom.reviewChanges.fingerprintJob");

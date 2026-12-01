@@ -683,7 +683,7 @@ flags the error as not sent; the mark keeps the retry count, so a failing insert
   a feature runs a long ffmpeg decode; low priority, abortable, scrubbed stderr, children killed on exit) and the leaf
   `media-fingerprints` (format v1, file codec, `extractFingerprint`, pure `compareFingerprints`). The composition layer owns which
   videos are fingerprinted (`src/composition/review-changes.ts`, pure over ports; production wiring in
-  `review-changes-production.ts`), the v130 index rows (`src/lib/db.ts`) and the trigger (the server loop in `instrumentation.ts`,
+  `review-changes-production.ts`), the v131 index rows (`src/lib/db.ts`) and the trigger (the server loop in `instrumentation.ts`,
   the owner's decision through `package-reviews` `afterChange`). Stage 2 adds the baseline lookup, the diff job and the hold codes
   in the scan; `package-reviews` will take segments as plain data and import no fingerprint code.
 - **Why files, not blobs:** ≈ 17 MB per hour of video would be multiplied by the five kept migration backups of the database.
@@ -695,7 +695,7 @@ flags the error as not sent; the mark keeps the retry count, so a failing insert
 - **Stage 2 -- the hold.** `package-reviews/review-changes.ts` is pure: the strict/lenient `reviewChanges` read, the coverage rule,
   the packaging differences, the state of one package and `reviewGateWithChanges`, which composes the hold into the gate port so
   that only `owner_review_pending` can become a hold code (AC-RC-15 by construction; any failure leaves pending). Its inputs are
-  plain data built from the v130 rows (`review-changes-inputs.ts`, read by `readReviewChangesInputs` in the module's production
+  plain data built from the v131 rows (`review-changes-inputs.ts`, read by `readReviewChangesInputs` in the module's production
   index; the format version and the retry bound come from the caller, so package-reviews imports no fingerprint code). Publishing
   composes it once (`ownerReviewGateFor`) for the scan and the runner; the owner surface reads the same inputs through a
   `reviewChanges` port and hides a held package by its key. The scan never compares: a package not yet compared is `checking`,

@@ -3,6 +3,8 @@
 import { formatCtr, formatImpressions } from "@/lib/reach-reports/reach-format";
 import { formatWatchTimeHours } from "@/lib/analytics/period";
 import type { ReachSummary } from "./use-reach-summary";
+import type { ContentFormatFilter } from "@/lib/content-format";
+import { FORMAT_NAME_KEYS, FormatFilterSelect } from "./content-format-ui";
 import type { TopVideoRow } from "./use-top-videos";
 import { LoadingIndicator } from "./operation-progress";
 import { useUiText } from "./ui-text-provider";
@@ -17,11 +19,16 @@ export function VideoPerformanceTable({
   reach,
   loading,
   onSelectVideo,
+  formatFilter,
+  onFormatFilterChange,
 }: {
   rows: TopVideoRow[];
   reach: ReachSummary | null;
   loading: boolean;
   onSelectVideo?: (videoId: string) => void;
+  /** BL-282: the format filter (applied by the caller before the row limit) and its control. */
+  formatFilter?: ContentFormatFilter | "all";
+  onFormatFilterChange?: (value: ContentFormatFilter | "all") => void;
 }) {
   const { t, formatNumber, language } = useUiText();
   const reachByVideo = new Map((reach?.videos ?? []).map((video) => [video.videoId, video]));
@@ -29,7 +36,10 @@ export function VideoPerformanceTable({
 
   return (
     <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
-      <h4 className="mb-3 text-sm font-medium text-zinc-300">{t("content.topVideos.title")}</h4>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-sm font-medium text-zinc-300">{t("content.topVideos.title")}</h4>
+        {formatFilter !== undefined && onFormatFilterChange && <FormatFilterSelect value={formatFilter} onChange={onFormatFilterChange} />}
+      </div>
       {loading ? (
         <LoadingIndicator className="text-sm text-zinc-500" />
       ) : rows.length === 0 ? (
@@ -40,6 +50,7 @@ export function VideoPerformanceTable({
             <thead>
               <tr className="text-left text-xs text-zinc-500">
                 <th className="py-1 font-medium">{t("content.column.video")}</th>
+                <th className="py-1 font-medium">{t("formats.column")}</th>
                 <th className="py-1 text-right font-medium">{t("content.column.views")}</th>
                 <th className="py-1 text-right font-medium">{t("content.topVideos.watchTimeHours")}</th>
                 <th className="py-1 text-right font-medium">{t("content.topVideos.impressions")}</th>
@@ -68,6 +79,7 @@ export function VideoPerformanceTable({
                         </span>
                       </div>
                     </td>
+                    <td className="py-1.5 text-xs text-zinc-400">{t(FORMAT_NAME_KEYS[row.contentFormat ?? "unknown"])}</td>
                     <td className="py-1.5 text-right">{formatNumber(row.views)}</td>
                     <td className="py-1.5 text-right">{formatWatchTimeHours(row.watchMinutes, language)}</td>
                     <td className="py-1.5 text-right">{reachReady && r ? formatImpressions(r.impressions, language) : "—"}</td>

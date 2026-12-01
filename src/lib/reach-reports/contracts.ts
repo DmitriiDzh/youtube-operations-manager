@@ -181,6 +181,15 @@ export type GetChannelReachResult = {
   totals: { impressions: number; ctr: number | null };
   /** Echo of the `videoId` filter when one was given (every figure above is then over that video only). */
   videoId?: string;
+  /** BL-282: echo of the `contentFormat` filter (every figure above is then over videos of that format only). */
+  contentFormat?: "shorts" | "live" | "regular" | "unknown";
+  /**
+   * BL-282: without `contentFormat`, the same rows split by each video's stored format (impressions summed, CTR impressions-weighted,
+   * `videos` = distinct videos with rows); the four add up to `totals.impressions`. Absent when the format labels cannot be read.
+   */
+  byFormat?: Record<"shorts" | "live" | "regular" | "unknown", { impressions: number; ctr: number | null; videos: number }>;
+  /** BL-282: videos with rows in the range whose format is unknown (or that are not in this copy). */
+  unknownFormatVideos?: number;
   /** Present only with `groupBy: "video_day"`: the stored rows as they are, oldest day first within each video, videos in id order. */
   videoDaily?: ReachVideoDayPoint[];
   videoDailyTruncated?: boolean;
@@ -324,6 +333,15 @@ export type GetReportingTrafficSourcesResult = {
   totals: TrafficSourcePoint[];
   files: Array<{ date: string; createTime: string; lagHours: number | null }>;
   videoId?: string;
+  /** BL-282: echo of the `contentFormat` filter. */
+  contentFormat?: "shorts" | "live" | "regular" | "unknown";
+  /**
+   * BL-282: without `contentFormat`, per format the summed metrics and per-code totals of the same rows, by each video's stored format;
+   * `unknown` also holds the channel-level and deleted-video remainder (no video). Absent when the labels cannot be read.
+   */
+  byFormat?: Record<"shorts" | "live" | "regular" | "unknown", TrafficSourceMetrics & { totals: TrafficSourcePoint[] }>;
+  /** BL-282: videos with rows in the range whose format is unknown (or that are not in this copy); the remainder row is not a video. */
+  unknownFormatVideos?: number;
   videoDaily?: Array<{ videoId: string; date: string; trafficSourceType: number } & TrafficSourceMetrics>;
   videoDailyTruncated?: boolean;
 };

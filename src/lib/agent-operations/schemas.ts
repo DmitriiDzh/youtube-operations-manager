@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { parseWithSchema } from "@/lib/shared-domain";
 import { credentialRefSchema } from "@/lib/video-metadata/schemas";
+import { CONTENT_FORMAT_FILTERS } from "@/lib/content-format";
 import {
   AGENT_CAPABILITY_DOMAINS,
   AGENT_DATA_DOMAINS,
@@ -176,6 +177,8 @@ const videoMetadataContextSchema = z
     durationSeconds: z.number().int().nullable(),
     liveBroadcastContent: z.string().nullable(),
     tags: z.array(z.string()).nullable(),
+    /** BL-282: `shorts` | `live` | `regular`; null = unknown. */
+    contentFormat: z.enum(["shorts", "live", "regular"]).nullable(),
   })
   .strict();
 
@@ -222,6 +225,8 @@ export const queryChannelAnalyticsInputSchema = z
     granularity: z.enum(["day", "week", "month"]).optional(),
     /** BL-118: force a live YouTube Analytics API read. Default: answer from the locally stored channel totals when they cover the range. */
     refresh: z.boolean().optional(),
+    /** BL-282: only this content format (`unknown`: activity YouTube gives no format, e.g. subscribers from the channel page). */
+    contentFormat: z.enum(CONTENT_FORMAT_FILTERS).optional(),
   })
   .strict();
 
@@ -263,6 +268,22 @@ const channelBucketSchema = z
   })
   .strict();
 
+const formatTotalsPairSchema = z
+  .object({ currentTotals: channelAnalyticsTotalsSchema, previousTotals: channelAnalyticsTotalsSchema.nullable() })
+  .strict();
+
+/** BL-282: whether, and from where, the per-format channel figures are known. */
+export const formatCoverageSchema = z
+  .object({
+    status: z.enum(["ok", "unavailable"]),
+    reason: z.enum(["not_collected", "partially_collected", "query_failed"]).nullable(),
+    source: z.enum(["local_collected_data", "live_youtube_analytics_api"]).nullable(),
+    coveredRanges: z.array(z.object({ startDate: z.string(), endDate: z.string() }).strict()),
+    /** With `query_failed`: the live read's own error code (e.g. analytics_reads_disabled, youtube_quota_exceeded); null otherwise. */
+    errorCode: z.string().nullable().optional(),
+  })
+  .strict();
+
 export const channelAnalyticsContextOutputSchema = z
   .object({
     channelId: z.string().min(1),
@@ -281,7 +302,17 @@ export const channelAnalyticsContextOutputSchema = z
         previousEndDate: z.string(),
       })
       .strict(),
-    filters: z.object({}).strict(),
+    filters: z.object({ contentFormat: z.enum(CONTENT_FORMAT_FILTERS).optional() }).strict(),
+    /** BL-282: what `daily` / `buckets` / `currentTotals` / `previousTotals` hold: every format together, or the one asked for. */
+    totalsScope: z.enum(["all_formats", ...CONTENT_FORMAT_FILTERS]),
+    /** BL-282: per format (no `contentFormat` asked); null with `contentFormat`, or when `formatCoverage.status` is `unavailable`. */
+    byFormat: z
+      .object({ shorts: formatTotalsPairSchema, live: formatTotalsPairSchema, regular: formatTotalsPairSchema, unknown: formatTotalsPairSchema })
+      .strict()
+      .nullable(),
+    formatCoverage: formatCoverageSchema,
+    /** BL-282: the channel's stored videos whose format is not known yet (null when not known). */
+    unknownFormatVideos: z.number().int().nonnegative().nullable(),
     metricDefinitions: z.array(metricDefinitionSchema),
     freshness: analyticsFreshnessSchema,
     daily: z.array(
@@ -313,6 +344,8 @@ export const queryVideoAnalyticsInputSchema = z
     metricNames: z.array(z.string().min(1)).min(1).optional(),
     /** `long` (default): one row per metric per day. `wide`: one row per video per day with a column per metric (`wideRows`; `rows` is then empty). */
     format: z.enum(["long", "wide"]).optional(),
+    /** BL-282: only the rows of videos with this content format (`unknown`: format not known yet, or the video is not in this copy). */
+    contentFormat: z.enum(CONTENT_FORMAT_FILTERS).optional(),
   })
   .strict();
 
@@ -321,7 +354,7 @@ export const videoAnalyticsContextOutputSchema = z
     channelId: z.string().min(1),
     period: z.object({ startDate: z.string().nullable(), endDate: z.string().nullable() }).strict(),
     filters: z
-      .object({ videoId: z.string().nullable(), metricNames: z.array(z.string()).nullable() })
+      .object({ videoId: z.string().nullable(), metricNames: z.array(z.string()).nullable(), contentFormat: z.enum(CONTENT_FORMAT_FILTERS).optional() })
       .strict(),
     metricDefinitions: z.array(metricDefinitionSchema),
     freshness: analyticsFreshnessSchema,
@@ -332,9 +365,20 @@ export const videoAnalyticsContextOutputSchema = z
           metricDate: z.string(),
           metricName: z.string(),
           metricValue: z.number(),
+          /** BL-282: the video's content format; null = unknown. */
+          contentFormat: z.enum(["shorts", "live", "regular"]).nullable(),
         })
         .strict()
     ),
+    /**
+     * BL-282: without `contentFormat`, per format the distinct videos in `rows` and the sums of the additive count metrics present
+     * (views, watch minutes, subscribers, likes, comments, shares); averages and rates are never summed.
+     */
+    byFormat: z
+      .record(z.enum(CONTENT_FORMAT_FILTERS), z.object({ videos: z.number().int().nonnegative(), totals: z.record(z.string(), z.number()) }).strict())
+      .optional(),
+    /** BL-282: distinct videos in the rows whose format is unknown, counted before any `contentFormat` filter. */
+    unknownFormatVideos: z.number().int().nonnegative(),
     /** Echo of the requested layout; present only when the caller asked for one. */
     format: z.enum(["long", "wide"]).optional(),
     /** Present only with `format: "wide"`: `{ videoId, metricDate, <metricName>: value | null, ... }`. */

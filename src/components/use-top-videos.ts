@@ -1,10 +1,28 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { computeDefaultPeriodRange } from "@/lib/analytics/period";
+import { matchesContentFormat, type ContentFormat, type ContentFormatFilter } from "@/lib/content-format";
 
 type MetricRow = { videoId: string; metricDate: string; metricName: string; metricValue: number };
-type SyncedVideo = { videoId: string; title: string; thumbnails: Record<string, { url: string }> };
+type SyncedVideo = { videoId: string; title: string; thumbnails: Record<string, { url: string }>; contentFormat?: ContentFormat | null };
 
-export type TopVideoRow = { videoId: string; title: string; thumbnail: string | null; views: number; watchMinutes: number };
+/** BL-282: `contentFormat` is the video's stored format (null = unknown, or the video is not in this copy). */
+export type TopVideoRow = { videoId: string; title: string; thumbnail: string | null; views: number; watchMinutes: number; contentFormat: ContentFormat | null };
+
+/**
+ * BL-282: ranks by views and keeps `limit` rows -- the format filter is applied BEFORE the limit, so "Shorts" shows the top Shorts, not
+ * the Shorts among the overall top. Pure, exported for its test.
+ */
+export function rankTopVideos(
+  rows: ReadonlyArray<TopVideoRow>,
+  limit: number,
+  formatFilter: ContentFormatFilter | "all" = "all"
+): TopVideoRow[] {
+  return rows
+    .filter((row) => formatFilter === "all" || matchesContentFormat(row.contentFormat, formatFilter))
+    .slice()
+    .sort((a, b) => b.views - a.views)
+    .slice(0, limit);
+}
 
 /**
  * Ranks this channel's already-locally-collected videos by views in the selected period --
@@ -14,7 +32,7 @@ export type TopVideoRow = { videoId: string; title: string; thumbnail: string | 
  * read over already-collected `video_metrics_daily` rows, not a live Analytics API call -- same
  * data source Overview's own "Top content, this period" list already reads from.
  */
-export function useTopVideos(channelId: string | null, periodDays: number, limit = 5) {
+export function useTopVideos(channelId: string | null, periodDays: number, limit = 5, formatFilter: ContentFormatFilter | "all" = "all") {
   const [topVideos, setTopVideos] = useState<TopVideoRow[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -54,22 +72,24 @@ export function useTopVideos(channelId: string | null, periodDays: number, limit
       }
 
       const videosById = new Map((videosData.videos as SyncedVideo[]).map((v) => [v.videoId, v]));
-      const ranked = [...viewsByVideo.entries()]
-        .map(([videoId, views]) => ({
+      const ranked = rankTopVideos(
+        [...viewsByVideo.entries()].map(([videoId, views]) => ({
           videoId,
           views,
           watchMinutes: minutesByVideo.get(videoId) ?? 0,
           title: videosById.get(videoId)?.title ?? videoId,
           thumbnail: Object.values(videosById.get(videoId)?.thumbnails ?? {})[0]?.url ?? null,
-        }))
-        .sort((a, b) => b.views - a.views)
-        .slice(0, limit);
+          contentFormat: videosById.get(videoId)?.contentFormat ?? null,
+        })),
+        limit,
+        formatFilter
+      );
 
       setTopVideos(ranked);
     } finally {
       if (requestId === latestRequestId.current) setLoading(false);
     }
-  }, [channelId, periodDays, limit]);
+  }, [channelId, periodDays, limit, formatFilter]);
 
   useEffect(() => {
     void fetchTopVideos();

@@ -1,4 +1,12 @@
 import {
+  getEarliestChannelMetricDate,
+  getLatestChannelMetricDate,
+  listChannelFormatMetricsInRange,
+  listAppBroadcastIds,
+  listChannelFormatCoverage,
+  listVideoContentFormatStates,
+  saveChannelFormatMetrics,
+  saveVideoContentFormat,
   getAnalyticsCollectionTimes,
   getStoredChannel,
   getWeeklyReportByWeek,
@@ -65,6 +73,7 @@ export function createVideoMilestoneStoreAdapter() {
           privacyStatus: record.privacyStatus ?? null,
           liveBroadcastContent: record.liveBroadcastContent ?? null,
           durationSeconds: record.durationSeconds ?? null,
+          contentFormat: record.contentFormat ?? null,
         }));
       },
     },
@@ -88,6 +97,7 @@ export function createBreakdownStoreAdapter() {
           publishedAt: record.publishedAt ?? null,
           privacyStatus: record.privacyStatus ?? null,
           liveBroadcastContent: record.liveBroadcastContent ?? null,
+          contentFormat: record.contentFormat ?? null,
         }));
       },
     },
@@ -178,6 +188,17 @@ export function createAnalyticsStoreAdapter() {
       upsert: saveChannelDailyMetric,
       listInRange: listChannelMetricsInRange,
       getLatestCollectedAt: getLatestChannelMetricCollectedAt,
+    },
+    // BL-282: per-format channel totals and per-video content-format labels.
+    contentFormatStore: {
+      saveChannelFormatMetrics: (input: Parameters<typeof saveChannelFormatMetrics>[0]) => saveChannelFormatMetrics(input),
+      listCoverage: (channelId: string) => listChannelFormatCoverage(channelId),
+      getEarliestChannelMetricDate: (channelId: string) => getEarliestChannelMetricDate(channelId),
+      listVideoStates: (channelId: string) => listVideoContentFormatStates(channelId),
+      listAppBroadcastIds: (channelId: string) => listAppBroadcastIds(channelId),
+      saveVideoLabel: (input: Parameters<typeof saveVideoContentFormat>[0]) => saveVideoContentFormat(input),
+      listMetricsInRange: (channelId: string, range: { startDate: string; endDate: string }) => listChannelFormatMetricsInRange(channelId, range),
+      getLatestChannelMetricDate: (channelId: string) => getLatestChannelMetricDate(channelId),
     },
     // BL-118: per-video history coverage.
     historyStore: {

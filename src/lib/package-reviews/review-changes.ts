@@ -295,7 +295,7 @@ function canonical(value: unknown): string {
   return JSON.stringify(value ?? null);
 }
 
-/** What this computer recorded, as plain data (the composition reads the device-local rows; schema 130). */
+/** What this computer recorded, as plain data (the composition reads the device-local rows; schema 131). */
 export type ReviewChangesInputs = {
   /** The mp4 and packaging snapshot a manifest stated when this computer first saw it. */
   sourceOf(manifestSha256: string): { videoSha256: string; packaging: unknown; firstSeenAtMs: number } | null;

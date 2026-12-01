@@ -165,7 +165,7 @@ npm run cli:video-metadata -- agent list-proposal-artifacts --channelId <UC...> 
 npm run cli:video-metadata -- agent list-operations-files
 npm run cli:video-metadata -- agent get-operations-file --path <RELATIVE_PATH>
 npm run cli:video-metadata -- agent channel-workspace --channelId <UC...>
-npm run cli:video-metadata -- agent find-comparable-videos --channelId <UC...> --anchorVideoId <VIDEO_ID> --sort publicationProximity|durationProximity|performanceMetric|titleTokenOverlap [--publicationWindowDays <N>] [--durationToleranceSeconds <N>] [--performanceMetric <name>] [--performanceThresholdOperator '>='|'<='] [--performanceThresholdValue <N>] [--limit <N>]
+npm run cli:video-metadata -- agent find-comparable-videos --channelId <UC...> --anchorVideoId <VIDEO_ID> --sort publicationProximity|durationProximity|performanceMetric|titleTokenOverlap [--publicationWindowDays <N>] [--durationToleranceSeconds <N>] [--performanceMetric <name>] [--performanceThresholdOperator '>='|'<='] [--performanceThresholdValue <N>] [--limit <N>] [--contentFormat shorts|live|regular|unknown]
 npm run cli:video-metadata -- agent list-asset-performance --channelId <UC...> [--assetType thumbnail|source_image|...] [--performanceMetric <name> --performanceDayOffset <N>] [--sort linkedVideoPublicationDate|lifetimeViewCount|performanceMetric] [--limit <N>]
 ```
 
@@ -285,7 +285,9 @@ the response's `excludedForMissingData`, never silently coerced to a fabricated 
 without being counted. `sharedTitleTokens` on each candidate is a literal lowercase word-overlap
 set, never topic/semantic similarity, never produced by an embedding model. The response's `anchor`
 block and `performanceAlignment` report the anchor's own facts and the exact comparison day, so
-each candidate's distance fields are interpretable without a second call. See
+each candidate's distance fields are interpretable without a second call. Since 4.32.0 (BL-282) the
+candidates are of the anchor's own content format by default; `--contentFormat` picks one
+(`shorts`, `live`, `regular`, `unknown`), and an anchor of unknown format is unfiltered. See
 `docs/AGENT_OPERATIONS_INTERFACE.md` §4g for the full design.
 
 `agent list-asset-performance` (Phase 7 slice L, owner spec §16) is a channel-scoped read
@@ -562,6 +564,31 @@ Key MCP tools:
     `period`, `freshness`, and, additively from Phase 13, `viewCountingChangeInComparison: boolean` -- true when the two periods straddle YouTube's 2026-08-27 view-counting change, so the totals are not like-for-like). Wraps `analytics_overview` unchanged — a **live** Analytics API read
     that counts against that API's quota. Requires `channelId` to be the caller's active channel
     (checked internally by the wrapped `analyticsCore` call, not a second check in this module).
+    **Content format (BL-282, Agent API 4.32.0 / Producer 1.40.0, additive):** optional `contentFormat` (`shorts` | `live` | `regular` |
+    `unknown`) answers that format only (daily, buckets, totals; `byFormat: null`), from the stored per-format channel days or one live
+    `day,creatorContentType` read; `content_format_unavailable` (409) when the period has no per-format data. Without it the answer adds
+    `totalsScope: "all_formats"`, `byFormat: { shorts|live|regular|unknown: { currentTotals, previousTotals|null } } | null`,
+    `formatCoverage: { status: ok|unavailable, reason: not_collected|partially_collected|query_failed|null, source, coveredRanges }` and
+    `unknownFormatVideos`. The same release adds `contentFormat` (null = unknown) to `channel_video_list` rows (and `fields`),
+    `agent_get_video_context` metadata, `agent_get_video_milestones` rows, `agent_query_video_analytics` rows and the `videos` of the three
+    stored-data reads; `contentFormat` filter + `byFormat` + `unknownFormatVideos` on `agent_query_channel_reach`,
+    `agent_get_reporting_traffic_sources` and `agent_query_video_analytics` (`docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md`).
+    With `contentFormat`, the stored per-format days answer when they cover the period, otherwise ONE live `day,creatorContentType` read
+    (also without `refresh`); a live read refused because reads are off or the quota is spent fails with `analytics_reads_disabled` /
+    `youtube_quota_exceeded` (without a filter: `formatCoverage.errorCode`). Every filtered answer's `unknownFormatVideos` is counted
+    before the filter; the channel-level count holds only videos that can be labelled (public/unlisted, not upcoming, not removed).
+    **Stage 2 (same versions, released together):** `producer_portfolio_overview` rows add `byFormat` { shorts|live|regular|unknown:
+    { views, watchMinutes, subscribersGained, subscribersLost, impressions, ctr, uploads } } | null, `formatCoverage` { daysInRange,
+    daysCovered, coveredRanges } | null and `unknownFormatVideos`; `producer_upload_milestones` takes an optional `contentFormat`, each
+    upload carries `contentFormat`, each channel `byFormat` { videos, milestones: [{ milestoneDays, collected, views,
+    estimatedMinutesWatched }] } (sums of collected windows) and `unknownFormatVideos`; `agent_get_video_milestones` the same filter,
+    `byFormat` and `unknownFormatVideos`; `agent_find_comparable_videos` defaults to the anchor's format (`contentFormat` overrides; an
+    unknown anchor: `formatApplied: null` + `warnings`) and adds `contentFormat` on anchor and candidates, `formatSource`, `byFormat`
+    { candidates }, `unknownFormatVideos`, `excludedForMissingData.format`; new weekly reports (`analytics_weekly_report_get` / `_list`)
+    add `byFormat` { syncedVideoTotals, previousWeekTotals, channelTotals|null, previousWeekChannelTotals|null, topContent } and
+    `unknownFormatVideos` (older reports unchanged, without them); `agent_get_stored_breakdowns` / `_search_terms` / `_suggested_sources`
+    with `videoIds` take `contentFormat` and add `byFormat` (videos and summed rows per format) and `unknownFormatVideos`; their channel
+    form answers `byFormat: null`, `byFormatReason: "not_collected_per_format"` and refuses `contentFormat` (validation).
   - `agent_get_video_milestones` (BL-166, Agent API 3.9.0, `docs/roadmap/plans/VIDEO_MILESTONES_PLAN.md`) — `{ channelId, videoIds? (1-50),
     milestone? (7 | 28), credentialRef? }` → `{ channelId, milestones: [{ videoId, milestoneDays, windowStart, windowEnd, status
     (collected | retry | failed), attempts, lastError, collectedAt, durationSeconds, totals: { views, estimatedMinutesWatched,
@@ -1176,7 +1203,7 @@ nothing. This replaces BL-091's per-capability zones, which are retired in
     Timed comments (owner TG 4817, Agent API 4.29.0, additive): `agent_publishing_plan_get` / `_list` packages gain `reviewTimedComments: [{ atSeconds, time, text }]` as in Factory 1.56.0.
     Template-dated slots (owner TG 2756, Agent API 4.30.0, additive): `agent_publishing_plan_get` / `_list` -- a slot the week template dates reads `approval: "approved_by_template"` (not `needs_approval`) as in Factory 1.57.0.
     Video category (owner TG 2761, Agent API 4.31.0, additive): `query_market_intelligence` `videoSnapshots` rows gain `categoryId` (see that tool above); `agent_export_research_data`'s video files gain the last column `categoryId` (always empty in `own_video_snapshots`).
-    Changes check (BL-281 stage 3, ADR 0078 §6, Agent API 4.32.0, additive): `agent_review_changes_check` is
+    Changes check (BL-281 stage 3, ADR 0078 §6, Agent API 4.33.0, additive): `agent_review_changes_check` is
     `factory_review_changes_check` (below) for the bound channel -- another channel → `CHANNEL_NOT_ACTIVE` (capability
     `channel_production.check_review_changes`, READ, not in the worker log); `agent_wait` takes the target `review_changes`; plan
     packages gain `reviewChanges`; the calendar and plan problem codes `owner_review_changes_uncommented` / `_checking`.
@@ -1211,7 +1238,7 @@ A second agent role, separate from the channel agents. Technical contract only (
   POST only (405), the MCP connection switch (403 `MCP_CONNECTION_DISABLED`), a token (401 `AGENT_TOKEN_REQUIRED`), the token (401 `AGENT_TOKEN_INVALID` for an
   unknown, revoked or wrong-type token, including a channel token; 503 `AGENT_ENDPOINT_UNAVAILABLE` if the database cannot answer). The token is re-verified on
   every tool call, so a revocation applies to the next call. A factory token on `/api/mcp` is rejected the same way.
-- **Factory API version:** `1.58.0` since BL-281 stage 3 (ADR 0078 §6, additive: `factory_review_changes_check` and the manifest field `reviewChanges` below, the `factory_wait` target `review_changes`, the plan packages' `reviewChanges` counts, the package scan problem codes `owner_review_changes_uncommented` / `owner_review_changes_checking`; Agent API `4.32.0` and Producer API `1.40.0` the same; BL-282, not merged yet, also claims Agent `4.32.0` / Producer `1.40.0` -- the second to merge renumbers); `1.57.0` since owner TG 2756 (additive: in `factory_publishing_plan_get` / `_list` and the plan `factory_publishing_plan_save` returns, a slot the owner-approved week template dates (`dating.source: "template"`, `dating.state` `dated` or `will_date`; a `foreign_date` slot keeps its earlier value and its YouTube date until an explicit move, a `released` one its earlier value) reads `approval: "approved_by_template"` instead of `needs_approval` -- nothing waits for the owner, its upload takes the template's date by itself; `approved` stays the owner's own approval (his explicit date); `counts.approved` counts both, `counts.needsApproval` neither; the dating rule and the upload gate are unchanged; Agent API `4.30.0` and Producer API `1.38.0` the same); `1.56.0` since owner TG 4817 (PACKAGE_REVIEW_PLAN.md AC-TC-08, additive: plan packages gain `reviewTimedComments: [{ atSeconds, time, text }]` -- the owner's comments at moments of the video sent with his standing package-review decision -- and `reviewCommentKind` (returned | returned_timed | approved_notes; owner TG 4836: `reviewComment` also carries an approval's notes for future videos, non-blocking, wake file line «Notes: Одобрено с замечаниями на будущее»); owner TG 4846: each timed comment is an ISSUE with id `<decisionId>.<n>` that outlives the package version (key: channel + video code or its recode alias) -- `yt-release-package/2` gains the optional `reviewReplies: [{ issueId, status: fixed | not_fixed | partly, text (1-2000), atSeconds? }]` written by whoever re-packages (read leniently: a malformed entry or an unknown issue is ignored, never a package problem; the replies the owner saw are kept in his next decision), plan packages gain `reviewIssues: [{ id, atSeconds, time, state: open | resolved | noted, thread: [{ by: owner | agent, kind?, status?, text, atSeconds?, time?, at }] }]` and `reviewIssueCounts`, and the wake file gains the section «Issues» (as of its decision); the owner resolves («Исправлено, принимаю») or follows up per issue with his next approve / return (Web UI only; no MCP path writes the review document); the wake file `REVIEW-DECISION-package-…` gains the section «Timed comments», one line `<seconds> s (<m:ss>): <text>` per comment, absent when none); `1.55.0` since owner TG 3700 (additive in shape: the Gemini video model is `gemini-omni-1.2-flash` at Google's 1.2 prices, `video.durationSeconds` any whole second 3-15 (at most 10 with a `lastFrame`), `gemini-omni-1.1-flash` a deprecated alias sent and recorded as 1.2, the catalog's video entries gain `durationSeconds` and `aliases`; the default `maxUsdPerJob` is $2 (owner TG 4789, was $1), which every clip fits (the largest, 1080p 15 s, about $1.58); a stored limit, the owner's own or one received through the shared Gemini settings, is kept, and at $1 a 720p 15 s clip ($1.06) and 1080p clips of 10 s or more are refused with `gemini_limit_exceeded` `per_job` until the owner raises it; Agent API `4.26.0` the same through `agent_gemini_*`); `1.54.0` since BL-271 (ADR 0075, additive: `factory_wait` below); `1.53.0` since BL-269 (FO-REQ-0055, ADR 0074, additive: `yt-release-package/2` `captions: [{ language, file, name, sha256 }]`
+- **Factory API version:** `1.58.0` since BL-281 stage 3 (ADR 0078 §6, additive: `factory_review_changes_check` and the manifest field `reviewChanges` below, the `factory_wait` target `review_changes`, the plan packages' `reviewChanges` counts, the package scan problem codes `owner_review_changes_uncommented` / `owner_review_changes_checking`; Agent API `4.33.0` and Producer API `1.41.0` the same; BL-282, not merged yet, also claims Agent `4.32.0` / Producer `1.40.0` -- the second to merge renumbers); `1.57.0` since owner TG 2756 (additive: in `factory_publishing_plan_get` / `_list` and the plan `factory_publishing_plan_save` returns, a slot the owner-approved week template dates (`dating.source: "template"`, `dating.state` `dated` or `will_date`; a `foreign_date` slot keeps its earlier value and its YouTube date until an explicit move, a `released` one its earlier value) reads `approval: "approved_by_template"` instead of `needs_approval` -- nothing waits for the owner, its upload takes the template's date by itself; `approved` stays the owner's own approval (his explicit date); `counts.approved` counts both, `counts.needsApproval` neither; the dating rule and the upload gate are unchanged; Agent API `4.30.0` and Producer API `1.38.0` the same); `1.56.0` since owner TG 4817 (PACKAGE_REVIEW_PLAN.md AC-TC-08, additive: plan packages gain `reviewTimedComments: [{ atSeconds, time, text }]` -- the owner's comments at moments of the video sent with his standing package-review decision -- and `reviewCommentKind` (returned | returned_timed | approved_notes; owner TG 4836: `reviewComment` also carries an approval's notes for future videos, non-blocking, wake file line «Notes: Одобрено с замечаниями на будущее»); owner TG 4846: each timed comment is an ISSUE with id `<decisionId>.<n>` that outlives the package version (key: channel + video code or its recode alias) -- `yt-release-package/2` gains the optional `reviewReplies: [{ issueId, status: fixed | not_fixed | partly, text (1-2000), atSeconds? }]` written by whoever re-packages (read leniently: a malformed entry or an unknown issue is ignored, never a package problem; the replies the owner saw are kept in his next decision), plan packages gain `reviewIssues: [{ id, atSeconds, time, state: open | resolved | noted, thread: [{ by: owner | agent, kind?, status?, text, atSeconds?, time?, at }] }]` and `reviewIssueCounts`, and the wake file gains the section «Issues» (as of its decision); the owner resolves («Исправлено, принимаю») or follows up per issue with his next approve / return (Web UI only; no MCP path writes the review document); the wake file `REVIEW-DECISION-package-…` gains the section «Timed comments», one line `<seconds> s (<m:ss>): <text>` per comment, absent when none); `1.55.0` since owner TG 3700 (additive in shape: the Gemini video model is `gemini-omni-1.2-flash` at Google's 1.2 prices, `video.durationSeconds` any whole second 3-15 (at most 10 with a `lastFrame`), `gemini-omni-1.1-flash` a deprecated alias sent and recorded as 1.2, the catalog's video entries gain `durationSeconds` and `aliases`; the default `maxUsdPerJob` is $2 (owner TG 4789, was $1), which every clip fits (the largest, 1080p 15 s, about $1.58); a stored limit, the owner's own or one received through the shared Gemini settings, is kept, and at $1 a 720p 15 s clip ($1.06) and 1080p clips of 10 s or more are refused with `gemini_limit_exceeded` `per_job` until the owner raises it; Agent API `4.26.0` the same through `agent_gemini_*`); `1.54.0` since BL-271 (ADR 0075, additive: `factory_wait` below); `1.53.0` since BL-269 (FO-REQ-0055, ADR 0074, additive: `yt-release-package/2` `captions: [{ language, file, name, sha256 }]`
   is read and checked -- plan / calendar packages gain `captions` and the blocking codes `captions_missing` / `captions_invalid` (reason:
   `channel_disabled`, `not_horizontal`, `orientation_unknown`, `count`, `language`, `name`, `size`, `sha256`, `format`); the upload record
   `yt-release-upload/1` gains `videoSha256` (or null), `videoSizeBytes` and `captions: [{ trackId, language, name, sha256, at, by, verified?, pending? }]` (`pending: true` with `verified: false`: sent, YouTube
@@ -1658,9 +1685,10 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
 
 - **Transport:** as the factory endpoint, with `Authorization: Bearer ytom_pr_...` (the same checks and codes; a channel or factory token is
   401 `AGENT_TOKEN_INVALID` here, and a producer token on `/api/mcp` and `/api/mcp/factory`). Re-verified on every tool call.
-- **Producer API version:** `1.40.0` (BL-281 stage 3, ADR 0078 §6; additive: `producer_review_changes_check` below, `producer_wait`
+- **Producer API version:** `1.41.0` (BL-281 stage 3, ADR 0078 §6; additive: `producer_review_changes_check` below, `producer_wait`
   target `review_changes`, plan packages' `reviewChanges`, problem codes `owner_review_changes_uncommented` / `_checking`, as Factory
-  1.58.0 / Agent 4.32.0); `1.39.0` (owner TG 2761; additive: `query_market_intelligence` `videoSnapshots` rows gain `categoryId`,
+  1.58.0 / Agent 4.33.0); `1.40.0` (BL-282, PRD-REQ-0212; additive: content format on video rows and the analytics reads, see
+  «Content format» above); `1.39.0` (owner TG 2761; additive: `query_market_intelligence` `videoSnapshots` rows gain `categoryId`,
   YouTube's raw `snippet.categoryId`, `null` = not captured, as Agent API 4.31.0); `1.38.0` (owner TG 2756; additive: `producer_publishing_plan_get` / `_list` -- a slot the week template
   dates reads `approval: "approved_by_template"` instead of `needs_approval`, as Factory 1.57.0); `1.37.0` (BL-278 stage 2, ADR 0077 decision 8; additive: `producer_vidiq_tools`, `producer_vidiq_call` (permission
   `VIDIQ_RESEARCH`) and `producer_vidiq_balance`, `vidiqTools` in `producer_get_capabilities`, below); `1.36.0` (BL-280, FO-REQ-0062 B; additive: every clip of the clip review tools gains `source`, below; the
@@ -1747,7 +1775,7 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
   `too_many_slots`).
 - **Wait tool (BL-271, ADR 0075; Producer 1.27.0):** `producer_wait { target: upload | restart | review_changes, id, channelId?, timeoutSeconds? }` --
   `factory_wait` limited to this computer's uploads (any channel, `uploadId` or the video code with `channelId`), restart requests
-  (Q6) and, since 1.40.0, a package's changes check (`review_changes`, the video code with `channelId`); any other target →
+  (Q6) and, since 1.41.0, a package's changes check (`review_changes`, the video code with `channelId`); any other target →
   `invalid_request` (logged). READ; in the call log; the Producer's only call not counted as MCP activity.
   Example: `producer_wait { "target": "upload", "id": "V61", "channelId": "UC…", "timeoutSeconds": 50 }`.
 - **Playlist read (owner TG 4858/4859; Producer 1.33.0):** `producer_video_playlists { channelId, videoId, refresh? }` (strict; READ) ->
@@ -1806,7 +1834,7 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
     API below.
   - `producer_vidiq_balance { refresh? }` (READ, free) → `{ balance (snapshot without the key version) | null, budget: { monthly,
     spentInPeriod, remaining, periodStartsAt, periodEndsAt }, ledger: [the Producer's 20 newest rows] }`.
-- **Changes check (BL-281 stage 3, ADR 0078 §6; Producer 1.40.0):** `producer_review_changes_check { channelId, video, changes? }`
+- **Changes check (BL-281 stage 3, ADR 0078 §6; Producer 1.41.0):** `producer_review_changes_check { channelId, video, changes? }`
   (strict; READ) -- `factory_review_changes_check` (Factory section) for any channel of `producer_list_channels`, with `forChannelId`;
   in the call log. It decides and writes nothing.
 - **Publishing fields check (BL-279, owner TG 4964; Producer 1.35.0):** `producer_video_publishing_check { channelId, videoIds? (1-200),
@@ -2263,6 +2291,11 @@ MCP/CLI contract: `agent_list_hypotheses`/`agent_get_hypothesis_trail` (read) an
 
 ### Analytics API (Phase 8 + Studio-Parity S6b, BL-055..059/BL-072 — previously undocumented here)
 
+- BL-282 (stage 2): `GET /api/channels/{id}/analytics/overview` also returns `formats` { status, reason, source, collectedAt, coveredRanges,
+  unknownFormatVideos, formats: { shorts|live|regular|unknown: { totals, previousTotals|null, points } } | null } from the stored per-format
+  channel days (a live per-format read only with `?refresh=1`; absent if the read failed). `GET /api/channels/{id}/reach` also takes
+  `contentFormat`. New `GET /api/channels/{id}/reach/traffic-sources?startDate&endDate` → `getReportingTrafficSources` (stored Reporting
+  traffic sources with `byFormat`; local read, no Google call).
 - BL-120: `GET /api/channels/{id}/analytics/overview` now answers from the stored channel totals when they cover both periods (`?refresh=1` forces a live Analytics API read) and also returns `source`, `collectedAt`, `channelStartDate`, `previousPeriod { status: full|partial|predates_channel, note }`, `provisionalFromDate`, `granularity`, `buckets` (`?granularity=day|week|month`). New `GET /api/channels/{id}/analytics/history-status` → `{ remainingVideos, hasChannelGap }` (local read). `GET /api/channels/{id}/reach` also takes `videoId` and `groupBy=video_day`.
 
 - `GET /api/channels/[channelId]/analytics` — every locally-collected `video_metrics_daily` row for the channel (read-only, no YouTube call)

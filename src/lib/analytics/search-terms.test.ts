@@ -501,6 +501,7 @@ test("AC-ST-12 (videos): terms are returned most views first, then by term, only
       {
         videoId: "v1",
         publishedAt: "2026-09-01T12:00:00Z",
+        contentFormat: null, // BL-282: plus the video's content format (no label in this fixture -> null, unknown).
         window: { start: "2026-09-01", end: "2026-11-29" },
         coverage: { from: "2026-09-01", through: "2026-10-09", collectedAt: NOW.toISOString() },
         status: "collected",
@@ -514,6 +515,7 @@ test("AC-ST-12 (videos): terms are returned most views first, then by term, only
       {
         videoId: "v2",
         publishedAt: "2026-09-05T12:00:00Z",
+        contentFormat: null,
         window: { start: "2026-09-05", end: "2026-12-03" },
         coverage: null,
         status: "not_collected",
@@ -521,6 +523,21 @@ test("AC-ST-12 (videos): terms are returned most views first, then by term, only
         terms: [],
       },
     ],
+    // BL-282 (PRD-REQ-0212 adds per-format blocks): neither video has a label -> both in `unknown`, their terms summed there.
+    byFormat: {
+      shorts: { videos: 0, terms: [] },
+      live: { videos: 0, terms: [] },
+      regular: { videos: 0, terms: [] },
+      unknown: {
+        videos: 2,
+        terms: [
+          { term: "tropico 7", views: 2, estimatedMinutesWatched: 0 },
+          { term: "bossa nova cafe", views: 1, estimatedMinutesWatched: 18 },
+          { term: "noir jazz", views: 1, estimatedMinutesWatched: 0 },
+        ],
+      },
+    },
+    unknownFormatVideos: 2,
   });
   await assert.rejects(
     () => services.listStoredSearchTerms({ channelId: "UC_other", videoIds: ["vOther"] }),
@@ -560,6 +577,9 @@ test("AC-ST-12 (channel weeks): total sums each term over the weeks, week lists 
       { term: "latin jazz cafe", views: 2, estimatedMinutesWatched: 0 },
       { term: "cuban jazz", views: 1, estimatedMinutesWatched: 8 },
     ],
+    // BL-282: the channel weeks are read for all formats together.
+    byFormat: null,
+    byFormatReason: "not_collected_per_format",
   });
   const byWeek = weeksOf(await services.listStoredSearchTerms({ channelId: "UC_ours", startDate: "2026-09-21", endDate: "2026-10-04", groupBy: "week" }));
   assert.equal(byWeek.terms, undefined);
@@ -653,4 +673,55 @@ test("AC-ST-16: the search-term tables are own-channel Analytics data (authorize
     assert.equal(YOUTUBE_DATA_CLASSIFICATION[table]?.kind, "authorized", table);
     assert.ok(SNAPSHOT_DEVICE_LOCAL_TABLES[table], table);
   }
+});
+
+// BL-282 stage 2 (ANALYTICS_BY_FORMAT_PLAN.md §4/§5), by hand: v1 is a Short, v2 regular, v3 not labelled. The same engine serves
+// agent_get_stored_suggested_sources.
+test("BL-282: stored search terms -- byFormat per format, contentFormat keeps one format, unknowns counted before it; channel weeks refuse a filter", async () => {
+  const db = await freshDb();
+  const save = (videoId: string, terms: Terms) =>
+    saveCollectedVideoSearchTerms(
+      {
+        channelId: "UC_ours",
+        subject: `search:${videoId}`,
+        videoId,
+        rangeStart: videoId === "v1" ? "2026-09-01" : "2026-09-05",
+        to: "2026-10-09",
+        terms: terms.map(([term, views, minutes]) => ({ term, views, estimatedMinutesWatched: minutes })),
+        collectedOn: "2026-10-10",
+        at: NOW,
+      },
+      db
+    );
+  await save("v1", [["wwe shorts", 30, 3]]);
+  await save("v2", [["wwe full match", 4, 40]]);
+  await save("v3", [["wwe", 1, 1]]);
+  const { services, queries } = setup(db, {
+    videos: [
+      { ...V1, contentFormat: "shorts" },
+      { ...published("v2", "2026-09-05T12:00:00Z"), contentFormat: "regular" },
+      { ...published("v3", "2026-09-05T12:00:00Z"), contentFormat: null },
+    ],
+  } as never);
+  const all = await services.listStoredSearchTerms({ channelId: "UC_ours", videoIds: ["v1", "v2", "v3"] });
+  assert.ok("videos" in all);
+  if (!("videos" in all)) return;
+  assert.deepEqual(all.byFormat!.shorts, { videos: 1, terms: [{ term: "wwe shorts", views: 30, estimatedMinutesWatched: 3 }] });
+  assert.deepEqual(all.byFormat!.regular, { videos: 1, terms: [{ term: "wwe full match", views: 4, estimatedMinutesWatched: 40 }] });
+  assert.deepEqual(all.byFormat!.unknown, { videos: 1, terms: [{ term: "wwe", views: 1, estimatedMinutesWatched: 1 }] });
+  assert.deepEqual(all.byFormat!.live, { videos: 0, terms: [] });
+  assert.equal(all.unknownFormatVideos, 1);
+
+  const regular = await services.listStoredSearchTerms({ channelId: "UC_ours", videoIds: ["v1", "v2", "v3"], contentFormat: "regular" });
+  if (!("videos" in regular)) throw new Error("videos form expected");
+  assert.deepEqual(regular.videos.map((video) => video.videoId), ["v2"]);
+  assert.equal(regular.contentFormat, "regular");
+  assert.equal(regular.byFormat, undefined);
+  assert.equal(regular.unknownFormatVideos, 1);
+
+  await assert.rejects(
+    () => services.listStoredSearchTerms({ channelId: "UC_ours", startDate: "2026-09-21", endDate: "2026-10-04", contentFormat: "shorts" }),
+    (error: unknown) => error instanceof DomainError && error.code === "validation_failed"
+  );  // AC8: every read above is local -- the fake Analytics API was never called.
+  assert.equal(queries.length, 0);
 });

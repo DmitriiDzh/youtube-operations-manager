@@ -73,6 +73,7 @@ export const errors = {
   "errors.reporting_download_rejected": "The report download address was not accepted.",
   "errors.analytics_reads_disabled": "Reading from the YouTube Analytics API is turned off in Settings.",
   "errors.analytics_data_current": "Analytics data is already up to date for today.",
+  "errors.content_format_unavailable": "The videos' formats could not be read, so per-format figures cannot be shown right now.",
   "errors.youtube_quota_exceeded": "The YouTube API quota for today is used up. It resets at midnight Pacific time.",
   "errors.quota_insufficient": "There is not enough YouTube quota left for this run.",
   "errors.quota_unknown": "The remaining YouTube quota cannot be read.",

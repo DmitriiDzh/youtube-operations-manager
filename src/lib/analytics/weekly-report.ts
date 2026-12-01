@@ -1,4 +1,5 @@
 import { rangesStraddleViewCountingChange } from "@/lib/youtube-quota";
+import { CONTENT_FORMAT_BUCKETS, groupByContentFormat, type ByFormat, type ContentFormat } from "@/lib/content-format";
 import { computeDataQualityReport, type CollectionRunSummary, type DataQualityReport } from "./data-quality";
 import { computePercentChange } from "./period";
 import { formatZonedDateAndTime } from "./staleness";
@@ -104,6 +105,22 @@ export type WeeklyReportTopContentEntry = {
   videoId: string;
   title: string;
   views: number;
+  /** BL-282: the video's content format when the report was made (null = unknown); absent in reports made before stage 2. */
+  contentFormat?: ContentFormat | null;
+};
+
+/**
+ * BL-282 (PRD-REQ-0212; ANALYTICS_BY_FORMAT_PLAN.md §4 stage 2, AC14): the report per content format. `syncedVideoTotals` /
+ * `previousWeekTotals` are the per-video sums split by each video's label (null label -> `unknown`); `channelTotals` /
+ * `previousWeekChannelTotals` are YouTube's own per-format channel days (null when the week was not read per format, never zeros);
+ * `topContent` is the top 5 per format. The report's own fields stay the labelled all-formats figures.
+ */
+export type WeeklyReportByFormat = {
+  syncedVideoTotals: ByFormat<WeeklyReportMetricTotals>;
+  previousWeekTotals: ByFormat<WeeklyReportMetricTotals>;
+  channelTotals: ByFormat<WeeklyReportMetricTotals> | null;
+  previousWeekChannelTotals: ByFormat<WeeklyReportMetricTotals> | null;
+  topContent: ByFormat<WeeklyReportTopContentEntry[]>;
 };
 
 export type WeeklyReportPercentChange = {
@@ -151,6 +168,10 @@ export type WeeklyReportContent = {
   currentWeekDataQuality: DataQualityReport;
   previousWeekDataQuality: DataQualityReport;
   topContent: WeeklyReportTopContentEntry[];
+  /** BL-282: absent in reports stored before stage 2 (they are never recomputed); null when the labels could not be read. */
+  byFormat?: WeeklyReportByFormat | null;
+  /** BL-282: videos with rows this week whose format is unknown; absent in older reports, null when the labels could not be read. */
+  unknownFormatVideos?: number | null;
 };
 
 const TOP_CONTENT_LIMIT = 5;
@@ -165,6 +186,13 @@ export function computeWeeklyReportContent(args: {
   /** Every collected metric row for the channel (all metrics, all dates) -- filtered internally. */
   metricRecords: ReadonlyArray<{ videoId: string; metricDate: string; metricName: string; metricValue: number }>;
   videoTitlesById: ReadonlyMap<string, string>;
+  /**
+   * BL-282: each stored video's content format (null = unknown), or null when the labels could not be read (then `byFormat: null`).
+   * Absent: no per-format part at all (wiring without the content-format store).
+   */
+  videoFormatsById?: ReadonlyMap<string, ContentFormat | null> | null;
+  /** BL-282: the channel's per-format totals for this week and the previous one; each null when not read per format. */
+  channelFormatTotals?: { current: ByFormat<WeeklyReportMetricTotals> | null; previous: ByFormat<WeeklyReportMetricTotals> | null };
 }): WeeklyReportContent {
   const previousWeekEndDate = addDaysToDateString(args.weekStartDate, -1);
   const previousWeekStartDate = addDaysToDateString(args.weekStartDate, -7);
@@ -184,14 +212,14 @@ export function computeWeeklyReportContent(args: {
     now: args.now,
   });
 
-  const sumTotals = (startDate: string, endDate: string): WeeklyReportMetricTotals => {
+  const sumTotals = (startDate: string, endDate: string, records: typeof args.metricRecords = args.metricRecords): WeeklyReportMetricTotals => {
     const totals: WeeklyReportMetricTotals = {
       views: 0,
       estimatedMinutesWatched: 0,
       subscribersGained: 0,
       subscribersLost: 0,
     };
-    for (const record of args.metricRecords) {
+    for (const record of records) {
       if (record.metricDate < startDate || record.metricDate > endDate) continue;
       if (record.metricName === "views") totals.views += record.metricValue;
       else if (record.metricName === "estimatedMinutesWatched") totals.estimatedMinutesWatched += record.metricValue;
@@ -223,10 +251,43 @@ export function computeWeeklyReportContent(args: {
     if (record.metricDate < args.weekStartDate || record.metricDate > args.weekEndDate) continue;
     viewsByVideo.set(record.videoId, (viewsByVideo.get(record.videoId) ?? 0) + record.metricValue);
   }
-  const topContent: WeeklyReportTopContentEntry[] = [...viewsByVideo.entries()]
-    .map(([videoId, views]) => ({ videoId, views, title: args.videoTitlesById.get(videoId) ?? videoId }))
-    .sort((a, b) => b.views - a.views)
-    .slice(0, TOP_CONTENT_LIMIT);
+  const formats = args.videoFormatsById;
+  const formatOf = (videoId: string) => formats?.get(videoId) ?? null;
+  const ranked = [...viewsByVideo.entries()]
+    .map(([videoId, views]) => ({
+      videoId,
+      views,
+      title: args.videoTitlesById.get(videoId) ?? videoId,
+      ...(formats ? { contentFormat: formatOf(videoId) } : {}),
+    }))
+    .sort((a, b) => b.views - a.views);
+  const topContent: WeeklyReportTopContentEntry[] = ranked.slice(0, TOP_CONTENT_LIMIT);
+
+  // BL-282: the same report per content format (only when the wiring gives labels; null when they could not be read).
+  let byFormat: WeeklyReportByFormat | null | undefined;
+  let unknownFormatVideos: number | null | undefined;
+  if (formats === null) {
+    byFormat = null;
+    unknownFormatVideos = null;
+  } else if (formats) {
+    const recordsByFormat = groupByContentFormat(args.metricRecords, (record) => formatOf(record.videoId));
+    const topByFormat = groupByContentFormat(ranked, (entry) => formatOf(entry.videoId));
+    const perBucket = <T>(make: (bucket: (typeof CONTENT_FORMAT_BUCKETS)[number]) => T) =>
+      Object.fromEntries(CONTENT_FORMAT_BUCKETS.map((bucket) => [bucket, make(bucket)])) as ByFormat<T>;
+    byFormat = {
+      syncedVideoTotals: perBucket((bucket) => sumTotals(args.weekStartDate, args.weekEndDate, recordsByFormat[bucket])),
+      previousWeekTotals: perBucket((bucket) => sumTotals(previousWeekStartDate, previousWeekEndDate, recordsByFormat[bucket])),
+      channelTotals: args.channelFormatTotals?.current ?? null,
+      previousWeekChannelTotals: args.channelFormatTotals?.previous ?? null,
+      topContent: perBucket((bucket) => topByFormat[bucket].slice(0, TOP_CONTENT_LIMIT)),
+    };
+    // Review of stage 2: every video with any metric row this week (not only a views row), as the field's description says.
+    const videosThisWeek = new Set<string>();
+    for (const record of args.metricRecords) {
+      if (record.metricDate >= args.weekStartDate && record.metricDate <= args.weekEndDate) videosThisWeek.add(record.videoId);
+    }
+    unknownFormatVideos = [...videosThisWeek].filter((videoId) => formatOf(videoId) === null).length;
+  }
 
   return {
     reportFormatVersion: WEEKLY_REPORT_FORMAT_VERSION,
@@ -247,5 +308,6 @@ export function computeWeeklyReportContent(args: {
     currentWeekDataQuality,
     previousWeekDataQuality,
     topContent,
+    ...(byFormat !== undefined ? { byFormat, unknownFormatVideos } : {}),
   };
 }

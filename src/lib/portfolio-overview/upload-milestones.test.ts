@@ -123,6 +123,15 @@ function fixture() {
 
 const NO_REACH = { daysWithData: 0, impressions: null, ctr: null };
 
+// BL-282 (PRD-REQ-0212 adds per-format blocks to every upload group): a format without uploads.
+const EMPTY_FORMAT = {
+  videos: 0,
+  milestones: [
+    { milestoneDays: 7, collected: 0, views: null, estimatedMinutesWatched: null },
+    { milestoneDays: 28, collected: 0, views: null, estimatedMinutesWatched: null },
+  ],
+};
+
 test("AC-VM-07: each channel's uploads in the range with their day-7 and day-28 milestones and the Reach of each window", async () => {
   const { services, reachCalls, storedCalls } = fixture();
   const result = await services.getUploadMilestones(RANGE);
@@ -145,6 +154,7 @@ test("AC-VM-07: each channel's uploads in the range with their day-7 and day-28 
       title: "Title v1",
       publishedAt: "2026-09-01T10:00:00Z",
       durationSeconds: 7260,
+      contentFormat: null,
       milestones: [
         {
           milestoneDays: 7,
@@ -164,6 +174,7 @@ test("AC-VM-07: each channel's uploads in the range with their day-7 and day-28 
       title: "Title v4",
       publishedAt: "2026-09-05T08:00:00Z",
       durationSeconds: null,
+      contentFormat: null,
       milestones: [
         { milestoneDays: 7, windowStart: "2026-09-05", windowEnd: "2026-09-11", status: "retry", collectedAt: null, totals: null, reach: NO_REACH },
         { milestoneDays: 28, windowStart: "2026-09-05", windowEnd: "2026-10-02", status: "failed", collectedAt: null, totals: null, reach: NO_REACH },
@@ -174,6 +185,7 @@ test("AC-VM-07: each channel's uploads in the range with their day-7 and day-28 
       title: "Title v3",
       publishedAt: "2026-09-30T23:59:00Z",
       durationSeconds: 7200,
+      contentFormat: null,
       milestones: [
         // 10-06 and 10-27 are after 10-05: not due (the row of another window is ignored). A Reach window with 0 days is null, never 0.
         { milestoneDays: 7, windowStart: "2026-09-30", windowEnd: "2026-10-06", status: "not_due", collectedAt: null, totals: null, reach: NO_REACH },
@@ -183,9 +195,27 @@ test("AC-VM-07: each channel's uploads in the range with their day-7 and day-28 
   ]);
 
   // Never synced here: no uploads to list, and no read at all.
-  assert.deepEqual(result.channels[1], { channelId: "UC_J", title: "Rural Japan Music", reachState: "unavailable", reachError: null, uploads: null });
+  assert.deepEqual(result.channels[1], {
+    channelId: "UC_J",
+    title: "Rural Japan Music",
+    reachState: "unavailable",
+    reachError: null,
+    uploads: null,
+    // BL-282: never synced -> nothing per format either (null, never zero).
+    byFormat: null,
+    unknownFormatVideos: null,
+  });
   // Synced, nothing published in the range: an empty list, and Reach's own state still reported.
-  assert.deepEqual(result.channels[2], { channelId: "UC_W", title: "Waiting Channel", reachState: "waiting_for_first_report", reachError: null, uploads: [] });
+  assert.deepEqual(result.channels[2], {
+    channelId: "UC_W",
+    title: "Waiting Channel",
+    reachState: "waiting_for_first_report",
+    reachError: null,
+    uploads: [],
+    // BL-282: no upload -> every format empty.
+    byFormat: { shorts: EMPTY_FORMAT, live: EMPTY_FORMAT, regular: EMPTY_FORMAT, unknown: EMPTY_FORMAT },
+    unknownFormatVideos: 0,
+  });
   // Reach could not be read: the stored totals are still there, every Reach figure null, and the reason is given.
   assert.deepEqual(result.channels[3], {
     channelId: "UC_E",
@@ -198,6 +228,7 @@ test("AC-VM-07: each channel's uploads in the range with their day-7 and day-28 
         title: "Title e1",
         publishedAt: "2026-09-10T12:00:00Z",
         durationSeconds: 7200,
+        contentFormat: null,
         milestones: [
           // A stored 0 is YouTube's answer, kept as 0 (not turned into null).
           {
@@ -213,6 +244,20 @@ test("AC-VM-07: each channel's uploads in the range with their day-7 and day-28 
         ],
       },
     ],
+    // BL-282: e1 has no label -> unknown; its collected day-7 window (0 views, 0 minutes) is summed there.
+    byFormat: {
+      shorts: EMPTY_FORMAT,
+      live: EMPTY_FORMAT,
+      regular: EMPTY_FORMAT,
+      unknown: {
+        videos: 1,
+        milestones: [
+          { milestoneDays: 7, collected: 1, views: 0, estimatedMinutesWatched: 0 },
+          { milestoneDays: 28, collected: 0, views: null, estimatedMinutesWatched: null },
+        ],
+      },
+    },
+    unknownFormatVideos: 1,
   });
 
   // One Reach read per synced channel, with each upload's two windows in upload order.
@@ -263,4 +308,80 @@ test("Reach rows of a window are only used when Reach is ready", async () => {
   assert.equal(result.channels[0].reachState, "no_job");
   assert.deepEqual(result.channels[0].uploads?.[0].milestones[0].reach, NO_REACH);
   assert.equal(result.channels[0].uploads?.[0].milestones[0].status, "due");
+});
+
+// BL-282 (docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md §4 stage 2, PRD-REQ-0212 "a group must hold only one format"): each upload carries
+// its content format; `contentFormat` keeps only that format; without it, `byFormat` sums the collected windows per format. By hand.
+function formatFixture() {
+  const labelled = (videoId: string, publishedAt: string, contentFormat: "shorts" | "live" | "regular" | null) => ({ ...video(videoId, publishedAt), contentFormat });
+  const deps: UploadMilestonesDeps = {
+    milestoneDays: [7, 28],
+    windowOf,
+    isDue: () => true,
+    isPublished: () => true,
+    listChannels: async () => [{ channelId: "UC_W", title: "WWE" }],
+    listVideos: async () => [
+      labelled("s1", "2026-09-02T10:00:00Z", "shorts"),
+      labelled("s2", "2026-09-03T10:00:00Z", "shorts"),
+      labelled("r1", "2026-09-04T10:00:00Z", "regular"),
+      labelled("u1", "2026-09-05T10:00:00Z", null),
+    ],
+    listStoredMilestones: async () => [
+      stored("s1", 7, ["2026-09-02", "2026-09-08"], "collected", { views: 1000, estimatedMinutesWatched: 300 }),
+      stored("s2", 7, ["2026-09-03", "2026-09-09"], "collected", { views: 433, estimatedMinutesWatched: 100.5 }),
+      stored("s2", 28, ["2026-09-03", "2026-09-30"], "retry"),
+      stored("r1", 7, ["2026-09-04", "2026-09-10"], "collected", { views: 12, estimatedMinutesWatched: 40 }),
+      stored("r1", 28, ["2026-09-04", "2026-10-01"], "collected", { views: 60, estimatedMinutesWatched: 79 }),
+    ],
+    readReach: async () => ({ state: "no_job", windows: [] }),
+  };
+  return createUploadMilestonesServices(deps);
+}
+
+test("BL-282: uploads carry their format and byFormat never mixes formats in a group", async () => {
+  const result = await formatFixture().getUploadMilestones(RANGE);
+  const channel = result.channels[0];
+  assert.deepEqual(channel.uploads?.map((upload) => [upload.videoId, upload.contentFormat]), [["s1", "shorts"], ["s2", "shorts"], ["r1", "regular"], ["u1", null]]);
+  assert.deepEqual(channel.byFormat, {
+    // Shorts: day 7 of s1 + s2 (1000 + 433 views, 300 + 100.5 min); day 28 of s2 is not collected (retry) -> not summed.
+    shorts: {
+      videos: 2,
+      milestones: [
+        { milestoneDays: 7, collected: 2, views: 1433, estimatedMinutesWatched: 400.5 },
+        { milestoneDays: 28, collected: 0, views: null, estimatedMinutesWatched: null },
+      ],
+    },
+    live: EMPTY_FORMAT,
+    regular: {
+      videos: 1,
+      milestones: [
+        { milestoneDays: 7, collected: 1, views: 12, estimatedMinutesWatched: 40 },
+        { milestoneDays: 28, collected: 1, views: 60, estimatedMinutesWatched: 79 },
+      ],
+    },
+    // Not labelled yet: its own bucket, never folded into regular.
+    unknown: {
+      videos: 1,
+      milestones: [
+        { milestoneDays: 7, collected: 0, views: null, estimatedMinutesWatched: null },
+        { milestoneDays: 28, collected: 0, views: null, estimatedMinutesWatched: null },
+      ],
+    },
+  });
+  assert.equal(channel.unknownFormatVideos, 1);
+  assert.equal(result.contentFormat, undefined);
+});
+
+test("BL-282: contentFormat keeps one format only (unknown included), echoed, without byFormat", async () => {
+  const shorts = await formatFixture().getUploadMilestones({ ...RANGE, contentFormat: "shorts" });
+  assert.equal(shorts.contentFormat, "shorts");
+  assert.deepEqual(shorts.channels[0].uploads?.map((upload) => upload.videoId), ["s1", "s2"]);
+  assert.equal("byFormat" in shorts.channels[0], false);
+  // Unknowns are counted before the filter (review of stage 1): the Shorts answer says one upload of the range may be missing from it.
+  assert.equal(shorts.channels[0].unknownFormatVideos, 1);
+  const unknown = await formatFixture().getUploadMilestones({ ...RANGE, contentFormat: "unknown" });
+  assert.deepEqual(unknown.channels[0].uploads?.map((upload) => upload.videoId), ["u1"]);
+  assert.equal(unknown.channels[0].unknownFormatVideos, 1);
+  const live = await formatFixture().getUploadMilestones({ ...RANGE, contentFormat: "live" });
+  assert.deepEqual(live.channels[0].uploads, []);
 });

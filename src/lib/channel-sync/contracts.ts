@@ -58,6 +58,8 @@ export type SyncedVideo = {
   liveBroadcastContent?: string | null;
   /** FO-REQ-0056: YouTube's `snippet.tags` as of the last sync (`[]` = none); null = not read yet (synced before tags were stored). */
   tags: string[] | null;
+  /** BL-282: the video's content format from YouTube Analytics or an app-run broadcast; null = unknown (never guessed as regular). */
+  contentFormat?: "shorts" | "live" | "regular" | null;
 };
 
 export type ChannelForSync = {

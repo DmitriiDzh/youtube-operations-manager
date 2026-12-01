@@ -753,3 +753,30 @@ test("BL-243 AC-WP-78: removedCheckAt moves only on a sync whose removed check r
   assert.equal(store.removedCheckAt.get("UC_MINE"), store.listedAts.at(-1));
   assert.ok(store.listedAts.at(-1)!.getTime() <= Date.parse(again.syncedAt), "listed before the sync ended");
 });
+
+// BL-282 acceptance criterion 11 (ANALYTICS_BY_FORMAT_PLAN.md §5): channel_video_list carries each video's content format, selectable
+// in `fields`, null when unknown (never guessed as regular); channel scoping is unchanged, whatever the format says.
+test("BL-282: listSyncedVideos returns contentFormat per video (null when unknown), as a requested field; another channel's video stays notFound", async () => {
+  const { services, store, channelAccess } = createServicesFixture({ videoIds: ["v1", "v2"] });
+  await channelAccess.activateChannel({ userId: "user-1", channelId: "UC_TEST" });
+  await services.syncChannel({ credentialRef: { userId: "user-1" }, channelId: "UC_TEST" });
+  // The fake store's rows by channel (a local map, not a YouTube call).
+  const rowsByChannel = store.videos;
+  const rows = rowsByChannel.get("UC_TEST")!;
+  rowsByChannel.set("UC_TEST", rows.map((row) => (row.videoId === "v1" ? { ...row, contentFormat: "shorts" as const } : row)));
+  rowsByChannel.set("UC_OTHER", [{ ...rows[0], videoId: "other1", channelId: "UC_OTHER", contentFormat: "shorts" as const }]);
+
+  const slim = (await services.listSyncedVideos({
+    credentialRef: { userId: "user-1" },
+    channelId: "UC_TEST",
+    fields: ["contentFormat"],
+    videoIds: ["v2", "v1", "other1"],
+  })) as Record<string, unknown>;
+  assert.deepEqual(slim.videos, [
+    { videoId: "v2", contentFormat: null },
+    { videoId: "v1", contentFormat: "shorts" },
+  ]);
+  assert.deepEqual(slim.notFound, ["other1"]);
+  const full = await services.listSyncedVideos({ credentialRef: { userId: "user-1" }, channelId: "UC_TEST" });
+  assert.deepEqual(full.videos.map((v) => [v.videoId, v.contentFormat]).sort(), [["v1", "shorts"], ["v2", null]]);
+});

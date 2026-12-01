@@ -191,6 +191,8 @@ test("AC-VM-02: a due milestone costs 2 queries -- the curve and the window tota
       lastError: null,
       collectedAt: NOW.toISOString(),
       durationSeconds: 7200,
+      // BL-282 (PRD-REQ-0212): milestone rows carry the video's content format; this fixture video has no label -> null (unknown).
+      contentFormat: null,
       totals: { views: 340, estimatedMinutesWatched: 1500, averageViewDuration: 264, averageViewPercentage: 7.3 },
       retention: [
         { elapsedVideoTimeRatio: 0.01, audienceWatchRatio: 1.2, relativeRetentionPerformance: 0.7 },
@@ -400,4 +402,44 @@ test("v76 (BL-166 fix): collected milestones without a curve are removed, so the
   const states = await listVideoMilestoneStates("UC_ours", db);
   const plan = planDueMilestones([published("empty", "2026-09-01T17:00:00Z"), published("curve", "2026-09-01T17:00:00Z")], states, NOW);
   assert.deepEqual(plan.filter((p) => p.milestoneDays === 7).map((p) => p.videoId), ["empty"]);
+});
+
+// BL-282 criterion 11 (ANALYTICS_BY_FORMAT_PLAN.md §5): milestone rows carry the video's stored content format.
+test("BL-282: a milestone row carries its video's contentFormat (shorts), and null for an unlabelled video", async () => {
+  const db = await freshDb();
+  const { services, videos } = setup(db);
+  (videos[0] as { contentFormat?: string | null }).contentFormat = "shorts";
+  await services.collectDueMilestones(RUN);
+  const { milestones } = await services.listVideoMilestones({ channelId: "UC_ours", milestone: 7 });
+  assert.deepEqual(milestones.map((m) => [m.videoId, m.contentFormat]), [["v1", "shorts"], ["v2", null]]);
+});
+
+// BL-282 stage 2 (PRD-REQ-0212 "a group must hold only one format"; review of stage 1: unknowns counted before the filter). Every
+// collected milestone of this fixture is 340 views / 1500 minutes (TOTALS); v1 is labelled shorts, v2 is not labelled.
+test("BL-282: byFormat per milestone never mixes formats; contentFormat keeps one format and still counts the unknown videos", async () => {
+  const db = await freshDb();
+  const { services, videos, queries } = setup(db);
+  (videos[0] as { contentFormat?: string | null }).contentFormat = "shorts";
+  await services.collectDueMilestones(RUN);
+  const queriesAfterCollection = queries.length;
+  const all = await services.listVideoMilestones({ channelId: "UC_ours", milestone: 7 });
+  const empty = { videos: 0, milestones: [{ milestoneDays: 7, collected: 0, views: null, estimatedMinutesWatched: null }] };
+  assert.deepEqual(all.byFormat, {
+    shorts: { videos: 1, milestones: [{ milestoneDays: 7, collected: 1, views: 340, estimatedMinutesWatched: 1500 }] },
+    live: empty,
+    regular: empty,
+    unknown: { videos: 1, milestones: [{ milestoneDays: 7, collected: 1, views: 340, estimatedMinutesWatched: 1500 }] },
+  });
+  assert.equal(all.unknownFormatVideos, 1);
+  const shorts = await services.listVideoMilestones({ channelId: "UC_ours", milestone: 7, contentFormat: "shorts" });
+  assert.deepEqual(shorts.milestones.map((m) => m.videoId), ["v1"]);
+  assert.equal(shorts.contentFormat, "shorts");
+  assert.equal(shorts.byFormat, undefined);
+  assert.equal(shorts.unknownFormatVideos, 1);
+  const regular = await services.listVideoMilestones({ channelId: "UC_ours", contentFormat: "regular" });
+  assert.deepEqual(regular.milestones, []);
+  // Not a format: refused by the input schema.
+  await assert.rejects(services.listVideoMilestones({ channelId: "UC_ours", contentFormat: "video" }));
+  // AC8: the reads add no Analytics call.
+  assert.equal(queries.length, queriesAfterCollection);
 });

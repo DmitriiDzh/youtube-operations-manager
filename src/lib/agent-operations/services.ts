@@ -60,6 +60,9 @@ import type { StoredGenerationProvenance } from "@/lib/ai-localization/contracts
 import type { ContentProposal, ProposalArtifactLink } from "@/lib/content-proposals";
 import type { CreatedVia } from "@/lib/shared-provenance";
 import { bucketDailyRows, describePreviousPeriod } from "@/lib/analytics/granularity";
+import type { ChannelFormatOverview } from "@/lib/analytics/content-format-overview";
+import { rangesStraddleViewCountingChange } from "@/lib/youtube-quota";
+import { CONTENT_FORMAT_BUCKETS, bucketOf, matchesContentFormat } from "@/lib/content-format";
 import type { OperationsWorkspaceFileResult, OperationsWorkspaceListResult } from "@/lib/operations-instructions";
 import type { FindComparableVideosResult } from "@/lib/comparable-content";
 import type { ListAssetPerformanceResult } from "@/lib/asset-performance";
@@ -350,7 +353,7 @@ const AGENT_CAPABILITIES: AgentCapabilityDescriptor[] = [
     domain: "comparable_content",
     permission: "READ",
     description:
-      "Owner spec §10: find already-synced videos on the same channel comparable to an anchor video, by publication proximity, duration proximity, and/or an age-aligned (days-since-publish, capped at 365) already-collected performance metric threshold. Local reads only -- never a live YouTube call; the performance-metric path reuses the same age-alignment logic as analytics.query_comparable_age_performance, never a second implementation. Does NOT support 'same content family', 'similar target audience', or 'similar metadata pattern' matching -- no data source for any of those exists in this application, and this capability never approximates them. Title similarity is reported only as `sharedTitleTokens`, a literal lowercase word-overlap set (after a tiny English stopword list) -- never framed as topic/semantic similarity, and never produced by an embedding model (owner spec §10 explicitly rules out embeddings for a first implementation). `credentialRef` is optional and, if omitted, resolved automatically to the caller's own active identity -- it is only actually used (for the local analytics read) when `performanceMetric` is requested. The response's `anchor` block and `performanceAlignment` report the exact reference point (video facts, and the metric name/day-offset every candidate was compared at) so results are interpretable without a second call. Videos missing the data a requested duration/performance filter needs are counted in `excludedForMissingData`, never silently coerced to a fabricated 0 or dropped without being counted. Requires channelId to be the caller's currently-active channel and anchorVideoId to actually belong to it.",
+      "Owner spec §10: find already-synced videos on the same channel comparable to an anchor video, by publication proximity, duration proximity, and/or an age-aligned (days-since-publish, capped at 365) already-collected performance metric threshold. Local reads only -- never a live YouTube call; the performance-metric path reuses the same age-alignment logic as analytics.query_comparable_age_performance, never a second implementation. Does NOT support 'same content family', 'similar target audience', or 'similar metadata pattern' matching -- no data source for any of those exists in this application, and this capability never approximates them. Title similarity is reported only as `sharedTitleTokens`, a literal lowercase word-overlap set (after a tiny English stopword list) -- never framed as topic/semantic similarity, and never produced by an embedding model (owner spec §10 explicitly rules out embeddings for a first implementation). `credentialRef` is optional and, if omitted, resolved automatically to the caller's own active identity -- it is only actually used (for the local analytics read) when `performanceMetric` is requested. The response's `anchor` block and `performanceAlignment` report the exact reference point (video facts, and the metric name/day-offset every candidate was compared at) so results are interpretable without a second call. Videos missing the data a requested duration/performance filter needs are counted in `excludedForMissingData`, never silently coerced to a fabricated 0 or dropped without being counted. Requires channelId to be the caller's currently-active channel and anchorVideoId to actually belong to it. Since 4.32.0 (BL-282) candidates are of one content format: the anchor's own by default, `contentFormat` overrides; an anchor of unknown format gets no format filter (`formatApplied: null` and a warning).",
   },
   {
     id: "asset_performance.list_asset_performance",
@@ -1066,6 +1069,7 @@ type StoredVideoForContext = {
   durationSeconds?: number | null;
   liveBroadcastContent?: string | null;
   tags?: string[] | null;
+  contentFormat?: "shorts" | "live" | "regular" | null;
 };
 
 type StoredEditorialProfileForContext = {
@@ -1120,6 +1124,14 @@ type ServiceDependencies = {
     source?: "live" | "local";
     collectedAt?: string | null;
   }>;
+  /**
+   * BL-282: videoId -> stored content format (null = unknown) of every stored video of the channel, deleted ones included -- the same
+   * label read as Reach / traffic (`listVideoContentFormats`), so a video lands in the same bucket in every tool. Optional: absent =
+   * read from `channelStore.listVideosByChannel`.
+   */
+  listVideoContentFormats?(channelId: string): Promise<ReadonlyMap<string, "shorts" | "live" | "regular" | null>>;
+  /** BL-282: the channel's totals per content format (`analyticsCore.getChannelFormatOverview`). Optional: absent = per-format figures unavailable. */
+  getChannelFormatOverview?(input: unknown): Promise<ChannelFormatOverview>;
   listMetrics(input: unknown): Promise<{
     channelId: string;
     rows: Array<{ videoId: string; metricDate: string; metricName: string; metricValue: number }>;
@@ -1165,6 +1177,20 @@ type ServiceDependencies = {
   // (AGENTS.md §D). Same non-channel-checking convention as `findComparableVideos` above.
   listAssetPerformance(input: unknown): Promise<ListAssetPerformanceResult>;
 };
+
+/** BL-282: the count metrics a per-format sum may add up; averages and rates (averageViewDuration, averageViewPercentage, ...) never. */
+const ADDITIVE_VIDEO_METRICS = new Set(["views", "engagedViews", "redViews", "estimatedMinutesWatched", "estimatedRedMinutesWatched", "subscribersGained", "subscribersLost", "likes", "dislikes", "comments", "shares"]);
+
+function videoRowsByFormat(rows: ReadonlyArray<{ videoId: string; metricName: string; metricValue: number; contentFormat: "shorts" | "live" | "regular" | null }>) {
+  const out = {} as Record<"shorts" | "live" | "regular" | "unknown", { videos: number; totals: Record<string, number> }>;
+  for (const bucket of CONTENT_FORMAT_BUCKETS) {
+    const inBucket = rows.filter((row) => bucketOf(row.contentFormat) === bucket);
+    const totals: Record<string, number> = {};
+    for (const row of inBucket) if (ADDITIVE_VIDEO_METRICS.has(row.metricName)) totals[row.metricName] = (totals[row.metricName] ?? 0) + row.metricValue;
+    out[bucket] = { videos: new Set(inBucket.map((row) => row.videoId)).size, totals };
+  }
+  return out;
+}
 
 export function createAgentOperationsServices(deps: ServiceDependencies) {
   return {
@@ -1311,6 +1337,8 @@ export function createAgentOperationsServices(deps: ServiceDependencies) {
           liveBroadcastContent: video.liveBroadcastContent ?? null,
           // FO-REQ-0056: stored by the sync; null when not read yet.
           tags: video.tags ?? null,
+          // BL-282: from YouTube Analytics or an app-run broadcast; null = unknown, never guessed.
+          contentFormat: video.contentFormat ?? null,
         };
       }
 
@@ -1337,6 +1365,97 @@ export function createAgentOperationsServices(deps: ServiceDependencies) {
     async queryChannelAnalytics(input: unknown): Promise<ChannelAnalyticsContext> {
       const parsedInput = parseWithSchema(queryChannelAnalyticsInputSchema, input, "query channel analytics input");
       const granularity = parsedInput.granularity ?? "day";
+      const contentFormat = parsedInput.contentFormat;
+      const preferLocal = parsedInput.refresh !== true;
+      // Days this recent were collected inside YouTube's reporting lag and are re-collected by every automatic run: provisional.
+      const provisionalFromDate = new Date(deps.now().getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
+      const freshnessOf = (local: boolean, collectedAt: string | null, what: string): ChannelAnalyticsContext["freshness"] =>
+        local
+          ? {
+              source: "local_collected_data",
+              asOf: collectedAt ?? deps.now().toISOString(),
+              note: `Read from the ${what} this app collected and stored locally (no live YouTube call, no quota); asOf is when they were last collected. YouTube itself reports this data with a 1-2 day lag, and days from ${provisionalFromDate} on are PROVISIONAL: the automatic collection re-collects them daily, so they may still change. Pass refresh=true for a live read.`,
+            }
+          : {
+              source: "live_youtube_analytics_api",
+              asOf: deps.now().toISOString(),
+              note: "Fetched live from the YouTube Analytics API for this call -- YouTube itself typically reports this data with a 1-2 day lag behind real time (see docs/ARCHITECTURE.md §14.8). It counts against that API's quota.",
+            };
+      const coverageOf = (formats: ChannelFormatOverview | null): ChannelAnalyticsContext["formatCoverage"] =>
+        formats
+          ? {
+              status: formats.status,
+              reason: formats.reason,
+              source: formats.source === "local" ? "local_collected_data" : formats.source === "live" ? "live_youtube_analytics_api" : null,
+              coveredRanges: formats.coveredRanges,
+              ...(formats.reason === "query_failed" ? { errorCode: formats.errorCode ?? null } : {}),
+            }
+          : { status: "unavailable", reason: "not_collected", source: null, coveredRanges: [] };
+
+      // BL-282: one content format only -- the answer never falls back to the all-formats figures.
+      if (contentFormat) {
+        const [formats, channel] = await Promise.all([
+          deps.getChannelFormatOverview
+            ? deps.getChannelFormatOverview({
+                credentialRef: parsedInput.credentialRef,
+                channelId: parsedInput.channelId,
+                startDate: parsedInput.startDate,
+                endDate: parsedInput.endDate,
+                preferLocal,
+                allowLive: true,
+              })
+            : Promise.resolve(null),
+          deps.channelStore.getChannel(parsedInput.channelId),
+        ]);
+        if (!formats || formats.status !== "ok" || !formats.current) {
+          // Review of stage 1: a live read refused for a known reason passes that code through (reads switched off, quota spent).
+          if (formats?.errorCode === "analytics_reads_disabled" || formats?.errorCode === "youtube_quota_exceeded") {
+            throw new DomainError({ code: formats.errorCode, message: formats.errorMessage ?? "The live per-format read was refused." });
+          }
+          throw new DomainError({
+            code: "content_format_unavailable",
+            message: `Per-format channel figures are not available for this period (${formats?.reason ?? "not_collected"}); the all-formats figures are returned without contentFormat.`,
+            details: { reason: formats?.reason ?? "not_collected", coveredRanges: formats?.coveredRanges ?? [] },
+          });
+        }
+        const channelStartDate = channel?.publishedAt ? channel.publishedAt.slice(0, 10) : null;
+        const { status: previousStatus, note: previousNote } = describePreviousPeriod({
+          previousStartDate: formats.previousStartDate,
+          previousEndDate: formats.previousEndDate,
+          channelStartDate,
+        });
+        const bucket = formats.current[contentFormat];
+        const daily = bucket.daily;
+        const collectedAt = formats.source === "local" ? formats.collectedAt : null;
+        const output: ChannelAnalyticsContext = {
+          channelId: parsedInput.channelId,
+          channelStartDate,
+          granularity,
+          buckets: granularity === "day" ? null : bucketDailyRows({ daily, granularity, startDate: parsedInput.startDate, endDate: parsedInput.endDate }),
+          previousPeriod: { status: previousStatus, note: previousNote },
+          period: {
+            startDate: parsedInput.startDate,
+            endDate: parsedInput.endDate,
+            previousStartDate: formats.previousStartDate,
+            previousEndDate: formats.previousEndDate,
+          },
+          filters: { contentFormat },
+          totalsScope: contentFormat,
+          byFormat: null,
+          formatCoverage: coverageOf(formats),
+          unknownFormatVideos: formats.unknownFormatVideos,
+          metricDefinitions: getMetricDefinitions(CHANNEL_OVERVIEW_METRIC_NAMES),
+          freshness: freshnessOf(formats.source === "local", collectedAt, "per-format channel totals"),
+          daily: granularity === "day" ? daily : [],
+          currentTotals: bucket.totals,
+          previousTotals: previousStatus === "predates_channel" || !formats.previous ? null : formats.previous[contentFormat],
+          viewCountingChangeInComparison: rangesStraddleViewCountingChange(
+            { startDate: parsedInput.startDate, endDate: parsedInput.endDate },
+            { startDate: formats.previousStartDate, endDate: formats.previousEndDate }
+          ),
+        };
+        return parseWithSchema(channelAnalyticsContextOutputSchema, output, "query channel analytics output");
+      }
 
       // BL-118: answer from the locally stored channel totals when they cover the range (no live call, no quota); `refresh` forces a live read.
       const [overview, channel] = await Promise.all([
@@ -1345,7 +1464,7 @@ export function createAgentOperationsServices(deps: ServiceDependencies) {
           channelId: parsedInput.channelId,
           startDate: parsedInput.startDate,
           endDate: parsedInput.endDate,
-          preferLocal: parsedInput.refresh !== true,
+          preferLocal,
         }),
         deps.channelStore.getChannel(parsedInput.channelId),
       ]);
@@ -1358,8 +1477,28 @@ export function createAgentOperationsServices(deps: ServiceDependencies) {
       });
 
       const local = overview.source === "local";
-      // Days this recent were collected inside YouTube's reporting lag and are re-collected by every automatic run: provisional.
-      const provisionalFromDate = new Date(deps.now().getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
+      // BL-282: per format next to the all-formats totals -- stored days when they cover the period; a live read only when this answer
+      // is itself live (no extra call on a local answer).
+      const formats = deps.getChannelFormatOverview
+        ? await deps.getChannelFormatOverview({
+            credentialRef: parsedInput.credentialRef,
+            channelId: parsedInput.channelId,
+            startDate: parsedInput.startDate,
+            endDate: parsedInput.endDate,
+            preferLocal,
+            allowLive: !local,
+          })
+        : null;
+      const predates = previousStatus === "predates_channel";
+      const byFormat =
+        formats && formats.status === "ok" && formats.current
+          ? (Object.fromEntries(
+              (["shorts", "live", "regular", "unknown"] as const).map((bucket) => [
+                bucket,
+                { currentTotals: formats.current![bucket].totals, previousTotals: predates || !formats.previous ? null : formats.previous[bucket] },
+              ])
+            ) as NonNullable<ChannelAnalyticsContext["byFormat"]>)
+          : null;
       const output: ChannelAnalyticsContext = {
         channelId: overview.channelId,
         channelStartDate,
@@ -1373,23 +1512,15 @@ export function createAgentOperationsServices(deps: ServiceDependencies) {
           previousEndDate: overview.previousEndDate,
         },
         filters: {},
+        totalsScope: "all_formats",
+        byFormat,
+        formatCoverage: coverageOf(formats),
+        unknownFormatVideos: formats?.unknownFormatVideos ?? null,
         metricDefinitions: getMetricDefinitions(CHANNEL_OVERVIEW_METRIC_NAMES),
-        freshness: local
-          ? {
-              source: "local_collected_data",
-              asOf: overview.collectedAt ?? deps.now().toISOString(),
-              note:
-                `Read from the channel totals this app collected and stored locally (no live YouTube call, no quota); asOf is when they were last collected. YouTube itself reports this data with a 1-2 day lag, and days from ${provisionalFromDate} on are PROVISIONAL: the automatic collection re-collects them daily, so they may still change. Pass refresh=true for a live read.`,
-            }
-          : {
-              source: "live_youtube_analytics_api",
-              asOf: deps.now().toISOString(),
-              note:
-                "Fetched live from the YouTube Analytics API for this call -- YouTube itself typically reports this data with a 1-2 day lag behind real time (see docs/ARCHITECTURE.md §14.8). It counts against that API's quota.",
-            },
+        freshness: freshnessOf(local, overview.collectedAt ?? null, "channel totals"),
         daily: granularity === "day" ? overview.daily : [],
         currentTotals: overview.currentTotals,
-        previousTotals: previousStatus === "predates_channel" ? null : overview.previousTotals,
+        previousTotals: predates ? null : overview.previousTotals,
         viewCountingChangeInComparison: overview.viewCountingChangeInComparison ?? false,
       };
 
@@ -1405,14 +1536,35 @@ export function createAgentOperationsServices(deps: ServiceDependencies) {
     async queryVideoAnalytics(input: unknown): Promise<VideoAnalyticsContext> {
       const parsedInput = parseWithSchema(queryVideoAnalyticsInputSchema, input, "query video analytics input");
 
-      const { format, ...listInput } = parsedInput;
+      const { format, contentFormat, ...listInput } = parsedInput;
       const result = await deps.listMetrics(listInput);
       const metricNames = parsedInput.metricNames ?? ANALYTICS_METRIC_NAMES;
+      // BL-282: each row's video format from the stored labels (listMetrics already checked the active channel); null = unknown.
+      // Under a filter an unreadable label store is `content_format_unavailable` (never unfiltered rows); without one the rows stand,
+      // every format unknown and no byFormat (AGENTS.md §M).
+      let formatOf: ReadonlyMap<string, "shorts" | "live" | "regular" | null> | null;
+      try {
+        formatOf = deps.listVideoContentFormats
+          ? await deps.listVideoContentFormats(result.channelId)
+          : new Map((await deps.channelStore.listVideosByChannel(result.channelId)).map((video) => [video.videoId, video.contentFormat ?? null]));
+      } catch (error) {
+        if (contentFormat) {
+          throw new DomainError({
+            code: "content_format_unavailable",
+            message: `The stored content formats could not be read: ${error instanceof Error ? error.message : "unknown error"}`,
+          });
+        }
+        formatOf = null;
+      }
+      const withFormat = result.rows.map((row) => ({ ...row, contentFormat: formatOf?.get(row.videoId) ?? null }));
+      // Review of stage 1: unknowns counted BEFORE the format filter, so a filtered answer shows how much it may be missing.
+      const unknownFormatVideos = new Set(withFormat.filter((row) => row.contentFormat === null).map((row) => row.videoId)).size;
+      const labelled = withFormat.filter((row) => !contentFormat || matchesContentFormat(row.contentFormat, contentFormat));
 
       const output: VideoAnalyticsContext = {
         channelId: result.channelId,
         period: { startDate: parsedInput.startDate ?? null, endDate: parsedInput.endDate ?? null },
-        filters: { videoId: parsedInput.videoId ?? null, metricNames: parsedInput.metricNames ?? null },
+        filters: { videoId: parsedInput.videoId ?? null, metricNames: parsedInput.metricNames ?? null, ...(contentFormat ? { contentFormat } : {}) },
         metricDefinitions: getMetricDefinitions(parsedInput.metricNames ?? ANALYTICS_METRIC_NAMES),
         freshness: {
           source: "local_collected_data",
@@ -1420,9 +1572,13 @@ export function createAgentOperationsServices(deps: ServiceDependencies) {
           note:
             "Reflects whatever was last collected locally (via 'Collect now' or daily auto-collection), not a live read. Call the existing analytics_data_quality tool for exact per-date coverage of this range.",
         },
-        rows: format === "wide" ? [] : result.rows,
+        rows: format === "wide" ? [] : labelled,
+        ...(contentFormat || !formatOf ? {} : { byFormat: videoRowsByFormat(labelled) }),
+        unknownFormatVideos,
         ...(format ? { format } : {}),
-        ...(format === "wide" ? { wideRows: toWideMetricRows(result.rows, metricNames) } : {}),
+        ...(format === "wide"
+          ? { wideRows: toWideMetricRows(labelled, metricNames).map((row) => ({ ...row, contentFormat: formatOf?.get(String(row.videoId)) ?? null })) }
+          : {}),
       };
 
       return parseWithSchema(videoAnalyticsContextOutputSchema, output, "query video analytics output");

@@ -7,6 +7,10 @@ export type ReachSummary = {
   daily: Array<{ date: string; impressions: number; ctr: number | null }>;
   videos: Array<{ videoId: string; impressions: number; ctr: number | null }>;
   totals: { impressions: number; ctr: number | null };
+  /** BL-282: the same rows split by each video's stored format (absent when the labels could not be read). */
+  byFormat?: Record<"shorts" | "live" | "regular" | "unknown", { impressions: number; ctr: number | null; videos: number }>;
+  /** BL-282: real videos in the rows whose format is unknown (or that are not in this copy). */
+  unknownFormatVideos?: number;
 };
 
 /**

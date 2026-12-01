@@ -99,7 +99,7 @@ type GlobalWithObserved = typeof globalThis & { [OBSERVED_KEY]?: Map<string, num
 
 /**
  * BL-281 stage 2 (REVIEW_CHANGES_PLAN.md §5.2-§5.3, ADR 0078 §1-§2): what this computer recorded for the channel's hold -- the
- * manifest snapshots, the fingerprint index and the stored comparisons (device-local rows, schema 130) -- read once per scan; nothing
+ * manifest snapshots, the fingerprint index and the stored comparisons (device-local rows, schema 131) -- read once per scan; nothing
  * is computed here. `formatVersion` / `maxAttempts`: the fingerprint format and the job's retry bound, from the caller (this module
  * imports no fingerprint code, AGENTS.md §M). Never throws: an unreadable index is null (no hold, ADR 0078 §2).
  */

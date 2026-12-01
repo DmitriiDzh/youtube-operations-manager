@@ -56,7 +56,7 @@ on the one real returned-then-fixed pair with a known answer (V31), one plausibl
    channel is first seen waiting, and queued first when the owner decides (an approval already hashes this computer's mp4 against the
    manifest's `sha256`; a return only records the stated `sha256` without hashing, so the job itself checks that the file hashes to
    it, and fingerprints nothing otherwise). A fingerprint is stored only if the file's stamp (BL-277 rule) did not change between the
-   hash and the end of extraction. Device-local SQLite rows (schema 130) index files under `<app data>/media-fingerprints/`; nothing goes into the
+   hash and the end of extraction. Device-local SQLite rows (schema 131) index files under `<app data>/media-fingerprints/`; nothing goes into the
    synced `package_reviews` document and no fingerprint leaves the computer.
 6. **Agents read, never decide.** `factory_/agent_/producer_review_changes_check` (read-only, job-shaped, cached by the SHA-256 pair)
    lists every detected segment with its coverage, every entry with what is wrong with it, and accepts a draft list to test before
@@ -94,6 +94,6 @@ on the one real returned-then-fixed pair with a known answer (V31), one plausibl
 
 ## Compatibility / migration impact
 
-Schema 130 adds device-local tables only (additive). The manifest field is optional and additive (`yt-release-package/2`); a build
+Schema 131 adds device-local tables only (additive). The manifest field is optional and additive (`yt-release-package/2`); a build
 without this feature ignores it and does not hold. Both computers update together; a computer without the fingerprints shows
 «сверка недоступна» and does not hold (plan §5.7).

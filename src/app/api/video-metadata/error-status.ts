@@ -53,6 +53,7 @@ const DOMAIN_ERROR_STATUS = {
   reporting_report_malformed: 502,
   reporting_download_rejected: 502,
   analytics_data_current: 409,
+  content_format_unavailable: 409,
   analytics_reads_disabled: 503,
   youtube_quota_exceeded: 429,
   quota_insufficient: 409,

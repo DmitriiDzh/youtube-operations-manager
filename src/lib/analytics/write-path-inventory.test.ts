@@ -106,6 +106,8 @@ const ALLOWED_DB_WRITE_IMPORTS = new Set([
   "recordAnalyticsEveningAttempt", // BL-181: this module's own evening re-collect bookkeeping (a setting of this device), never a video/channel row
   "recordAnalyticsFreshnessProbe", // BL-245: this module's own hourly freshness probe rows (analytics_freshness_probes), never a video/channel row
   "deleteAnalyticsFreshnessProbesBefore", // BL-245: the same table's 45-day retention
+  "saveChannelFormatMetrics", // BL-282: this module's own per-format channel totals (channel_format_metrics_daily + channel_format_coverage), never a video/channel row
+  "saveVideoContentFormat", // BL-282: this module's own videos.content_format* columns only (like markAnalyticsAutoCollected's own channels column), scoped to the channel; never title/description/any synced field
 ]);
 
 test("analytics write-path-inventory: adapters/store.ts imports no db.ts write function beyond its own allowlisted ones", async () => {

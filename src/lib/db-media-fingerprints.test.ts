@@ -27,7 +27,7 @@ import {
 import { SNAPSHOT_DEVICE_LOCAL_TABLES, SNAPSHOT_TRANSFERRED_TABLES } from "@/lib/snapshot/contracts";
 import { YOUTUBE_DATA_CLASSIFICATION } from "@/lib/youtube-data-policy/contracts";
 
-// BL-281 stage 1 (REVIEW_CHANGES_PLAN.md §5.2, ADR 0078 §5): schema v130 adds three device-local tables -- the fingerprint index by
+// BL-281 stage 1 (REVIEW_CHANGES_PLAN.md §5.2, ADR 0078 §5): schema v131 adds three device-local tables -- the fingerprint index by
 // mp4 SHA-256, the manifests seen with their packaging snapshot, and cached comparisons by sha pair. Nothing is transferred to the
 // other computer and none of it is YouTube API data. Expected values by hand from the plan.
 
@@ -64,8 +64,8 @@ const row = (sha: string, extra: Partial<MediaFingerprintRow> = {}): MediaFinger
   ...extra,
 });
 
-test("schema v130 exists; its three tables are device-local, never transferred, and classified as not API data", async () => {
-  assert.ok(SCHEMA_MIGRATIONS.find((m) => m.version === 130));
+test("schema v131 exists; its three tables are device-local, never transferred, and classified as not API data", async () => {
+  assert.ok(SCHEMA_MIGRATIONS.find((m) => m.version === 131));
   for (const name of TABLES) {
     assert.ok(SNAPSHOT_DEVICE_LOCAL_TABLES[name], `${name} device-local`);
     assert.ok(!(SNAPSHOT_TRANSFERRED_TABLES as readonly string[]).includes(name), `${name} not transferred`);
@@ -79,12 +79,12 @@ test("schema v130 exists; its three tables are device-local, never transferred, 
   });
 });
 
-test("v130 on a v129 database: the tables are added; running the migration again is harmless", async () => {
+test("v131 on a v130 database: the tables are added; running the migration again is harmless", async () => {
   await withDb(async (client) => {
     for (const name of TABLES) await client.execute(`DROP TABLE ${name}`);
-    await client.execute("UPDATE schema_meta SET value = '129' WHERE key = 'schema_version'");
+    await client.execute("UPDATE schema_meta SET value = '130' WHERE key = 'schema_version'");
     await initializeDatabaseSchema(client);
-    await SCHEMA_MIGRATIONS.find((m) => m.version === 130)!.apply(client);
+    await SCHEMA_MIGRATIONS.find((m) => m.version === 131)!.apply(client);
     const names = (await client.execute("SELECT name FROM sqlite_master WHERE type = 'table'")).rows.map((r) => String(r.name));
     for (const name of TABLES) assert.ok(names.includes(name), name);
   });

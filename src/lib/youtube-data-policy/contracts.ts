@@ -134,6 +134,8 @@ export const YOUTUBE_DATA_CLASSIFICATION: Readonly<Record<string, YoutubeDataCla
   channel_traffic_source_daily: authorized("YouTube Reporting API traffic-source data for our channels (BL-181, III.E.4.b: Reporting API data)"),
   reporting_report_files: authorized("Reporting API file ledger for our channels: ids and timestamps, no content"),
   channel_metrics_daily: authorized("YouTube Analytics API channel-level totals for our channels (III.E.4.b)"),
+  channel_format_metrics_daily: authorized("YouTube Analytics API channel-level totals per creatorContentType for our channels (BL-282, III.E.4.b)"),
+  channel_format_coverage: authorized("bookkeeping of our own per-format analytics collection: date ranges, no YouTube values (BL-282)"),
   analytics_video_history: authorized("bookkeeping of our own analytics collection: video ids and dates, no YouTube content"),
   quota_ledger: authorized("bookkeeping of our own API calls and their quota cost: method names, units and timestamps, no YouTube content"),
   reporting_sync_attempts: authorized("last Reporting API sync attempt per our channel: time, outcome, error text, no YouTube content"),

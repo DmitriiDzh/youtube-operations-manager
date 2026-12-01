@@ -1,3 +1,4 @@
+import { listVideoContentFormats } from "@/lib/db";
 import { YOUTUBE_ANALYTICS_READ_SCOPE } from "@/lib/auth";
 import { createChannelAccessCore } from "@/lib/channel-access";
 import { resolveGoogleCredentials } from "@/lib/google-credentials";
@@ -44,6 +45,8 @@ export function createReachReportsCore() {
     clock: { now: () => new Date() },
     otherReportTypes: OTHER_REPORT_TYPES,
     trafficSourceStore: createTrafficSourceReadAdapter(),
+    // BL-282: the videos' stored content formats, for the per-format split of Reach and traffic sources.
+    contentFormatStore: { listVideoContentFormats: (channelId: string) => listVideoContentFormats(channelId) },
   });
 }
 

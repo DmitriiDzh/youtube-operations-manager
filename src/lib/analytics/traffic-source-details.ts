@@ -1,6 +1,7 @@
 import { YOUTUBE_ANALYTICS_READ_SCOPE } from "@/lib/auth";
 import { z } from "zod";
 import { calendarDateSchema } from "@/lib/shared-domain";
+import { CONTENT_FORMAT_BUCKETS, CONTENT_FORMAT_FILTERS, bucketOf, matchesContentFormat, type ByFormat, type ContentFormatFilter } from "@/lib/content-format";
 import type { ResolvedCredentials } from "./contracts";
 import { parseWithSchema } from "./schemas";
 import { toPacificCalendarDate } from "./comparable-age";
@@ -230,8 +231,13 @@ export function listStoredTrafficDetailsInputSchema(noun: string) {
       startDate: calendarDateSchema.optional(),
       endDate: calendarDateSchema.optional(),
       groupBy: z.enum(["total", "week"]).optional(),
+      /** BL-282: only the videos of this content format (`unknown`: not labelled yet); with `videoIds` only. */
+      contentFormat: z.enum(CONTENT_FORMAT_FILTERS).optional(),
     })
     .strict()
+    .refine((input) => input.contentFormat === undefined || input.videoIds !== undefined, {
+      message: `contentFormat applies to videoIds: the channel weeks are not collected per content format yet (their byFormat is null)`,
+    })
     .refine((input) => !input.videoIds || (input.startDate === undefined && input.endDate === undefined && input.groupBy === undefined), {
       message: `videoIds reads each video's ${noun} over its stored range: leave out startDate, endDate and groupBy (they are for the channel weeks)`,
     })
@@ -252,6 +258,8 @@ export type ListStoredTrafficDetailsInput = z.infer<ReturnType<typeof listStored
 export type StoredTrafficDetailsVideo = {
   videoId: string;
   publishedAt: string;
+  /** BL-282: the video's content format (`shorts` | `live` | `regular`); null = unknown. */
+  contentFormat: "shorts" | "live" | "regular" | null;
   window: { start: string; end: string };
   /** The range the stored rows cover (window start .. the last read's end) and when it was read; null when never read. */
   coverage: { from: string; through: string; collectedAt: string | null } | null;
@@ -268,8 +276,20 @@ export type StoredTrafficDetailsWeek = {
   /** Only with `groupBy: "week"`. */
   rows?: TrafficDetailValue[];
 };
+/**
+ * BL-282: the per-format part of a stored-details answer. Videos form: without `contentFormat`, per format the listed videos and their
+ * rows summed per detail (`byFormat`), and `unknownFormatVideos` (listed videos without a format, counted before any filter). Channel
+ * weeks form: `byFormat: null` with `byFormatReason: "not_collected_per_format"` (the weeks are read for all formats together).
+ */
+export type TrafficDetailsByFormat = ByFormat<{ videos: number; rows: TrafficDetailValue[] }>;
 export type ListStoredTrafficDetailsResult =
-  | { channelId: string; videos: StoredTrafficDetailsVideo[] }
+  | {
+      channelId: string;
+      videos: StoredTrafficDetailsVideo[];
+      contentFormat?: ContentFormatFilter;
+      byFormat?: TrafficDetailsByFormat;
+      unknownFormatVideos: number;
+    }
   | {
       channelId: string;
       startDate: string;
@@ -279,7 +299,23 @@ export type ListStoredTrafficDetailsResult =
       weeks: StoredTrafficDetailsWeek[];
       /** Only with `groupBy: "total"`: each detail summed over the weeks that were read (a sum of weekly top-25 lists). */
       rows?: TrafficDetailValue[];
+      byFormat: null;
+      byFormatReason: "not_collected_per_format";
     };
+
+/** BL-282: rows of several videos summed per detail, most views first. */
+function sumDetails(lists: ReadonlyArray<readonly TrafficDetailValue[]>): TrafficDetailValue[] {
+  const totals = new Map<string, TrafficDetailValue>();
+  for (const rows of lists) {
+    for (const row of rows) {
+      const total = totals.get(row.detail) ?? { detail: row.detail, views: null, estimatedMinutesWatched: null };
+      total.views = addOrNull(total.views, row.views);
+      total.estimatedMinutesWatched = addOrNull(total.estimatedMinutesWatched, row.estimatedMinutesWatched);
+      totals.set(row.detail, total);
+    }
+  }
+  return [...totals.values()].sort(byViews);
+}
 
 function addOrNull(a: number | null, b: number | null): number | null {
   if (a === null) return b;
@@ -304,7 +340,7 @@ export function createTrafficDetailServices(spec: TrafficDetailSpec, deps: Traff
     // From the first Monday on or after startDate (the Monday of the week holding startDate + 6), every week whose Sunday is on or before
     // the earlier of endDate and yesterday.
     for (let monday = mondayOf(shiftIsoDate(startDate, 6)); shiftIsoDate(monday, 6) <= lastDay; monday = shiftIsoDate(monday, 7)) mondays.push(monday);
-    const base = { channelId, startDate, endDate, groupBy };
+    const base = { channelId, startDate, endDate, groupBy, byFormat: null, byFormatReason: "not_collected_per_format" as const };
     if (mondays.length === 0) return { ...base, weeks: [], ...(groupBy === "total" ? { rows: [] } : {}) };
     const [states, rows] = await Promise.all([listSpecStates(channelId), deps.store.listWeekRows(channelId, mondays[0], mondays[mondays.length - 1])]);
     const stateOf = new Map(states.map((state) => [state.subject, state]));
@@ -415,9 +451,7 @@ export function createTrafficDetailServices(spec: TrafficDetailSpec, deps: Traff
         deps.store.listVideoRows(parsed.channelId, videos.map((video) => video.videoId)),
       ]);
       const stateOf = new Map(states.map((state) => [state.subject, state]));
-      return {
-        channelId: parsed.channelId,
-        videos: videos.map((video) => {
+      const listed: StoredTrafficDetailsVideo[] = videos.map((video) => {
           const { windowStart, windowEnd } = videoBreakdownWindow(video.publishedAt as string);
           const stored = stateOf.get(`${spec.videoPrefix}${video.videoId}`);
           const state = stored && stored.rangeStart === windowStart ? stored : undefined;
@@ -425,6 +459,8 @@ export function createTrafficDetailServices(spec: TrafficDetailSpec, deps: Traff
           return {
             videoId: video.videoId,
             publishedAt: video.publishedAt as string,
+            // BL-282: the video's content format; null = unknown.
+            contentFormat: video.contentFormat ?? null,
             window: { start: windowStart, end: windowEnd },
             coverage: state?.collectedThrough
               ? { from: state.rangeStart, through: state.collectedThrough, collectedAt: state.collectedAt ? state.collectedAt.toISOString() : null }
@@ -433,8 +469,25 @@ export function createTrafficDetailServices(spec: TrafficDetailSpec, deps: Traff
             lastError: state?.lastError ?? null,
             rows: current.map(({ detail, views, estimatedMinutesWatched }) => ({ detail, views, estimatedMinutesWatched })).sort(byViews),
           };
-        }),
-      };
+        });
+      // BL-282: unknowns counted over every listed video BEFORE the filter (a filtered answer shows what it may miss).
+      const unknownFormatVideos = listed.filter((video) => video.contentFormat === null).length;
+      if (parsed.contentFormat) {
+        const format = parsed.contentFormat;
+        return {
+          channelId: parsed.channelId,
+          videos: listed.filter((video) => matchesContentFormat(video.contentFormat, format)),
+          contentFormat: format,
+          unknownFormatVideos,
+        };
+      }
+      const byFormat = Object.fromEntries(
+        CONTENT_FORMAT_BUCKETS.map((bucket) => {
+          const inBucket = listed.filter((video) => bucketOf(video.contentFormat) === bucket);
+          return [bucket, { videos: inBucket.length, rows: sumDetails(inBucket.map((video) => video.rows)) }];
+        })
+      ) as TrafficDetailsByFormat;
+      return { channelId: parsed.channelId, videos: listed, byFormat, unknownFormatVideos };
     },
   };
 }

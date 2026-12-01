@@ -1,6 +1,7 @@
 import { YOUTUBE_ANALYTICS_READ_SCOPE } from "@/lib/auth";
 import { z } from "zod";
 import { calendarDateSchema } from "@/lib/shared-domain";
+import { CONTENT_FORMAT_BUCKETS, CONTENT_FORMAT_FILTERS, bucketOf, matchesContentFormat, type ByFormat, type ContentFormatFilter } from "@/lib/content-format";
 import { DomainError, type ChannelBreakdownKind, type GetChannelBreakdownResult, CHANNEL_BREAKDOWN_PRESETS, type ResolvedCredentials } from "./contracts";
 import { getChannelBreakdownInputSchema, getChannelBreakdownOutputSchema, parseWithSchema } from "./schemas";
 import { isRangeFullyCovered } from "./data-quality";
@@ -223,8 +224,13 @@ export const listStoredBreakdownsInputSchema = z
     startDate: isoDate,
     endDate: isoDate,
     groupBy: z.enum(["total", "day"]).optional(),
+    /** BL-282: only the videos of this content format (`unknown`: not labelled yet); with `videoIds` only. */
+    contentFormat: z.enum(CONTENT_FORMAT_FILTERS).optional(),
   })
   .strict()
+  .refine((input) => input.contentFormat === undefined || input.videoIds !== undefined, {
+    message: "contentFormat applies to videoIds: the channel's stored breakdowns are not collected per content format yet (their byFormat is null)",
+  })
   .refine((input) => input.startDate <= input.endDate, { message: "startDate must not be after endDate" })
   .refine((input) => Date.parse(`${input.endDate}T00:00:00Z`) - Date.parse(`${input.startDate}T00:00:00Z`) <= (MAX_BREAKDOWN_READ_DAYS - 1) * 86_400_000, {
     message: `at most ${MAX_BREAKDOWN_READ_DAYS} days`,
@@ -245,7 +251,17 @@ export type ListStoredBreakdownsResult = {
   endDate: string;
   groupBy: "total" | "day";
   channel?: StoredBreakdownSubject;
-  videos?: Array<StoredBreakdownSubject & { videoId: string; publishedAt: string; window: { start: string; end: string } }>;
+  videos?: Array<StoredBreakdownSubject & { videoId: string; publishedAt: string; contentFormat: "shorts" | "live" | "regular" | null; window: { start: string; end: string } }>;
+  /** BL-282: echo of the `contentFormat` filter (only that format's videos are listed). */
+  contentFormat?: ContentFormatFilter;
+  /**
+   * BL-282: videos form without a filter -- per format the listed videos and their stored rows summed per value (per day and value
+   * with `groupBy: day`). Channel form: null (`byFormatReason: not_collected_per_format`; the channel rows hold every format).
+   */
+  byFormat?: ByFormat<{ videos: number; trafficSources: BreakdownReadRow[]; devices: BreakdownReadRow[] }> | null;
+  byFormatReason?: "not_collected_per_format";
+  /** BL-282: videos form -- listed videos without a format, counted before any filter. */
+  unknownFormatVideos?: number;
 };
 
 function userIdOf(credentialRef: unknown): string | null {
@@ -267,9 +283,16 @@ function shapeRows(rows: StoredBreakdownRow[], kind: BreakdownKind, groupBy: "to
   const label = LABEL_OF[kind];
   const byViews = (a: BreakdownReadRow, b: BreakdownReadRow) => (b.views ?? -1) - (a.views ?? -1) || a.value.localeCompare(b.value);
   if (groupBy === "day") {
-    return rows
-      .map((row) => ({ day: row.day, value: row.value, label: label([row.value]), views: row.views, estimatedMinutesWatched: row.estimatedMinutesWatched }))
-      .sort((a, b) => a.day.localeCompare(b.day) || byViews(a, b));
+    // One stored row per subject, day and value; rows of several subjects (BL-282 byFormat) are summed per day and value.
+    const days = new Map<string, BreakdownReadRow>();
+    for (const row of rows) {
+      const key = `${row.day}\u0000${row.value}`;
+      const day = days.get(key) ?? { day: row.day, value: row.value, label: label([row.value]), views: null, estimatedMinutesWatched: null };
+      day.views = addOrNull(day.views, row.views);
+      day.estimatedMinutesWatched = addOrNull(day.estimatedMinutesWatched, row.estimatedMinutesWatched);
+      days.set(key, day);
+    }
+    return [...days.values()].sort((a, b) => (a.day as string).localeCompare(b.day as string) || byViews(a, b));
   }
   const totals = new Map<string, BreakdownReadRow>();
   for (const row of rows) {
@@ -418,10 +441,15 @@ export function createBreakdownServices(deps: BreakdownDependencies) {
       const groupBy = parsed.groupBy ?? "total";
       const states = new Map((await deps.store.listStates(parsed.channelId)).map((state) => [state.subject, state]));
 
+      const currentRowsOf = (subject: string, rangeStart: string, rows: StoredBreakdownRow[]): StoredBreakdownRow[] => {
+        const stored = states.get(subject);
+        const state = stored && stored.rangeStart === rangeStart ? stored : undefined;
+        return state?.collectedThrough ? rows.filter((row) => row.subject === subject && row.day >= rangeStart && row.day <= (state.collectedThrough as string)) : [];
+      };
       const subjectOf = (subject: string, rangeStart: string, rows: StoredBreakdownRow[]): StoredBreakdownSubject => {
         const stored = states.get(subject);
         const state = stored && stored.rangeStart === rangeStart ? stored : undefined;
-        const current = state?.collectedThrough ? rows.filter((row) => row.subject === subject && row.day >= rangeStart && row.day <= (state.collectedThrough as string)) : [];
+        const current = currentRowsOf(subject, rangeStart, rows);
         return {
           coverage: state?.collectedThrough ? { from: state.rangeStart, through: state.collectedThrough, collectedAt: state.collectedAt ? state.collectedAt.toISOString() : null } : null,
           status: state ? state.status : "not_collected",
@@ -435,19 +463,42 @@ export function createBreakdownServices(deps: BreakdownDependencies) {
       if (!parsed.videoIds) {
         const rows = await deps.store.listRows(parsed.channelId, [CHANNEL_SUBJECT], parsed.startDate, parsed.endDate);
         const rangeStart = states.get(CHANNEL_SUBJECT)?.rangeStart ?? "";
-        return { ...base, channel: subjectOf(CHANNEL_SUBJECT, rangeStart, rows) };
+        return { ...base, channel: subjectOf(CHANNEL_SUBJECT, rangeStart, rows), byFormat: null, byFormatReason: "not_collected_per_format" };
       }
 
       const wanted = new Set(parsed.videoIds);
-      const videos = (await deps.videoStore.listVideos(parsed.channelId)).filter((video) => wanted.has(video.videoId) && hasFinalPublishDate(video));
+      const allListed = (await deps.videoStore.listVideos(parsed.channelId)).filter((video) => wanted.has(video.videoId) && hasFinalPublishDate(video));
+      // BL-282: unknowns counted over every listed video BEFORE the filter (a filtered answer shows what it may miss).
+      const unknownFormatVideos = allListed.filter((video) => (video.contentFormat ?? null) === null).length;
+      const videos = parsed.contentFormat ? allListed.filter((video) => matchesContentFormat(video.contentFormat ?? null, parsed.contentFormat!)) : allListed;
       const rows = await deps.store.listRows(parsed.channelId, videos.map((video) => video.videoId), parsed.startDate, parsed.endDate);
+      const byFormat = parsed.contentFormat
+        ? undefined
+        : (Object.fromEntries(
+            CONTENT_FORMAT_BUCKETS.map((bucket) => {
+              const inBucket = videos.filter((video) => bucketOf(video.contentFormat ?? null) === bucket);
+              const bucketRows = inBucket.flatMap((video) => currentRowsOf(video.videoId, videoBreakdownWindow(video.publishedAt as string).windowStart, rows));
+              return [
+                bucket,
+                {
+                  videos: inBucket.length,
+                  trafficSources: shapeRows(bucketRows.filter((row) => row.breakdown === "traffic_source"), "traffic_source", groupBy),
+                  devices: shapeRows(bucketRows.filter((row) => row.breakdown === "device_type"), "device_type", groupBy),
+                },
+              ];
+            })
+          ) as NonNullable<ListStoredBreakdownsResult["byFormat"]>);
       return {
         ...base,
+        ...(parsed.contentFormat ? { contentFormat: parsed.contentFormat } : { byFormat }),
+        unknownFormatVideos,
         videos: videos.map((video) => {
           const window = videoBreakdownWindow(video.publishedAt as string);
           return {
             videoId: video.videoId,
             publishedAt: video.publishedAt as string,
+            // BL-282: the video's content format; null = unknown.
+            contentFormat: video.contentFormat ?? null,
             window: { start: window.windowStart, end: window.windowEnd },
             ...subjectOf(video.videoId, window.windowStart, rows),
           };

@@ -144,3 +144,16 @@ every channel's reads without a worker per channel, and nothing else.
   approves it, approves it with a note, or returns it, in the Web UI. `producer_clip_review_submit` gains an optional `approvedImageId`.
 - `producer_get_capabilities` lists `imageReviewTools`; `draftTools` gains submit and withdraw; permissions unchanged.
 - **Not changed:** the closed list of channel tools, the per-call channel scope; channel agents and the factory get none of these tools.
+
+## Amendment 11 — content format as a read dimension (BL-282, PRD-REQ-0212, owner TG 2809, 2026-12-01)
+
+- Producer API 1.40.0 / Agent API 4.32.0: the analytics reads the Producer already has gain `contentFormat` (`shorts` | `live` |
+  `regular`, null = unknown, never guessed) on video rows and a `contentFormat` filter plus a `byFormat` block on the channel analytics,
+  reach, Reporting traffic sources and video analytics reads (`docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md`). Two sources: the
+  channel's daily totals per YouTube Analytics `creatorContentType` (`channel_format_metrics_daily`) and a per-video label
+  (`videos.content_format`, from the same dimension or a broadcast this app ran), joined on read.
+- Both are own-channel Analytics reads through the read gateway during the existing collection (III.E.4.b, device-local); the labelled
+  all-formats totals stay in every answer.
+- Stage 2 (same versions): `producer_portfolio_overview` and `producer_upload_milestones` gain per-format blocks (`byFormat`) from the
+  same stored data; `producer_upload_milestones` an optional `contentFormat` filter. Still local reads only.
+- **Not changed:** no new tool, writer, gateway, role or permission; the closed list of channel tools and the per-call channel scope.

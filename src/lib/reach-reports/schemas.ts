@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CONTENT_FORMAT_FILTERS } from "@/lib/content-format";
 import { parseWithSchema } from "@/lib/shared-domain";
 import { credentialRefSchema } from "@/lib/video-metadata/schemas";
 
@@ -34,6 +35,8 @@ export const getChannelReachInputObjectSchema = z
     videoId: z.string().min(1).max(64).optional(),
     /** `video_day`: also return one row per video per day (`videoDaily`), instead of one call per day or per video. */
     groupBy: z.enum(["video_day"]).optional(),
+    /** BL-282: only the rows of videos with this content format (`unknown`: format not known, or the video is not in this copy). */
+    contentFormat: z.enum(CONTENT_FORMAT_FILTERS).optional(),
   })
   .strict();
 
@@ -90,6 +93,8 @@ export const getReportingTrafficSourcesInputObjectSchema = z
     videoId: z.string().min(1).max(64).optional(),
     /** `video_day`: also return the stored rows per video, day and code (`videoDaily`). */
     groupBy: z.enum(["video_day"]).optional(),
+    /** BL-282: only the rows of videos with this content format (`unknown` also holds the channel-level and deleted-video remainder). */
+    contentFormat: z.enum(CONTENT_FORMAT_FILTERS).optional(),
   })
   .strict();
 
