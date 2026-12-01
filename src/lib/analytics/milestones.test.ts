@@ -413,3 +413,30 @@ test("BL-282: a milestone row carries its video's contentFormat (shorts), and nu
   const { milestones } = await services.listVideoMilestones({ channelId: "UC_ours", milestone: 7 });
   assert.deepEqual(milestones.map((m) => [m.videoId, m.contentFormat]), [["v1", "shorts"], ["v2", null]]);
 });
+
+// BL-282 stage 2 (PRD-REQ-0212 "a group must hold only one format"; review of stage 1: unknowns counted before the filter). Every
+// collected milestone of this fixture is 340 views / 1500 minutes (TOTALS); v1 is labelled shorts, v2 is not labelled.
+test("BL-282: byFormat per milestone never mixes formats; contentFormat keeps one format and still counts the unknown videos", async () => {
+  const db = await freshDb();
+  const { services, videos } = setup(db);
+  (videos[0] as { contentFormat?: string | null }).contentFormat = "shorts";
+  await services.collectDueMilestones(RUN);
+  const all = await services.listVideoMilestones({ channelId: "UC_ours", milestone: 7 });
+  const empty = { videos: 0, milestones: [{ milestoneDays: 7, collected: 0, views: null, estimatedMinutesWatched: null }] };
+  assert.deepEqual(all.byFormat, {
+    shorts: { videos: 1, milestones: [{ milestoneDays: 7, collected: 1, views: 340, estimatedMinutesWatched: 1500 }] },
+    live: empty,
+    regular: empty,
+    unknown: { videos: 1, milestones: [{ milestoneDays: 7, collected: 1, views: 340, estimatedMinutesWatched: 1500 }] },
+  });
+  assert.equal(all.unknownFormatVideos, 1);
+  const shorts = await services.listVideoMilestones({ channelId: "UC_ours", milestone: 7, contentFormat: "shorts" });
+  assert.deepEqual(shorts.milestones.map((m) => m.videoId), ["v1"]);
+  assert.equal(shorts.contentFormat, "shorts");
+  assert.equal(shorts.byFormat, undefined);
+  assert.equal(shorts.unknownFormatVideos, 1);
+  const regular = await services.listVideoMilestones({ channelId: "UC_ours", contentFormat: "regular" });
+  assert.deepEqual(regular.milestones, []);
+  // Not a format: refused by the input schema.
+  await assert.rejects(services.listVideoMilestones({ channelId: "UC_ours", contentFormat: "video" }));
+});

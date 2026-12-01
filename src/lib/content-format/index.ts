@@ -187,3 +187,52 @@ export function splitReachByFormat(
   }
   return { byFormat, unknownFormatVideos: acc.unknown.videos.size };
 }
+
+/** Every item in its format's bucket (null = `unknown`); every bucket present. */
+export function groupByContentFormat<T>(items: readonly T[], formatOf: (item: T) => ContentFormat | null | undefined): ByFormat<T[]> {
+  const out = {} as ByFormat<T[]>;
+  for (const bucket of CONTENT_FORMAT_BUCKETS) out[bucket] = [];
+  for (const item of items) out[bucketOf(formatOf(item))].push(item);
+  return out;
+}
+
+export type MilestoneFormatSummary = {
+  /** Distinct videos of this format among the items. */
+  videos: number;
+  /** Per milestone (7, 28, ...): how many are collected, and the sums of their window views and watch minutes (null when none). */
+  milestones: Array<{ milestoneDays: number; collected: number; views: number | null; estimatedMinutesWatched: number | null }>;
+};
+
+/**
+ * Milestones per format (PRD-REQ-0212 "a group must hold only one format"): only collected milestones are summed; averages are never
+ * summed (a reader divides by `collected`). Every bucket and every milestone in `milestoneDays` is present.
+ */
+export function summarizeMilestonesByFormat(
+  items: ReadonlyArray<{
+    videoId: string;
+    contentFormat: ContentFormat | null;
+    milestoneDays: number;
+    collected: boolean;
+    views: number | null;
+    estimatedMinutesWatched: number | null;
+  }>,
+  milestoneDays: readonly number[],
+): ByFormat<MilestoneFormatSummary> {
+  const groups = groupByContentFormat(items, (item) => item.contentFormat);
+  const out = {} as ByFormat<MilestoneFormatSummary>;
+  for (const bucket of CONTENT_FORMAT_BUCKETS) {
+    const group = groups[bucket];
+    out[bucket] = {
+      videos: new Set(group.map((item) => item.videoId)).size,
+      milestones: milestoneDays.map((days) => {
+        const collected = group.filter((item) => item.milestoneDays === days && item.collected);
+        const sum = (pick: (item: (typeof collected)[number]) => number | null) => {
+          const values = collected.map(pick).filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+          return values.length === 0 ? null : values.reduce((total, value) => total + value, 0);
+        };
+        return { milestoneDays: days, collected: collected.length, views: sum((item) => item.views), estimatedMinutesWatched: sum((item) => item.estimatedMinutesWatched) };
+      }),
+    };
+  }
+  return out;
+}

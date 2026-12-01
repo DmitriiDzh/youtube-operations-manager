@@ -1,6 +1,6 @@
 import type { ProducerSession } from "@/mcp/server";
 import { runInAgentSession } from "@/lib/agent-session";
-import { MILESTONE_DAYS, hasFinalPublishDate, isMilestoneDue, milestoneWindow } from "@/lib/analytics";
+import { MILESTONE_DAYS, hasFinalPublishDate, isMilestoneDue, mergeRanges, milestoneWindow } from "@/lib/analytics";
 import { createAgentProposalSubmitCore } from "@/lib/agent-proposals";
 import { createChannelConnectionsCore, resolveConnectedChannelUser } from "@/lib/channel-connections";
 import { createVideoThumbnailsCore } from "@/lib/video-thumbnails";
@@ -9,8 +9,11 @@ import {
   getLatestChannelMetricCollectedAt,
   getStoredChannel,
   insertProducerCallLogEntry,
+  listChannelFormatCoverage,
+  listChannelFormatMetricsInRange,
   listChannelMetricsInRange,
   listStoredVideosByChannel,
+  listVideoContentFormatStates,
   listVideoMilestoneTotals,
 } from "@/lib/db";
 import { createPortfolioOverviewServices, createUploadMilestonesServices } from "@/lib/portfolio-overview";
@@ -72,6 +75,12 @@ export function createProducerSessionDeps(
         getStoredChannel(channel.channelId),
         getLatestChannelMetricCollectedAt(channel.channelId),
       ]);
+      // BL-282: the per-format channel days and labels, isolated -- a failed read leaves `byFormat` null, the rest of the row stands.
+      const formats = await Promise.all([
+        listChannelFormatMetricsInRange(channel.channelId, range),
+        listChannelFormatCoverage(channel.channelId),
+        listVideoContentFormatStates(channel.channelId),
+      ]).catch(() => null);
       return {
         channelId: channel.channelId,
         title: channel.title,
@@ -82,6 +91,10 @@ export function createProducerSessionDeps(
         videoPublishedAt: videos.map((video) => video.publishedAt),
         lastVideoSyncAt: stored?.lastSyncedAt ?? null,
         lastAnalyticsCollectedAt,
+        formats: formats ? { rows: formats[0], coveredRanges: mergeRanges(formats[1]) } : null,
+        reachByFormat: reach?.byFormat ?? null,
+        videoFormats: videos.map((video) => ({ publishedAt: video.publishedAt, contentFormat: video.contentFormat ?? null })),
+        unknownFormatVideos: formats ? formats[2].filter((video) => !video.removed && video.contentFormat === null).length : null,
       };
     },
   });
@@ -103,6 +116,7 @@ export function createProducerSessionDeps(
         privacyStatus: video.privacyStatus ?? null,
         liveBroadcastContent: video.liveBroadcastContent ?? null,
         durationSeconds: video.durationSeconds ?? null,
+        contentFormat: video.contentFormat ?? null,
       }));
     },
     listStoredMilestones: (channelId, videoIds) => listVideoMilestoneTotals(channelId, videoIds),
