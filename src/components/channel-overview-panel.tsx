@@ -15,7 +15,8 @@ import { useTopVideos } from "./use-top-videos";
 import { VideoPerformanceTable } from "./video-performance-table";
 import { useUiText } from "./ui-text-provider";
 import { FormatCharts } from "./format-charts";
-import { CHARTED_FORMATS, FORMAT_NAME_KEYS } from "./content-format-ui";
+import { CHARTED_FORMATS, FORMAT_NAME_KEYS, FormatViewToggle } from "./content-format-ui";
+import { DEFAULT_FORMAT_VIEW, splitState, type FormatView } from "./content-format-model";
 import type { ChannelFormatOverviewView } from "@/lib/analytics/overview-view";
 import type { ContentFormatFilter } from "@/lib/content-format";
 
@@ -79,7 +80,6 @@ type ChannelOverview = {
 };
 
 /** BL-282 (AC15): the page opens on the per-format charts; the all-formats chart is its own, labelled view. */
-type ChartView = "byFormat" | "allFormats";
 
 type DataQualityReport = {
   coveredDates: string[];
@@ -123,7 +123,17 @@ function FormatCardValues({
   const { t, formatNumber, language } = useUiText();
   const valueOf = (format: (typeof CHARTED_FORMATS)[number]): string => {
     if (metric === "impressions" || metric === "ctr") {
-      const split = reachReady ? reach?.byFormat?.[format] : undefined;
+      // Review of stage 2: until some video is labelled every one sits in `unknown`, so a format's impressions are unknown -- a dash, never 0.
+      const state = reach
+        ? splitState({
+            failed: false,
+            reportsReady: reach.state === "ready",
+            byFormatPresent: Boolean(reach.byFormat),
+            knownAmounts: CHARTED_FORMATS.map((f) => reach.byFormat?.[f].videos ?? null),
+            unknownFormatVideos: reach.unknownFormatVideos,
+          })
+        : "load_failed";
+      const split = reachReady && state === "ready" ? reach?.byFormat?.[format] : undefined;
       if (!split) return "—";
       return metric === "impressions" ? formatImpressions(split.impressions, language) : formatCtr(split.ctr, language);
     }
@@ -161,7 +171,7 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
   const [overviewError, setOverviewError] = useState<string | null>(null);
 
   const [granularity, setGranularity] = useState<Granularity>("day");
-  const [chartView, setChartView] = useState<ChartView>("byFormat");
+  const [chartView, setChartView] = useState<FormatView>(DEFAULT_FORMAT_VIEW);
   const [tableFormat, setTableFormat] = useState<ContentFormatFilter | "all">("all");
   const [refreshingLive, setRefreshingLive] = useState(false);
   const [coverageReloadKey, setCoverageReloadKey] = useState(0);
@@ -480,20 +490,7 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
             </p>
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex gap-1 rounded-lg border border-zinc-800 bg-zinc-900 p-1" role="group" aria-label={t("formats.view.label")}>
-              {(["byFormat", "allFormats"] as const).map((view) => (
-                <button
-                  key={view}
-                  onClick={() => setChartView(view)}
-                  aria-pressed={chartView === view}
-                  className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-                    chartView === view ? "bg-indigo-600 text-white" : "text-zinc-400 hover:text-zinc-200"
-                  }`}
-                >
-                  {t(view === "byFormat" ? "formats.view.byFormat" : "formats.view.allFormats")}
-                </button>
-              ))}
-            </div>
+            <FormatViewToggle value={chartView} onChange={setChartView} />
             <p className="text-xs text-zinc-500">{t(chartView === "byFormat" ? "formats.cardsCaptionByFormat" : "formats.cardsCaption")}</p>
           </div>
           <div ref={metricCardsRef} className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-zinc-800 bg-zinc-800 sm:grid-cols-3 lg:grid-cols-5">

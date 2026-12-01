@@ -9,7 +9,8 @@ import { labelTrafficSource } from "@/lib/analytics/breakdown-labels";
 import { useTopVideos } from "./use-top-videos";
 import { ReachPanel } from "./reach-panel";
 import { FormatTrafficSources } from "./format-traffic-sources";
-import { FORMAT_NAME_KEYS, FormatFilterSelect } from "./content-format-ui";
+import { FORMAT_NAME_KEYS, FormatFilterSelect, FormatViewToggle } from "./content-format-ui";
+import { DEFAULT_FORMAT_VIEW, contentTabCards, type FormatView } from "./content-format-model";
 import type { ContentFormatFilter } from "@/lib/content-format";
 import { LoadingIndicator } from "./operation-progress";
 import { useUiText } from "./ui-text-provider";
@@ -35,6 +36,9 @@ export function ContentAnalyticsPanel() {
   const [loadingChannel, setLoadingChannel] = useState(true);
   const [periodDays, setPeriodDays] = useState<number>(28);
   const [topFormat, setTopFormat] = useState<ContentFormatFilter | "all">("all");
+  // BL-282 (owner rule, review of stage 2): the tab opens per format; the combined Reach and traffic cards only in «All formats».
+  const [view, setView] = useState<FormatView>(DEFAULT_FORMAT_VIEW);
+  const cards = contentTabCards(view);
   const { topVideos, loading: loadingTopVideos } = useTopVideos(channel?.channelId ?? null, periodDays, 10, topFormat);
 
   const [selectedVideoId, setSelectedVideoId] = useState<string | null>(null);
@@ -119,19 +123,26 @@ export function ContentAnalyticsPanel() {
         </div>
       </div>
 
-      <ReachPanel channelId={channel.channelId} periodDays={periodDays} />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <FormatViewToggle value={view} onChange={setView} />
+        <p className="text-xs text-zinc-500">{t(view === "byFormat" ? "formats.contentCaptionByFormat" : "formats.contentCaptionAllFormats")}</p>
+      </div>
 
-      <FormatTrafficSources channelId={channel.channelId} periodDays={periodDays} />
+      <ReachPanel channelId={channel.channelId} periodDays={periodDays} view={cards.includes("reachByFormat") ? "byFormat" : "allFormats"} />
 
-      <AnalyticsBreakdownCard
-        channelId={channel.channelId}
-        periodDays={periodDays}
-        breakdown="trafficSources"
-        title={t("formats.trafficAllFormats")}
-        metricName="views"
-        labelFor={labelTrafficSource}
-        formatValue={(v) => t("chart.value.views", { count: v })}
-      />
+      {cards.includes("trafficByFormat") && <FormatTrafficSources channelId={channel.channelId} periodDays={periodDays} />}
+
+      {cards.includes("trafficAllFormats") && (
+        <AnalyticsBreakdownCard
+          channelId={channel.channelId}
+          periodDays={periodDays}
+          breakdown="trafficSources"
+          title={t("formats.trafficAllFormats")}
+          metricName="views"
+          labelFor={labelTrafficSource}
+          formatValue={(v) => t("chart.value.views", { count: v })}
+        />
+      )}
 
       <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">

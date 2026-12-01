@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { computeDefaultPeriodRange } from "@/lib/analytics/period";
 import type { UiTextKey } from "@/lib/ui-text";
 import { CHARTED_FORMATS, FORMAT_NAME_KEYS } from "./content-format-ui";
+import { SPLIT_STATE_KEYS, splitState } from "./content-format-model";
 import { LoadingIndicator } from "./operation-progress";
 import { useUiText } from "./ui-text-provider";
 
@@ -26,7 +27,7 @@ const NAMED_CODES = new Set([0, 1, 3, 4, 5, 7, 8, 9, 11, 14, 17, 18, 19, 20, 23,
  */
 export function FormatTrafficSources({ channelId, periodDays }: { channelId: string; periodDays: number }) {
   const { t, formatNumber } = useUiText();
-  const [loaded, setLoaded] = useState<{ key: string; answer: TrafficAnswer | null } | null>(null);
+  const [loaded, setLoaded] = useState<{ key: string; answer: TrafficAnswer | null; errorCode?: string | null } | null>(null);
   const latest = useRef(0);
   const key = `${channelId}:${periodDays}`;
 
@@ -36,8 +37,9 @@ export function FormatTrafficSources({ channelId, periodDays }: { channelId: str
     void (async () => {
       try {
         const res = await fetch(`/api/channels/${encodeURIComponent(channelId)}/reach/traffic-sources?startDate=${startDate}&endDate=${endDate}`);
-        const answer = res.ok ? ((await res.json()) as TrafficAnswer) : null;
-        if (requestId === latest.current) setLoaded({ key: `${channelId}:${periodDays}`, answer });
+        const body = (await res.json().catch(() => null)) as (TrafficAnswer & { error?: string }) | null;
+        const answer = res.ok ? body : null;
+        if (requestId === latest.current) setLoaded({ key: `${channelId}:${periodDays}`, answer, errorCode: res.ok ? null : (body?.error ?? null) });
       } catch {
         if (requestId === latest.current) setLoaded({ key: `${channelId}:${periodDays}`, answer: null });
       }
@@ -45,7 +47,19 @@ export function FormatTrafficSources({ channelId, periodDays }: { channelId: str
   }, [channelId, periodDays]);
 
   const current = loaded && loaded.key === key ? loaded : null;
-  const byFormat = current?.answer?.state === "ready" ? current.answer.byFormat : undefined;
+  const answer = current?.answer ?? null;
+  // Review of stage 2: an empty split says why -- unreadable labels, nothing labelled yet, no Reporting files, a failed request.
+  const state = current
+    ? splitState({
+        failed: !answer,
+        errorCode: current.errorCode,
+        reportsReady: answer?.state === "ready",
+        byFormatPresent: Boolean(answer?.byFormat),
+        knownAmounts: CHARTED_FORMATS.map((format) => answer?.byFormat?.[format].views ?? null),
+        unknownFormatVideos: answer?.unknownFormatVideos,
+      })
+    : null;
+  const byFormat = state === "ready" ? answer?.byFormat : undefined;
   const sourceName = (code: number) =>
     NAMED_CODES.has(code) ? t(`formats.traffic.code.${code}` as UiTextKey) : t("formats.traffic.otherCode", { code: String(code) });
 
@@ -56,7 +70,7 @@ export function FormatTrafficSources({ channelId, periodDays }: { channelId: str
       {!current ? (
         <LoadingIndicator className="text-sm text-zinc-500" />
       ) : !byFormat ? (
-        <p className="text-sm text-zinc-500">{t("formats.traffic.empty")}</p>
+        <p className="text-sm text-zinc-500">{t(SPLIT_STATE_KEYS[state === "ready" || state === null ? "load_failed" : state])}</p>
       ) : (
         <>
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
@@ -96,7 +110,7 @@ export function FormatTrafficSources({ channelId, periodDays }: { channelId: str
           </div>
           {(byFormat.unknown.views ?? 0) > 0 && (
             <p className="mt-2 text-xs text-zinc-500">
-              {t(FORMAT_NAME_KEYS.unknown)}: {t("chart.value.views", { count: byFormat.unknown.views ?? 0 })}
+              {t("formats.traffic.unknownLine", { name: t(FORMAT_NAME_KEYS.unknown), views: t("chart.value.views", { count: byFormat.unknown.views ?? 0 }) })}
             </p>
           )}
         </>

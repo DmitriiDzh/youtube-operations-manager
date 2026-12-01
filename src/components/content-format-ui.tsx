@@ -2,6 +2,7 @@
 
 import type { ContentFormatBucket, ContentFormatFilter } from "@/lib/content-format";
 import type { UiTextKey } from "@/lib/ui-text";
+import type { FormatView } from "./content-format-model";
 import { useUiText } from "./ui-text-provider";
 
 /**
@@ -44,6 +45,31 @@ export function FormatFilterSelect({
           }`}
         >
           {t(option.labelKey)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * BL-282: the «By format / All formats» switch of the Overview and the Content tab (both open per format, `DEFAULT_FORMAT_VIEW`); the
+ * combined totals appear only in «All formats».
+ */
+export function FormatViewToggle({ value, onChange }: { value: FormatView; onChange: (value: FormatView) => void }) {
+  const { t } = useUiText();
+  return (
+    <div className="flex gap-1 rounded-lg border border-zinc-800 bg-zinc-900 p-1" role="group" aria-label={t("formats.view.label")}>
+      {(["byFormat", "allFormats"] as const).map((view) => (
+        <button
+          key={view}
+          type="button"
+          onClick={() => onChange(view)}
+          aria-pressed={value === view}
+          className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+            value === view ? "bg-indigo-600 text-white" : "text-zinc-400 hover:text-zinc-200"
+          }`}
+        >
+          {t(view === "byFormat" ? "formats.view.byFormat" : "formats.view.allFormats")}
         </button>
       ))}
     </div>

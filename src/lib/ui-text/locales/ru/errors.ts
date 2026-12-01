@@ -72,7 +72,7 @@ export const errors: Record<keyof typeof en, string> = {
   "errors.reporting_download_rejected": "Адрес загрузки отчёта не принят.",
   "errors.analytics_reads_disabled": "Чтение из YouTube Analytics API выключено в Настройках.",
   "errors.analytics_data_current": "Данные аналитики на сегодня уже актуальны.",
-  "errors.content_format_unavailable": "Данные по форматам за этот период пока недоступны.",
+  "errors.content_format_unavailable": "Не удалось прочитать форматы видео, поэтому данные по форматам сейчас не показать.",
   "errors.youtube_quota_exceeded": "Квота YouTube API на сегодня исчерпана. Она обновится в полночь по тихоокеанскому времени.",
   "errors.quota_insufficient": "Оставшейся квоты YouTube не хватит на этот запуск.",
   "errors.quota_unknown": "Не удаётся узнать остаток квоты YouTube.",

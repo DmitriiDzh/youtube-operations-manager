@@ -6,11 +6,20 @@ import type { ChannelFormatOverviewView } from "@/lib/analytics/overview-view";
 import type { UiTextKey } from "@/lib/ui-text";
 import { AnalyticsLineChart, type LineChartPoint } from "./analytics-line-chart";
 import { CHARTED_FORMATS, FORMAT_NAME_KEYS } from "./content-format-ui";
+import { SPLIT_STATE_KEYS, splitState, type SplitState } from "./content-format-model";
 import { useUiText } from "./ui-text-provider";
 
 export type FormatChartMetric = "views" | "watchTimeHours" | "subscribers" | "impressions" | "ctr";
 
-type ReachByFormat = Record<(typeof CHARTED_FORMATS)[number], { state: string; daily: Array<{ date: string; impressions: number; ctr: number | null }>; totals: { impressions: number; ctr: number | null } } | null>;
+type ReachAnswer = {
+  state: string;
+  daily: Array<{ date: string; impressions: number; ctr: number | null }>;
+  totals: { impressions: number; ctr: number | null };
+  videos: Array<{ videoId: string }>;
+  unknownFormatVideos?: number;
+};
+/** Per charted format: its stored Reach answer, or the failed request's error code (null when none came back). */
+type ReachByFormat = Record<(typeof CHARTED_FORMATS)[number], ReachAnswer | { failed: true; errorCode: string | null }>;
 
 const UNAVAILABLE_KEYS: Record<"not_collected" | "partially_collected" | "query_failed", UiTextKey> = {
   not_collected: "formats.unavailable.not_collected",
@@ -44,13 +53,14 @@ export function FormatCharts({
   const { t, formatNumber } = useUiText();
   const reachMetric = metric === "impressions" || metric === "ctr";
   const reach = useReachByFormat(channelId, periodDays, reachMetric);
+  const reachSplit = useMemo(() => reachSplitState(reach), [reach]);
 
   const series = useMemo(() => {
     const out = {} as Record<(typeof CHARTED_FORMATS)[number], { points: LineChartPoint[]; total: number | null; hasData: boolean }>;
     for (const format of CHARTED_FORMATS) {
       if (reachMetric) {
         const r = reach?.[format];
-        if (!r || r.state !== "ready") {
+        if (!r || "failed" in r || r.state !== "ready" || reachSplit !== "ready") {
           out[format] = { points: [], total: null, hasData: false };
           continue;
         }
@@ -76,9 +86,9 @@ export function FormatCharts({
       };
     }
     return out;
-  }, [formats, metric, reach, reachMetric]);
+  }, [formats, metric, reach, reachMetric, reachSplit]);
 
-  const reachReady = !reachMetric || CHARTED_FORMATS.some((format) => reach?.[format]?.state === "ready");
+  const reachReady = !reachMetric || reachSplit === "ready";
   const unavailable = !reachMetric && (!formats || formats.formats === null);
   const unknown = formats?.formats?.unknown.totals ?? null;
 
@@ -88,8 +98,8 @@ export function FormatCharts({
         <p className="rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2 text-sm text-zinc-400">
           {t(UNAVAILABLE_KEYS[formats?.reason ?? "not_collected"] ?? "formats.unavailable.not_collected")}
         </p>
-      ) : !reachReady ? (
-        <p className="rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2 text-sm text-zinc-400">{t("formats.reach.notReady")}</p>
+      ) : reachMetric && reachSplit !== "ready" && reachSplit !== null ? (
+        <p className="rounded-lg border border-zinc-800 bg-zinc-950/40 px-3 py-2 text-sm text-zinc-400">{t(SPLIT_STATE_KEYS[reachSplit])}</p>
       ) : null}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
         {CHARTED_FORMATS.map((format) => {
@@ -141,9 +151,11 @@ function useReachByFormat(channelId: string, periodDays: number, enabled: boolea
             const res = await fetch(
               `/api/channels/${encodeURIComponent(channelId)}/reach?startDate=${startDate}&endDate=${endDate}&contentFormat=${format}`
             );
-            return [format, res.ok ? await res.json() : null] as const;
+            if (res.ok) return [format, (await res.json()) as ReachAnswer] as const;
+            const body = (await res.json().catch(() => null)) as { error?: string } | null;
+            return [format, { failed: true as const, errorCode: body?.error ?? null }] as const;
           } catch {
-            return [format, null] as const;
+            return [format, { failed: true as const, errorCode: null }] as const;
           }
         })
       );
@@ -151,4 +163,23 @@ function useReachByFormat(channelId: string, periodDays: number, enabled: boolea
     })();
   }, [channelId, periodDays, enabled]);
   return loaded && loaded.key === key ? loaded.value : null;
+}
+
+/**
+ * Review of stage 2: why the per-format impressions / CTR are empty (null while loading). Unreadable labels, nothing labelled yet, no
+ * Reach files and a failed request each say so; the three filtered answers share one `unknownFormatVideos` (counted before the filter).
+ */
+function reachSplitState(reach: ReachByFormat | null): SplitState | null {
+  if (!reach) return null;
+  const answers = CHARTED_FORMATS.map((format) => reach[format]);
+  const failure = answers.find((answer): answer is { failed: true; errorCode: string | null } => "failed" in answer);
+  const ready = answers.filter((answer): answer is ReachAnswer => !("failed" in answer));
+  return splitState({
+    failed: Boolean(failure),
+    errorCode: failure?.errorCode ?? null,
+    reportsReady: ready.length === answers.length && ready.every((answer) => answer.state === "ready"),
+    byFormatPresent: true,
+    knownAmounts: ready.map((answer) => answer.videos.length),
+    unknownFormatVideos: ready[0]?.unknownFormatVideos ?? 0,
+  });
 }

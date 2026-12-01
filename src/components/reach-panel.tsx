@@ -10,6 +10,9 @@ import { AnalyticsLineChart } from "./analytics-line-chart";
 import { ReachStatusBlock, type ReachStatusData } from "./reach-status-block";
 import { useVideoTitles } from "./use-video-titles";
 import { useUiText } from "./ui-text-provider";
+import type { ContentFormatFilter } from "@/lib/content-format";
+import { CHARTED_FORMATS, FORMAT_NAME_KEYS, FormatFilterSelect } from "./content-format-ui";
+import { SPLIT_STATE_KEYS, splitState, type FormatView } from "./content-format-model";
 
 type ReachState = "no_job" | "waiting_for_first_report" | "ready";
 
@@ -23,6 +26,9 @@ type ReachData = {
   /** Only on a `groupBy=video_day` read: the stored rows, one per video per day. */
   videoDaily?: Array<{ videoId: string; date: string; impressions: number; ctr: number | null }>;
   videoDailyTruncated?: boolean;
+  /** BL-282: the rows split by each video's stored format (absent when the labels could not be read). */
+  byFormat?: Record<"shorts" | "live" | "regular" | "unknown", { impressions: number; ctr: number | null; videos: number }>;
+  unknownFormatVideos?: number;
 };
 
 type SyncOutcome =
@@ -35,7 +41,7 @@ type SyncOutcome =
  * of the Analytics tab keeps working when Reporting reads are off or this fails (AGENTS.md §M). An empty result is
  * never shown as zero: the card says whether there is no job, a job still waiting for Google's first file, or data.
  */
-export function ReachPanel({ channelId, periodDays }: { channelId: string; periodDays: number }) {
+export function ReachPanel({ channelId, periodDays, view }: { channelId: string; periodDays: number; view: FormatView }) {
   const { t, formatNumber, language } = useUiText();
   const formatCtrPercent = (v: number) => t("chart.value.ctrShort", { value: formatNumber(v, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) });
   const op = useOperation();
@@ -53,6 +59,46 @@ export function ReachPanel({ channelId, periodDays }: { channelId: string; perio
   const detailKey = `${channelId}:${selectedVideoId}:${periodDays}`;
   const videoDetail = detailState && detailState.key === detailKey ? detailState.data : null;
   const videoDetailError = detailState?.key === detailKey && detailState.data === null;
+  // BL-282 (review of stage 2): the per-video table's format filter. "all" uses the main read; a format re-reads the stored rows of that
+  // format's videos (the route filters BEFORE its top-videos limit, so "Shorts" lists the top Shorts, not the Shorts among the top).
+  const [tableFormat, setTableFormat] = useState<ContentFormatFilter | "all">("all");
+  const tableKey = `${channelId}:${periodDays}:${tableFormat}`;
+  const [filtered, setFiltered] = useState<{ key: string; data: ReachData | null; errorCode: string | null } | null>(null);
+  useEffect(() => {
+    if (tableFormat === "all") return;
+    let cancelled = false;
+    (async () => {
+      const key = `${channelId}:${periodDays}:${tableFormat}`;
+      try {
+        const { startDate, endDate } = computeDefaultPeriodRange(periodDays);
+        const res = await fetch(
+          `/api/channels/${encodeURIComponent(channelId)}/reach?startDate=${startDate}&endDate=${endDate}&contentFormat=${tableFormat}`
+        );
+        const body = (await res.json().catch(() => null)) as (ReachData & { error?: string }) | null;
+        if (!cancelled) setFiltered({ key, data: res.ok ? body : null, errorCode: res.ok ? null : (body?.error ?? null) });
+      } catch {
+        if (!cancelled) setFiltered({ key, data: null, errorCode: null });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [channelId, periodDays, tableFormat]);
+  const filteredCurrent = tableFormat === "all" ? null : filtered && filtered.key === tableKey ? filtered : null;
+  const tableVideos = tableFormat === "all" ? (data?.videos ?? []) : (filteredCurrent?.data?.videos ?? null);
+  const tableError =
+    tableFormat !== "all" && filteredCurrent && !filteredCurrent.data
+      ? t(SPLIT_STATE_KEYS[filteredCurrent.errorCode === "content_format_unavailable" ? "labels_unavailable" : "load_failed"])
+      : null;
+  const byFormatState = data
+    ? splitState({
+        failed: false,
+        reportsReady: data.state === "ready",
+        byFormatPresent: Boolean(data.byFormat),
+        knownAmounts: CHARTED_FORMATS.map((format) => data.byFormat?.[format].videos ?? null),
+        unknownFormatVideos: data.unknownFormatVideos,
+      })
+    : null;
 
   // Per-video drill-down (BL-120): this video's impressions and CTR day by day, from the stored rows -- one request, not one per day.
   useEffect(() => {
@@ -164,8 +210,10 @@ export function ReachPanel({ channelId, periodDays }: { channelId: string; perio
     <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
       <OperationOverlay state={op.state} onClose={op.reset} />
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        {/* BL-282: this panel sums every format; the per-format impressions / CTR are on the Overview's per-format charts. */}
-        <h4 className="text-sm font-medium text-zinc-300">{t("formats.allFormatsSuffix", { title: t("reach.title") })}</h4>
+        {/* BL-282: «By format» shows each format's impressions / CTR; the summed figures and charts only in «All formats». */}
+        <h4 className="text-sm font-medium text-zinc-300">
+          {view === "byFormat" ? t("formats.reachByFormatTitle") : t("formats.allFormatsSuffix", { title: t("reach.title") })}
+        </h4>
         <button
           onClick={syncNow}
           disabled={syncing}
@@ -188,58 +236,106 @@ export function ReachPanel({ channelId, periodDays }: { channelId: string; perio
         </p>
       ) : (
         <div className="space-y-3">
-          <div className="flex flex-wrap gap-6 text-sm">
-            <div>
-              <div className="text-xs text-zinc-500">{t("reach.impressions")}</div>
-              <div className="text-lg font-semibold text-zinc-100">{formatImpressions(data.totals.impressions, language)}</div>
-            </div>
-            <div>
-              <div className="text-xs text-zinc-500">{t("reach.ctr")}</div>
-              <div className="text-lg font-semibold text-zinc-100">{formatCtr(data.totals.ctr, language)}</div>
-            </div>
-            <div>
-              <div className="text-xs text-zinc-500">{t("reach.dataAvailable")}</div>
-              <div className="text-sm text-zinc-300">
-                {data.coverage.firstDate} &ndash; {data.coverage.lastDate}
+          {view === "byFormat" ? (
+            byFormatState !== "ready" || !data.byFormat ? (
+              <p className="text-sm text-zinc-500">{t(SPLIT_STATE_KEYS[byFormatState === "ready" || byFormatState === null ? "labels_unavailable" : byFormatState])}</p>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                {CHARTED_FORMATS.map((format) => {
+                  const bucket = data.byFormat![format];
+                  return (
+                    <section key={format} className="rounded-lg border border-zinc-800 bg-zinc-950/30 p-3" aria-label={t(FORMAT_NAME_KEYS[format])}>
+                      <h5 className="mb-2 text-sm font-medium text-zinc-200">{t(FORMAT_NAME_KEYS[format])}</h5>
+                      {bucket.videos === 0 ? (
+                        <p className="text-sm text-zinc-500">{t("formats.empty")}</p>
+                      ) : (
+                        <dl className="space-y-0.5 text-sm">
+                          <div className="flex justify-between gap-2">
+                            <dt className="text-xs text-zinc-500">{t("reach.impressions")}</dt>
+                            <dd className="font-semibold text-zinc-100">{formatImpressions(bucket.impressions, language)}</dd>
+                          </div>
+                          <div className="flex justify-between gap-2">
+                            <dt className="text-xs text-zinc-500">{t("reach.ctr")}</dt>
+                            <dd className="font-semibold text-zinc-100">{formatCtr(bucket.ctr, language)}</dd>
+                          </div>
+                          <div className="text-xs text-zinc-500">{t("formats.reach.videos", { count: bucket.videos })}</div>
+                        </dl>
+                      )}
+                    </section>
+                  );
+                })}
               </div>
-            </div>
-          </div>
-
-          {data.daily.length === 0 ? (
-            <p className="text-sm text-zinc-500">{t("reach.noDailyData")}</p>
+            )
           ) : (
             <>
-              <AnalyticsLineChart
-                data={data.daily.map((d) => ({ date: d.date, value: d.impressions }))}
-                formatValue={(v) => t("chart.value.impressions", { count: v })}
-                formatDate={(d) => formatChartDate(d, language)}
-              />
-              {data.daily.some((d) => d.ctr !== null) && (
+              <div className="flex flex-wrap gap-6 text-sm">
+                <div>
+                  <div className="text-xs text-zinc-500">{t("reach.impressions")}</div>
+                  <div className="text-lg font-semibold text-zinc-100">{formatImpressions(data.totals.impressions, language)}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-zinc-500">{t("reach.ctr")}</div>
+                  <div className="text-lg font-semibold text-zinc-100">{formatCtr(data.totals.ctr, language)}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-zinc-500">{t("reach.dataAvailable")}</div>
+                  <div className="text-sm text-zinc-300">
+                    {data.coverage.firstDate} &ndash; {data.coverage.lastDate}
+                  </div>
+                </div>
+              </div>
+
+              {data.daily.length === 0 ? (
+                <p className="text-sm text-zinc-500">{t("reach.noDailyData")}</p>
+              ) : (
                 <>
-                  <div className="text-xs text-zinc-500">{t("reach.ctrByDay")}</div>
                   <AnalyticsLineChart
-                    data={data.daily.filter((d) => d.ctr !== null).map((d) => ({ date: d.date, value: (d.ctr as number) * 100 }))}
-                    formatValue={formatCtrPercent}
+                    data={data.daily.map((d) => ({ date: d.date, value: d.impressions }))}
+                    formatValue={(v) => t("chart.value.impressions", { count: v })}
                     formatDate={(d) => formatChartDate(d, language)}
-                    colorClassName="text-emerald-400"
-                    height={120}
                   />
-                </>
-              )}
-            </>
+                  {data.daily.some((d) => d.ctr !== null) && (
+                    <>
+                      <div className="text-xs text-zinc-500">{t("reach.ctrByDay")}</div>
+                      <AnalyticsLineChart
+                        data={data.daily.filter((d) => d.ctr !== null).map((d) => ({ date: d.date, value: (d.ctr as number) * 100 }))}
+                        formatValue={formatCtrPercent}
+                        formatDate={(d) => formatChartDate(d, language)}
+                        colorClassName="text-emerald-400"
+                        height={120}
+                      />
+                    </>
+                  )}
+              </>
+          )}
+          </>
           )}
 
           {data.videos.length > 0 && (
+            <div className="flex justify-end">
+              <FormatFilterSelect value={tableFormat} onChange={setTableFormat} />
+            </div>
+          )}
+          {tableError && <p className="text-sm text-zinc-500">{tableError}</p>}
+          {data.videos.length > 0 && tableVideos === null && !tableError && <LoadingIndicator className="text-sm text-zinc-500" />}
+          {data.videos.length > 0 && tableVideos !== null && tableVideos.length === 0 && (
+            <p className="text-sm text-zinc-500">
+              {/* An empty format while some videos are unlabelled may just be "not labelled yet", never stated as "nothing". */}
+              {t((filteredCurrent?.data?.unknownFormatVideos ?? 0) > 0 && tableFormat !== "unknown" ? SPLIT_STATE_KEYS.not_labelled_yet : "formats.empty")}
+            </p>
+          )}
+          {tableVideos !== null && tableVideos.length > 0 && (
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-xs text-zinc-500">
                   <th className="py-1 font-medium">{t("reach.column.video")}</th>
+                  <th className="py-1 font-medium">{t("formats.column")}</th>
                   <th className="py-1 text-right font-medium">{t("reach.impressions")}</th>
                   <th className="py-1 text-right font-medium">{t("reach.ctrShort")}</th>
                 </tr>
               </thead>
               <tbody>
-                {data.videos.slice(0, 10).map((video) => (
+                {tableVideos.slice(0, 10).map((video) => (
                   <tr
                     key={video.videoId}
                     onClick={() => selectVideo(video.videoId)}
@@ -250,6 +346,7 @@ export function ReachPanel({ channelId, periodDays }: { channelId: string; perio
                     <td className="max-w-[26rem] truncate py-1.5" title={titles.get(video.videoId)?.title ?? video.videoId}>
                       {titles.get(video.videoId)?.title ?? <span className="font-mono text-xs">{video.videoId}</span>}
                     </td>
+                    <td className="py-1 text-xs text-zinc-400">{t(FORMAT_NAME_KEYS[titles.get(video.videoId)?.contentFormat ?? "unknown"])}</td>
                     <td className="py-1 text-right">{formatImpressions(video.impressions, language)}</td>
                     <td className="py-1 text-right">{formatCtr(video.ctr, language)}</td>
                   </tr>

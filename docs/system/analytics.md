@@ -108,7 +108,11 @@
   обычные; `src/components/format-charts.tsx`, данные в ответе маршрута обзора `formats` из `buildChannelFormatOverviewView`, живое чтение
   по форматам только по «Обновить»; показы/CTR — маршрут `reach` с `contentFormat`), общий график — отдельный вид «Все форматы»; колонка и
   фильтр формата в таблице лучших видео (`rankTopVideos`: фильтр до лимита); вкладка «Контент» — источники трафика по форматам
-  (`format-traffic-sources.tsx`, маршрут `reach/traffic-sources`). API: `byFormat` + `formatCoverage` + `unknownFormatVideos` в
+  (`format-traffic-sources.tsx`, маршрут `reach/traffic-sources`); по ревью этапа 2 вкладка «Контент» тоже открывается «По форматам»
+  (`content-format-model.ts`: `DEFAULT_FORMAT_VIEW`, `contentTabCards`), общие карточки охвата и трафика — только в «Все форматы»;
+  в «По форматам» `reach-panel.tsx` показывает показы/CTR каждого формата, а его таблица видео — колонку и фильтр формата (фильтр —
+  повторное чтение `reach` с `contentFormat`); пустые состояния различают «форматы не прочитаны», «ещё не размечены», «нет файлов
+  Reporting» и сбой (`splitState`), пока ничего не размечено, показы по форматам — прочерк, не 0. API: `byFormat` + `formatCoverage` + `unknownFormatVideos` в
   `producer_portfolio_overview` (`portfolio-overview/services.ts`); `contentFormat` у загрузок, фильтр и `byFormat` с суммами собранных окон
   в `producer_upload_milestones` и `agent_get_video_milestones` (`summarizeMilestonesByFormat`); похожие видео одного формата
   (`formatApplied`, предупреждение для неизвестного опорного); `byFormat` в новых недельных отчётах (старые читаются как были); фильтр и
