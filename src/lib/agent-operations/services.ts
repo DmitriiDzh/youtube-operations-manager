@@ -636,7 +636,7 @@ const AGENT_CAPABILITIES: AgentCapabilityDescriptor[] = [
     domain: "system",
     permission: "READ",
     description:
-      "Wait until one of this channel's operations on this computer is final, without polling (`agent_wait`, as factory_wait): an upload, a factory session (until ready or ended), a media / Gemini / speech / sound job, a translation request (until finished or claimed), a storyboard review or render, or a restart. One call blocks at most timeoutSeconds (default 50, up to 240) and answers once; for longer waits the CLI `npm run --silent wait -- <target> <id>` runs in the background and prints one JSON line. Another channel's id is not_found. Not counted as an MCP call for the restart's quiet window.",
+      "Wait until one of this channel's operations on this computer is final, without polling (`agent_wait`, as factory_wait): an upload, a factory session (until ready or ended), a media / Gemini / speech / sound job, a translation request (until finished or claimed), a storyboard review or render, a restart, or (4.32.0) a package's changes check (target review_changes, the video code with channelId). One call blocks at most timeoutSeconds (default 50, up to 240) and answers once; for longer waits the CLI `npm run --silent wait -- <target> <id>` runs in the background and prints one JSON line. Another channel's id is not_found. Not counted as an MCP call for the restart's quiet window.",
   },
   {
     id: "system.restart_hold",

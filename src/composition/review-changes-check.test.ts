@@ -229,7 +229,7 @@ test("the answer is only about the manifest's bytes: a different file is file_di
   assert.deepEqual([missing.state, missing.reason], ["unavailable", "video_missing"]);
 });
 
-test("nothing to check: gate off, uploaded, first review, the same media (no hashing for any of them)", async () => {
+test("nothing to check: gate off, uploaded, first review (no hashing), the same media (its file checked)", async () => {
   const off = setup({ state: { required: false, decisions: [], aliases: new Map() } });
   assert.equal((await off.check({ channelId: CH, video: "V31" })).state, "not_required");
   const uploaded = await setup().check({ channelId: CH, video: "V30" });
@@ -238,7 +238,15 @@ test("nothing to check: gate off, uploaded, first review, the same media (no has
   assert.equal((await first.check({ channelId: CH, video: "V31" })).state, "first_review");
   const same = setup({ state: { required: true, decisions: [{ ...returned, kind: "approved", comment: null, videoSha256: NEW, videoSizeBytes: 120 }], aliases: new Map() } });
   assert.equal((await same.check({ channelId: CH, video: "V31" })).state, "same_media");
-  assert.equal(off.calls.hash + first.calls.hash + same.calls.hash, 0);
+  assert.equal(off.calls.hash + first.calls.hash, 0);
+});
+
+test("the stale manifest: the owner returned M1 (mp4 A), the factory overwrote the mp4 in place, M1 still states A -> file_differs_from_manifest, never same_media", async () => {
+  const stale = v31({ manifestSha256: M1, videoSha256: OLD, sizeBytes: 120 });
+  const r = await setup({ packages: [stale], hash: NEW }).check({ channelId: CH, video: "V31" });
+  assert.deepEqual([r.state, r.reason, r.current.fileSha256], ["unavailable", "file_differs_from_manifest", NEW]);
+  // The same manifest whose file is still those bytes: same_media (nothing to compare).
+  assert.equal((await setup({ packages: [stale], hash: OLD }).check({ channelId: CH, video: "V31" })).state, "same_media");
 });
 
 test("a V code recoded to an S code (BL-263 alias) finds the S package", async () => {

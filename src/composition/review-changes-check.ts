@@ -141,14 +141,19 @@ export function createReviewChangesCheck(deps: ReviewChangesCheckDeps) {
       const withHeld = { ...base, held };
       const baselineOf = (s: ReviewChangesState) => ("baseline" in s && s.baseline ? { videoSha256: s.baseline.videoSha256, decision: s.baseline.decision, decidedAt: s.baseline.decidedAt } : null);
 
-      if (computed.state === "not_required" || computed.state === "first_review" || computed.state === "same_media") return { ...withHeld, state: computed.state };
+      if (computed.state === "not_required" || computed.state === "first_review") return { ...withHeld, state: computed.state };
       if (computed.state === "unavailable" && computed.reason === "no_baseline") return { ...withHeld, state: "no_baseline", baseline: baselineOf(computed) };
 
-      // The answer is about the manifest's mp4: only when the file in the package folder is those bytes.
+      // The answer is about the manifest's mp4: only when the file in the package folder is those bytes. `same_media` too -- a factory
+      // that overwrote the mp4 in place without rewriting the manifest must not hear "nothing changed".
       const baseline = baselineOf(computed);
       const fileProblem = await currentFileProblem(pkg, channelId);
       if (fileProblem.kind === "differs") return { ...withHeld, state: "unavailable", reason: "file_differs_from_manifest", baseline, current: { ...base.current, ...(fileProblem.fileSha256 ? { fileSha256: fileProblem.fileSha256 } : {}) } };
       if (fileProblem.kind === "missing") return { ...withHeld, state: "unavailable", reason: "video_missing", baseline };
+      if (computed.state === "same_media") {
+        if (fileProblem.kind === "settling") return { ...withHeld, state: "checking", jobId: pkg.video, wait: { target: "review_changes", id: pkg.video, channelId } };
+        return { ...withHeld, state: "same_media" };
+      }
       if (fileProblem.kind === "settling" || computed.state === "checking") {
         safeWake(channelId);
         return {
