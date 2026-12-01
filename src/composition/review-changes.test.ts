@@ -281,3 +281,53 @@ test("AC-RC-36: a running row left by a dead process is queued again at the firs
     await h.cleanup();
   }
 });
+
+test("a shutdown during extraction queues the sha again without spending an attempt, leaves no partial file and starts nothing else", async () => {
+  const w = world({
+    extract: ({ signal, outPath }) =>
+      new Promise((_, reject) => {
+        void writeFile(outPath, "partial");
+        signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { code: "ffmpeg_failed" })));
+      }),
+  });
+  const h = await harness(w);
+  try {
+    const run = h.job.tick();
+    await new Promise((r) => setTimeout(r, 20));
+    h.job.stop();
+    assert.deepEqual(await run, { kind: "skipped", videoSha256: SHA("a"), reason: "stopped" });
+    const row = h.rows.get(SHA("a"))!;
+    assert.deepEqual([row.state, row.attempts], ["queued", 0]);
+    assert.deepEqual(await readdir(h.dir), []);
+    assert.deepEqual(await h.job.tick(), { kind: "busy" }, "no new extraction after stop");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("ffmpeg not installed here: queued again, no attempt spent (installing it later still works)", async () => {
+  const w = world({
+    extract: async () => {
+      throw Object.assign(new Error("ffmpeg is not installed"), { code: "no_ffmpeg" });
+    },
+  });
+  const h = await harness(w);
+  try {
+    assert.deepEqual(await h.job.tick(), { kind: "skipped", videoSha256: SHA("a"), reason: "no_ffmpeg" });
+    assert.deepEqual([h.rows.get(SHA("a"))!.state, h.rows.get(SHA("a"))!.attempts], ["queued", 0]);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("a partial file left by a killed process is removed at the first tick", async () => {
+  const h = await harness(world({ packages: { UC1: [] } }));
+  try {
+    await writeFile(path.join(h.dir, `${SHA("z")}.fp1.tmp-99`), "x");
+    await writeFile(path.join(h.dir, `${SHA("y")}.fp1`), "keep");
+    assert.deepEqual(await h.job.tick(), { kind: "idle" });
+    assert.deepEqual(await readdir(h.dir), [`${SHA("y")}.fp1`]);
+  } finally {
+    await h.cleanup();
+  }
+});

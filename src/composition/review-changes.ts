@@ -1,4 +1,4 @@
-import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import { mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileStampKey, isSettledAt, type FileStamp } from "@/lib/file-fingerprint";
 import { FINGERPRINT_FORMAT_VERSION } from "@/lib/media-fingerprints";
@@ -87,7 +87,7 @@ export type TickOutcome =
   | { kind: "ready"; videoSha256: string }
   | { kind: "failed"; videoSha256: string; errorCode: string }
   | { kind: "changed_during_extraction"; videoSha256: string }
-  | { kind: "skipped"; videoSha256: string; reason: "not_settled" | "size_differs" | "hash_differs" | "missing" | "locked" };
+  | { kind: "skipped"; videoSha256: string; reason: "not_settled" | "size_differs" | "hash_differs" | "missing" | "locked" | "no_ffmpeg" | "stopped" };
 
 export const fingerprintFileName = (videoSha256: string) => `${videoSha256}.fp${FINGERPRINT_FORMAT_VERSION}`;
 
@@ -98,6 +98,7 @@ type Candidate = { channelId: string; pkg: JobPackage & { videoPath: string; vid
 export function createFingerprintJob(deps: FingerprintJobDeps) {
   const priority: string[] = [];
   let busy = false;
+  let stopping = false;
   let running: AbortController | null = null;
   let booted = false;
   // A file whose bytes are not the stated sha is not hashed again until its stamp moves (the factory has not rewritten the manifest yet).
@@ -213,6 +214,12 @@ export function createFingerprintJob(deps: FingerprintJobDeps) {
       return { kind: "ready", videoSha256 };
     } catch (error) {
       await rm(tempPath, { force: true });
+      const code = error && typeof error === "object" && "code" in error ? (error as { code: unknown }).code : null;
+      // A shutdown (aborted) or ffmpeg not installed here is not the file's failure: queued again, no attempt spent.
+      if (running?.signal.aborted || code === "no_ffmpeg") {
+        await deps.index.put({ ...base, state: "queued", updatedAt: new Date(deps.now()) });
+        return { kind: "skipped", videoSha256, reason: running?.signal.aborted ? "stopped" : "no_ffmpeg" };
+      }
       const errorCode = error && typeof error === "object" && "code" in error && typeof (error as { code: unknown }).code === "string" ? (error as { code: string }).code : "extract_failed";
       await deps.index.put({ ...base, state: "failed", errorCode, attempts: base.attempts + 1, updatedAt: new Date(deps.now()) });
       log("review_changes.fingerprint.failed", { videoSha256, errorCode });
@@ -231,12 +238,14 @@ export function createFingerprintJob(deps: FingerprintJobDeps) {
     },
     /** Runs at most one extraction (the first candidate that can be done now); never two at once in this process. */
     async tick(): Promise<TickOutcome> {
-      if (busy) return { kind: "busy" };
+      if (busy || stopping) return { kind: "busy" };
       busy = true;
       try {
         await mkdir(deps.dir, { recursive: true });
         if (!booted) {
           await deps.index.requeueRunning(new Date(deps.now()));
+          // A killed process's partial file (`<name>.tmp-<pid>`) is never finished: removed.
+          for (const name of await readdir(deps.dir)) if (/\.tmp-\d+$/.test(name)) await rm(path.join(deps.dir, name), { force: true });
           booted = true;
         }
         const list = await candidates(deps.now());
@@ -248,6 +257,7 @@ export function createFingerprintJob(deps: FingerprintJobDeps) {
         try {
           let last: TickOutcome = { kind: "idle" };
           for (const candidate of list) {
+            if (stopping) break;
             last = await fingerprintOne(candidate);
             if (last.kind !== "skipped") break;
           }
@@ -263,8 +273,9 @@ export function createFingerprintJob(deps: FingerprintJobDeps) {
         busy = false;
       }
     },
-    /** Aborts a running extraction (shutdown); the row is queued again at the next boot. */
+    /** Shutdown: aborts a running extraction (its row is queued again, no attempt spent) and starts no other in this process. */
     stop(): void {
+      stopping = true;
       running?.abort();
     },
     isRunning: () => busy,

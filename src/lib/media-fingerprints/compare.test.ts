@@ -47,7 +47,7 @@ test("AC-RC-02: a copy of the video's own 60–63 s inserted at the start → on
   near(segments[0].toSeconds, 3, 0.3, "to");
 });
 
-test("AC-RC-02: 0.233 s (7 frames) inserted at the start, off the 100 ms grid → one change at 0, inserted ≈ 0.23 s, nothing after", () => {
+test("AC-RC-02: 0.233 s (7 frames) inserted at the start, off the 100 ms grid → one change starting at 0, nothing after", () => {
   const edited = buildFingerprint({ picture: [P(other, 5, 5 + 7 / 30), P(main, 0, 120)] });
   const segments = segmentsOf(compareFingerprints(original, edited));
   assert.equal(segments.length, 1, JSON.stringify(segments));

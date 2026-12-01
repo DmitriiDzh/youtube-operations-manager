@@ -103,3 +103,21 @@ test("low priority on this computer still runs the program (taskpolicy on the Ma
   await runToolStream(NODE, ["-e", "process.stdout.write('ok')"], { ...fast, lowPriority: true, onStdout: (c) => void chunks.push(c.toString()) });
   assert.equal(chunks.join(""), "ok");
 });
+
+test("abort with low priority on (taskpolicy on the Mac): the program itself is killed, not only the wrapper", async () => {
+  let pid = 0;
+  const controller = new AbortController();
+  const run = runToolStream(NODE, ["-e", "process.stdout.write(String(process.pid)+'\\n');setInterval(()=>{},1000)"], {
+    ...fast,
+    lowPriority: true,
+    signal: controller.signal,
+    onStdout: (chunk) => {
+      pid = Number(chunk.toString().trim());
+      controller.abort();
+    },
+  });
+  await assert.rejects(run, (error: unknown) => error instanceof FfmpegStreamError && error.code === "aborted");
+  assert.ok(pid > 0);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.throws(() => process.kill(pid, 0), "the child is gone");
+});

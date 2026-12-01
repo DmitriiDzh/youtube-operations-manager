@@ -182,12 +182,15 @@ is the cross-check that nothing was left out. The contract text in the interface
   a read-only port that returns stored results only (the scan never computes).
 
 ### 5.2 Storage (schema 130 -- the next number on `dev` 38c813d0 is 130; renumber if another branch merges first)
-- `media_fingerprints` (device-local): `video_sha256` PK, `size_bytes`, `duration_seconds`, `format_version`, `state`
-  (`queued|running|ready|failed`), `error_code`, `file_name`, `bytes`, `extract_ms`, `created_at`, `updated_at`.
-- `media_fingerprint_sources`: (`channel_id`, `video_code`, `manifest_sha256`) → `video_sha256`, `first_seen_at`, `packaging_json`
-  (title, description hash and text, tags, thumbnail sha, localization languages + hash, captions sha, chapters) -- the baseline's
-  packaging snapshot and the map that gives a legacy manifest-keyed decision its mp4.
-- `review_change_diffs`: (`old_sha256`, `new_sha256`, `format_version`) PK → `segments_json`, `computed_at`.
+- `media_fingerprints` (device-local): `video_sha256` PK, `size_bytes`, `format_version`, `state` (`queued|running|ready|failed`),
+  `error_code`, `attempts`, `duration_seconds`, `frame_rate`, `file_name`, `bytes`, `extract_ms`, `created_at`, `updated_at`,
+  `last_seen_at` (as built in stage 1).
+- `media_fingerprint_sources`: (`channel_id`, `manifest_sha256`) PK → `video_code`, `video_sha256` (indexed), `size_bytes`,
+  `packaging_json` (title, description, tags, default language, translations, thumbnail file and its SHA-256, captions with their
+  SHA-256), `first_seen_at`, `last_seen_at` -- the baseline's packaging snapshot and the map that gives a legacy manifest-keyed
+  decision its mp4.
+- `review_change_diffs`: (`old_sha256`, `new_sha256`, `format_version`) PK → `result_json` (the comparison's whole result: segments,
+  or unavailable with its reason), `computed_at`.
 - Fingerprint bodies are files under `<app data>/media-fingerprints/<sha256>.fp1` (gzip), not blobs: the DB is ~178 MB and five
   full pre-migration copies are kept (`db-backup`); ≈ 17 MB per hour of video (animation; up to ~4× for camera footage) would multiply there. Pruning: a body whose
   sha is neither the current mp4 nor the latest decided mp4 of any package of the last 90 days goes (disk hygiene, BL-237 style).
@@ -383,5 +386,8 @@ Added in stage 1 (from the stage 0 risks, §9):
   dB) and `34.2–52.4 picture`, nothing else -- the spike's places. A real re-encode of `1f` (`h264_videotoolbox` 4 Mb/s, AAC
   128k) gives 0 segments at the 3.5 dB sound threshold. Extraction ≈ 80 s per 927 s file at normal priority (≈ 5.2 min per
   hour of 1080p30, load ≈ 8), SHA-256 ≈ 2 s per 904 MB (file in the page cache; cold over USB it is bounded by the disk), comparison ≈ 1.2 s per pair, ≈ 4.3 MB per file.
+- **Low priority and an hour:** with `taskpolicy -b` (as the job runs) the same extraction took 122–135 s per 927 s file at load ≈ 8
+  (≈ 8–9 min per hour of video). An hour-long synthetic pair (30 fps, a 5 s replacement and a 4 s cut) compares in ≈ 6 s
+  single-threaded and finds exactly both edits; that is the event-loop block stage 2 must keep off the server's thread.
 - **Left for stage 2:** pruning old fingerprint files (needs the baseline lookup); running the comparison off the event loop (a
   worker or child process) before it is called from the job.
