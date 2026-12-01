@@ -1,0 +1,54 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildChannelFormatOverviewView } from "./overview-view";
+import type { ChannelFormatOverview } from "./content-format-overview";
+
+// BL-282 AC15 (docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md §5; PRD-REQ-0212 "separate charts"), by hand: the Overview's per-format
+// charts get each format's own series, bucketed like the all-formats chart (Monday-Sunday weeks); unavailable figures give no series
+// (an empty state, never zeros). 2026-11-30 is a Monday: the range 11-30 .. 12-13 is two calendar weeks.
+const zero = { views: 0, estimatedMinutesWatched: 0, subscribersGained: 0, subscribersLost: 0 };
+const day = (date: string, views: number) => ({ date, ...zero, views });
+const RANGE = { startDate: "2026-11-30", endDate: "2026-12-13" };
+
+function overview(): ChannelFormatOverview {
+  return {
+    status: "ok",
+    reason: null,
+    source: "local",
+    previousStartDate: "2026-11-16",
+    previousEndDate: "2026-11-29",
+    collectedAt: "2026-12-14T06:00:00.000Z",
+    coveredRanges: [{ startDate: "2026-11-01", endDate: "2026-12-13" }],
+    current: {
+      shorts: { daily: [day("2026-11-30", 100), day("2026-12-01", 50), day("2026-12-07", 7)], totals: { ...zero, views: 157 } },
+      live: { daily: [], totals: zero },
+      regular: { daily: [day("2026-12-02", 12)], totals: { ...zero, views: 12 } },
+      unknown: { daily: [], totals: { ...zero, subscribersGained: 4 } },
+    },
+    previous: { shorts: { ...zero, views: 90 }, live: zero, regular: zero, unknown: zero },
+    unknownFormatVideos: 3,
+  };
+}
+
+test("BL-282 AC15: each format has its own series; week buckets sum each format separately", () => {
+  const daily = buildChannelFormatOverviewView({ formats: overview(), granularity: "day", ...RANGE });
+  assert.deepEqual(daily.formats!.shorts.points.map((p) => [p.date, p.views]), [["2026-11-30", 100], ["2026-12-01", 50], ["2026-12-07", 7]]);
+  assert.equal(daily.formats!.shorts.totals.views, 157);
+  assert.equal(daily.formats!.shorts.previousTotals!.views, 90);
+  assert.equal(daily.unknownFormatVideos, 3);
+  const weekly = buildChannelFormatOverviewView({ formats: overview(), granularity: "week", ...RANGE });
+  assert.deepEqual(weekly.formats!.shorts.points.map((p) => [p.date, p.views]), [["2026-11-30", 150], ["2026-12-07", 7]]);
+  assert.deepEqual(weekly.formats!.regular.points.map((p) => [p.date, p.views]), [["2026-11-30", 12], ["2026-12-07", 0]]);
+  // A music channel's empty format: present with a zero series, so the chart shows its empty state (not an error).
+  assert.deepEqual(weekly.formats!.live.points.map((p) => p.views), [0, 0]);
+});
+
+test("BL-282 AC15: per-format figures unavailable -> no series and the reason, never zeros", () => {
+  const view = buildChannelFormatOverviewView({
+    formats: { ...overview(), status: "unavailable", reason: "not_collected", source: null, current: null, previous: null },
+    granularity: "day",
+    ...RANGE,
+  });
+  assert.equal(view.formats, null);
+  assert.equal(view.reason, "not_collected");
+});

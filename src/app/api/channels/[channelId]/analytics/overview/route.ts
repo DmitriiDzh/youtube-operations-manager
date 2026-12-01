@@ -1,7 +1,7 @@
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
-import { buildChannelOverviewView, createAnalyticsCore, type Granularity } from "@/lib/analytics";
+import { buildChannelFormatOverviewView, buildChannelOverviewView, createAnalyticsCore, type Granularity } from "@/lib/analytics";
 import { DomainError } from "@/lib/analytics/contracts";
 import { getVideoMetadataErrorStatus } from "@/app/api/video-metadata/error-status";
 
@@ -33,20 +33,37 @@ export async function GET(
       return NextResponse.json({ error: "validation_failed", message: "granularity must be day, week or month" }, { status: 400 });
     }
     const credentialRef = { userId: session.user.id };
+    const refresh = url.searchParams.get("refresh") === "1";
     const [overview, channelStartDate] = await Promise.all([
       core.getChannelOverview({
         credentialRef,
         channelId,
         startDate,
         endDate,
-        preferLocal: url.searchParams.get("refresh") !== "1",
+        preferLocal: !refresh,
       }),
       core.getChannelStartDate({ credentialRef, channelId }),
     ]);
+    // BL-282: the per-format charts -- stored per-format days only on page open (no extra live call, PRD-REQ-0212); the one live
+    // `day,creatorContentType` read only on the owner's explicit refresh. Never throws: unavailable -> an empty state with the reason.
+    const formats = await core.getChannelFormatOverview({
+      credentialRef,
+      channelId,
+      startDate: overview.startDate,
+      endDate: overview.endDate,
+      preferLocal: !refresh,
+      allowLive: refresh,
+    });
 
-    return NextResponse.json(
-      buildChannelOverviewView({ overview, channelStartDate, granularity: requestedGranularity as Granularity, now: new Date() })
-    );
+    return NextResponse.json({
+      ...buildChannelOverviewView({ overview, channelStartDate, granularity: requestedGranularity as Granularity, now: new Date() }),
+      formats: buildChannelFormatOverviewView({
+        formats,
+        granularity: requestedGranularity as Granularity,
+        startDate: overview.startDate,
+        endDate: overview.endDate,
+      }),
+    });
   } catch (error) {
     if (error instanceof DomainError) {
       return NextResponse.json(

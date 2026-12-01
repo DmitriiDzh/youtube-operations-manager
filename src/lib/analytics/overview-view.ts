@@ -1,6 +1,8 @@
 import { PROVISIONAL_WINDOW_DAYS } from "./data-quality";
 import type { GetChannelOverviewResult } from "./contracts";
 import { bucketDailyRows, describePreviousPeriod, type ChannelBucket, type Granularity, type PreviousPeriodStatus } from "./granularity";
+import { CONTENT_FORMAT_BUCKETS, type ContentFormatBucket } from "@/lib/content-format";
+import type { ChannelFormatOverview, FormatTotals } from "./content-format-overview";
 
 /**
  * What the Web UI's Overview needs on top of `getChannelOverview` (BL-120): where the numbers came from, whether the comparison period
@@ -38,5 +40,67 @@ export function buildChannelOverviewView(args: {
       granularity === "day"
         ? null
         : bucketDailyRows({ daily: overview.daily, granularity, startDate: overview.startDate, endDate: overview.endDate }),
+  };
+}
+
+/** BL-282: one format's series and totals for the Overview's per-format charts (`points`: days, or week/month buckets by their start). */
+export type FormatSeriesView = {
+  totals: FormatTotals;
+  /** Null when the comparison period was not read per format (never zeros). */
+  previousTotals: FormatTotals | null;
+  points: Array<{ date: string } & FormatTotals>;
+};
+
+/**
+ * BL-282 (PRD-REQ-0212, ANALYTICS_BY_FORMAT_PLAN.md §4 stage 2): what the Overview's per-format charts need -- from
+ * `getChannelFormatOverview` (stored per-format days; a live read only on the explicit refresh), bucketed like the all-formats chart.
+ * `formats` is null when the per-format figures are unavailable (`reason` says why): the UI shows an empty state, never zeros.
+ */
+export type ChannelFormatOverviewView = {
+  status: ChannelFormatOverview["status"];
+  reason: ChannelFormatOverview["reason"];
+  source: ChannelFormatOverview["source"];
+  collectedAt: string | null;
+  coveredRanges: Array<{ startDate: string; endDate: string }>;
+  unknownFormatVideos: number | null;
+  formats: Record<ContentFormatBucket, FormatSeriesView> | null;
+};
+
+export function buildChannelFormatOverviewView(args: {
+  formats: ChannelFormatOverview;
+  granularity: Granularity;
+  startDate: string;
+  endDate: string;
+}): ChannelFormatOverviewView {
+  const { formats, granularity, startDate, endDate } = args;
+  const current = formats.status === "ok" ? formats.current : null;
+  return {
+    status: formats.status,
+    reason: formats.reason,
+    source: formats.source,
+    collectedAt: formats.collectedAt,
+    coveredRanges: formats.coveredRanges,
+    unknownFormatVideos: formats.unknownFormatVideos,
+    formats: current
+      ? (Object.fromEntries(
+          CONTENT_FORMAT_BUCKETS.map((bucket) => [
+            bucket,
+            {
+              totals: current[bucket].totals,
+              previousTotals: formats.previous ? formats.previous[bucket] : null,
+              points:
+                granularity === "day"
+                  ? current[bucket].daily
+                  : bucketDailyRows({ daily: current[bucket].daily, granularity, startDate, endDate }).map((b) => ({
+                      date: b.periodStart,
+                      views: b.views,
+                      estimatedMinutesWatched: b.estimatedMinutesWatched,
+                      subscribersGained: b.subscribersGained,
+                      subscribersLost: b.subscribersLost,
+                    })),
+            },
+          ])
+        ) as Record<ContentFormatBucket, FormatSeriesView>)
+      : null,
   };
 }

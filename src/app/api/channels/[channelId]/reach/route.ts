@@ -31,6 +31,8 @@ export async function GET(
       // BL-120: one video, and/or the stored rows per video per day (the per-video impressions/CTR drill-down).
       ...(url.searchParams.get("videoId") ? { videoId: url.searchParams.get("videoId") } : {}),
       ...(url.searchParams.get("groupBy") ? { groupBy: url.searchParams.get("groupBy") } : {}),
+      // BL-282: one content format's videos only (the Overview's per-format impressions / CTR charts); a stored read.
+      ...(url.searchParams.get("contentFormat") ? { contentFormat: url.searchParams.get("contentFormat") } : {}),
     });
 
     return NextResponse.json(result);

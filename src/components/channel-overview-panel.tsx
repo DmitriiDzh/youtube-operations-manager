@@ -14,6 +14,9 @@ import { useReachSummary } from "./use-reach-summary";
 import { useTopVideos } from "./use-top-videos";
 import { VideoPerformanceTable } from "./video-performance-table";
 import { useUiText } from "./ui-text-provider";
+import { FormatCharts } from "./format-charts";
+import type { ChannelFormatOverviewView } from "@/lib/analytics/overview-view";
+import type { ContentFormatFilter } from "@/lib/content-format";
 
 /**
  * Studio-parity Slice O1 (docs/roadmap/plans/ANALYTICS_TAB_DEEP_PARITY_PLAN.md §2.4) -- real
@@ -70,7 +73,12 @@ type ChannelOverview = {
   provisionalFromDate: string;
   granularity: "day" | "week" | "month";
   buckets: Array<{ periodStart: string; periodEnd: string; views: number; estimatedMinutesWatched: number; subscribersGained: number; subscribersLost: number }> | null;
+  /** BL-282: the per-format charts' data (stored per-format days; absent from an older server). */
+  formats?: ChannelFormatOverviewView;
 };
+
+/** BL-282 (AC15): the page opens on the per-format charts; the all-formats chart is its own, labelled view. */
+type ChartView = "byFormat" | "allFormats";
 
 type DataQualityReport = {
   coveredDates: string[];
@@ -108,13 +116,16 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
   const [overviewError, setOverviewError] = useState<string | null>(null);
 
   const [granularity, setGranularity] = useState<Granularity>("day");
+  const [chartView, setChartView] = useState<ChartView>("byFormat");
+  const [tableFormat, setTableFormat] = useState<ContentFormatFilter | "all">("all");
   const [refreshingLive, setRefreshingLive] = useState(false);
   const [coverageReloadKey, setCoverageReloadKey] = useState(0);
 
   const { topVideos: topContent, loading: loadingTopContent, refetch: refetchTopVideos } = useTopVideos(
     channel?.channelId ?? null,
     periodDays,
-    10
+    10,
+    tableFormat
   );
   const { reach, loaded: reachLoaded, reload: reloadReach } = useReachSummary(channel?.channelId ?? null, periodDays);
 
@@ -525,6 +536,8 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
             ))}
           </div>
 
+          <p className="text-xs text-zinc-500">{t("formats.cardsCaption")}</p>
+
           {openMetricInfo && (
             <div className="rounded-xl border border-zinc-700 bg-zinc-800 p-3 text-xs leading-relaxed text-zinc-300">
               <span className="font-medium text-zinc-100">
@@ -541,8 +554,23 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
           )}
 
           <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex gap-1 rounded-lg border border-zinc-800 bg-zinc-950/40 p-0.5" role="group" aria-label={t("formats.view.label")}>
+                {(["byFormat", "allFormats"] as const).map((view) => (
+                  <button
+                    key={view}
+                    onClick={() => setChartView(view)}
+                    aria-pressed={chartView === view}
+                    className={`rounded-md px-2.5 py-0.5 text-xs font-medium transition-colors ${
+                      chartView === view ? "bg-indigo-600 text-white" : "text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    {t(view === "byFormat" ? "formats.view.byFormat" : "formats.view.allFormats")}
+                  </button>
+                ))}
+              </div>
             {selectedMetric !== "impressions" && selectedMetric !== "ctr" && (
-              <div className="mb-2 flex justify-end">
+              <div className="flex justify-end">
                 <div className="flex gap-1 rounded-lg border border-zinc-800 bg-zinc-950/40 p-0.5" role="group" aria-label={t("overview.granularity.label")}>
                   {GRANULARITY_OPTIONS.map((option) => (
                     <button
@@ -559,7 +587,22 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
                 </div>
               </div>
             )}
-            <AnalyticsLineChart data={chartData} formatValue={chartFormatValue} formatDate={(d) => formatChartDate(d, language)} />
+            </div>
+            {chartView === "byFormat" ? (
+              <FormatCharts
+                channelId={channel.channelId}
+                periodDays={periodDays}
+                metric={selectedMetric}
+                formats={overview.formats}
+                formatValue={chartFormatValue}
+                formatDate={(d) => formatChartDate(d, language)}
+              />
+            ) : (
+              <>
+                <h5 className="mb-2 text-sm font-medium text-zinc-200">{t("formats.allFormatsTitle")}</h5>
+                <AnalyticsLineChart data={chartData} formatValue={chartFormatValue} formatDate={(d) => formatChartDate(d, language)} />
+              </>
+            )}
             {granularity !== "day" && selectedMetric !== "impressions" && selectedMetric !== "ctr" && (
               <p className="mt-1 text-xs text-zinc-500">
                 {t(granularity === "week" ? "overview.granularityNote.week" : "overview.granularityNote.month")}
@@ -567,7 +610,13 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
             )}
           </div>
 
-          <VideoPerformanceTable rows={topContent} reach={reach} loading={loadingTopContent} />
+          <VideoPerformanceTable
+            rows={topContent}
+            reach={reach}
+            loading={loadingTopContent}
+            formatFilter={tableFormat}
+            onFormatFilterChange={setTableFormat}
+          />
         </>
       ) : null}
     </div>

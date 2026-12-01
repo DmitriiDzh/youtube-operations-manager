@@ -185,7 +185,8 @@ export type { AutoCollectAllResult, AutoCollectChannelOutcome, EveningChannelOut
 export { beginAllChannelsRun, endAllChannelsRun } from "./auto-collect-all";
 export { ANALYTICS_METRIC_NAMES, AUTO_COLLECTION_RANGE_DAYS, CHANNEL_BREAKDOWN_PRESETS, CHANNEL_OVERVIEW_METRIC_NAMES } from "./contracts";
 export type { ChannelBreakdownKind, ChannelBreakdownRow, GetChannelBreakdownResult } from "./contracts";
-export { buildChannelOverviewView } from "./overview-view";
+export { buildChannelFormatOverviewView, buildChannelOverviewView } from "./overview-view";
+export type { ChannelFormatOverviewView, FormatSeriesView } from "./overview-view";
 export { mergeRanges } from "./content-format-collection";
 export { MILESTONE_DAYS, hasFinalPublishDate, isMilestoneDue, listVideoMilestonesInputSchema, milestoneWindow } from "./milestones";
 export type { VideoMilestone } from "./milestones";

@@ -696,7 +696,7 @@ test("BL-282: stored search terms -- byFormat per format, contentFormat keeps on
   await save("v1", [["wwe shorts", 30, 3]]);
   await save("v2", [["wwe full match", 4, 40]]);
   await save("v3", [["wwe", 1, 1]]);
-  const { services } = setup(db, {
+  const { services, queries } = setup(db, {
     videos: [
       { ...V1, contentFormat: "shorts" },
       { ...published("v2", "2026-09-05T12:00:00Z"), contentFormat: "regular" },
@@ -722,5 +722,6 @@ test("BL-282: stored search terms -- byFormat per format, contentFormat keeps on
   await assert.rejects(
     () => services.listStoredSearchTerms({ channelId: "UC_ours", startDate: "2026-09-21", endDate: "2026-10-04", contentFormat: "shorts" }),
     (error: unknown) => error instanceof DomainError && error.code === "validation_failed"
-  );
+  );  // AC8: every read above is local -- the fake Analytics API was never called.
+  assert.equal(queries.length, 0);
 });

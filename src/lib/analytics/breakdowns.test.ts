@@ -651,7 +651,7 @@ test("BL-282: stored breakdowns -- byFormat sums per format, contentFormat keeps
   await save("r1", [["2026-10-01", "YT_SEARCH", 7, 30]]);
   await save("u1", [["2026-10-01", "YT_SEARCH", 1, 2]]);
   const labelled = (videoId: string, contentFormat: "shorts" | "regular" | null) => ({ ...published(videoId, "2026-09-01T12:00:00Z"), contentFormat });
-  const { services } = setup(db, { videos: [labelled("s1", "shorts"), labelled("s2", "shorts"), labelled("r1", "regular"), labelled("u1", null)] } as never);
+  const { services, queries } = setup(db, { videos: [labelled("s1", "shorts"), labelled("s2", "shorts"), labelled("r1", "regular"), labelled("u1", null)] } as never);
   const input = { channelId: "UC_ours", videoIds: ["s1", "s2", "r1", "u1"], startDate: "2026-10-01", endDate: "2026-10-02" };
 
   const all = await services.listStoredBreakdowns(input);
@@ -688,5 +688,6 @@ test("BL-282: stored breakdowns -- byFormat sums per format, contentFormat keeps
   await assert.rejects(
     () => services.listStoredBreakdowns({ ...input, contentFormat: "video" }),
     (error: unknown) => error instanceof DomainError && error.code === "validation_failed"
-  );
+  );  // AC8: every read above is local -- the fake Analytics API was never called.
+  assert.equal(queries.length, 0);
 });

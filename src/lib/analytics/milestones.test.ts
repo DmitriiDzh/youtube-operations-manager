@@ -418,9 +418,10 @@ test("BL-282: a milestone row carries its video's contentFormat (shorts), and nu
 // collected milestone of this fixture is 340 views / 1500 minutes (TOTALS); v1 is labelled shorts, v2 is not labelled.
 test("BL-282: byFormat per milestone never mixes formats; contentFormat keeps one format and still counts the unknown videos", async () => {
   const db = await freshDb();
-  const { services, videos } = setup(db);
+  const { services, videos, queries } = setup(db);
   (videos[0] as { contentFormat?: string | null }).contentFormat = "shorts";
   await services.collectDueMilestones(RUN);
+  const queriesAfterCollection = queries.length;
   const all = await services.listVideoMilestones({ channelId: "UC_ours", milestone: 7 });
   const empty = { videos: 0, milestones: [{ milestoneDays: 7, collected: 0, views: null, estimatedMinutesWatched: null }] };
   assert.deepEqual(all.byFormat, {
@@ -439,4 +440,6 @@ test("BL-282: byFormat per milestone never mixes formats; contentFormat keeps on
   assert.deepEqual(regular.milestones, []);
   // Not a format: refused by the input schema.
   await assert.rejects(services.listVideoMilestones({ channelId: "UC_ours", contentFormat: "video" }));
+  // AC8: the reads add no Analytics call.
+  assert.equal(queries.length, queriesAfterCollection);
 });

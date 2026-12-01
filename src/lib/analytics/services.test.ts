@@ -2677,3 +2677,25 @@ test("BL-282 AC14: a new weekly report carries byFormat through get/list; a repo
   const listed = await services.listWeeklyReports({ credentialRef: { userId: "user-1" }, channelId: "UC_A" });
   assert.deepEqual(listed.reports.map((entry) => [entry.weekStartDate, entry.report.byFormat === undefined]), [["2026-09-14", false], ["2026-09-07", true]]);
 });
+
+// BL-282 AC8 (ANALYTICS_BY_FORMAT_PLAN.md §5: no gateway call on page open): the Analytics page's overview route asks the per-format
+// figures with preferLocal and WITHOUT allowLive. Whatever the stored coverage, that read never reaches the (fake) YouTube API: covered
+// -> local figures; not covered -> unavailable with the reason, never a live call and never zeros.
+test("BL-282 AC8: the page-open per-format read (allowLive off) makes no Analytics call, covered or not", async () => {
+  for (const coverage of [[], [{ startDate: "2026-08-01", endDate: "2026-09-10" }], [{ startDate: "2026-08-01", endDate: "2026-09-11" }]]) {
+    const fixture = createServicesFixture({
+      videosByChannel: {},
+      analyticsResponses: {},
+      contentFormatStore: formatReadStore({ coverage, earliest: "2026-08-01", latest: "2026-09-11" }),
+    });
+    fixture.collectionRuns.push({ channelId: "UC_A", requestedStartDate: "2026-08-01", requestedEndDate: "2026-09-11", videoCount: 0, upsertsIssued: 0, skippedVideoIds: [], channelLevel: true, ranAt: new Date("2026-09-12T10:00:00Z") });
+    await fixture.channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+    const result = await fixture.services.getChannelFormatOverview({ ...FORMAT_INPUT, allowLive: false });
+    assert.equal(fixture.channelBreakdownCalls.length, 0);
+    assert.equal(fixture.channelAnalyticsCalls.length, 0);
+    assert.equal(fixture.analyticsCalls.length, 0);
+    if (coverage.length === 0) assert.deepEqual([result.status, result.reason, result.current], ["unavailable", "not_collected", null]);
+    else if (coverage[0].endDate === "2026-09-10") assert.deepEqual([result.status, result.reason, result.current], ["unavailable", "partially_collected", null]);
+    else assert.equal(result.status, "ok");
+  }
+});

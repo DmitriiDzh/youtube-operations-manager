@@ -8,6 +8,9 @@ import { AnalyticsLineChart } from "./analytics-line-chart";
 import { labelTrafficSource } from "@/lib/analytics/breakdown-labels";
 import { useTopVideos } from "./use-top-videos";
 import { ReachPanel } from "./reach-panel";
+import { FormatTrafficSources } from "./format-traffic-sources";
+import { FORMAT_NAME_KEYS, FormatFilterSelect } from "./content-format-ui";
+import type { ContentFormatFilter } from "@/lib/content-format";
 import { LoadingIndicator } from "./operation-progress";
 import { useUiText } from "./ui-text-provider";
 
@@ -31,7 +34,8 @@ export function ContentAnalyticsPanel() {
   const [channel, setChannel] = useState<SyncedChannel | null>(null);
   const [loadingChannel, setLoadingChannel] = useState(true);
   const [periodDays, setPeriodDays] = useState<number>(28);
-  const { topVideos, loading: loadingTopVideos } = useTopVideos(channel?.channelId ?? null, periodDays, 10);
+  const [topFormat, setTopFormat] = useState<ContentFormatFilter | "all">("all");
+  const { topVideos, loading: loadingTopVideos } = useTopVideos(channel?.channelId ?? null, periodDays, 10, topFormat);
 
   const [selectedVideoId, setSelectedVideoId] = useState<string | null>(null);
   const [retentionPoints, setRetentionPoints] = useState<RetentionPoint[] | null>(null);
@@ -117,18 +121,23 @@ export function ContentAnalyticsPanel() {
 
       <ReachPanel channelId={channel.channelId} periodDays={periodDays} />
 
+      <FormatTrafficSources channelId={channel.channelId} periodDays={periodDays} />
+
       <AnalyticsBreakdownCard
         channelId={channel.channelId}
         periodDays={periodDays}
         breakdown="trafficSources"
-        title={t("contentAnalytics.trafficSources")}
+        title={t("formats.trafficAllFormats")}
         metricName="views"
         labelFor={labelTrafficSource}
         formatValue={(v) => t("chart.value.views", { count: v })}
       />
 
       <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
-        <h4 className="mb-3 text-sm font-medium text-zinc-300">{t("contentAnalytics.topVideos")}</h4>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h4 className="text-sm font-medium text-zinc-300">{t("contentAnalytics.topVideos")}</h4>
+          <FormatFilterSelect value={topFormat} onChange={setTopFormat} />
+        </div>
         {loadingTopVideos && topVideos.length === 0 ? (
           <LoadingIndicator className="text-sm text-zinc-500" />
         ) : topVideos.length === 0 ? (
@@ -151,6 +160,7 @@ export function ContentAnalyticsPanel() {
                     <div className="h-9 w-16 rounded bg-zinc-800" />
                   )}
                   <span className="flex-1 truncate text-zinc-300">{item.title}</span>
+                  <span className="text-xs text-zinc-500">{t(FORMAT_NAME_KEYS[item.contentFormat ?? "unknown"])}</span>
                   <span className="text-zinc-400">{t("chart.value.views", { count: item.views })}</span>
                 </button>
               </li>
