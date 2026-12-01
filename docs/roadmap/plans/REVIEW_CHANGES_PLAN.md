@@ -251,11 +251,12 @@ Packaging differences (§2.3) are covered by a `packaging` entry whose `fields` 
 - No tool writes the manifest or the review document; no wake file carries segments (AC-PR-08 holds).
 
 ### 5.6 Review screen
-- Second flag colour on the timeline for changes (amber; the owner's issues stay violet); a range shows as a band.
+- Second flag colour on the timeline for changes (~~amber~~ teal, stage 4: amber was already the owner's unsent comments; the owner's
+  issues stay violet); a range shows as a band.
 - List «Изменения с прошлой проверки»: ✅ detected and commented (time range, areas, the agent's text, linked issues); ❔ the agent
-  described a change the program did not find (still a flag); banner «сверка недоступна: <причина>». No ⚠️ row: an uncommented change
-  holds the video, so the owner never sees one (TG 5311 answer 1).
-- «Следующее изменение» (seek to the next segment start, paused) and «Только изменения» (play each segment with 2 s before and after,
+  described a change the program did not find (still a flag); banner «сверка недоступна: <причина>». An uncommented change holds the
+  video, so the owner never sees one (TG 5311 answer 1); stage 4 still renders one as a ⚠️ row should it ever arrive, never drops it.
+- «Следующее изменение» / «Предыдущее» (keys N / P; seek to the next / previous change start, paused) and «Только изменения» (play each segment with 2 s before and after,
   skipping the rest); phone width works (AC-PR-15).
 - «Упаковка тоже изменилась»: field, before → after (short), agent text; no timecodes.
 - Every text in `src/lib/ui-text/locales/en|ru/` (BL-152).
@@ -470,3 +471,21 @@ Added in stage 1 (from the stage 0 risks, §9):
   `src/mcp/producer-tools.ts`), their pins in `src/mcp/factory-server.test.ts`, `src/lib/factory-mcp-endpoint/factory-mcp-endpoint.test.ts`,
   `src/lib/agent-operations/services.test.ts`, `src/mcp/server.test.ts`, `src/lib/producer-mcp-endpoint/producer-mcp-endpoint.test.ts`,
   and the version lines in `docs/interfaces.md`.
+
+## 13. Stages 4–5 (built on the branch, 2026-12-01)
+
+- **Built (stage 4):** `package-reviews/review-changes-view.ts` (`reviewChangesViewOf`, pure) and the owner list's
+  `items[].reviewChanges` (computed from the state the hold already reads; no new route or live call); `src/components/
+  package-review-changes.tsx` (`ReviewChangesList`: state line, baseline line, Δ rows, «Упаковка тоже изменилась») and
+  `package-review-changes-model.ts` (stops, ±2 s windows, state line); the workspace's teal flags and bands, «← Предыдущее» /
+  «Следующее изменение →» (N / P), «Только изменения»; the folded card's count. Texts en/ru.
+- **Decisions:** teal instead of amber (above); N counts timed and packaging rows; ❔ only where a comparison exists (no mark under
+  «сверка недоступна»); «только изменения» is the AC's playback mode, not a list filter; no old thumbnail (overwritten in place).
+- **AC covered by tests:** AC-RC-29 (`package-review-changes.test.ts`: walk, windows, state lines, rendered rows and states, N / P,
+  texts in both languages; `services.test.ts`: the list's field), AC-RC-24 and AC-RC-30 on the screen side
+  (`review-changes-view.test.ts`).
+- **Visual check:** a temporary uncommitted preview page with fixture data on `next dev` with a fresh temporary HOME (not a copy of
+  the real DB: booting a full server on a copy would start its upload, live-stream, Telegram and sync runners with real credentials).
+- **Stage 5 docs:** `docs/WRITE_AUTHORIZATIONS.md` «Owner package review» amendment, ADR 0078 status, SYSTEM_MAP 2.9bu,
+  ARCHITECTURE BL-281 row, `docs/system/publishing.md`, `docs/architecture/publishing.md`, `docs/interfaces.md` (the owner list),
+  `docs/TECHNICAL_DEBT.md` (RISK-164; RISK-163 is taken by BL-282, not merged).

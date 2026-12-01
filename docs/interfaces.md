@@ -1960,7 +1960,11 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
   `GET /api/channels/[channelId]/package-reviews` → `{ channelId, required, requiredUpdatedAt, readable, packages: ok | no_workspace |
   workspace_unavailable, items: [{ manifestSha256, manifestPath, video, title, description, languages, slotId, plannedPublishDate,
   durationSeconds, thumbnailPath, state: pending | approved | returned | uploaded, decision, comment, decidedAt, decidedOn, hasVideoSha256,
-  otherProblems }], waiting }` (pending first; uploaded ones only when decided, the last 10); `PUT …/package-reviews` `{ required: boolean }`
+  otherProblems, reviewChanges }], waiting }`; `reviewChanges` (BL-281 stage 4, ADR 0078; null when the switch is off, the media has a
+  standing decision or the package is uploaded): `{ state: "first_review" }` | `{ state: "unavailable", reason, baseline, rows, packaging,
+  malformed }` | `{ state: "ready", baseline: { decision, decidedAt }, rows: [{ id, fromSeconds, toSeconds, areas, text, issueIds, mark:
+  detected | nothing_detected | uncommented | unchecked, bands }], bands: [{ fromSeconds, toSeconds, kinds, removedSeconds?,
+  insertedSeconds?, covered }], packaging: [{ field, mark, texts, detail }], malformed }` -- read from the recorded rows only (pending first; uploaded ones only when decided, the last 10); `PUT …/package-reviews` `{ required: boolean }`
   → the same view; `POST …/package-reviews/decision` `{ manifestSha256, kind: approved | returned, comment? }` (a return needs a comment) →
   `{ decision, view }`; `GET …/package-reviews/video?manifest=<sha256>` and `…/thumbnail?manifest=<sha256>` -- the package's own files
   under `04 Videos/` (real path checked), HTTP Range, to the owner's browser only (this computer, or a remote request through the

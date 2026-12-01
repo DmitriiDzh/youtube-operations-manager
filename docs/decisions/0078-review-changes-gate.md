@@ -1,12 +1,13 @@
 # 0078. Changes since the owner's last review: detected media changes must carry the agent's comment before the package reaches him
 
-Status: Proposed (BL-281; stages 1–3 -- fingerprints, their job, the comparison, the coverage rule, the hold, and the agents'
-read-only check tools with the `review_changes` wait target -- built on the branch; the screen not yet). The requirement is the
+Status: Accepted pending the owner's merge (BL-281; stages 1–5 built on `feature/bl-281-review-changes` -- fingerprints, their job,
+the comparison, the coverage rule, the hold, the agents' read-only check tools with the `review_changes` wait target, and the owner's
+screen; becomes Accepted when the owner approves the merge into `dev`). The requirement is the
 owner's (Telegram 2026-12-01, TG 5304/5308, relayed by the coordinator); his answers to the plan's questions (TG 5311, same day,
 `docs/roadmap/plans/REVIEW_CHANGES_PLAN.md` §8) are applied below.
 
 **Date:** 2026-12-01.
-- **Plan:** `docs/roadmap/plans/REVIEW_CHANGES_PLAN.md`, acceptance AC-RC-01..32. Backlog BL-281.
+- **Plan:** `docs/roadmap/plans/REVIEW_CHANGES_PLAN.md`, acceptance AC-RC-01..36. Backlog BL-281.
 - **Builds on / amends:** ADR 0070 (owner package review; §2 the gate in the package scan), ADR 0072 (the gate covers the media only;
   packaging never needs or resets an approval), ADR 0070's issues amendment (`reviewReplies`, AC-IS-03), ADR 0075 (wait tools),
   BL-277 (`file-fingerprint`, file stamps on whole-second file systems), ADR 0036 (`ffmpeg-host`, the one place that runs ffmpeg).
@@ -83,7 +84,8 @@ on the one real returned-then-fixed pair with a known answer (V31), one plausibl
 
 - New problem codes in the package scan and the calendar tools; new read tools; Factory, Agent and Producer minor bumps (additive).
 - The review screen gains a second flag colour, the changes list and «следующее изменение» / «только изменения» (texts in every UI
-  language).
+  language). Built in stage 4: the flags are teal, not amber -- amber was already the owner's own unsent comments; plus «предыдущее»,
+  keys N / P, and a defensive ⚠️ row should an uncommented change ever reach the owner.
 - CPU: about 7 minutes of background decoding per hour of video on the Mac M4 (estimated from 15.5-minute files, plan §3.3), at
   low priority.
 - `docs/WRITE_AUTHORIZATIONS.md` «Owner package review» gains the hold (still not a YouTube writer; the approval rule unchanged).

@@ -677,7 +677,7 @@ flags the error as not sent; the mark keeps the retry count, so a failing insert
   ones). On Home it starts folded to a summary and opens by itself while never saved, so the playlist list (a Data API read) is not
   fetched on every Home visit. Settings → Channels keeps a pointer (bookmarks).
 
-## BL-281 — changes since the owner's last review (ADR 0078, REVIEW_CHANGES_PLAN.md; stages 1–3 on its branch)
+## BL-281 — changes since the owner's last review (ADR 0078, REVIEW_CHANGES_PLAN.md; stages 1–4 on its branch)
 
 - **Shape.** Two new pieces below the gate, neither aware of reviews: `ffmpeg-host`'s streaming runner (`runToolStream`, the one way
   a feature runs a long ffmpeg decode; low priority, abortable, scrubbed stderr, children killed on exit) and the leaf
@@ -723,3 +723,12 @@ flags the error as not sent; the mark keeps the retry count, so a failing insert
 - **Stage 3 -- plan counts.** `publishing-plan-progress`'s `mediaReviewReaderOf` reads the recorded rows once per channel
   (publishing `reviewChangesInputsFor`, the gate's own read) and gives each not-uploaded package package-reviews'
   `reviewChangesSummaryOf`; the counts are presentation only and stay out of the slot fingerprint.
+- **Stage 4 -- the owner's screen.** package-reviews' `view()` computes each listed package's changes state once (the same state the
+  hold uses) and turns it into display data with the pure `reviewChangesViewOf` (`review-changes-view.ts`): rows keyed by the strict
+  read's index (`e<n>`) so they line up with the coverage's `coveredBy`; ✅ / ❔ only where a comparison exists (`unavailable` rows
+  carry no mark -- ❔ would claim the program looked); a defensive ⚠️ row instead of dropping an uncovered segment; short packaging
+  details only (title, tag and language sets; never the descriptions; no old thumbnail -- the file is overwritten in place). No new
+  route, no live call; a failure reads «сверка недоступна». The UI reuses the shared player: change flags are a new `FlagTone`
+  (teal; amber is the owner's draft) with a per-flag `label`, detected bands are `markers` with new tones (no `region`, so no pins),
+  and N / P are a new `playerKeyAction` kind behind a `changeKeys` scope flag (other players unchanged). «Только изменения» is a
+  100 ms check of the playhead against the merged ±2 s windows while playing (`onlyChangesStep`).
