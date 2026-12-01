@@ -482,3 +482,37 @@ test("the hold fails open: an unreadable record of the changes leaves the packag
   none.seed(returnedOldMp4);
   assert.equal((await none.service.view(CH)).waiting, 1);
 });
+
+// BL-281 stage 4 (AC-RC-29, TG 5311 answers 2 and 4): the owner's list carries what his screen shows of the changes -- read-only, from
+// the recorded inputs and the manifest. First review: nothing to compare with. A failing or missing record: «сверка недоступна»,
+// still listed. A commented change: the agent's entry as a row with what was detected under it.
+test("AC-RC-29: the owner's list says first review, «сверка недоступна» or the commented changes; nothing for a standing decision", async () => {
+  const first = harness({ packages: [pkg()], reviewChanges: changesInputs([]) });
+  await first.service.setRequired(CH, { required: true });
+  assert.deepEqual((await first.service.view(CH)).items[0].reviewChanges, { state: "first_review" });
+
+  const failing = harness({ packages: [pkg()], reviewChanges: async () => { throw new Error("db"); } });
+  await failing.service.setRequired(CH, { required: true });
+  failing.seed(returnedOldMp4);
+  const unavailable = (await failing.service.view(CH)).items[0].reviewChanges;
+  assert.equal(unavailable?.state, "unavailable");
+  assert.equal(unavailable?.state === "unavailable" && unavailable.reason, "no_baseline");
+
+  const entries = [{ fromSeconds: 2, toSeconds: 9, areas: ["picture"], text: "Холодильник закрыт." }, { fromSeconds: 300, toSeconds: 302, areas: ["picture"], text: "Цвет неба чуть теплее." }];
+  const ready = harness({ packages: [pkg({ reviewChanges: entries })], reviewChanges: changesInputs([{ fromSeconds: 3, toSeconds: 8, kinds: ["picture"] }]) });
+  await ready.service.setRequired(CH, { required: true });
+  ready.seed(returnedOldMp4);
+  const view = (await ready.service.view(CH)).items[0].reviewChanges;
+  assert.equal(view?.state, "ready");
+  if (view?.state !== "ready") return;
+  assert.deepEqual(view.baseline, { decision: "returned", decidedAt: "2026-11-14T10:00:00.000Z" });
+  assert.deepEqual(view.rows.map((r) => [r.id, r.fromSeconds, r.toSeconds, r.mark, r.text]), [
+    ["e0", 2, 9, "detected", "Холодильник закрыт."],
+    ["e1", 300, 302, "nothing_detected", "Цвет неба чуть теплее."],
+  ]);
+  assert.deepEqual(view.bands, [{ fromSeconds: 3, toSeconds: 8, kinds: ["picture"], covered: true }]);
+
+  const off = harness({ packages: [pkg({ reviewChanges: entries })], reviewChanges: changesInputs([{ fromSeconds: 3, toSeconds: 8, kinds: ["picture"] }]) });
+  off.seed(returnedOldMp4);
+  assert.equal((await off.service.view(CH)).items[0].reviewChanges, null, "the gate off: nothing to compare");
+});

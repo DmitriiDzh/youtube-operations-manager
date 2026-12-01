@@ -17,7 +17,8 @@ import {
 import { isMediaKeyed, latestOwnerDecision, ownerReviewStateOf, standingDecision, wellFormedDecision } from "./model";
 import { manifestSha256Schema, packageDecisionInputSchema, packageReviewDraftInputSchema, packageReviewSwitchInputSchema } from "./schemas";
 import { decisionsOfVideo, issueCounts, issuesOf } from "./issues";
-import { reviewChangesHoldOf, reviewChangesStateOf, type ReviewChangesInputs } from "./review-changes";
+import { reviewChangesHoldOf, reviewChangesStateOf, type ReviewChangesInputs, type ReviewChangesState } from "./review-changes";
+import { reviewChangesViewOf } from "./review-changes-view";
 import { roundSeconds, timedCommentsAsText, wellFormedDraft, wellFormedIssueActions, wellFormedTimedComments, withIssueIds, type DraftTimedComment, type IssueAction } from "./timed-comments";
 
 // BL-257 (ADR 0070, PACKAGE_REVIEW_PLAN.md stage 1): the owner's review of a channel's final release packages. Every port is
@@ -110,7 +111,7 @@ export function createPackageReviewsService(deps: PackageReviewsDeps) {
     return file ? deps.hashFile(file.path).catch(() => null) : null;
   }
 
-  async function itemOf(pkg: ReviewPackage, gate: OwnerReviewState, comments: readonly PackageReviewDecision[]): Promise<PackageReviewItem> {
+  async function itemOf(pkg: ReviewPackage, gate: OwnerReviewState, comments: readonly PackageReviewDecision[], changes: PackageReviewItem["reviewChanges"] = null): Promise<PackageReviewItem> {
     // BL-265 (ADR 0072 §1): the decision on this package's MEDIA stands -- an approval survives a re-package of its packaging.
     const latest = standingDecision(gate, { manifestSha256: pkg.manifestSha256, video: pkg.video, videoSha256: pkg.videoSha256, videoSizeBytes: pkg.videoSizeBytes });
     let state: PackageReviewItemState;
@@ -147,6 +148,7 @@ export function createPackageReviewsService(deps: PackageReviewsDeps) {
         .reverse()
         .map((c) => ({ id: c.id, comment: c.comment ?? "", at: c.at, device: c.device })),
       videoId: pkg.videoId ?? null,
+      reviewChanges: pkg.uploaded ? null : changes,
     };
   }
 
@@ -162,11 +164,33 @@ export function createPackageReviewsService(deps: PackageReviewsDeps) {
    * never reaches his list, his count or his decision.
    */
   function isHeld(gate: OwnerReviewState, pkg: ReviewPackage, inputs: ReviewChangesInputs | null): boolean {
-    if (!inputs || pkg.uploaded) return false;
+    const s = changesStateOf(gate, pkg, inputs);
+    return s !== null && reviewChangesHoldOf(s) !== null;
+  }
+
+  /** The changes state of a not-uploaded package while the gate is on (null: nothing recorded can be read, or it failed). */
+  function changesStateOf(gate: OwnerReviewState, pkg: ReviewPackage, inputs: ReviewChangesInputs | null): ReviewChangesState | null {
+    if (!inputs || pkg.uploaded) return null;
     try {
-      return reviewChangesHoldOf(reviewChangesStateOf(gate, { manifestSha256: pkg.manifestSha256, video: pkg.video, videoSha256: pkg.videoSha256, videoSizeBytes: pkg.videoSizeBytes, reviewChanges: pkg.reviewChanges }, inputs)) !== null;
+      return reviewChangesStateOf(gate, { manifestSha256: pkg.manifestSha256, video: pkg.video, videoSha256: pkg.videoSha256, videoSizeBytes: pkg.videoSizeBytes, reviewChanges: pkg.reviewChanges }, inputs);
     } catch {
-      return false;
+      return null;
+    }
+  }
+
+  /**
+   * BL-281 stage 4 (AC-RC-29/30): what the owner's screen shows of a listed package's changes. Without recorded inputs (the gate off,
+   * this computer cannot read its rows) the state is still told from the decisions alone -- a first review, or «сверка недоступна».
+   * Never throws: a failure here shows «сверка недоступна» rather than breaking the list (the hold fails open, ADR 0078 §2).
+   */
+  function changesViewOf(gate: OwnerReviewState, pkg: ReviewPackage, inputs: ReviewChangesInputs | null, known: ReviewChangesState | null): PackageReviewItem["reviewChanges"] {
+    if (pkg.uploaded || !gate.required) return null;
+    try {
+      const s = known ?? reviewChangesStateOf(gate, { manifestSha256: pkg.manifestSha256, video: pkg.video, videoSha256: pkg.videoSha256, videoSizeBytes: pkg.videoSizeBytes, reviewChanges: pkg.reviewChanges }, null);
+      const snapshots = s.state === "ready" && inputs ? { before: inputs.sourceOf(s.baseline.manifestSha256)?.packaging ?? null, after: inputs.sourceOf(pkg.manifestSha256)?.packaging ?? null } : null;
+      return reviewChangesViewOf(s, pkg.reviewChanges, snapshots);
+    } catch {
+      return { state: "unavailable", reason: "check_failed", baseline: null, rows: [], packaging: [], malformed: 0 };
     }
   }
 
@@ -198,8 +222,9 @@ export function createPackageReviewsService(deps: PackageReviewsDeps) {
     for (const pkg of found.packages) {
       if (pkg.uploaded && !uploadedKept.has(pkg)) continue;
       // BL-281: held ahead of the owner -- not listed, so not counted in `waiting`, the bell or the Media badge.
-      if (isHeld(gate, pkg, inputs)) continue;
-      items.push(await itemOf(pkg, gate, comments));
+      const changes = changesStateOf(gate, pkg, inputs);
+      if (changes !== null && reviewChangesHoldOf(changes) !== null) continue;
+      items.push(await itemOf(pkg, gate, comments, changesViewOf(gate, pkg, inputs, changes)));
     }
     items.sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state]);
     // Review M2: with the gate off nothing waits for the owner (no badge); the items stay listed, neutral on the screen.

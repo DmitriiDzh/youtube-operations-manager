@@ -1,10 +1,13 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReviewIssue } from "@/lib/package-reviews/issues";
+import type { PackageReviewChangesView } from "@/lib/package-reviews/review-changes-view";
 import type { DraftTimedComment, IssueAction } from "@/lib/package-reviews/timed-comments";
 import { formatPlayerTime } from "./media-review-player";
-import { MediaVideoPlayer, type VideoFlag, type VideoPlayerHandle } from "./media-video-player";
+import { MediaVideoPlayer, type VideoFlag, type VideoMarker, type VideoPlayerHandle } from "./media-video-player";
+import { ReviewChangesList, rangeLabel } from "./package-review-changes";
+import { changeFlagTone, changeLabel, changeStops, changeWindows, nextChangeStop, onlyChangesStep } from "./package-review-changes-model";
 import { frameOf } from "./media-frame";
 import {
   DEFAULT_ISSUE_FILTER,
@@ -48,6 +51,9 @@ export function PackageReviewWorkspace({
   alone,
   onDraft,
   onRetry,
+  changes = null,
+  thumbnailSrc = null,
+  formatWhen = (iso: string) => iso,
 }: {
   src: string;
   /** Comments can be written (the package is not uploaded). */
@@ -67,24 +73,44 @@ export function PackageReviewWorkspace({
   alone: boolean;
   onDraft: (next: DraftTimedComment[]) => void;
   onRetry: () => void;
+  /** BL-281 stage 4 (AC-RC-29/30): the changes since the owner's last decision on this video (null: not in review for a change). */
+  changes?: PackageReviewChangesView | null;
+  /** The package's current thumbnail, for a replaced cover in «Упаковка тоже изменилась». */
+  thumbnailSrc?: string | null;
+  formatWhen?: (iso: string) => string;
 }) {
   const t = useT();
   const player = useRef<VideoPlayerHandle | null>(null);
   const input = useRef<HTMLInputElement | null>(null);
-  const listRef = useRef<HTMLOListElement | null>(null);
+  const asideRef = useRef<HTMLElement | null>(null);
   const [frame, setFrame] = useState<"vertical" | "horizontal">("horizontal");
   const [text, setText] = useState("");
   const [at, setAt] = useState<number | null>(null);
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const [active, setActive] = useState<string | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [onlyChanges, setOnlyChanges] = useState(false);
+
+  // BL-281 stage 4: the change rows (teal flags Δ1, Δ2... and the detected bands on the timeline), their stops and windows.
+  const changeRows = useMemo(() => (changes && changes.state !== "first_review" ? changes.rows : []), [changes]);
+  const stops = useMemo(() => changeStops(changeRows), [changeRows]);
+  const windows = useMemo(() => changeWindows(changes), [changes]);
+  const markers: VideoMarker[] = useMemo(
+    () => (changes?.state === "ready" ? changes.bands.map((b) => ({ start: b.fromSeconds, end: b.toSeconds, label: rangeLabel(b.fromSeconds, b.toSeconds), tone: b.covered ? ("change" as const) : ("changeMissing" as const) })) : []),
+    [changes]
+  );
 
   // Issues are numbered I1, I2... apart from the new draft comments (1, 2...): violet while open, grey when resolved or noted.
   const flags: VideoFlag[] = useMemo(
     () => [
       ...draft.map((c, i) => ({ id: c.id, atSeconds: c.atSeconds, number: i + 1, text: c.text, tone: "draft" as const, active: active === c.id })),
       ...issues.map((issue, i) => ({ id: issue.id, atSeconds: issue.atSeconds, number: issueLabel(i), text: issue.text, tone: issue.state === "open" ? ("issue" as const) : ("closed" as const), active: active === issue.id })),
+      ...changeRows.map((row, i) => {
+        const text = row.text ?? t("packageReviews.changes.noComment");
+        return { id: row.id, atSeconds: row.fromSeconds, number: changeLabel(i), text, tone: changeFlagTone(row.mark), active: active === row.id, label: t("packageReviews.changes.flagLabel", { number: changeLabel(i), time: rangeLabel(row.fromSeconds, row.toSeconds), text }) };
+      }),
     ],
-    [draft, issues, active]
+    [draft, issues, active, changeRows, t]
   );
 
   /** The moment is taken when he starts writing (nothing typed yet) or asks for it: the video pauses there (review fix 3). */
@@ -94,16 +120,54 @@ export function PackageReviewWorkspace({
     setAt((taken) => nextMoment(taken, kind === "focus" ? { kind, text, current } : { kind, current }));
   };
   // Playing on or seeking drops a taken moment, so a comment never binds to an old one.
-  const onPlayingChange = useCallback((playing: boolean) => {
-    if (playing) setAt((taken) => nextMoment(taken, { kind: "play" }));
+  const onPlayingChange = useCallback((now: boolean) => {
+    setPlaying(now);
+    if (now) setAt((taken) => nextMoment(taken, { kind: "play" }));
   }, []);
   const onUserSeek = useCallback(() => setAt((taken) => nextMoment(taken, { kind: "seek" })), []);
   const seekTo = (id: string, seconds: number) => {
     setAt((taken) => nextMoment(taken, { kind: "seek" }));
     setActive(id);
     player.current?.seekTo(seconds, "pause");
-    listRef.current?.querySelector(`[data-comment="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    asideRef.current?.querySelector(`[data-comment="${CSS.escape(id)}"], [data-change="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   };
+  /** «Следующее / предыдущее изменение» (buttons, N / P): the next row's start from the playhead, paused there. */
+  const stepChange = (direction: 1 | -1) => {
+    const to = nextChangeStop(stops, player.current?.currentTime() ?? 0, direction);
+    if (to === null) return;
+    const row = changeRows.find((r) => r.fromSeconds === to);
+    if (row) seekTo(row.id, to);
+  };
+  const stepChangeRef = useRef(stepChange);
+  useEffect(() => {
+    stepChangeRef.current = stepChange;
+  });
+  const onChangeKey = useCallback((direction: 1 | -1) => stepChangeRef.current(direction), []);
+  /** «Только изменения»: on -- play from the change window at (or after) the playhead; while it plays, the gaps are skipped. */
+  const toggleOnlyChanges = () => {
+    if (onlyChanges) {
+      setOnlyChanges(false);
+      return;
+    }
+    if (windows.length === 0) return;
+    setOnlyChanges(true);
+    const step = onlyChangesStep(player.current?.currentTime() ?? 0, windows);
+    player.current?.seekTo(step.kind === "jump" ? step.to : step.kind === "end" ? windows[0].start : (player.current?.currentTime() ?? 0), "play");
+  };
+  useEffect(() => {
+    if (!onlyChanges || !playing) return;
+    const id = setInterval(() => {
+      const p = player.current;
+      if (!p) return;
+      const step = onlyChangesStep(p.currentTime(), windows);
+      if (step.kind === "jump") p.seekTo(step.to, "keep");
+      else if (step.kind === "end") {
+        p.pause();
+        setOnlyChanges(false);
+      }
+    }, 100);
+    return () => clearInterval(id);
+  }, [onlyChanges, playing, windows]);
   const add = () => {
     const value = text.trim();
     if (!value) return;
@@ -134,7 +198,7 @@ export function PackageReviewWorkspace({
         <MediaVideoPlayer
           ref={player}
           src={src}
-          markers={[]}
+          markers={markers}
           fps={null}
           autoPlay={false}
           startMuted={false}
@@ -154,11 +218,37 @@ export function PackageReviewWorkspace({
             const flag = flags.find((f) => f.id === id);
             if (flag) seekTo(id, flag.atSeconds);
           }}
+          onChangeKey={changeRows.length > 0 ? onChangeKey : undefined}
         />
+        {/* BL-281 stage 4: the walk through the changes, right under the player (on a phone too, above the lists). */}
+        {changeRows.length > 0 && (
+          <div role="group" aria-label={t("packageReviews.changes.nav.label")} className="mt-2 flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => stepChange(-1)} className="rounded-md border border-teal-800 px-3 py-2 text-sm text-teal-100 hover:bg-teal-900/40 md:py-1">
+              {t("packageReviews.changes.nav.prev")}
+            </button>
+            <button type="button" onClick={() => stepChange(1)} className="rounded-md border border-teal-600 bg-teal-900/40 px-3 py-2 text-sm font-medium text-teal-50 hover:bg-teal-800/60 md:py-1">
+              {t("packageReviews.changes.nav.next")}
+            </button>
+            <button
+              type="button"
+              aria-pressed={onlyChanges}
+              onClick={toggleOnlyChanges}
+              title={t("packageReviews.changes.nav.onlyHint")}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-2 text-sm md:py-1 ${onlyChanges ? "border-teal-400 bg-teal-500/20 text-teal-50" : "border-zinc-700 text-zinc-300 hover:border-teal-700 hover:text-teal-100"}`}
+            >
+              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${onlyChanges ? "bg-teal-300" : "border border-current"}`} />
+              {t("packageReviews.changes.nav.only")}
+            </button>
+          </div>
+        )}
         {/* Owner TG 4856: the watching keys, said once under the player. */}
-        <p className="mt-1 hidden text-[11px] text-zinc-500 md:block">{t("packageReviews.keysHint")}</p>
+        <p className="mt-1 hidden text-[11px] text-zinc-500 md:block">
+          {t("packageReviews.keysHint")}
+          {changeRows.length > 0 ? ` · ${t("packageReviews.changes.keysHint")}` : ""}
+        </p>
       </div>
-      <aside className="min-w-0 space-y-2 rounded-lg border border-zinc-800 bg-zinc-950/50 p-2 xl:max-h-[82vh] xl:overflow-y-auto">
+      <aside ref={asideRef} className="min-w-0 space-y-2 rounded-lg border border-zinc-800 bg-zinc-950/50 p-2 xl:max-h-[82vh] xl:overflow-y-auto">
+        {changes && <ReviewChangesList view={changes} issues={issues} active={active} onSeek={seekTo} thumbnailSrc={thumbnailSrc} formatWhen={formatWhen} />}
         <div className="flex items-baseline justify-between gap-2">
           <h3 className="text-sm font-medium text-zinc-100">{t("packageReviews.timed.title")}</h3>
           {draft.length > 0 && <span className="text-xs text-amber-300">{t("packageReviews.timed.count", { count: draft.length })}</span>}
@@ -212,7 +302,7 @@ export function PackageReviewWorkspace({
           </form>
         )}
         {draft.length > 0 ? (
-          <ol ref={listRef} className="space-y-1">
+          <ol className="space-y-1">
             {draft.map((c, i) => (
               <li key={c.id} data-comment={c.id} className={`flex items-start gap-2 rounded-md px-1.5 py-1 ${active === c.id ? "bg-amber-500/10 ring-1 ring-amber-500/40" : "hover:bg-zinc-900"}`}>
                 <span className="mt-0.5 flex h-5 min-w-5 shrink-0 items-center justify-center rounded-sm border-l-2 border-amber-400 bg-amber-950 px-1 text-[11px] font-semibold tabular-nums text-amber-100">{i + 1}</span>

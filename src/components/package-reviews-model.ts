@@ -1,6 +1,7 @@
 // BL-257 (ADR 0070, PACKAGE_REVIEW_PLAN.md stage 2): the review screen's pure helpers (tested on their own).
 
 import type { IssueCounts, ReviewIssue } from "@/lib/package-reviews/issues";
+import type { PackageReviewChangesView } from "@/lib/package-reviews/review-changes-view";
 import { roundSeconds, TIMED_COMMENT_LIMITS, type DraftTimedComment, type IssueAction, type TimedComment } from "@/lib/package-reviews/timed-comments";
 
 export type PackageReviewState = "pending" | "approved" | "returned" | "uploaded";
@@ -33,6 +34,8 @@ export type PackageReviewDto = {
   /** Owner TG 4846 (AC-IS-06): the video's issues across its package versions and their counts (absent from an older server). */
   issues?: ReviewIssue[];
   issueCounts?: IssueCounts;
+  /** BL-281 stage 4 (AC-RC-29/30): the changes since the owner's last decision on this video (absent from an older server; null: none to show). */
+  reviewChanges?: PackageReviewChangesView | null;
 };
 
 export type PackageReviewsDto = {

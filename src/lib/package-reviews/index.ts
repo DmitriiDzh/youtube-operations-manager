@@ -133,4 +133,5 @@ export * from "./schemas";
 export * from "./timed-comments";
 export * from "./issues";
 export * from "./review-changes";
+export * from "./review-changes-view";
 export { reviewChangesInputsOf } from "./review-changes-inputs";

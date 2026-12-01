@@ -1,6 +1,7 @@
 import { DomainError, isDomainError } from "@/lib/shared-domain";
 import type { PackageReviewDecision, PackageReviewDecisionKind, PackageReviewRequired, PackageReviewsSnapshot } from "@/lib/sync-gateway";
 import type { IssueCounts, ReviewIssue } from "./issues";
+import type { PackageReviewChangesView } from "./review-changes-view";
 import type { DraftTimedComment, IssueAction, IssueReply, TimedComment } from "./timed-comments";
 
 export { DomainError, isDomainError };
@@ -88,6 +89,11 @@ export type PackageReviewItem = {
   packagingComments: Array<{ id: string; comment: string; at: string; device: string | null }>;
   /** BL-265: the YouTube video id once uploaded (the review screen links the uploaded package's own row), else null. */
   videoId: string | null;
+  /**
+   * BL-281 stage 4 (ADR 0078, AC-RC-29/30): the changes since the owner's last decision on this video -- first review, «сверка
+   * недоступна» with its reason, or the agent's entries with what the program detected; null when not in review for a change.
+   */
+  reviewChanges: PackageReviewChangesView | null;
 };
 
 export type PackageReviewsView = {
