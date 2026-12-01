@@ -25,6 +25,8 @@ export type ChannelFormatOverview = {
   /** The comparison period (the same length, just before `startDate`). */
   previousStartDate: string;
   previousEndDate: string;
+  /** When the stored per-format days were last read (local source; null otherwise). */
+  collectedAt: string | null;
   /** The ranges whose per-format channel days are stored (local reads), oldest first. */
   coveredRanges: Array<{ startDate: string; endDate: string }>;
   current: ByFormat<{ daily: FormatDailyRow[]; totals: FormatTotals }> | null;

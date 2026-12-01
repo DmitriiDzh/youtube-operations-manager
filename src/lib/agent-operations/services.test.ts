@@ -1503,6 +1503,7 @@ function formatOverview(over: Partial<ChannelFormatOverview> = {}): ChannelForma
     source: "local",
     previousStartDate: "2026-09-08",
     previousEndDate: "2026-09-09",
+    collectedAt: "2026-09-20T09:00:00.000Z",
     coveredRanges: [{ startDate: "2026-08-01", endDate: "2026-09-11" }],
     current: bucketFormatRows(FORMAT_ROWS, "2026-09-10", "2026-09-11"),
     previous: { shorts: previous.shorts.totals, live: previous.live.totals, regular: previous.regular.totals, unknown: previous.unknown.totals },
@@ -1573,6 +1574,9 @@ test("BL-282 AC5: contentFormat shorts returns only the Shorts rows and totals (
   assert.equal(result.byFormat, null);
   assert.equal(overviewCalls.length, 0);
   assert.equal(formatCalls[0].allowLive, true);
+  // A local per-format answer says when those days were read, not "now".
+  assert.equal(result.freshness.source, "local_collected_data");
+  assert.equal(result.freshness.asOf, "2026-09-20T09:00:00.000Z");
 });
 
 test("BL-282 AC5: contentFormat 'video' is not a value -> input validation error, nothing read", async () => {

@@ -1405,7 +1405,7 @@ export function createAgentOperationsServices(deps: ServiceDependencies) {
         });
         const bucket = formats.current[contentFormat];
         const daily = bucket.daily;
-        const collectedAt = formats.source === "local" ? null : null;
+        const collectedAt = formats.source === "local" ? formats.collectedAt : null;
         const output: ChannelAnalyticsContext = {
           channelId: parsedInput.channelId,
           channelStartDate,

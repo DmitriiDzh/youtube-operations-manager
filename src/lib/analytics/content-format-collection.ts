@@ -25,7 +25,7 @@ export type ContentFormatStore = {
     rows: Array<{ metricDate: string; contentTypeRaw: string; metricName: string; metricValue: number }>;
     at: Date;
   }): Promise<void>;
-  listCoverage(channelId: string): Promise<Array<{ startDate: string; endDate: string }>>;
+  listCoverage(channelId: string): Promise<Array<{ startDate: string; endDate: string; collectedAt?: Date }>>;
   getEarliestChannelMetricDate(channelId: string): Promise<string | null>;
   listVideoStates(channelId: string): Promise<
     Array<{

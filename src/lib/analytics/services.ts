@@ -377,6 +377,12 @@ export function returnLagOf(
 }
 
 
+/** BL-282: the latest time a per-format channel range was read (ISO), or null. */
+function latestCoverageAt(coverage: ReadonlyArray<{ collectedAt?: Date }>): string | null {
+  const times = coverage.map((range) => range.collectedAt?.getTime()).filter((t): t is number => typeof t === "number");
+  return times.length > 0 ? new Date(Math.max(...times)).toISOString() : null;
+}
+
 export function createAnalyticsServices(deps: ServiceDependencies) {
   // BL-118: items whose catch-up query failed are not retried for a while (a removed/private video would otherwise be re-queried on every
   // dashboard open). In-process only: a restart simply tries again.
@@ -1275,6 +1281,7 @@ export function createAnalyticsServices(deps: ServiceDependencies) {
         source: null,
         previousStartDate,
         previousEndDate,
+        collectedAt: null,
         coveredRanges,
         current: null,
         previous: null,
@@ -1285,15 +1292,21 @@ export function createAnalyticsServices(deps: ServiceDependencies) {
       if (!store?.listMetricsInRange) return unavailable("not_collected");
       try {
         unknownFormatVideos = (await store.listVideoStates(parsedInput.channelId)).filter((video) => !video.removed && video.contentFormat === null).length;
-        const [coverage, earliestStored, latestStored, publishedAt] = await Promise.all([
+        const [coverage, earliestStored, latestStored, publishedAt, runs] = await Promise.all([
           store.listCoverage(parsedInput.channelId),
           store.getEarliestChannelMetricDate(parsedInput.channelId),
           store.getLatestChannelMetricDate ? store.getLatestChannelMetricDate(parsedInput.channelId) : Promise.resolve(null),
           deps.channelStore.getChannelPublishedAt(parsedInput.channelId),
+          deps.collectionRunStore.listByChannel(parsedInput.channelId),
         ]);
         coveredRanges = mergeRanges(coverage);
         const channelStartDate = publishedAt ? publishedAt.slice(0, 10) : null;
-        const covers = (from: string, to: string) => formatRangeCovered({ from, to, coverage, earliestStored, latestStored, channelStartDate });
+        // Local only when the stored all-formats days answer the same period locally too (the rule `getChannelOverview` uses), so the
+        // per-format figures and the all-formats totals always come from the same days and add up.
+        const channelRuns = runs.filter((run) => run.channelLevel === true);
+        const covers = (from: string, to: string) =>
+          isRangeFullyCovered({ startDate: from, endDate: to, runs: channelRuns, requireVideos: false, channelStartDate, now: deps.clock.now() }) &&
+          formatRangeCovered({ from, to, coverage, earliestStored, latestStored, channelStartDate });
         if (parsedInput.preferLocal && covers(parsedInput.startDate, parsedInput.endDate)) {
           const rows = await store.listMetricsInRange(parsedInput.channelId, { startDate: previousStartDate, endDate: parsedInput.endDate });
           return {
@@ -1302,6 +1315,7 @@ export function createAnalyticsServices(deps: ServiceDependencies) {
             source: "local",
             previousStartDate,
             previousEndDate,
+            collectedAt: latestCoverageAt(coverage),
             coveredRanges,
             current: bucketFormatRows(rows, parsedInput.startDate, parsedInput.endDate),
             previous: covers(previousStartDate, previousEndDate) ? totalsOf(bucketFormatRows(rows, previousStartDate, previousEndDate)) : null,
@@ -1332,6 +1346,7 @@ export function createAnalyticsServices(deps: ServiceDependencies) {
           source: "live",
           previousStartDate,
           previousEndDate,
+          collectedAt: null,
           coveredRanges,
           current: bucketFormatRows(rows, parsedInput.startDate, parsedInput.endDate),
           previous: totalsOf(bucketFormatRows(rows, previousStartDate, previousEndDate)),
