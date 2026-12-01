@@ -760,9 +760,11 @@ test("BL-282: listSyncedVideos returns contentFormat per video (null when unknow
   const { services, store, channelAccess } = createServicesFixture({ videoIds: ["v1", "v2"] });
   await channelAccess.activateChannel({ userId: "user-1", channelId: "UC_TEST" });
   await services.syncChannel({ credentialRef: { userId: "user-1" }, channelId: "UC_TEST" });
-  const rows = store.videos.get("UC_TEST")!;
-  store.videos.set("UC_TEST", rows.map((row) => (row.videoId === "v1" ? { ...row, contentFormat: "shorts" as const } : row)));
-  store.videos.set("UC_OTHER", [{ ...rows[0], videoId: "other1", channelId: "UC_OTHER", contentFormat: "shorts" as const }]);
+  // The fake store's rows by channel (a local map, not a YouTube call).
+  const rowsByChannel = store.videos;
+  const rows = rowsByChannel.get("UC_TEST")!;
+  rowsByChannel.set("UC_TEST", rows.map((row) => (row.videoId === "v1" ? { ...row, contentFormat: "shorts" as const } : row)));
+  rowsByChannel.set("UC_OTHER", [{ ...rows[0], videoId: "other1", channelId: "UC_OTHER", contentFormat: "shorts" as const }]);
 
   const slim = (await services.listSyncedVideos({
     credentialRef: { userId: "user-1" },
