@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import { buildChannelFormatOverviewView, pageFormatReadPolicy } from "./overview-view";
 import type { ChannelFormatOverview } from "./content-format-overview";
@@ -58,4 +60,16 @@ test("BL-282 AC15: per-format figures unavailable -> no series and the reason, n
 test("BL-282 AC8: page open reads stored per-format days only; the explicit refresh allows the one live read", () => {
   assert.deepEqual(pageFormatReadPolicy(false), { preferLocal: true, allowLive: false });
   assert.deepEqual(pageFormatReadPolicy(true), { preferLocal: false, allowLive: true });
+});
+
+// Review of stage 2 (finding 8): AC8 also needs the route to USE that policy -- the overview route's per-format read takes its live
+// permission only from pageFormatReadPolicy(refresh), so a page open (no ?refresh=1) can never make the live per-format call. A source
+// check, like the gateway inventories: the route file is the contract here.
+test("BL-282 AC8: the overview route's per-format read takes its live permission only from pageFormatReadPolicy(refresh)", () => {
+  const route = readFileSync(path.join(process.cwd(), "src/app/api/channels/[channelId]/analytics/overview/route.ts"), "utf8");
+  const call = route.match(/\.getChannelFormatOverview\(\{([^}]*)\}\)/);
+  assert.ok(call, "the route reads the per-format overview");
+  assert.match(call![1], /\.\.\.pageFormatReadPolicy\(refresh\)/);
+  assert.doesNotMatch(call![1], /allowLive|preferLocal/, "no own live permission next to the policy");
+  assert.match(route, /const refresh = url\.searchParams\.get\("refresh"\) === "1";/);
 });
