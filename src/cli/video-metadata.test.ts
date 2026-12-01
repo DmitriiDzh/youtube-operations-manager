@@ -5583,6 +5583,42 @@ test("CLI agent find-comparable-videos converts numeric flags (publicationWindow
   });
 });
 
+// BL-282 (review of stage 2, finding 5): the CLI offers the same contentFormat choice as agent_find_comparable_videos -- forwarded as
+// given; without the flag nothing is sent, so the anchor's own format applies.
+test("CLI agent find-comparable-videos forwards --contentFormat, and sends none without the flag", async () => {
+  const captured: unknown[] = [];
+  const agentOperationsCore = new Proxy(
+    {
+      findComparableVideos: async (input: unknown) => {
+        captured.push(input);
+        return { candidates: [] };
+      },
+    } as Record<string, unknown>,
+    {
+      get(target, name) {
+        if (name in target) return target[name as string];
+        return async () => {
+          throw new Error("not used");
+        };
+      },
+    }
+  );
+  for (const extra of [["--contentFormat", "regular"], []]) {
+    const exitCode = await runCliCommand({
+      operatorCliEnabled: OPERATOR_MODE,
+      argv: ["agent", "find-comparable-videos", "--channelId", "UC_1", "--userId", "u1", "--anchorVideoId", "v1", "--sort", "publicationProximity", ...extra],
+      core: makeCoreStub(),
+      auth: makeAuthStub(),
+      channelAccessCore: makeChannelAccessCoreStub(),
+      agentOperationsCore: agentOperationsCore as unknown as Parameters<typeof runCliCommand>[0]["agentOperationsCore"],
+      writeStdout: () => undefined,
+    });
+    assert.equal(exitCode, 0);
+  }
+  assert.equal((captured[0] as { contentFormat?: string }).contentFormat, "regular");
+  assert.equal("contentFormat" in (captured[1] as object), false);
+});
+
 test("CLI agent find-comparable-videos rejects --performanceThresholdOperator given without --performanceThresholdValue (never a silently ignored threshold)", async () => {
   const stderr: string[] = [];
   const exitCode = await runCliCommand({

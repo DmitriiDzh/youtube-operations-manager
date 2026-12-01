@@ -167,7 +167,9 @@ export const GRANTED_PERMISSIONS: readonly PermissionClass[] = ["READ", "DRAFT",
 // agent_get_reporting_traffic_sources and agent_query_video_analytics. Error content_format_unavailable. Stage 2 (same version, released
 // together): contentFormat filter + byFormat on agent_get_video_milestones, agent_find_comparable_videos (anchor's format by default,
 // formatApplied / warnings), the weekly report answer (byFormat in new reports) and the videos form of the three stored-data reads (channel
-// form byFormat null); unknownFormatVideos counted before any filter; formatCoverage.errorCode. Additive.
+// form byFormat null); unknownFormatVideos counted before any filter; formatCoverage.errorCode. Additive in shape, with one behaviour
+// change: agent_find_comparable_videos now returns only the anchor's format by default (before: every format); contentFormat restores
+// a chosen format, and an anchor of unknown format is unfiltered as before.
 export const AGENT_API_VERSION = "4.32.0";
 
 /**
