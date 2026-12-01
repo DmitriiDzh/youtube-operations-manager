@@ -594,3 +594,48 @@ test("BL-282: contentFormat 'video' is not a value -> validation_failed", async 
     (error: unknown) => error instanceof DomainError && error.code === "validation_failed"
   );
 });
+
+// Review of stage 2 (finding 4), by hand: the format is checked before the missing-data checks, so excludedForMissingData.duration /
+// .performance count only candidates of the applied format. A shorts anchor with a duration tolerance: s1 (shorts, no duration) is the
+// one duration exclusion; r1 (regular, no duration) is another format and counts nowhere; u1 (unlabelled, no duration) counts once, as
+// missing its format; s2 (shorts, 30 s) is the candidate.
+test("review: excludedForMissingData.duration counts only candidates of the applied format; an unlabelled one counts once, as format", async () => {
+  const { services } = createFixture({
+    videos: [
+      video({ videoId: "anchor", durationSeconds: 30, contentFormat: "shorts" }),
+      video({ videoId: "s1", contentFormat: "shorts" }),
+      video({ videoId: "s2", durationSeconds: 30, contentFormat: "shorts" }),
+      video({ videoId: "r1", contentFormat: "regular" }),
+      video({ videoId: "u1" }),
+    ],
+  });
+  const result = await services.findComparableVideos({ channelId: "UC_A", anchorVideoId: "anchor", sort: "publicationProximity", durationToleranceSeconds: 10 });
+  assert.deepEqual(result.candidates.map((c) => c.videoId), ["s2"]);
+  assert.deepEqual(result.excludedForMissingData, { duration: 1, performance: 0, format: 1 });
+  // byFormat still counts the candidates that pass every other filter (here only s2 has a duration).
+  assert.deepEqual(result.byFormat, { shorts: { candidates: 1 }, live: { candidates: 0 }, regular: { candidates: 0 }, unknown: { candidates: 0 } });
+});
+
+test("review: excludedForMissingData.performance counts only candidates of the applied format", async () => {
+  const { services } = createFixture({
+    videos: [
+      video({ videoId: "anchor", publishedAt: "2026-05-01T20:00:00.000Z", contentFormat: "regular" }),
+      video({ videoId: "passes", publishedAt: "2026-05-01T20:00:00.000Z", contentFormat: "regular" }),
+      // Both too young for day 3 (no rows): only the regular one is a performance exclusion; the Short is another format.
+      video({ videoId: "young_regular", publishedAt: "2026-05-04T20:00:00.000Z", contentFormat: "regular" }),
+      video({ videoId: "young_short", publishedAt: "2026-05-04T20:00:00.000Z", contentFormat: "shorts" }),
+    ],
+    metricRows: [...contiguousDailyRows("anchor", 3, 5), ...contiguousDailyRows("passes", 3, 200)],
+    now: new Date("2026-05-21T20:00:00.000Z"),
+  });
+  const result = await services.findComparableVideos({
+    channelId: "UC_A",
+    anchorVideoId: "anchor",
+    performanceMetric: "views",
+    performanceThreshold: { operator: ">=", value: 500 },
+    credentialRef: { userId: "u1" },
+    sort: "publicationProximity",
+  });
+  assert.deepEqual(result.candidates.map((c) => c.videoId), ["passes"]);
+  assert.deepEqual(result.excludedForMissingData, { duration: 0, performance: 1, format: 0 });
+});

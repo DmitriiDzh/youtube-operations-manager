@@ -202,13 +202,21 @@ export function createComparableContentServices(deps: ServiceDependencies) {
           continue;
         }
 
+        // BL-282 (review of stage 2): the format is checked BEFORE the duration / performance missing-data checks, so those counts hold
+        // only candidates of the applied format; an unlabelled candidate is counted once, as missing its format. A candidate of another
+        // format still runs the other filters (uncounted) so `byFormat` keeps meaning "passing every other filter".
+        const candidateFormat = video.contentFormat ?? null;
+        const formatMatches = formatApplied === null || matchesContentFormat(candidateFormat, formatApplied);
+        // A candidate without a label cannot be shown to match a known format: counted, never guessed.
+        if (!formatMatches && candidateFormat === null && formatApplied !== "unknown") excludedForMissingDataFormat += 1;
+
         let durationDistanceSeconds: number | null = null;
         if (video.durationSeconds !== null && anchor.durationSeconds !== null) {
           durationDistanceSeconds = Math.abs(anchor.durationSeconds - video.durationSeconds);
         }
         if (parsedInput.durationToleranceSeconds !== undefined) {
           if (video.durationSeconds === null) {
-            excludedForMissingDataDuration += 1;
+            if (formatMatches) excludedForMissingDataDuration += 1;
             continue;
           }
           if ((durationDistanceSeconds ?? Infinity) > parsedInput.durationToleranceSeconds) {
@@ -221,7 +229,7 @@ export function createComparableContentServices(deps: ServiceDependencies) {
           performanceMetricValue = computePerformanceValue(video.videoId, video.publishedAt);
           if (parsedInput.performanceThreshold) {
             if (performanceMetricValue === null) {
-              excludedForMissingDataPerformance += 1;
+              if (formatMatches) excludedForMissingDataPerformance += 1;
               continue;
             }
             const { operator, value } = parsedInput.performanceThreshold;
@@ -230,13 +238,8 @@ export function createComparableContentServices(deps: ServiceDependencies) {
           }
         }
 
-        const candidateFormat = video.contentFormat ?? null;
         byFormat[bucketOf(candidateFormat)].candidates += 1;
-        if (formatApplied !== null && !matchesContentFormat(candidateFormat, formatApplied)) {
-          // A candidate without a label cannot be shown to match a known format: counted, never guessed.
-          if (candidateFormat === null && formatApplied !== "unknown") excludedForMissingDataFormat += 1;
-          continue;
-        }
+        if (!formatMatches) continue;
 
         candidates.push({
           videoId: video.videoId,

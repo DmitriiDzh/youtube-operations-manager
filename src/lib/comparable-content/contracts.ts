@@ -145,6 +145,8 @@ export type FindComparableVideosResult = {
   /** Never a silently shrunk result set -- every filter-driven exclusion due to a candidate
    * lacking the data a requested filter needs is counted here, separate from ordinary filter
    * non-matches. */
+  /** BL-282: `duration` / `performance` count only candidates of `formatApplied`; an unlabelled candidate left out by the format
+   * filter is counted once, in `format`. */
   excludedForMissingData: { duration: number; performance: number; format: number };
   truncated: boolean;
   /**
