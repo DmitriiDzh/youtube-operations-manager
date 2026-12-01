@@ -391,7 +391,7 @@ test("no comparison without a baseline fingerprint, for the same mp4, or for a f
   }
 });
 
-test("a deterministic answer is stored at once (frame rates differ); a crashed comparison is retried, then stored as compare_failed", async () => {
+test("a deterministic answer is stored at once (frame rates differ, a file not of its video); a crashed comparison is tried 3 times, then left to the hold's bound -- never stored", async () => {
   const unavailable = comparing({ compare: async () => ({ status: "unavailable", reason: "frame_rate_differs" }) });
   const h1 = await harness(unavailable.w, { extra: unavailable.extra });
   try {
@@ -410,9 +410,9 @@ test("a deterministic answer is stored at once (frame rates differ); a crashed c
     assert.equal(crashing.diffs.size, 0, "not stored after one crash");
     for (let i = 1; i < MAX_ATTEMPTS; i++) await h2.job.tick();
     assert.equal(calls, MAX_ATTEMPTS);
-    assert.deepEqual(crashing.diffs.get(`${SHA("a")}>${SHA("b")}`), { status: "unavailable", reason: "compare_failed" });
+    assert.equal(crashing.diffs.size, 0, "a fault of this computer is never stored");
     await h2.job.tick();
-    assert.equal(calls, MAX_ATTEMPTS, "never tried again once stored");
+    assert.equal(calls, MAX_ATTEMPTS, "not tried again in this process");
   } finally {
     await h2.cleanup();
   }
@@ -456,12 +456,13 @@ test("pruning: an mp4 neither waiting nor a baseline for 30 days goes (file, row
     h.rows.set(SHA("a"), readyRow(SHA("a"), old)); // the baseline of V31: touched by the pass, kept
     h.rows.set(SHA("c"), readyRow(SHA("c"), old)); // an uploaded video's mp4, unseen for 30 days: pruned
     h.rows.set(SHA("d"), readyRow(SHA("d"), new Date(NOW - PRUNE_AFTER_MS + 60_000))); // unseen for 29.9 days: kept
-    for (const sha of ["a", "c", "d"]) await writeFile(path.join(h.dir, fingerprintFileName(SHA(sha))), "fp");
+    h.rows.set(SHA("9"), { ...readyRow(SHA("9")), state: "running", fileName: null }); // another server renaming its file into place
+    for (const sha of ["a", "c", "d", "9"]) await writeFile(path.join(h.dir, fingerprintFileName(SHA(sha))), "fp");
     await writeFile(path.join(h.dir, `${SHA("e")}.fp1`), "orphan");
     await writeFile(path.join(h.dir, "notes.txt"), "not ours");
     await h.job.tick();
     assert.deepEqual(removed, [[SHA("c")]]);
-    assert.deepEqual((await readdir(h.dir)).sort(), [`${SHA("a")}.fp1`, `${SHA("b")}.fp1`, `${SHA("d")}.fp1`, "notes.txt"].sort());
+    assert.deepEqual((await readdir(h.dir)).sort(), [`${SHA("a")}.fp1`, `${SHA("b")}.fp1`, `${SHA("d")}.fp1`, `${SHA("9")}.fp1`, "notes.txt"].sort());
     assert.ok(h.rows.get(SHA("a"))!.lastSeenAt.getTime() >= NOW, "the baseline was touched");
     // Not again before 6 hours.
     h.rows.set(SHA("f"), readyRow(SHA("f"), old));
@@ -471,6 +472,7 @@ test("pruning: an mp4 neither waiting nor a baseline for 30 days goes (file, row
     await h.job.tick();
     // Six hours later the 29.9-day mp4 is past 30 days too.
     assert.deepEqual(removed[1].sort(), [SHA("d"), SHA("f")]);
+    assert.ok((await readdir(h.dir)).includes(`${SHA("9")}.fp1`), "a running row's file is never swept");
   } finally {
     await h.cleanup();
   }

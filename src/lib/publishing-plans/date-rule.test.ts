@@ -88,6 +88,19 @@ test("AC-WT-15: gate on, matching, media pending or returned -> pending (awaitin
   }
 });
 
+// BL-281 (REVIEW_CHANGES_PLAN.md AC-RC-11, TG 5311 answer 1): a package held ahead of the owner (a detected change without the
+// agent's comment, or still being compared) is not dated and its slot never reads "awaiting your media review" -- it waits for the
+// package (the agent's work), like any package with a problem for the factory.
+test("AC-RC-11 (plan): a held package is pending and its slot waits for the package, never for the owner's media review", async () => {
+  for (const code of ["owner_review_changes_uncommented", "owner_review_changes_checking"]) {
+    const h = harness();
+    await setup(h);
+    h.progress.set("L", pkg("V1", 600, "pending", { problems: [code] }));
+    assert.deepEqual((await h.service.slotDecisions(CH)).get("L"), { kind: "pending" }, code);
+    assert.equal(slotOf((await h.service.get({ channelId: CH, weekStart: WEEK })).plan, "L").dating.state, "on_template_awaiting_package", code);
+  }
+});
+
 test("AC-WT-16 (O1): gate off, matching, ready package -> approved; a blocking problem -> pending", async () => {
   const h = harness();
   await setup(h);

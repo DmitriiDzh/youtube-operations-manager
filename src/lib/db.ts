@@ -11536,16 +11536,20 @@ export async function listReviewChangeDiffs(formatVersion: number, database: App
 }
 
 /**
- * Removes these mp4s from the index (their fingerprint rows, every comparison that names them) and the manifest snapshots that state
- * them and were last seen before `sourcesSeenBefore`. Returns the counts.
+ * Removes these mp4s from the index (their fingerprint rows, every comparison that names them), then every manifest snapshot last seen
+ * before `sourcesSeenBefore` whose mp4 has no index row (so also the snapshots of mp4s never fingerprinted here). Returns the counts.
  */
 export async function pruneMediaFingerprintIndex(input: { videoSha256s: readonly string[]; sourcesSeenBefore: Date }, database: AppDb = db): Promise<{ fingerprints: number; diffs: number; sources: number }> {
-  if (input.videoSha256s.length === 0) return { fingerprints: 0, diffs: 0, sources: 0 };
   const shas = [...input.videoSha256s];
-  const fingerprints = await database.delete(mediaFingerprints).where(inArray(mediaFingerprints.videoSha256, shas));
-  const diffs = await database.delete(reviewChangeDiffs).where(or(inArray(reviewChangeDiffs.oldSha256, shas), inArray(reviewChangeDiffs.newSha256, shas)));
-  const sources = await database.delete(mediaFingerprintSources).where(and(inArray(mediaFingerprintSources.videoSha256, shas), lt(mediaFingerprintSources.lastSeenAt, input.sourcesSeenBefore)));
-  return { fingerprints: Number(fingerprints.rowsAffected ?? 0), diffs: Number(diffs.rowsAffected ?? 0), sources: Number(sources.rowsAffected ?? 0) };
+  let fingerprints = 0;
+  let diffs = 0;
+  if (shas.length > 0) {
+    fingerprints = Number((await database.delete(mediaFingerprints).where(inArray(mediaFingerprints.videoSha256, shas))).rowsAffected ?? 0);
+    diffs = Number((await database.delete(reviewChangeDiffs).where(or(inArray(reviewChangeDiffs.oldSha256, shas), inArray(reviewChangeDiffs.newSha256, shas)))).rowsAffected ?? 0);
+  }
+  const indexed = database.select({ sha: mediaFingerprints.videoSha256 }).from(mediaFingerprints);
+  const sources = await database.delete(mediaFingerprintSources).where(and(lt(mediaFingerprintSources.lastSeenAt, input.sourcesSeenBefore), notInArray(mediaFingerprintSources.videoSha256, indexed)));
+  return { fingerprints, diffs, sources: Number(sources.rowsAffected ?? 0) };
 }
 
 /** One vidIQ cache row (stage 2). `resultJson` null = an asynchronous job's placeholder (keyed by its job id), never an answer. */

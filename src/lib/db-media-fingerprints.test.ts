@@ -137,7 +137,7 @@ test("diffs: cached by (old, new, format); a recomputation replaces the result",
 
 // BL-281 stage 2: the hold's whole-table reads and the pruning -- an mp4 leaves the index with every comparison that names it and
 // with its manifest snapshots last seen before the cutoff; a snapshot seen since stays.
-test("lists by channel / format, and pruning removes the mp4's row, its comparisons and its old snapshots only", async () => {
+test("lists by channel / format; pruning removes the mp4's row and comparisons, and old snapshots of mp4s without a row", async () => {
   await withDb(async (client) => {
     const database = drizzle(client) as unknown as AppDb;
     const T = (ms: number) => new Date(ms);
@@ -164,5 +164,10 @@ test("lists by channel / format, and pruning removes the mp4's row, its comparis
     assert.deepEqual((await listMediaFingerprintSources("UC1", database)).map((r) => r.manifestSha256).sort(), [SHA("2"), SHA("3")]);
     assert.deepEqual(await listMediaFingerprintSources("UC2", database), []);
     assert.deepEqual(await pruneMediaFingerprintIndex({ videoSha256s: [], sourcesSeenBefore: T(5000) }, database), { fingerprints: 0, diffs: 0, sources: 0 });
+    // A snapshot of an mp4 never fingerprinted here goes once it is past the cutoff; one seen since stays.
+    await source("UC1", "5", "9", 1000);
+    await source("UC1", "6", "9", 9000);
+    assert.deepEqual(await pruneMediaFingerprintIndex({ videoSha256s: [], sourcesSeenBefore: T(5000) }, database), { fingerprints: 0, diffs: 0, sources: 1 });
+    assert.deepEqual((await listMediaFingerprintSources("UC1", database)).map((r) => r.manifestSha256).sort(), [SHA("2"), SHA("3"), SHA("6")]);
   });
 });

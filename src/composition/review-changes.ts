@@ -24,8 +24,9 @@ import { FINGERPRINT_FORMAT_VERSION, FINGERPRINT_MAX_ATTEMPTS } from "@/lib/medi
 // BL-281 stage 2 (plan §5.2-§5.3): after the extraction step, the comparison step -- for every waiting package whose baseline (the
 // mp4 of the owner's latest approval or return on the video, package-reviews' rule) differs from its own mp4 and both are
 // fingerprinted, the two are compared off the event loop (a worker thread) and the result is stored by the sha pair. Only a
-// deterministic answer is stored at once (segments, or the frame rates differ); a crashed or timed-out comparison is retried up to
-// `MAX_ATTEMPTS` times in this process, then stored as `compare_failed` (the hold reads «сверка недоступна», never holds). Then, at
+// deterministic answer is stored (segments, the frame rates differ, a file that is not its video); a crashed, timed-out or unreadable
+// comparison is retried up to `MAX_ATTEMPTS` times in this process and then left alone -- nothing is stored, so a fault of this
+// computer is never made permanent, and the hold's 60-minute bound answers «сверка недоступна» (never a hold). Then, at
 // most every `PRUNE_EVERY_MS`, the pruning (plan §5.2): an mp4 is kept while a waiting package of a gated channel names it or it is
 // the baseline of one (both move its `last_seen_at` on every pass), and `PRUNE_AFTER_MS` after that; then its file, its row, every
 // comparison naming it and its old manifest snapshots go, and files with no row. Only after a pass that read every gated channel.
@@ -102,7 +103,10 @@ export type FingerprintJobDeps = {
   compare?(args: { oldPath: string; newPath: string; oldSha256: string; newSha256: string; signal: AbortSignal }): Promise<StoredDiff>;
   diffs?: { has(oldSha256: string, newSha256: string): Promise<boolean>; put(oldSha256: string, newSha256: string, result: StoredDiff, at: Date): Promise<void> };
   changed?(channelId: string): void;
-  /** BL-281 stage 2: the pruning (absent: none) -- every index row, and the removal of mp4s from the index (rows, comparisons, old snapshots). */
+  /**
+   * BL-281 stage 2: the pruning (absent: none) -- every index row, and the removal of mp4s from the index (rows, comparisons, their
+   * snapshots last seen before the cutoff) together with the snapshots of mp4s with no index row last seen before it.
+   */
   prune?: { rows(): Promise<FingerprintIndexRow[]>; remove(videoSha256s: string[], sourcesSeenBefore: Date): Promise<void> };
 };
 
@@ -135,7 +139,7 @@ export function createFingerprintJob(deps: FingerprintJobDeps) {
   // A file whose bytes are not the stated sha is not hashed again until its stamp moves (the factory has not rewritten the manifest yet).
   const knownMismatch = new Map<string, string>();
   const log = deps.log ?? (() => undefined);
-  // A comparison that crashed or timed out, by sha pair: retried at most MAX_ATTEMPTS times in this process.
+  // A comparison that crashed, timed out or could not read a file, by sha pair: tried at most MAX_ATTEMPTS times in this process.
   const compareFailures = new Map<string, number>();
   let lastPruneAt = Number.NEGATIVE_INFINITY;
 
@@ -213,6 +217,7 @@ export function createFingerprintJob(deps: FingerprintJobDeps) {
     let tried = 0;
     for (const pair of pairs) {
       if (stopping || tried >= COMPARES_PER_TICK) break;
+      if ((compareFailures.get(`${pair.oldSha256}>${pair.newSha256}`) ?? 0) >= MAX_ATTEMPTS) continue;
       if (await deps.diffs.has(pair.oldSha256, pair.newSha256)) continue;
       const rows = new Map((await deps.index.get([pair.oldSha256, pair.newSha256])).map((r) => [r.videoSha256, r]));
       const oldRow = rows.get(pair.oldSha256);
@@ -228,11 +233,12 @@ export function createFingerprintJob(deps: FingerprintJobDeps) {
       } catch (error) {
         const code = error && typeof error === "object" && "code" in error ? (error as { code: unknown }).code : null;
         if (running.signal.aborted || code === "aborted") break; // a shutdown: tried again by the next process
-        // A file that is not the video it should be is deterministic; a crash, a hang or an unreadable file is retried a few times.
+        // A file that is not the video it should be is deterministic (stored); a crash, a hang or an unreadable file is tried again a
+        // few times in this process and then left to the hold's time bound (a restart tries again).
         const failures = (compareFailures.get(key) ?? 0) + 1;
         compareFailures.set(key, failures);
         log("review_changes.compare_failed", { oldSha256: pair.oldSha256, newSha256: pair.newSha256, code, failures });
-        if (code === "sha_mismatch" || failures >= MAX_ATTEMPTS) result = { status: "unavailable", reason: "compare_failed" };
+        if (code === "sha_mismatch") result = { status: "unavailable", reason: "compare_failed" };
       } finally {
         running = null;
       }
@@ -251,7 +257,7 @@ export function createFingerprintJob(deps: FingerprintJobDeps) {
 
   /**
    * The pruning (plan §5.2): rows not seen for PRUNE_AFTER_MS (their sha neither named by a waiting package nor a baseline of one in
-   * that time -- both touch it on every pass) are removed with their files, comparisons and old snapshots; files without a ready row
+   * that time -- both touch it on every pass) are removed with their files, comparisons and old snapshots; files without a row
    * (another format, a lost row) go too. Runs only after a complete pass, at most every PRUNE_EVERY_MS.
    */
   async function pruneStep(keep: Set<string>): Promise<void> {
@@ -263,9 +269,11 @@ export function createFingerprintJob(deps: FingerprintJobDeps) {
     const cutoff = now - PRUNE_AFTER_MS;
     const stale = rows.filter((r) => !keep.has(r.videoSha256) && r.lastSeenAt.getTime() < cutoff && r.state !== "running").map((r) => r.videoSha256);
     for (const sha of stale) await rm(path.join(deps.dir, fingerprintFileName(sha)), { force: true });
-    if (stale.length > 0) await deps.prune.remove(stale, new Date(cutoff));
+    await deps.prune.remove(stale, new Date(cutoff));
     const goneSet = new Set(stale);
-    const live = new Set(rows.filter((r) => !goneSet.has(r.videoSha256) && r.state === "ready" && r.fileName).map((r) => r.fileName!));
+    // Any row that stays keeps its file: a running (or just re-queued) one too -- another server on the same app data renames its
+    // file into place before it writes `ready`.
+    const live = new Set(rows.filter((r) => !goneSet.has(r.videoSha256)).map((r) => fingerprintFileName(r.videoSha256)));
     for (const name of await readdir(deps.dir)) {
       if (!/^[a-f0-9]{64}\.fp\d+$/.test(name) || live.has(name)) continue;
       await rm(path.join(deps.dir, name), { force: true });

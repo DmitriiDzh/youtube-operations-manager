@@ -705,6 +705,7 @@ flags the error as not sent; the mark keeps the retry count, so a failing insert
   TypeScript sources from the repository (Node's type stripping, plus a resolve hook for extensionless relative imports in that
   folder only) -- the same "run from `src/` of the server's working folder" dependency as the live-stream encoder helper.
 - **Stage 2 -- the job's comparison step and pruning.** Baselines come from package-reviews' `reviewChangesBaselineOf` (one rule
-  for the job and the hold). Only deterministic results are cached; a crashed comparison is retried three times in-process. The
+  for the job and the hold). Only deterministic results are cached; a crashed comparison is tried three times in-process and then
+  left to the hold's time bound (never stored, so an environment fault is not made permanent). The
   pruning keeps an mp4 while a waiting package names it or it is one's baseline (both touch `last_seen_at`) plus 30 days, and runs
   only after a pass that read every gated channel and its decisions.

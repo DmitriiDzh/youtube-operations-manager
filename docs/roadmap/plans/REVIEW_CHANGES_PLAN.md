@@ -196,8 +196,8 @@ is the cross-check that nothing was left out. The contract text in the interface
   full pre-migration copies are kept (`db-backup`); ≈ 17 MB per hour of video (animation; up to ~4× for camera footage) would multiply there. **Pruning (decided in
   stage 2):** an mp4 is kept while a not-uploaded package of a gated channel names it, or it is the baseline (the owner's latest
   approval or return on the video) of such a package -- the job moves its `last_seen_at` on every pass for both -- and 30 days after
-  that; then its file, its row, every comparison naming it and its manifest snapshots last seen before the cutoff go, and a file
-  with no ready row too. Only after a pass that read every gated channel and its decisions, at most every 6 hours (disk hygiene,
+  that; then its file, its row and every comparison naming it go; a manifest snapshot last seen before the cutoff goes once its mp4
+  has no index row (also snapshots of mp4s never fingerprinted here); a file with no row goes too. Only after a pass that read every gated channel and its decisions, at most every 6 hours (disk hygiene,
   BL-237 style). The earlier draft ("the latest decided mp4 of any package of the last 90 days") needed decision dates per package;
   the touch rule gives the same protection with one timestamp.
 - **Bound to the bytes:** stat (BL-277 `file-fingerprint` stamp) → SHA-256 → extract → stat again; stored only if the stamp is
@@ -404,9 +404,10 @@ Added in stage 1 (from the stage 0 risks, §9):
   differences, `reviewChangesStateOf`, `reviewChangesHoldOf`, `reviewGateWithChanges`, `reviewChangesBaselineOf`) and
   `review-changes-inputs.ts` (the inputs from the v130 rows; `readReviewChangesInputs` in the module's index); the codes
   `owner_review_changes_uncommented` / `owner_review_changes_checking` in `OWNER_REVIEW_PROBLEM_CODES` and composed into the scan's
-  and the runner's gate (`publishing` `ownerReviewGateFor`); the runner, the weekly template and the owner surface treat them as the
-  owner's gate (held packages hidden from the list, `waiting`, the bell and the badge; `package_review_changes_held` on approve /
-  return); `reviewChanges` passed raw on `ReleasePackage`; the job's comparison step (worker thread, `compare-worker.mjs`) and the
+  and the runner's gate (`publishing` `ownerReviewGateFor`); the runner treats them as the owner's gate (cancel
+  `owner_review_withdrawn`); the owner surface hides held packages (the list, `waiting`, the bell and the badge;
+  `package_review_changes_held` on approve / return); the weekly plan shows them as the factory's problems and its template slot as
+  waiting for the package, never as waiting for the owner; `reviewChanges` passed raw on `ReleasePackage`; the job's comparison step (worker thread, `compare-worker.mjs`) and the
   pruning (§5.2). Texts en/ru for the two problem codes and the error.
 - **AC covered by tests:** AC-RC-08..15, AC-RC-17..25, AC-RC-30, AC-RC-32 (the wake-file writer reads nothing of the changes), and
   the scan side of AC-RC-18. AC-RC-26..29 are stages 3–4 (tools, screen); AC-RC-11's "decide route refuses" is covered at the
@@ -424,9 +425,13 @@ Added in stage 1 (from the stage 0 risks, §9):
     hidden again.
   - The checking clock is the earliest sighting of the mp4 on the channel (a manifest rewrite does not restart it); with no row
     yet, the first read in this process that met it (a restart restarts that clock; still bounded).
-  - Only deterministic comparison results are stored (segments, `frame_rate_differs`, a file not of its video); a crashed or
-    timed-out comparison is retried up to 3 times in the process, then stored as `compare_failed`. A damaged stored row reads as
-    `compare_failed`.
+  - Only deterministic comparison results are stored (segments, `frame_rate_differs`, a file not of its video, the last as
+    `compare_failed`); a crashed, timed-out or unreadable comparison is tried up to 3 times in the process and then left alone --
+    nothing is stored, so a fault of this computer never becomes permanent, and the 60-minute bound answers `check_timeout` (a
+    restart tries again). A damaged stored row reads as `compare_failed`.
+  - Known behaviour, accepted: a comparison that lands after the 60-minute bound holds again a package the owner was already shown
+    («сверка недоступна» → held until commented). And the two new codes already appear in the existing calendar and plan tool
+    outputs (problem codes are open-ended there); their interface docs and the API bumps are stage 3.
   - The owner may still write a packaging comment on a held package (it decides nothing); only approve and return are refused.
   - Thumbnail and caption differences are told only by their file hashes; an unknown hash on either side is no difference.
   - The worker runs the module's sources from `src/` of the server's working folder (as the encoder helper does): the server's
