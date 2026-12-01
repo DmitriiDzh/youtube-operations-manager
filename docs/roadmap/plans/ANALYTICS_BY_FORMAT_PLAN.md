@@ -41,7 +41,7 @@ only value seen live so far is lowerCamelCase `videoOnDemand`), the Audience car
 selector), Content (`content-analytics-panel.tsx`: `reach-panel.tsx`, traffic-source card, top videos and a per-video chart) and
 Audience (`audience-analytics-panel.tsx`, breakdown cards including content format). UI languages: `en`, `ru`.
 
-## 2. Facts from the official documentation (checked 2026-12-01; not yet probed live)
+## 2. Facts from the official documentation (checked 2026-12-01 through a summarising page fetch; not yet probed live)
 
 - **Analytics API `creatorContentType`** (https://developers.google.com/youtube/analytics/dimensions): "identifies the type of content
   associated with the user activity metrics in the data row"; values `LIVE_STREAM`, `SHORTS`, `STORY`, `VIDEO_ON_DEMAND` ("a YouTube
@@ -85,7 +85,7 @@ returned them, mapped on read, so a new YouTube value never needs a data migrati
 
 ### 3.3 Per-video label: source and rule
 
-Stored on `videos`: `content_format` (`shorts`/`live`/`regular`/NULL), `content_format_raw` (the deciding raw value, or `mixed`),
+Stored on `videos`: `content_format` (`shorts`/`live`/`regular`/NULL), `content_format_raw` (the deciding raw value),
 `content_format_source` (`analytics` | `app_broadcast`), `content_format_checked_at`.
 
 Classifier, chosen by the stage-1 probe, first shape that YouTube accepts:
@@ -99,8 +99,9 @@ Classifier, chosen by the stage-1 probe, first shape that YouTube accepts:
 Rule over the rows of one video (views per raw value): any `live` views -> `live` (the request defines live as streams and their
 replays, and YouTube may count later replay views as on-demand; the probe records how it does); else the known value holding the most
 views -> that value; only `STORY`/`UNSPECIFIED` rows -> NULL with that raw value; no rows (no views yet) -> NULL, asked again on a
-later run. **Certain local signal:** a video of a broadcast the app ran (`listAppBroadcastIds`) is `live`/`app_broadcast` until
-Analytics answers; an Analytics answer replaces it. Never used: duration, aspect, `liveBroadcastContent`, `liveStreamingDetails`,
+later run. **Certain local signal:** a video of a broadcast the app ran (`listAppBroadcastIds`) is `live`/`app_broadcast` and stays
+`live` whatever Analytics answers (the request counts a stream's replay as live); Analytics only fills videos without that signal.
+Never used: duration, aspect, `liveBroadcastContent`, `liveStreamingDetails`,
 the factory's `S<n>` video code.
 
 Consequence to state in the contracts: channel totals per format are YouTube's classification of the **viewed content per row**;
@@ -115,7 +116,11 @@ channel totals, and per-video splits promise only that their buckets (with `unkn
 - **Old per-video days:** need no rewrite. Once the stored video list is labelled, every old per-video day (metrics, reach, traffic,
   milestones, search terms, suggested sources) is split by the join. This is the request's "backfill once from the stored video list".
   Labelling the list costs one Analytics request per unlabelled video (preferred shape), at most 100 per channel per collection run
-  (a channel with N videos is labelled in ceil(N/100) runs), and one per new video afterwards; a labelled video is never asked again.
+  (a channel with N videos is labelled in ceil(N/100) runs; runs are the dashboard's daily auto-collection plus the owner's manual
+  collection), and one per new video afterwards; a labelled video is never asked again. Order inside the cap: never-asked public
+  videos first, newest first; a video that returned no rows is asked again after 1, 3 and 7 days, then weekly; private, scheduled and
+  upcoming videos are not asked until they are public. So videos without views cannot starve new ones. The cap may be raised in
+  stage 1 once the probe measures the request time.
 - **Old channel-level days:** cannot come from the video list. **Deviation from the request's note:** one ranged
   `day,creatorContentType` request per channel from its first stored `channel_metrics_daily` day (split into 1-year pieces if the probe
   shows long ranges are refused), once, tracked in `analytics_breakdown_state` (subject `channel-formats`); afterwards one request per
@@ -133,7 +138,8 @@ filter are named **`contentFormat`** everywhere: values `"shorts" | "live" | "re
 
 ### 3.6 Answers without a filter
 
-Additive, minor version bumps: existing fields keep their meaning (all formats together; descriptions say so, labelled "all formats")
+Additive, minor version bumps, keeping ADR 0018's rules (local data first, `previousTotals` null rather than 0) for each format:
+existing fields keep their meaning (all formats together; descriptions say so, labelled "all formats")
 and a new `byFormat: { shorts, live, regular, unknown }` block is always present, plus `unknownFormatVideos` where videos are counted
 or grouped. With `contentFormat` given, the answer holds that format only. A format with no rows on days collected per format is a
 real zero (YouTube omits zero rows); a day not collected per format makes that format's figures `null` with `formatCoverage` saying
@@ -158,7 +164,9 @@ dataset the Producer reads): content format as a read dimension, both sources, n
 
 0. **Read-only live probe** (coordinator / owner token, WWE and Tropico, `reports.query` only): the three classifier shapes of §3.3,
    `day,creatorContentType` at channel level with the four metrics over 28 days and over the channel's whole stored range, the
-   observed casings, and how a stream's replay views are classified. Results go into this plan's §2 before code relies on them.
+   observed casings, how a stream's replay views are classified, and where subscribers gained outside any video (channel page)
+   land among the `creatorContentType` values (criteria 4 and 6 depend on it for subscribers). Long ranges answer RISK-97's open
+   question for this shape too. Results go into this plan's §2 before code relies on them.
 1. `src/lib/content-format/` (§3.2) with its tests.
 2. Schema **v130** (next free at merge): `videos.content_format`, `content_format_raw`, `content_format_source`,
    `content_format_checked_at`; table `channel_format_metrics_daily (channel_id, metric_date, content_type_raw, metric_name,
@@ -170,14 +178,17 @@ dataset the Producer reads): content format as a read dimension, both sources, n
    `agent_query_video_analytics`, `agent_get_video_milestones`; `contentFormat` filter + `byFormat` on `agent_query_channel_analytics`
    (stored per-format days; the live path reads the per-format shape too), `agent_query_channel_reach` and
    `agent_get_reporting_traffic_sources` (join), `agent_query_video_analytics`, and the video side of `agent_get_stored_breakdowns`,
-   `agent_get_stored_search_terms`, `agent_get_stored_suggested_sources`. HTTP routes behind the same services get the same field.
+   `agent_get_stored_search_terms`, `agent_get_stored_suggested_sources`. HTTP routes and the CLI commands behind the same services
+   (`analytics list` / `overview` / `comparable-age` / `weekly-reports`, English text) get the same field.
 6. Docs: `docs/system/analytics.md` + `docs/architecture/analytics.md` new section, SYSTEM_MAP / ARCHITECTURE index rows, the risk of
    §3.7 and the live-probe risk in `TECHNICAL_DEBT.md`, ADR 0034 Amendment 11, release notes of both API versions, ROADMAP_STATUS.
 
 ### Stage 2, ~10.12: UI, portfolio, milestones, comparable, weekly report (Agent API 4.33.0, Producer API 1.41.0, next free at merge)
 
 - **UI** (Analytics section, from stored data only): Overview shows one chart per format for views, watch time and subscribers,
-  separate by default; the total is its own chart labelled "All formats". Content: impressions / CTR and traffic sources per format;
+  separate by default; the total is its own chart labelled "All formats". Content: impressions / CTR and traffic sources per format (both
+  from the Reporting tables joined to the video label, with an `unknown` bucket; the Analytics channel traffic card stays all
+  formats until stage 3);
   top-videos table with a format column and a format filter. Format names and empty states as UI text keys in `en` and `ru`.
 - `producer_portfolio_overview`: per channel `byFormat` (`shorts`, `live`, `regular`, `unknown`), each with views, watchMinutes,
   subscribersGained/Lost (channel per-format days), impressions, CTR (reach by label) and uploads (by label); existing fields kept.
@@ -211,7 +222,9 @@ Values below are written by hand from the request and the documentation, not fro
    `{LIVE_STREAM: 30, VIDEO_ON_DEMAND: 400}` -> `live`; `{SHORTS: 900, VIDEO_ON_DEMAND: 100}` -> `shorts`; `{UNSPECIFIED: 10}` ->
    `null` (raw `UNSPECIFIED`); no rows -> `null`, `checked_at` set, asked again on a later run, a labelled video is never asked again.
 3. A 30-second video with no Analytics rows stays `null` (duration never decides). A video of an app-run broadcast with no rows is
-   `live` / `app_broadcast`; when Analytics later answers `{VIDEO_ON_DEMAND: 50}`, it becomes `regular` / `analytics`.
+   `live` / `app_broadcast`, and stays `live` when Analytics later answers `{VIDEO_ON_DEMAND: 50}`. A video that returned no rows is
+   asked again after 1, 3, 7 days, then weekly, and never ahead of a never-asked public video; a private or scheduled video is not
+   asked.
 
 **Channel totals (stage 1)**
 4. Mixed channel, stored days with per-format rows shorts 1000 / regular 400 / `UNSPECIFIED` 5 views and an all-formats total of 1405:
@@ -227,8 +240,9 @@ Values below are written by hand from the request and the documentation, not fro
 7. Backfill: a channel with stored `channel_metrics_daily` and no per-format days gets the ranged per-format request(s) in one run
    (count = number of 1-year pieces); the next run asks only the normal daily range. 250 unlabelled videos -> 100, 100, 50 requests
    over three runs, then none.
-8. No live call on page open: the Analytics page's routes and every stored-data tool answer with a fake gateway that records zero
-   calls.
+8. This work adds no gateway call on page open or to a stored-data tool: with a fake gateway, opening the Analytics page and
+   calling each stored-data tool records the same number of calls before and after the change (the existing live Audience breakdown
+   cards are unchanged), and the per-format data comes only from stored tables.
 9. Isolation: the per-format request or the labelling request fails ("The query is not supported." or quota) -> the existing
    channel and per-video collection still stores its rows, labels stay `null`, `byFormat` is `null` with a reason; no tool errors.
 
@@ -256,5 +270,10 @@ Values below are written by hand from the request and the documentation, not fro
 - **Replay classification:** unknown until the probe; it decides whether channel `live` and per-video `live` agree for streams.
 - **Names and shape:** `contentFormat` instead of the requested `format` (§3.5); mixed totals kept and labelled (§3.6).
 - **Two devices:** no sharing of the new data in stage 1 (§3.7).
+- **RISK-97:** long-range channel queries are not verified against the real API; the one-time channel backfill depends on it (probe).
+- **Path to 05.12:** the probe needs the coordinator's run or authorisation; the merge needs the owner's yes (Agent / Producer API
+  change) and a restart; labels then fill over ceil(N/100) daily runs, so a full WWE label set may lag the merge by a few days.
+- **Deviations from the request:** field name `contentFormat`; duration / aspect not used for Shorts; mixed totals kept, labelled;
+  old channel-level days backfilled by a ranged API read, not from the video list. The Factory API is untouched.
 - **ETA:** stage 1 by 05.12 is realistic if the probe runs on 02.12 and the preferred shape works. Stage 2 by 10.12 is tight: UI +
   portfolio + milestones + comparable + weekly report fit; channel-level stored breakdowns per format are stage 3.
