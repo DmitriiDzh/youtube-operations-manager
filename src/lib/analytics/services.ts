@@ -1,3 +1,4 @@
+import { collectContentFormats, type ContentFormatStore } from "./content-format-collection";
 import type { ProgressReporter } from "@/lib/operation-progress";
 import { rangesStraddleViewCountingChange } from "@/lib/youtube-quota";
 import { YOUTUBE_ANALYTICS_READ_SCOPE } from "@/lib/auth";
@@ -166,6 +167,11 @@ type ServiceDependencies = {
     ): Promise<Array<{ metricDate: string; metricName: string; metricValue: number }>>;
     getLatestCollectedAt?(channelId: string): Promise<Date | null>;
   };
+  /**
+   * BL-282: channel totals per content format and per-video labels, collected inside `collectMetrics` after everything else, never
+   * on a read (optional so older wiring keeps its behavior; `content-format-collection.ts`).
+   */
+  contentFormatStore?: ContentFormatStore;
   /** BL-118: per-video history coverage ("collected from the publish date through ..."). Optional like the above. */
   historyStore?: {
     listByChannel(channelId: string): Promise<Array<{ videoId: string; historyThrough: string }>>;
@@ -772,6 +778,17 @@ export function createAnalyticsServices(deps: ServiceDependencies) {
         // locally. A failure here never fails the run: the run is simply recorded as not having collected channel totals.
         const channelTotals = await collectChannelLevel({ credentials, channelId: parsedInput.channelId, startDate: parsedInput.startDate, endDate: parsedInput.endDate });
         const channelLevel = channelTotals.collected;
+
+        // BL-282: the per-format channel totals (same window, plus a one-time backfill of older stored days) and the per-video labels.
+        // Isolated: it never throws and never changes what was collected above.
+        if (deps.contentFormatStore) {
+          progress?.stage("Reading content formats (Shorts / live / regular)");
+          const formats = await collectContentFormats(
+            { store: deps.contentFormatStore, queryChannelBreakdownReport: deps.youtubeApi.queryChannelBreakdownReport, clock: deps.clock, logger: deps.logger },
+            { credentials, channelId: parsedInput.channelId, startDate: parsedInput.startDate, endDate: parsedInput.endDate }
+          );
+          deps.logger.info({ event: "analytics.content_format.collected", context: { channelId: parsedInput.channelId, ...formats } });
+        }
 
         const output = {
           channelId: parsedInput.channelId,

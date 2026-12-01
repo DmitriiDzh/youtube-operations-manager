@@ -1,4 +1,10 @@
 import {
+  getEarliestChannelMetricDate,
+  listAppBroadcastIds,
+  listChannelFormatCoverage,
+  listVideoContentFormatStates,
+  saveChannelFormatMetrics,
+  saveVideoContentFormat,
   getAnalyticsCollectionTimes,
   getStoredChannel,
   getWeeklyReportByWeek,
@@ -178,6 +184,15 @@ export function createAnalyticsStoreAdapter() {
       upsert: saveChannelDailyMetric,
       listInRange: listChannelMetricsInRange,
       getLatestCollectedAt: getLatestChannelMetricCollectedAt,
+    },
+    // BL-282: per-format channel totals and per-video content-format labels.
+    contentFormatStore: {
+      saveChannelFormatMetrics: (input: Parameters<typeof saveChannelFormatMetrics>[0]) => saveChannelFormatMetrics(input),
+      listCoverage: (channelId: string) => listChannelFormatCoverage(channelId),
+      getEarliestChannelMetricDate: (channelId: string) => getEarliestChannelMetricDate(channelId),
+      listVideoStates: (channelId: string) => listVideoContentFormatStates(channelId),
+      listAppBroadcastIds: (channelId: string) => listAppBroadcastIds(channelId),
+      saveVideoLabel: (input: Parameters<typeof saveVideoContentFormat>[0]) => saveVideoContentFormat(input),
     },
     // BL-118: per-video history coverage.
     historyStore: {

@@ -4,6 +4,7 @@ import { createChannelAccessService } from "@/lib/channel-access";
 import { DomainError } from "./contracts";
 import { createAnalyticsServices } from "./services";
 import type { ResolvedCredentials } from "./contracts";
+import type { ContentFormatStore } from "./content-format-collection";
 
 function createFakeChannelAccess() {
   const selections = new Map<string, string>();
@@ -37,6 +38,8 @@ function createServicesFixture(opts: {
   channelPublishedAt?: Record<string, string>;
   /** BL-245: the stored hourly freshness probes; absent = no probe store (the dependency is optional). */
   freshnessProbes?: Array<{ channelId: string; probedAt: Date; requestedStartDate: string; requestedEndDate: string; newestChannelDate: string | null }>;
+  /** BL-282: the content-format store; absent = no per-format collection (the dependency is optional). */
+  contentFormatStore?: ContentFormatStore;
 }) {
   const channelAccess = createFakeChannelAccess();
   const analyticsCalls: Array<{ channelId: string; videoId: string }> = [];
@@ -247,6 +250,7 @@ function createServicesFixture(opts: {
 
   const services = createAnalyticsServices({
     channelMetricStore,
+    contentFormatStore: opts.contentFormatStore,
     historyStore,
     authResolver,
     youtubeApi,
@@ -2335,3 +2339,64 @@ test("BL-245: the data quality report's returnLag uses the stored freshness prob
   ]);
   assert.equal(report.newestReturned, null);
 });
+
+// BL-282 acceptance criterion 9 (ANALYTICS_BY_FORMAT_PLAN.md §5): the per-format and labelling requests fail -> the existing per-video
+// and channel collection still stores its rows and records its run; labels stay null; collectMetrics does not throw.
+function contentFormatMemoryStore() {
+  const saved: Array<{ startDate: string; endDate: string; rows: unknown[] }> = [];
+  const labels: Array<{ videoId: string; format: string | null }> = [];
+  const store: ContentFormatStore = {
+    async saveChannelFormatMetrics(input) {
+      saved.push({ startDate: input.startDate, endDate: input.endDate, rows: input.rows });
+    },
+    async listCoverage() {
+      return saved;
+    },
+    async getEarliestChannelMetricDate() {
+      return null;
+    },
+    async listVideoStates() {
+      return [
+        { videoId: "v1", privacyStatus: "public", publishedAt: "2026-08-01T00:00:00Z", liveBroadcastContent: "none", removed: false, contentFormat: null, contentFormatSource: null, checkedAt: null, attempts: 0 },
+      ];
+    },
+    async listAppBroadcastIds() {
+      return [];
+    },
+    async saveVideoLabel(input) {
+      labels.push({ videoId: input.videoId, format: input.format });
+    },
+  };
+  return { store, saved, labels };
+}
+
+for (const failing of [true, false]) {
+  test(`collectMetrics with the content-format store, format requests ${failing ? "failing (AC9)" : "answering"}: existing rows and run are stored`, async () => {
+    const formats = contentFormatMemoryStore();
+    const fixture = createServicesFixture({
+      videosByChannel: { UC_A: [{ videoId: "v1", channelId: "UC_A" }] },
+      analyticsResponses: { v1: [{ date: "2026-09-01", metrics: { views: 100 } }] },
+      channelAnalyticsResponses: { "2026-09-01|2026-09-01": [{ date: "2026-09-01", metrics: { views: 120 } }] },
+      channelBreakdownResponses: failing
+        ? { "day,creatorContentType": new Error("The query is not supported."), creatorContentType: new Error("Quota exceeded") }
+        : {
+            "day,creatorContentType": [{ dimensionValues: ["2026-09-01", "videoOnDemand"], metrics: { views: 120 } }],
+            creatorContentType: [{ dimensionValues: ["videoOnDemand"], metrics: { views: 100 } }],
+          },
+      contentFormatStore: formats.store,
+    });
+    await fixture.channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+    const result = await fixture.services.collectMetrics({ credentialRef: { userId: "user-1" }, channelId: "UC_A", startDate: "2026-09-01", endDate: "2026-09-01" });
+    assert.equal(result.upsertsIssued, 1);
+    assert.deepEqual(fixture.channelMetricRows, [{ channelId: "UC_A", metricDate: "2026-09-01", metricName: "views", metricValue: 120 }]);
+    assert.equal(fixture.collectionRuns.length, 1);
+    assert.equal(fixture.collectionRuns[0].channelLevel, true);
+    if (failing) {
+      assert.equal(formats.saved.length, 0);
+      assert.deepEqual(formats.labels, [{ videoId: "v1", format: null }]);
+    } else {
+      assert.deepEqual(formats.saved, [{ startDate: "2026-09-01", endDate: "2026-09-01", rows: [{ metricDate: "2026-09-01", contentTypeRaw: "videoOnDemand", metricName: "views", metricValue: 120 }] }]);
+      assert.deepEqual(formats.labels, [{ videoId: "v1", format: "regular" }]);
+    }
+  });
+}

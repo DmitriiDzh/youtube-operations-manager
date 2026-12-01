@@ -39,6 +39,7 @@ export function createAnalyticsCore() {
       listInRange: store.channelMetricStore.listInRange,
       getLatestCollectedAt: store.channelMetricStore.getLatestCollectedAt,
     },
+    contentFormatStore: store.contentFormatStore,
     historyStore: store.historyStore,
     channelStore: store.channelStore,
     settingsStore: store.settingsStore,
