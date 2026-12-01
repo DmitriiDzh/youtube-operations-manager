@@ -2166,6 +2166,64 @@ export const packageReviewDrafts = sqliteTable(
 );
 
 /**
+ * SCHEMA_MIGRATIONS version 130 (BL-281 stage 1, ADR 0078 §5, REVIEW_CHANGES_PLAN.md §5.2): this computer's index of media
+ * fingerprints, one row per mp4 SHA-256. The body is a file `<app data>/media-fingerprints/<file_name>` (never a blob). `state`:
+ * queued | running | ready | failed; `attempts` counts failed extractions (bounded retries); `last_seen_at` -- when a package last
+ * named this sha (pruning). Device-local.
+ */
+export const mediaFingerprints = sqliteTable("media_fingerprints", {
+  videoSha256: text("video_sha256").primaryKey(),
+  sizeBytes: integer("size_bytes").notNull(),
+  formatVersion: integer("format_version").notNull(),
+  state: text("state").notNull(),
+  errorCode: text("error_code"),
+  attempts: integer("attempts").notNull().default(0),
+  durationSeconds: real("duration_seconds"),
+  frameRate: real("frame_rate"),
+  fileName: text("file_name"),
+  bytes: integer("bytes"),
+  extractMs: integer("extract_ms"),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+/**
+ * SCHEMA_MIGRATIONS version 130 (BL-281 stage 1): which mp4 a release-package manifest stated when this computer saw it, with a
+ * snapshot of its packaging fields (the factory overwrites the manifest and the mp4 in place, so the baseline's packaging and a
+ * manifest-keyed decision's mp4 can be known only from here). Device-local.
+ */
+export const mediaFingerprintSources = sqliteTable(
+  "media_fingerprint_sources",
+  {
+    channelId: text("channel_id").notNull(),
+    manifestSha256: text("manifest_sha256").notNull(),
+    videoCode: text("video_code").notNull(),
+    videoSha256: text("video_sha256").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    /** `{ title, description, tags, thumbnailPath, localizations: { lang: { title, description } }, captions, chapters }` as the manifest stated them. */
+    packagingJson: text("packaging_json").notNull(),
+    firstSeenAt: integer("first_seen_at", { mode: "timestamp_ms" }).notNull(),
+    lastSeenAt: integer("last_seen_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.channelId, table.manifestSha256] }), index("media_fingerprint_sources_video_sha_idx").on(table.videoSha256)]
+);
+
+/** SCHEMA_MIGRATIONS version 130 (BL-281): a computed comparison of two fingerprints (same format), cached by the sha pair. Device-local. */
+export const reviewChangeDiffs = sqliteTable(
+  "review_change_diffs",
+  {
+    oldSha256: text("old_sha256").notNull(),
+    newSha256: text("new_sha256").notNull(),
+    formatVersion: integer("format_version").notNull(),
+    /** The comparison's result: `{ status: "ok", segments }` or `{ status: "unavailable", reason }`. */
+    resultJson: text("result_json").notNull(),
+    computedAt: integer("computed_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.oldSha256, table.newSha256, table.formatVersion] })]
+);
+
+/**
  * SCHEMA_MIGRATIONS version 127 (BL-278, ADR 0077 decision 5, VIDIQ_INTEGRATION_PLAN.md stage 1): one row per vidIQ call made through
  * `src/lib/vidiq-research/` -- who called (`owner` | `producer`), which tool, a SHA-256 of the canonical arguments (never the
  * arguments), the stated cost, vidIQ's `_credits.used` (null until known), the outcome, the error code, an asynchronous job's id and
@@ -6389,6 +6447,49 @@ export const SCHEMA_MIGRATIONS: SchemaMigration[] = [
       } catch (error) {
         if (!isDuplicateColumnError(error)) throw error;
       }
+    },
+  },
+  {
+    version: 130,
+    description:
+      "media_fingerprints + media_fingerprint_sources + review_change_diffs -- BL-281 stage 1 (ADR 0078 §5, REVIEW_CHANGES_PLAN.md §5.2): this computer's index of mp4 fingerprints by SHA-256 (bodies are files under app data, never blobs), which mp4 and packaging each seen manifest stated, and cached comparisons by sha pair. Additive (three new tables and one index), device-local",
+    apply: async (client) => {
+      await client.execute(`CREATE TABLE IF NOT EXISTS media_fingerprints (
+        video_sha256 TEXT PRIMARY KEY,
+        size_bytes INTEGER NOT NULL,
+        format_version INTEGER NOT NULL,
+        state TEXT NOT NULL,
+        error_code TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        duration_seconds REAL,
+        frame_rate REAL,
+        file_name TEXT,
+        bytes INTEGER,
+        extract_ms INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL
+      )`);
+      await client.execute(`CREATE TABLE IF NOT EXISTS media_fingerprint_sources (
+        channel_id TEXT NOT NULL,
+        manifest_sha256 TEXT NOT NULL,
+        video_code TEXT NOT NULL,
+        video_sha256 TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        packaging_json TEXT NOT NULL,
+        first_seen_at INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL,
+        PRIMARY KEY (channel_id, manifest_sha256)
+      )`);
+      await client.execute("CREATE INDEX IF NOT EXISTS media_fingerprint_sources_video_sha_idx ON media_fingerprint_sources (video_sha256)");
+      await client.execute(`CREATE TABLE IF NOT EXISTS review_change_diffs (
+        old_sha256 TEXT NOT NULL,
+        new_sha256 TEXT NOT NULL,
+        format_version INTEGER NOT NULL,
+        result_json TEXT NOT NULL,
+        computed_at INTEGER NOT NULL,
+        PRIMARY KEY (old_sha256, new_sha256, format_version)
+      )`);
     },
   },
 ];
@@ -11356,6 +11457,68 @@ export async function findVidiqJobStart(jobId: string, database: AppDb = db): Pr
 }
 
 /** One vidIQ cache row (stage 2). `resultJson` null = an asynchronous job's placeholder (keyed by its job id), never an answer. */
+// --- BL-281 stage 1: media fingerprints index (ADR 0078 §5) ---------------------------------------------------------------
+
+export type MediaFingerprintRow = typeof mediaFingerprints.$inferSelect;
+export type MediaFingerprintSourceRow = typeof mediaFingerprintSources.$inferSelect;
+export type ReviewChangeDiffRow = typeof reviewChangeDiffs.$inferSelect;
+
+export async function getMediaFingerprintRows(videoSha256s: readonly string[], database: AppDb = db): Promise<MediaFingerprintRow[]> {
+  if (videoSha256s.length === 0) return [];
+  return database.select().from(mediaFingerprints).where(inArray(mediaFingerprints.videoSha256, [...videoSha256s]));
+}
+
+export async function putMediaFingerprintRow(row: MediaFingerprintRow, database: AppDb = db): Promise<void> {
+  // The first row's created_at stays; everything else is the new state.
+  const set: Partial<MediaFingerprintRow> = { ...row };
+  delete set.videoSha256;
+  delete set.createdAt;
+  await database.insert(mediaFingerprints).values(row).onConflictDoUpdate({ target: mediaFingerprints.videoSha256, set });
+}
+
+/** Marks these shas as named by a package now (pruning keeps what was seen recently). */
+export async function touchMediaFingerprintRows(videoSha256s: readonly string[], at: Date, database: AppDb = db): Promise<void> {
+  if (videoSha256s.length === 0) return;
+  await database.update(mediaFingerprints).set({ lastSeenAt: at }).where(inArray(mediaFingerprints.videoSha256, [...videoSha256s]));
+}
+
+/** At boot: an extraction a previous process was running is queued again (its child died with it). Returns how many. */
+export async function requeueRunningMediaFingerprints(at: Date, database: AppDb = db): Promise<number> {
+  const result = await database.update(mediaFingerprints).set({ state: "queued", updatedAt: at }).where(eq(mediaFingerprints.state, "running"));
+  return Number(result.rowsAffected ?? 0);
+}
+
+/** Records that a manifest stated this mp4 (first sight keeps its packaging snapshot; a later sight only moves last_seen_at). */
+export async function recordMediaFingerprintSource(row: MediaFingerprintSourceRow, database: AppDb = db): Promise<void> {
+  await database
+    .insert(mediaFingerprintSources)
+    .values(row)
+    .onConflictDoUpdate({ target: [mediaFingerprintSources.channelId, mediaFingerprintSources.manifestSha256], set: { lastSeenAt: row.lastSeenAt } });
+}
+
+export async function getMediaFingerprintSource(channelId: string, manifestSha256: string, database: AppDb = db): Promise<MediaFingerprintSourceRow | null> {
+  const rows = await database
+    .select()
+    .from(mediaFingerprintSources)
+    .where(and(eq(mediaFingerprintSources.channelId, channelId), eq(mediaFingerprintSources.manifestSha256, manifestSha256)));
+  return rows[0] ?? null;
+}
+
+export async function getReviewChangeDiff(oldSha256: string, newSha256: string, formatVersion: number, database: AppDb = db): Promise<ReviewChangeDiffRow | null> {
+  const rows = await database
+    .select()
+    .from(reviewChangeDiffs)
+    .where(and(eq(reviewChangeDiffs.oldSha256, oldSha256), eq(reviewChangeDiffs.newSha256, newSha256), eq(reviewChangeDiffs.formatVersion, formatVersion)));
+  return rows[0] ?? null;
+}
+
+export async function putReviewChangeDiff(row: ReviewChangeDiffRow, database: AppDb = db): Promise<void> {
+  await database
+    .insert(reviewChangeDiffs)
+    .values(row)
+    .onConflictDoUpdate({ target: [reviewChangeDiffs.oldSha256, reviewChangeDiffs.newSha256, reviewChangeDiffs.formatVersion], set: { resultJson: row.resultJson, computedAt: row.computedAt } });
+}
+
 export type VidiqCacheRow = {
   cacheKey: string;
   tool: string;

@@ -3,6 +3,7 @@ import { createPackageScanCore, type PackageScanResult, type ScannedPackage } fr
 import { createVideoProjectsServiceForProduction } from "@/lib/video-projects";
 import { invalidatePlanPackages } from "@/lib/publishing-plan-progress";
 import { nudgeReviewNotify } from "@/lib/review-notify";
+import { nudgeFingerprintJob } from "./review-changes-production";
 
 // BL-257 (ADR 0070, AGENTS.md §M): the package-reviews owner surface composed at the app layer -- its packages and files come from the
 // publishing module's scan, its decisions drop the weekly plan's package cache (AC-PR-10) and nudge the Producer's Inbox writer
@@ -72,6 +73,8 @@ export function packageReviewsForRoutes(): PackageReviewsOwnerSurface {
       memo.delete(channelId);
       invalidatePlanPackages(channelId);
       nudgeReviewNotify();
+      // BL-281 (ADR 0078 §5): the decided mp4 is the next comparison's baseline -- fingerprint this channel's packages first.
+      nudgeFingerprintJob(channelId);
     },
   });
 }

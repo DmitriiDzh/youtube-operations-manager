@@ -158,6 +158,52 @@ async function startServerSession() {
     console.warn(`[disk-guard] not started: ${error instanceof Error ? error.message : String(error)}`);
   }
 
+  // BL-281 stage 1 (REVIEW_CHANGES_PLAN.md §5.1, ADR 0078 §5): the media fingerprint job. 3 minutes after the start, then every
+  // 2 minutes (5 s after the owner decides on a package), it fingerprints at most one waiting mp4 of a channel with the owner's
+  // review on -- low priority, one at a time per computer, the result kept only if the file did not change meanwhile. Its own loop
+  // (AGENTS.md §M); it writes rows, so it waits during an import / migration or in recovery mode like the other loops. Only in a
+  // production server: `next dev` (a worktree's server on the same app data) never decodes videos. A shutdown kills its ffmpeg
+  // (ffmpeg-host) and the next boot queues the row again.
+  if (process.env.NODE_ENV === "production") {
+    try {
+      const { getFingerprintJob, registerFingerprintJobWake } = await import("@/composition/review-changes-production");
+      const { rawSqlClient: fpSqlClient } = await import("@/lib/db");
+      const { assertDeviceAvailableForMutation: assertFpMayWrite } = await import("@/lib/device-mutation-gate");
+      const FIRST_MS = 3 * 60_000;
+      const TICK_MS = 2 * 60_000;
+      let timer: NodeJS.Timeout | null = null;
+      let dueAt = Number.POSITIVE_INFINITY;
+      let lastWarning: string | null = null;
+      const schedule = (ms: number) => {
+        if (Date.now() + ms >= dueAt) return;
+        if (timer) clearTimeout(timer);
+        dueAt = Date.now() + ms;
+        timer = setTimeout(() => void fingerprintLoop(), ms);
+        timer.unref();
+      };
+      const fingerprintLoop = async () => {
+        timer = null;
+        dueAt = Number.POSITIVE_INFINITY;
+        try {
+          await assertFpMayWrite(fpSqlClient);
+          await getFingerprintJob().tick();
+          lastWarning = null;
+        } catch (error) {
+          const paused = error instanceof Error && (error.name === "OperationLockError" || error.name === "RecoveryModeError");
+          const message = error instanceof Error ? error.message : String(error);
+          if (!paused && message !== lastWarning) console.warn(`[review-changes] ${message}`);
+          if (!paused) lastWarning = message;
+        }
+        schedule(TICK_MS);
+      };
+      registerFingerprintJobWake(() => schedule(5_000));
+      process.once("SIGTERM", () => getFingerprintJob().stop());
+      schedule(FIRST_MS);
+    } catch (error) {
+      console.warn(`[review-changes] not started: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   // BL-238 (FO-REQ-0051, ADR 0058): the local video cleanup -- 3 minutes after the start, then every 30 minutes, it deletes the
   // release mp4 of each of this computer's uploads that YouTube holds, on the channels whose switch is on here (off by default).
   // Its own loop (AGENTS.md §M); it waits during an import / migration or in recovery mode like the other loops.
