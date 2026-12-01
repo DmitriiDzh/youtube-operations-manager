@@ -7,6 +7,8 @@
  * stored fingerprint of another version is recomputed, never compared with this one.
  */
 export const FINGERPRINT_FORMAT_VERSION = 1;
+/** Failed extractions of one mp4 after which it is not tried again (the job's bound; the hold then reads «сверка недоступна»). */
+export const FINGERPRINT_MAX_ATTEMPTS = 3;
 export const PICTURE_WIDTH = 64;
 export const PICTURE_HEIGHT = 36;
 export const PICTURE_PIXELS = PICTURE_WIDTH * PICTURE_HEIGHT;

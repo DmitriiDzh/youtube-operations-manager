@@ -8,3 +8,5 @@ export { createFingerprintWriter, decodeFingerprint, FingerprintFileError, readF
 export { extractFingerprint, FingerprintExtractError, parseStreamProbe, pictureArgs, soundArgs } from "./extract";
 export type { ExtractErrorCode, ExtractOptions, ExtractResult } from "./extract";
 export { bandLevels, createSoundBandsAnalyzer, decodeDb, encodeDb } from "./sound-bands";
+export { COMPARE_TIMEOUT_MS, COMPARE_WORKER_SCRIPT, compareFingerprintFiles, CompareOffThreadError } from "./off-thread";
+export type { CompareOffThreadErrorCode, FingerprintFilePair } from "./off-thread";
