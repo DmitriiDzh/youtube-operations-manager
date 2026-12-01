@@ -91,6 +91,8 @@ export const WORKER_FACTORY_TOOLS: Readonly<Record<string, { agentName: string; 
   // BL-271 (WAIT_TOOLS_PLAN.md §3.2, ADR 0075): wait until one of this channel's operations (or a restart) is final -- a read, not counted
   // as MCP activity (UNCOUNTED_CHANNEL_TOOLS in ./server.ts).
   factory_wait: { agentName: "agent_wait", writes: false },
+  // BL-281 stage 3 (ADR 0078 §6): the changes check of this channel's package -- a read; it decides and writes nothing.
+  factory_review_changes_check: { agentName: "agent_review_changes_check", writes: false },
 });
 
 /** BL-218: the Operator's media wiring a channel route injects (sessions and jobs); without it those tools refuse. */
@@ -395,6 +397,9 @@ export function pinFactoryDepsToChannel(
     // target's port checks the resource's own channel against this scope (another channel's id answers not_found, like a missing one).
     wait: {
       waitFor: async (input) => deps().wait.waitFor(pinChannel(input, channelId, true), { channelId }),
+    },
+    reviewChanges: {
+      check: byChannel((input) => deps().reviewChanges.check(input)),
     },
     assertMutationAllowed: () => assertMutationAllowed(),
   };

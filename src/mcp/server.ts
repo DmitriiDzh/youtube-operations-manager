@@ -617,6 +617,10 @@ export type ProducerSession = {
   publishingCheck: {
     check(input: { channelId: string; videoIds?: string[]; captions?: boolean }): Promise<Record<string, unknown>>;
   };
+  /** BL-281 stage 3 (ADR 0078 §6): a package's changes check (`@/composition/review-changes-check`, wired by the route); read-only. */
+  reviewChanges?: {
+    check(input: { channelId: string; video: string; changes?: unknown[] }): Promise<Record<string, unknown>>;
+  };
   /**
    * BL-278 stage 2 (ADR 0077 decision 8): vidIQ research (`session-deps.ts` wires `src/lib/vidiq-research/`'s Producer entries, loaded
    * only when called, so a failing module never takes the other Producer tools down). The call spends vidIQ credits within the owner's
@@ -772,6 +776,15 @@ export const producerVideoPublishingCheckInputSchema = z
     channelId: z.string().min(1).max(64).describe("The channel (one of producer_list_channels)."),
     videoIds: z.array(z.string().regex(/^[A-Za-z0-9_-]{11}$/)).min(1).max(200).optional().describe("Optional: these videos; absent: every video a release package of the channel put on YouTube (at most 200)."),
     captions: z.boolean().optional().describe("true: also read each video's caption tracks (50 units a video; at most 50 videos per call)."),
+  })
+  .strict();
+
+/** BL-281 stage 3 (REVIEW_CHANGES_PLAN.md §5.5): `producer_review_changes_check`'s input -- draft entries stay unknown (AC-RC-18). */
+export const producerReviewChangesCheckInputSchema = z
+  .object({
+    channelId: z.string().min(1).max(64).describe("The channel (one of producer_list_channels)."),
+    video: z.string().min(1).max(32).describe("The video code of the release package (e.g. V31)."),
+    changes: z.array(z.unknown()).max(200).optional().describe("Optional: a draft reviewChanges list tested instead of the manifest's, for this answer only."),
   })
   .strict();
 
@@ -3668,7 +3681,7 @@ export function createMcpServer(
     "producer_wait",
     {
       description:
-        "Wait until ONE upload of this computer, or a restart, is final -- without polling (Producer API 1.27.0): { target: upload | restart, id, channelId?, timeoutSeconds? (default 50, clamped to 1-240) } -> { target, id (the resolved id), final, outcome, status, snapshot, waitedSeconds, nextCallHint? } (and forChannelId when channelId is given). upload: id = uploadId (producer_upload_queue_list), or the video code (V61, S14) with channelId -- the newest upload row of that video here; still running while queued / uploading / processing / finishing, or paused for quota_exceeded / upload_limit (it resumes by itself); final: done (succeeded: every step after the upload -- translations, captions, thumbnail, read-back, date -- passed; partly_failed when done with snapshot.errorCode verify_mismatch / step_failed / publish_at_too_soon: the video is on YouTube but a step did not pass), failed, cancelled; it answers at once with final: false, outcome blocked, when the upload is paused for auth or live_writes_off (only the owner can fix that). restart: id = a restart request id, or current (the request open or restarting now); final: done (succeeded; snapshot.toVersion / toSchema), expired, cancelled; no_restart_request when nothing is open (details.serverStartedAt, details.lastRestart). It reads at once (already final: immediate answer), then every 10 s (restart 5 s), and answers ONCE: final, or timeoutSeconds passed (final: false, outcome still_running -- never an error), or early with final: false and outcome restarting / server_stopping. Act only on final: true. MCP clients kill a call after their own tool timeout (Claude Code: about 60 s unless the server entry sets a higher timeout), so keep timeoutSeconds under it; for a longer wait run the CLI as a background shell command: npm --prefix <app folder> run --silent wait -- upload <uploadId> (or restart current) with your Producer token in YTOM_TOKEN (or --token-env <VAR>) -- one JSON line when final; exit 0 succeeded, 1 failed / partly_failed / cancelled / expired, 2 otherwise. Any other target is invalid_request. Errors: not_found (no such upload or request here), invalid_request, target_unavailable, no_restart_request. Read-only and local: no YouTube call, no write; not counted as MCP activity for the restart's quiet window.",
+        "Wait until ONE upload of this computer, a restart, or a package's changes check is final -- without polling (Producer API 1.27.0): { target: upload | restart, id, channelId?, timeoutSeconds? (default 50, clamped to 1-240) } -> { target, id (the resolved id), final, outcome, status, snapshot, waitedSeconds, nextCallHint? } (and forChannelId when channelId is given). upload: id = uploadId (producer_upload_queue_list), or the video code (V61, S14) with channelId -- the newest upload row of that video here; still running while queued / uploading / processing / finishing, or paused for quota_exceeded / upload_limit (it resumes by itself); final: done (succeeded: every step after the upload -- translations, captions, thumbnail, read-back, date -- passed; partly_failed when done with snapshot.errorCode verify_mismatch / step_failed / publish_at_too_soon: the video is on YouTube but a step did not pass), failed, cancelled; it answers at once with final: false, outcome blocked, when the upload is paused for auth or live_writes_off (only the owner can fix that). restart: id = a restart request id, or current (the request open or restarting now); final: done (succeeded; snapshot.toVersion / toSchema), expired, cancelled; no_restart_request when nothing is open (details.serverStartedAt, details.lastRestart). It reads at once (already final: immediate answer), then every 10 s (restart 5 s), and answers ONCE: final, or timeoutSeconds passed (final: false, outcome still_running -- never an error), or early with final: false and outcome restarting / server_stopping. Act only on final: true. MCP clients kill a call after their own tool timeout (Claude Code: about 60 s unless the server entry sets a higher timeout), so keep timeoutSeconds under it; for a longer wait run the CLI as a background shell command: npm --prefix <app folder> run --silent wait -- upload <uploadId> (or restart current) with your Producer token in YTOM_TOKEN (or --token-env <VAR>) -- one JSON line when final; exit 0 succeeded, 1 failed / partly_failed / cancelled / expired, 2 otherwise. review_changes (since BL-281 stage 3): id = the video code, channelId required -- final when producer_review_changes_check is no longer checking (ready, first_review, same_media succeeded; no_baseline, unavailable failed; uploaded, not_required answer at once with not_in_review); snapshot: state, reason, held, segments, uncovered, uncoveredSegments, uncoveredPackaging, checkingUntil, baseline. Any other target is invalid_request. Errors: not_found (no such upload, request or package here), invalid_request, target_unavailable, no_restart_request. Read-only and local: no YouTube call, no write; not counted as MCP activity for the restart's quiet window.",
       inputSchema: z
         .object({
           target: z.string().min(1).max(32),
@@ -3679,8 +3692,8 @@ export function createMcpServer(
         .strict(),
     },
     async (args: { target: string; id: string; channelId?: string; timeoutSeconds?: number }) => {
-      if (args.target !== "upload" && args.target !== "restart") {
-        throw new DomainError({ code: "invalid_request", message: "The Producer waits only on target upload or restart.", details: { field: "target" } });
+      if (args.target !== "upload" && args.target !== "restart" && args.target !== "review_changes") {
+        throw new DomainError({ code: "invalid_request", message: "The Producer waits only on target upload, restart or review_changes.", details: { field: "target" } });
       }
       return toolSuccessResult(await producerSession!.wait.waitFor(args, { channelId: null }));
     }
@@ -3717,6 +3730,21 @@ export function createMcpServer(
       inputSchema: producerVideoPublishingCheckInputSchema,
     },
     async (args: z.infer<typeof producerVideoPublishingCheckInputSchema>) => toolSuccessResult(await producerSession!.publishingCheck.check(args))
+  );
+
+  // BL-281 stage 3 (REVIEW_CHANGES_PLAN.md §5.5, ADR 0078 §6): a package's changes check -- the session's `reviewChanges` only (a read;
+  // the same core and contract as factory_review_changes_check).
+  registerTool(
+    "producer_review_changes_check",
+    {
+      description:
+        "The changes of a channel's release package since the owner's last review decision (approved or returned) on its video, checked against the package's reviewChanges -- the same contract as factory_review_changes_check; READ-ONLY: it never decides, approves, writes the manifest or the review, or changes the hold. Input: { channelId (one of producer_list_channels), video (the video code, e.g. V31; a recoded V code finds its S package), changes? (a DRAFT reviewChanges list, at most 200 entries, tested INSTEAD of the manifest's list for this answer only) }. Output (and forChannelId): { channelId, video, manifestSha256, state: not_required | uploaded | first_review | same_media | no_baseline | checking | ready | unavailable, reason? (unavailable: frame_rate_differs | format_differs | empty | compare_failed | check_failed | check_timeout | no_video_sha256 | file_differs_from_manifest -- the package folder's mp4 is not the bytes the manifest states | video_missing), jobId? and wait? (checking: producer_wait target review_changes, id, channelId), checkingUntil?, baseline: { videoSha256, decision, decidedAt } | null, current: { videoSha256, sizeBytes, fileSha256? }, changesSource: draft | manifest, segments: [{ id, fromSeconds, toSeconds (on the NEW video), kinds (picture | sound | timing), removedSeconds?, insertedSeconds?, covered, coveredBy (entry indexes), missingKinds }], packaging: [{ field, covered, coveredBy }] (untimed), entries: [{ index, valid, problems, kind: timed | packaging | null, tight, segments (ids under it, +-1 s), nothingDetected }], listProblem, uncovered (above 0 holds the package), uncoveredSegments, uncoveredPackaging, held: owner_review_changes_uncommented | owner_review_changes_checking | null (the package scan's hold, always from the manifest ON DISK -- a draft never changes it) }. Coverage: each kind of a segment answered by a well-formed timed entry overlapping it within 1 s, at most 30 s long or at least 25 % detected, with a fitting area (picture <- picture | on_screen_text | subtitles; sound <- sound; timing <- timing | picture | sound); a packaging difference by a packaging entry naming the field; reviewReplies never cover. Errors: CHANNEL_NOT_ACTIVE, review_changes_video_not_found, package_no_workspace, package_workspace_unavailable, validation_failed.",
+      inputSchema: producerReviewChangesCheckInputSchema,
+    },
+    async (args: z.infer<typeof producerReviewChangesCheckInputSchema>) => {
+      if (!producerSession!.reviewChanges) throw new DomainError({ code: "target_unavailable", message: "The changes check is not wired to this Producer session." });
+      return toolSuccessResult(await producerSession!.reviewChanges.check(args));
+    }
   );
 
   // BL-278 stage 2 (VIDIQ_INTEGRATION_PLAN.md §5 "Producer tools", ADR 0077 decision 8): vidIQ research -- the session's `vidiq` only.

@@ -55,6 +55,8 @@ export function createProducerSessionDeps(
     publishingPlans?: () => PublishingPlansProducerSurface;
     /** BL-271: the wait core (the route passes `@/composition/wait-targets`' production wait). */
     wait?: () => ProducerSession["wait"];
+    /** BL-281 stage 3: the changes check (the route passes `@/composition/review-changes-production`'s check). */
+    reviewChanges?: () => NonNullable<ProducerSession["reviewChanges"]>;
   } = {}
 ): ProducerSession {
   const portfolio = createPortfolioOverviewServices({
@@ -256,6 +258,13 @@ export function createProducerSessionDeps(
     // BL-279 (owner TG 4964): the publishing fields check -- read-only.
     publishingCheck: {
       check: async (input) => ({ ...(await createVideoPublishingCheckCore().check(input, { kind: "producer" })) }),
+    },
+    // BL-281 stage 3 (ADR 0078 §6): the changes check -- read-only; it decides, writes and extracts nothing.
+    reviewChanges: {
+      check: async (input) => {
+        if (!options.reviewChanges) throw new Error("The changes check is not wired to this Producer session.");
+        return { ...(await options.reviewChanges().check(input)) };
+      },
     },
     // BL-278 stage 2 (ADR 0077 decisions 7 and 8): vidIQ research -- the module's Producer entries only (caller `producer`), loaded when
     // called (AGENTS.md §M: a vidIQ module that is off, removed or failing answers only these three tools with its error). The one

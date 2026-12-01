@@ -341,3 +341,40 @@ test("review: an upload waited by video code keeps watching its own row when a n
   const result = await waitPolling(reads, { target: "upload", id: "V12", channelId: "UC_A" });
   assert.deepEqual([result.id, result.final, result.outcome], ["up_first", true, "failed"]);
 });
+
+// BL-281 stage 3 (REVIEW_CHANGES_PLAN.md §5.5, AC-RC-27): the changes check as a wait target -- the outcome table by hand from the
+// plan's states; the channel is required and a worker's other channel answers exactly like a missing video.
+test("AC-RC-27 review_changes: checking runs; ready / first_review / same_media succeed; no_baseline / unavailable fail; uploaded / not_required end at once", async () => {
+  const table: Record<string, [boolean, string]> = {
+    checking: [false, "still_running"],
+    ready: [true, "succeeded"],
+    first_review: [true, "succeeded"],
+    same_media: [true, "succeeded"],
+    no_baseline: [true, "failed"],
+    unavailable: [true, "failed"],
+    uploaded: [false, "not_in_review"],
+    not_required: [false, "not_in_review"],
+  };
+  for (const [state, [final, outcome]] of Object.entries(table)) {
+    const reads: WaitTargetReads = { reviewChanges: async (channelId, video) => ({ channelId, video, state, segments: [{}, {}], uncovered: 1, uncoveredSegments: 1, uncoveredPackaging: 0, held: null }) };
+    const result = await waitOnce(reads, { target: "review_changes", id: "V31", channelId: "UC_A" });
+    assert.deepEqual([result.final, result.outcome, result.status], [final, outcome, state], state);
+    assert.deepEqual([result.snapshot.segments, result.snapshot.uncovered], [2, 1]);
+  }
+  // Waits through checking to the final answer.
+  let polls = 0;
+  const later: WaitTargetReads = { reviewChanges: async () => ({ state: ++polls < 3 ? "checking" : "ready", segments: [], uncovered: 0 }) };
+  let now = 0;
+  const wait = createOperationWait({ ports: createWaitPorts(later), now: () => now, sleep: async (ms) => void (now += ms), shutdownSignal: () => new AbortController().signal, restarting: async () => false });
+  const done = await wait.waitFor({ target: "review_changes", id: "V31", channelId: "UC_A", timeoutSeconds: 60 }, OPERATOR);
+  assert.deepEqual([done.final, done.outcome, polls], [true, "succeeded", 3]);
+  // A video no package names, and another channel for a worker: the same not_found.
+  const reads: WaitTargetReads = {
+    reviewChanges: async (channelId) => {
+      if (channelId !== "UC_B") throw new DomainError({ code: "review_changes_video_not_found", message: "no package" });
+      return { state: "ready", segments: [] };
+    },
+  };
+  assert.equal(await errorOf(waitOnce(reads, { target: "review_changes", id: "V31", channelId: "UC_A" })), notFoundShape("review_changes", "V31"));
+  assert.equal(await errorOf(waitOnce(reads, { target: "review_changes", id: "V31", channelId: "UC_B" }, WORKER_A)), notFoundShape("review_changes", "V31"));
+});

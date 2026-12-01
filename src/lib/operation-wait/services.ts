@@ -64,7 +64,7 @@ export function parseWaitInput(raw: unknown): WaitInput {
   if (until !== undefined && !(allowed ?? []).includes(until)) {
     throw invalid(allowed ? `until must be one of ${allowed.join(", ")} for ${target}` : `${target} takes no until`, { field: "until" });
   }
-  if ((target === "translation_request" || target === "storyboard_review" || target === "storyboard_render") && channelId === undefined) {
+  if ((target === "translation_request" || target === "storyboard_review" || target === "storyboard_render" || target === "review_changes") && channelId === undefined) {
     throw invalid(`${target} needs channelId`, { field: "channelId" });
   }
   if (target === "storyboard_render" && storyboardId === undefined) throw invalid("storyboard_render needs storyboardId", { field: "storyboardId" });

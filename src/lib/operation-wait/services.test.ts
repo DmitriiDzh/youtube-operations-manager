@@ -152,6 +152,9 @@ test("input: unknown target, wrong until, missing channelId / storyboardId, bad 
     { target: "translation_request", id: "r1" },
     { target: "storyboard_review", id: "sb1" },
     { target: "storyboard_render", id: "rd1", channelId: "UC_A" },
+    // BL-281 stage 3: the changes check is per channel.
+    { target: "review_changes", id: "V31" },
+    { target: "review_changes", id: "V31", channelId: "UC_A", until: "finished" },
     { target: "media_job", id: "j1", timeoutSeconds: "60" },
   ]) {
     assert.equal((await refusal(h.wait.waitFor(bad, scope))).code, "invalid_request", JSON.stringify(bad));

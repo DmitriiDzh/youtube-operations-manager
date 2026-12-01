@@ -175,6 +175,8 @@ export const MCP_TOOL_CLASSIFICATION: Readonly<Record<string, McpToolClass>> = O
   agent_voice_list: "bound",
   // BL-271 (ADR 0075): wait until one of the bound channel's operations (or a restart) is final -- a read over pinned deps.
   agent_wait: "bound",
+  // BL-281 stage 3 (ADR 0078 §6): the bound channel's package changes check -- a read over pinned deps.
+  agent_review_changes_check: "bound",
   // BL-161: the Producer role's own tools.
   producer_get_capabilities: "producer-only",
   producer_list_channels: "producer-only",
@@ -219,4 +221,6 @@ export const MCP_TOOL_CLASSIFICATION: Readonly<Record<string, McpToolClass>> = O
   producer_vidiq_tools: "producer-only",
   producer_vidiq_call: "producer-only",
   producer_vidiq_balance: "producer-only",
+  // BL-281 stage 3 (ADR 0078 §6): a package's changes check for any of the Producer's channels -- a read on its endpoint.
+  producer_review_changes_check: "producer-only",
 });

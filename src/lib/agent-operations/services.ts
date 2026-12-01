@@ -866,6 +866,16 @@ const AGENT_CAPABILITIES: AgentCapabilityDescriptor[] = [
     description:
       "This channel's publishing days from today in its time zone (`agent_publishing_coverage`, days 1-30, default 7), as factory_publishing_coverage: each covered (a video published or scheduled that day with every tracked translation), missing_translations (with the languages) or gap, the video ids per day, covered days in a row and asOf (the synced copy's age). The same answer as the owner's calendar and weekly plan. A LOCAL read.",
   },
+  // BL-281 stage 3 (REVIEW_CHANGES_PLAN.md §5.5, ADR 0078 §6): a package's changes since the owner's last decision, checked against its
+  // reviewChanges (or a draft list) -- a read that decides nothing.
+  {
+    id: "channel_production.check_review_changes",
+    mcpTools: ["agent_review_changes_check"],
+    domain: "channel_production",
+    permission: "READ",
+    description:
+      "The changes of this channel's release package since the owner's last review decision on its video (`agent_review_changes_check`, as factory_review_changes_check): the segments the program detected (time range on the new video, kinds picture / sound / timing) with which reviewChanges entries cover them, the packaging differences, every entry with its problems and the nothing-detected ones, the state (checking with a wait id for agent_wait target review_changes, ready, no_baseline, unavailable with a reason, ...) and the package scan's hold from the manifest on disk. A draft `changes` list is tested for that answer only. Read-only: it never decides, writes the manifest or changes the hold.",
+  },
   // BL-232 (PRD-REQ-0043): move a localization to another language code (zh-Hans -> zh-CN), same text, as a draft for the owner.
   {
     id: "localization_draft.propose_language_move",

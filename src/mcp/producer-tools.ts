@@ -110,7 +110,12 @@
 // 1.39.0 (owner TG 2761): query_market_intelligence -- each videoSnapshots row gains categoryId, YouTube's raw snippet.categoryId (e.g.
 // "10"), read with the video's duration by the same videos.list, plus a category backfill of up to 4 units per channel per collection;
 // null = not captured. As Agent API 4.31.0. Additive.
-export const PRODUCER_API_VERSION = "1.39.0";
+// 1.40.0 (BL-281 stage 3, REVIEW_CHANGES_PLAN.md §5.5, ADR 0078 §6): producer_review_changes_check (READ, as factory_review_changes_check
+// 1.58.0, any of its channels) -- a package's changes since the owner's last decision with their coverage by reviewChanges, a draft
+// list tested for that answer only; producer_wait target review_changes; producer_publishing_plan_get / _list -- a slot's package gains
+// reviewChanges (counts); the calendar and plan problem codes owner_review_changes_uncommented / owner_review_changes_checking. Additive.
+// NOTE: BL-282 (feature/bl-282-analytics-by-format, not merged) also takes 1.40.0 -- the second of the two to merge renumbers.
+export const PRODUCER_API_VERSION = "1.40.0";
 
 /** The channel agent's READ tools the Producer gets; each call names its channel and runs in that channel's agent scope. */
 export const PRODUCER_CHANNEL_TOOLS: Readonly<Record<string, { capability: string }>> = Object.freeze({
@@ -235,6 +240,8 @@ export const PRODUCER_ONLY_TOOLS = [
   "producer_vidiq_tools",
   "producer_vidiq_call",
   "producer_vidiq_balance",
+  // BL-281 stage 3 (ADR 0078 §6): a package's changes since the owner's last decision (a read; it decides and writes nothing).
+  "producer_review_changes_check",
 ] as const;
 
 /**

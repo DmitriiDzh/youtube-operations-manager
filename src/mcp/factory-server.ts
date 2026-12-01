@@ -253,7 +253,12 @@ import { isReportVCode, isStrictSCode, VIDEO_CODE_PATTERN } from "@/lib/shared-v
 // approved_by_template instead of needs_approval -- nothing waits for the owner, its upload takes the template's date by itself;
 // approved stays the owner's own approval only; PLAN_SHAPE now also describes dating and what counts.approved / needsApproval count.
 // The dating rule and the upload gate are unchanged (presentation only). A new enum value of an existing field: additive.
-export const FACTORY_API_VERSION = "1.57.0";
+// BL-281 stage 3 (REVIEW_CHANGES_PLAN.md §5.5, ADR 0078 §6): 1.58.0 -- factory_review_changes_check (READ, local): a package's changes
+// since the owner's last decision on its video (detected segments with their coverage, packaging differences, every reviewChanges
+// entry with its problems, state; a draft list tested for that answer only); factory_wait target review_changes; the plan's packages
+// gain reviewChanges (counts); yt-release-package/2 documents reviewChanges; problem codes owner_review_changes_uncommented /
+// owner_review_changes_checking. Additive. (BL-282 on its own branch takes no Factory bump.)
+export const FACTORY_API_VERSION = "1.58.0";
 
 /** The complete, explicit allowlist of tools. A new name must be added here deliberately, with its test. */
 export const FACTORY_TOOL_NAMES = [
@@ -375,6 +380,8 @@ export const FACTORY_TOOL_NAMES = [
   "factory_release_hold",
   // BL-271: wait until one operation on this computer is final (a read; not counted as MCP activity).
   "factory_wait",
+  // BL-281 stage 3 (ADR 0078 §6): a package's changes since the owner's last decision (a read; it decides and writes nothing).
+  "factory_review_changes_check",
 ] as const;
 
 /**
@@ -645,6 +652,13 @@ export type FactoryToolDeps = {
   wait: {
     waitFor(input: unknown, scope: { channelId: string | null }): Promise<Record<string, unknown>>;
   };
+  /**
+   * BL-281 stage 3 (ADR 0078 §6): the changes check (`@/composition/review-changes-check`; it validates the input itself). Read-only:
+   * it never decides, toggles, writes or extracts.
+   */
+  reviewChanges: {
+    check(input: unknown): Promise<Record<string, unknown>>;
+  };
   /** The same local gate every mutating channel tool passes (operation lock, recovery mode); throws when not allowed. */
   assertMutationAllowed(): Promise<void>;
 };
@@ -675,6 +689,13 @@ const WAIT_TOOL_TEXT =
   "Wait until ONE operation on this computer is final, without polling (1.54.0): { target, id, channelId?, storyboardId?, until?, timeoutSeconds? (default 50, clamped to 1-240) } -> { target, id (the resolved id), final, outcome, status, snapshot (what the matching get tool shows, minus large fields), waitedSeconds, nextCallHint? }. It reads the target at once (one already final answers immediately), then every 5 s (uploads 10 s; translation requests and storyboards 15 s), and answers ONCE: when the operation is final, or when timeoutSeconds passed (final: false, outcome still_running, the last status -- never an error). Act only on final: true. It also answers early, with final: false: outcome restarting (a restart of this server started), server_stopping (the server is stopping), blocked (an upload paused for auth or live_writes_off: only the owner can fix it), not_in_review (a storyboard draft never submitted). MCP clients kill a call after their own tool timeout (Claude Code: about 60 s unless the server entry sets a higher timeout; Codex: tool_timeout_sec), so keep timeoutSeconds under it; for anything longer use the CLI, run as a background shell command: npm --prefix <app folder> run --silent wait -- <target> <id> [--channel <channelId>] [--storyboard <storyboardId>] [--until <until>] [--timeout <seconds, default 14400>] with this endpoint's token in the environment variable YTOM_TOKEN (or --token-env <VAR>) -- it prints one JSON line when final and exits 0 succeeded, 1 failed, 2 otherwise. Read-only and local: no YouTube call, no write, no paid call; this call does not count as MCP activity for the restart's quiet window. This computer only (another computer's job or upload is not_found).";
 const WAIT_TOOL_OUTCOMES =
   "Outcomes: succeeded; failed; partly_failed (a translation request partly_done, or an upload done with an errorCode); cancelled; rejected (a media session the owner rejected); changes_requested (a storyboard or render); expired (a restart request after 24 h); still_running; blocked; not_in_review; restarting; server_stopping. Errors: not_found (no such id here -- or not yours: the same answer), invalid_request (e.g. until on a target that takes none, a missing channelId / storyboardId), target_unavailable (the target's module cannot be read now), no_restart_request (restart current with nothing open; details.serverStartedAt and details.lastRestart).";
+
+/**
+ * BL-281 stage 3 (REVIEW_CHANGES_PLAN.md §5.5, ADR 0078 §6): the changes check's contract text -- factory_review_changes_check, the
+ * workers' agent_review_changes_check (the same tool) and producer_review_changes_check share it. Contract only (AGENTS.md §B).
+ */
+export const REVIEW_CHANGES_CHECK_TEXT =
+  "The changes of a release package since the owner's last review decision (approved or returned) on its video, checked against the package's reviewChanges -- READ-ONLY: it never decides, approves, writes the manifest or the review, or changes the hold. Input: { channelId, video (the video code, e.g. V31; a V code recoded to an S code finds the S package), changes? (a DRAFT reviewChanges list, at most 200 entries, tested INSTEAD of the manifest's list for this answer only) }. Output: { channelId, video, manifestSha256, state, reason?, jobId? and wait? (while checking: pass target review_changes, id, channelId to the wait tool), checkingUntil? (ISO: the hold gives up then), baseline: { videoSha256, decision: approved | returned, decidedAt } | null, current: { videoSha256 (the manifest's), sizeBytes, fileSha256? (the file found when it differs) }, changesSource: draft | manifest, segments: [{ id (s1, s2, ...), fromSeconds, toSeconds (on the NEW video; equal for a timing point), kinds (picture | sound | timing), removedSeconds?, insertedSeconds?, covered, coveredBy (entry indexes), missingKinds }], packaging: [{ field (title | description | tags | thumbnail | localizations | captions), covered, coveredBy }] (untimed), entries: [{ index, valid, problems (not_object | areas_missing | area_unknown | packaging_mixed | fields_missing | field_unknown | times_on_packaging | from_invalid | to_invalid | to_before_from | text_missing | text_too_long | text_control | over_limit), kind: timed | packaging | null, tight (timed: at most 30 s long, or at least 25 % of its range detected), segments (the segment ids under it, +-1 s), nothingDetected (a well-formed timed entry with nothing detected under it: shown to the owner as a flag, never holds) }], listProblem: not_array | null, uncovered (uncoveredSegments + uncoveredPackaging; above 0 holds the package), uncoveredSegments, uncoveredPackaging, held: owner_review_changes_uncommented | owner_review_changes_checking | null (the package scan's hold, always from the manifest ON DISK -- a draft never changes it) }. States: not_required (the channel's owner review is off), uploaded (no package of the video waits for upload), first_review (no decision on this video yet), same_media (a decision stands for these mp4 bytes), no_baseline (the decided mp4 was never fingerprinted on this computer: «сверка недоступна», not held), checking (the comparison is not stored yet; the background job runs it, minutes per hour of video), ready (segments and coverage above), unavailable with reason frame_rate_differs | format_differs | empty | compare_failed | check_failed | check_timeout | no_video_sha256 | file_differs_from_manifest (the package folder's mp4 is not the bytes the manifest's sha256 / sizeBytes state: write the manifest first) | video_missing. Coverage rule: a segment is covered when each of its kinds is answered by a well-formed, tight timed entry overlapping it within 1 s, with a fitting area (picture <- picture | on_screen_text | subtitles; sound <- sound; timing <- timing | picture | sound); a packaging difference by a packaging entry naming the field (chapters answers description); reviewReplies never cover. The comparison is cached by the two mp4s' SHA-256; coverage is computed on every call. Errors: CHANNEL_NOT_ACTIVE, review_changes_video_not_found, package_no_workspace, package_workspace_unavailable, validation_failed (a bad video code, changes not a list or over 200 entries, or two not-uploaded packages naming the video).";
 
 function successResult(payload: Record<string, unknown>): ToolResponse {
   return { content: [{ type: "text", text: JSON.stringify(payload) }], structuredContent: payload };
@@ -2147,7 +2168,7 @@ export function createFactoryMcpServer(deps: FactoryToolDeps, options: FactorySe
   // timeoutSeconds, so it is not bounded here.
   const waitInput = z
     .object({
-      target: z.enum(["upload", "media_session", "media_job", "gemini_job", "speech_job", "sound_job", "translation_request", "storyboard_review", "storyboard_render", "restart"]),
+      target: z.enum(["upload", "media_session", "media_job", "gemini_job", "speech_job", "sound_job", "translation_request", "storyboard_review", "storyboard_render", "restart", "review_changes"]),
       id: z.string().min(1).max(128),
       channelId: z.string().min(1).max(64).optional(),
       storyboardId: z.string().min(1).max(64).optional(),
@@ -2158,10 +2179,25 @@ export function createFactoryMcpServer(deps: FactoryToolDeps, options: FactorySe
   registerTool(
     "factory_wait",
     {
-      description: `${WAIT_TOOL_TEXT} Targets and ids: upload (uploadId from the upload lists, or the video code with channelId -- the newest upload row of that video here; done is succeeded, done with snapshot.errorCode verify_mismatch / step_failed / publish_at_too_soon is partly_failed); media_session (sessionId; until ready = running and ready, the default, or ended = done); media_job, gemini_job (gm_...), speech_job (gm_... / el_...), sound_job (el_..., sfx / music) (jobId); translation_request (requestId, channelId required; until finished, the default, or claimed); storyboard_review (storyboardId, channelId required); storyboard_render (renderId, channelId and storyboardId required); restart (a restart request id, or current: the request open or restarting now). ${WAIT_TOOL_OUTCOMES}`,
+      description: `${WAIT_TOOL_TEXT} Targets and ids: upload (uploadId from the upload lists, or the video code with channelId -- the newest upload row of that video here; done is succeeded, done with snapshot.errorCode verify_mismatch / step_failed / publish_at_too_soon is partly_failed); media_session (sessionId; until ready = running and ready, the default, or ended = done); media_job, gemini_job (gm_...), speech_job (gm_... / el_...), sound_job (el_..., sfx / music) (jobId); translation_request (requestId, channelId required; until finished, the default, or claimed); storyboard_review (storyboardId, channelId required); storyboard_render (renderId, channelId and storyboardId required); restart (a restart request id, or current: the request open or restarting now); review_changes (the video code, channelId required: final when factory_review_changes_check is no longer checking -- ready, first_review and same_media succeeded, no_baseline and unavailable failed, uploaded and not_required not_in_review; snapshot: state, reason, held, segments, uncovered, uncoveredSegments, uncoveredPackaging, checkingUntil, baseline). ${WAIT_TOOL_OUTCOMES}`,
       inputSchema: waitInput,
     },
     async (args) => successResult(await deps.wait.waitFor(parseInput(waitInput, args), { channelId: null }))
+  );
+
+  // -- BL-281 stage 3 (REVIEW_CHANGES_PLAN.md §5.5, ADR 0078 §6): the changes check. A read: no YouTube call, no write, no mutation gate.
+  // `changes` entries stay unknown here: a malformed entry is part of the answer (its problems), never a refused call (AC-RC-18).
+  const reviewChangesInput = z
+    .object({
+      channelId: z.string().min(1).max(64),
+      video: z.string().min(1).max(32),
+      changes: z.array(z.unknown()).max(200).optional(),
+    })
+    .strict();
+  registerTool(
+    "factory_review_changes_check",
+    { description: REVIEW_CHANGES_CHECK_TEXT, inputSchema: reviewChangesInput },
+    async (args) => successResult(await deps.reviewChanges.check(parseInput(reviewChangesInput, args)))
   );
 
   return server;

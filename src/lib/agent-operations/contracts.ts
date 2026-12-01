@@ -159,7 +159,12 @@ export const GRANTED_PERMISSIONS: readonly PermissionClass[] = ["READ", "DRAFT",
 // videos without one (a collection request's channel result gains categoryBackfill { videosRequested, videosStored }), the newest value within
 // the 30-day window carried onto the video's other rows; null = not captured. The public Data API has no per-channel default category
 // for other channels: aggregate over the videos. research_video_snapshots export files gain the last column categoryId. Additive.
-export const AGENT_API_VERSION = "4.31.0";
+// 4.32.0 (BL-281 stage 3, REVIEW_CHANGES_PLAN.md §5.5, ADR 0078 §6): agent_review_changes_check (READ, as factory_review_changes_check
+// 1.58.0, this channel only) -- a package's changes since the owner's last decision with their coverage by reviewChanges; agent_wait
+// target review_changes; agent_publishing_plan_get / _list -- a slot's package gains reviewChanges (counts); the calendar and plan problem
+// codes owner_review_changes_uncommented / owner_review_changes_checking; yt-release-package/2 documents reviewChanges. Additive.
+// NOTE: BL-282 (feature/bl-282-analytics-by-format, not merged) also takes 4.32.0 -- the second of the two to merge renumbers.
+export const AGENT_API_VERSION = "4.32.0";
 
 /**
  * One entry per capability an agent can actually call today -- never a speculative/planned entry

@@ -42,6 +42,8 @@ export type WaitTargetReads = {
     /** When this server process started (ISO): a later one means a restart happened (plan §3.3). */
     serverStartedAt(): string;
   };
+  /** BL-281 stage 3 (ADR 0078 §6): the changes check of a channel's video (its module's not-found error when no package names it). */
+  reviewChanges?: (channelId: string, video: string) => Promise<Row>;
 };
 
 export type UploadRow = {
@@ -159,6 +161,18 @@ export function storyboardOutcome(state: string): WaitOutcome {
 /** Restart: open / restarting run; done; expired; cancelled. */
 export function restartOutcome(status: string): WaitOutcome {
   return status === "done" ? "succeeded" : status === "expired" ? "expired" : status === "cancelled" ? "cancelled" : "still_running";
+}
+
+/**
+ * BL-281 stage 3 (REVIEW_CHANGES_PLAN.md §5.5): the changes check -- checking runs; ready, first review and the same media are
+ * final (succeeded: act on the check's answer, which may still list uncovered places); no baseline or unavailable failed
+ * («сверка недоступна», the owner sees it, nothing held); uploaded or gate off answer at once (not_in_review: nothing to compare).
+ */
+export function reviewChangesOutcome(state: string): WaitOutcome {
+  if (state === "checking") return "still_running";
+  if (state === "ready" || state === "first_review" || state === "same_media") return "succeeded";
+  if (state === "uploaded" || state === "not_required") return "not_in_review";
+  return "failed";
 }
 
 // -- ports ------------------------------------------------------------------------------------------------------------------------
@@ -337,6 +351,30 @@ export function createWaitPorts(reads: WaitTargetReads): Partial<Record<WaitTarg
     };
   }
 
+  if (reads.reviewChanges) {
+    const read = reads.reviewChanges;
+    ports.review_changes = async (input, scope) => {
+      const channelId = input.channelId!;
+      if (scope.channelId !== null && channelId !== scope.channelId) throw notFound();
+      const answer = record(await orNotFound(() => read(channelId, input.id)));
+      const state = String(answer.state);
+      const segments = Array.isArray(answer.segments) ? answer.segments : [];
+      return observation(input.id, state, reviewChangesOutcome(state), {
+        channelId,
+        video: answer.video ?? input.id,
+        state,
+        reason: answer.reason ?? null,
+        held: answer.held ?? null,
+        segments: segments.length,
+        uncovered: answer.uncovered ?? 0,
+        uncoveredSegments: answer.uncoveredSegments ?? 0,
+        uncoveredPackaging: answer.uncoveredPackaging ?? 0,
+        checkingUntil: answer.checkingUntil ?? null,
+        baseline: answer.baseline ?? null,
+      });
+    };
+  }
+
   if (reads.restart) {
     const restart = reads.restart;
     ports.restart = async (input) => {
@@ -385,6 +423,8 @@ export function productionReads(): WaitTargetReads {
     soundJob: async (jobId) => ({ ...(await (await import("@/lib/elevenlabs-speech")).createElevenlabsSpeechCore().getJobs({ jobId })) }),
     translationRequests: async (channelId) => (await (await import("@/lib/localization-review")).listTranslationRequests({ channelId })).requests as unknown as Row[],
     storyboard: async (channelId, storyboardId) => ({ ...(await (await import("@/lib/storyboards")).createStoryboardsServiceForProduction().get({ channelId, storyboardId })) }),
+    // BL-281 stage 3: the same read-only check as the *_review_changes_check tools (it reads the manifest's own list, no draft).
+    reviewChanges: async (channelId, video) => ({ ...(await (await import("@/composition/review-changes-production")).createProductionReviewChangesCheck().check({ channelId, video })) }),
     restart: {
       byId: async (id) => (await (await restartCore()).requestById(id)) as Row | null,
       active: async () => (await (await restartCore()).activeRequest()) as Row | null,
