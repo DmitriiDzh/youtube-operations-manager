@@ -65,6 +65,7 @@ export const packageReviews: Record<keyof typeof en, string> = {
   "packageReviews.error.package_review_thumbnail_missing": "Файла обложки нет на этом компьютере.",
   "packageReviews.error.package_review_not_found": "Пакет изменился: список обновлён.",
   "packageReviews.error.package_review_uploaded": "Это видео уже на YouTube.",
+  "packageReviews.error.package_review_changes_held": "Видео ещё не готово к вашей проверке: агент прокомментировал не все изменения с прошлой проверки.",
   "packageReviews.error.package_review_draft_changed": "Комментарии по времени тем временем изменились (другая вкладка или телефон): они загружены заново. Проверьте их и примите решение ещё раз.",
   "packageReviews.action.comment": "Комментарий к упаковке",
   "packageReviews.comment.title": "Комментарий к упаковке {video}",

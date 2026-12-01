@@ -47,3 +47,18 @@ test("jobPackagesOf: stated mp4, resolved path, uploaded flag and the packaging 
   });
   assert.equal(out[1].uploaded, true);
 });
+
+// BL-281 (AC-RC-32, ADR 0078 §6): detected changes are never sent to an agent as a wake file -- the Inbox writer (review-notify, its
+// composition) reads nothing of the changes, so the Producer's review wake files stay exactly as they were.
+test("AC-RC-32: the wake-file writer reads nothing of the review changes", async () => {
+  const { readFile, readdir } = await import("node:fs/promises");
+  const path = await import("node:path");
+  const root = path.resolve(process.cwd(), "src");
+  const files = [path.join(root, "composition", "review-notify.ts"), ...(await readdir(path.join(root, "lib", "review-notify"), { recursive: true })).filter((f) => f.endsWith(".ts") && !f.includes(".test.")).map((f) => path.join(root, "lib", "review-notify", f))];
+  const offenders: string[] = [];
+  for (const file of files) {
+    const text = await readFile(file, "utf8");
+    if (/reviewChanges|review-changes|media-fingerprints|review_change|ReviewChanges/.test(text)) offenders.push(path.relative(root, file));
+  }
+  assert.deepEqual(offenders, []);
+});

@@ -53,6 +53,7 @@ const ERROR_KEYS: Record<string, UiTextKey> = {
   package_review_thumbnail_missing: "packageReviews.error.package_review_thumbnail_missing",
   package_review_not_found: "packageReviews.error.package_review_not_found",
   package_review_uploaded: "packageReviews.error.package_review_uploaded",
+  package_review_changes_held: "packageReviews.error.package_review_changes_held",
   package_review_draft_changed: "packageReviews.error.package_review_draft_changed",
   package_review_issue_unknown: "packageReviews.error.package_review_issue_unknown",
 };

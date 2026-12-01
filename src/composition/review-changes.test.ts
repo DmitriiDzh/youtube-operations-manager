@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { FileStamp } from "@/lib/file-fingerprint";
-import { createFingerprintJob, fingerprintFileName, MAX_ATTEMPTS, RETRY_AFTER_MS, type FingerprintIndexRow, type FingerprintJobDeps, type JobPackage } from "./review-changes";
+import { COMPARES_PER_TICK, createFingerprintJob, fingerprintFileName, MAX_ATTEMPTS, PRUNE_AFTER_MS, PRUNE_EVERY_MS, RETRY_AFTER_MS, type FingerprintIndexRow, type FingerprintJobDeps, type JobPackage, type StoredDiff } from "./review-changes";
 
 // BL-281 stage 1: the background fingerprint job against REVIEW_CHANGES_PLAN.md §2.1/§5.2 and AC-RC-16, AC-RC-31 (the "never
 // fingerprinted" half), AC-RC-36. Fake ports (channels, gate, scan, index, file stamps, hash, extraction); real files in a temp folder.
@@ -33,7 +33,7 @@ const pkg = (video: string, sha: string, extra: Partial<JobPackage> = {}): JobPa
   ...extra,
 });
 
-async function harness(world: World, options: { isAlive?: (pid: number) => boolean } = {}) {
+async function harness(world: World, options: { isAlive?: (pid: number) => boolean; extra?: Partial<FingerprintJobDeps> } = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "fp-job-"));
   const rows = new Map<string, FingerprintIndexRow>();
   const sources: Array<{ channelId: string; manifestSha256: string; videoSha256: string; packagingJson: string }> = [];
@@ -82,6 +82,7 @@ async function harness(world: World, options: { isAlive?: (pid: number) => boole
     now: () => clock,
     pid: 4242,
     isAlive: options.isAlive ?? (() => false),
+    ...options.extra,
   };
   return { job: createFingerprintJob(deps), dir, rows, sources, extracted, hashed, advance: (ms: number) => (clock += ms), cleanup: () => rm(dir, { recursive: true, force: true }) };
 }
@@ -329,5 +330,170 @@ test("a partial file left by a killed process is removed at the first tick", asy
     assert.deepEqual(await readdir(h.dir), [`${SHA("y")}.fp1`]);
   } finally {
     await h.cleanup();
+  }
+});
+
+// ---- BL-281 stage 2: the comparison step and the pruning (REVIEW_CHANGES_PLAN.md §5.2-§5.3, AC-RC-13/14) --------------------------
+
+const readyRow = (sha: string, lastSeenAt = new Date(NOW)): FingerprintIndexRow => ({
+  videoSha256: sha, sizeBytes: 100, formatVersion: 1, state: "ready", errorCode: null, attempts: 0, durationSeconds: 60, frameRate: 30,
+  fileName: fingerprintFileName(sha), bytes: 2, extractMs: 1, createdAt: new Date(NOW), updatedAt: new Date(NOW), lastSeenAt,
+});
+
+/** The new mp4 V31 (sha b) after the owner returned its earlier mp4 (sha a, already fingerprinted). */
+function comparing(over: { compare?: FingerprintJobDeps["compare"]; baselines?: FingerprintJobDeps["baselines"] } = {}) {
+  const diffs = new Map<string, StoredDiff>();
+  const compared: string[] = [];
+  const changed: string[] = [];
+  const extra: Partial<FingerprintJobDeps> = {
+    baselines: over.baselines ?? (async (_c, packages) => new Map(packages.map((p) => [p.manifestSha256, p.video === "V31" ? SHA("a") : null]))),
+    compare:
+      over.compare ??
+      (async ({ oldSha256, newSha256, oldPath, newPath }) => {
+        compared.push(`${oldSha256.slice(0, 1)}>${newSha256.slice(0, 1)}:${path.basename(oldPath)}:${path.basename(newPath)}`);
+        return { status: "ok", segments: [{ fromSeconds: 3, toSeconds: 8, kinds: ["picture"] }] };
+      }),
+    diffs: { has: async (o, n) => diffs.has(`${o}>${n}`), put: async (o, n, result) => void diffs.set(`${o}>${n}`, result) },
+    changed: (channelId) => void changed.push(channelId),
+  };
+  const w = world({ packages: { UC1: [pkg("V31", SHA("b"))] }, hashes: { "/ws/04 Videos/V31.mp4": SHA("b") } });
+  return { w, extra, diffs, compared, changed };
+}
+
+test("AC-RC-14 / §5.3: once the new mp4 is fingerprinted, it is compared with the baseline's in the same pass and the result stored by the sha pair", async () => {
+  const c = comparing();
+  const h = await harness(c.w, { extra: c.extra });
+  try {
+    h.rows.set(SHA("a"), readyRow(SHA("a")));
+    assert.deepEqual(await h.job.tick(), { kind: "ready", videoSha256: SHA("b") });
+    assert.deepEqual(c.compared, [`a>b:${SHA("a")}.fp1:${SHA("b")}.fp1`]);
+    assert.deepEqual(c.diffs.get(`${SHA("a")}>${SHA("b")}`), { status: "ok", segments: [{ fromSeconds: 3, toSeconds: 8, kinds: ["picture"] }] });
+    assert.deepEqual(c.changed, ["UC1"]);
+    // Cached: never compared again.
+    assert.deepEqual(await h.job.tick(), { kind: "idle" });
+    assert.equal(c.compared.length, 1);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("no comparison without a baseline fingerprint, for the same mp4, or for a first review", async () => {
+  for (const baseline of [SHA("a") /* not fingerprinted here */, SHA("b") /* the same mp4 */, null /* first review */]) {
+    const c = comparing({ baselines: async (_c, packages) => new Map(packages.map((p) => [p.manifestSha256, baseline])) });
+    const h = await harness(c.w, { extra: c.extra });
+    try {
+      await h.job.tick();
+      await h.job.tick();
+      assert.deepEqual([c.compared, c.diffs.size], [[], 0], String(baseline));
+    } finally {
+      await h.cleanup();
+    }
+  }
+});
+
+test("a deterministic answer is stored at once (frame rates differ); a crashed comparison is retried, then stored as compare_failed", async () => {
+  const unavailable = comparing({ compare: async () => ({ status: "unavailable", reason: "frame_rate_differs" }) });
+  const h1 = await harness(unavailable.w, { extra: unavailable.extra });
+  try {
+    h1.rows.set(SHA("a"), readyRow(SHA("a")));
+    await h1.job.tick();
+    assert.deepEqual(unavailable.diffs.get(`${SHA("a")}>${SHA("b")}`), { status: "unavailable", reason: "frame_rate_differs" });
+  } finally {
+    await h1.cleanup();
+  }
+  let calls = 0;
+  const crashing = comparing({ compare: async () => { calls++; throw Object.assign(new Error("thread died"), { code: "worker_failed" }); } });
+  const h2 = await harness(crashing.w, { extra: crashing.extra });
+  try {
+    h2.rows.set(SHA("a"), readyRow(SHA("a")));
+    await h2.job.tick();
+    assert.equal(crashing.diffs.size, 0, "not stored after one crash");
+    for (let i = 1; i < MAX_ATTEMPTS; i++) await h2.job.tick();
+    assert.equal(calls, MAX_ATTEMPTS);
+    assert.deepEqual(crashing.diffs.get(`${SHA("a")}>${SHA("b")}`), { status: "unavailable", reason: "compare_failed" });
+    await h2.job.tick();
+    assert.equal(calls, MAX_ATTEMPTS, "never tried again once stored");
+  } finally {
+    await h2.cleanup();
+  }
+  const wrongFile = comparing({ compare: async () => { throw Object.assign(new Error("not the video"), { code: "sha_mismatch" }); } });
+  const h3 = await harness(wrongFile.w, { extra: wrongFile.extra });
+  try {
+    h3.rows.set(SHA("a"), readyRow(SHA("a")));
+    await h3.job.tick();
+    assert.deepEqual(wrongFile.diffs.get(`${SHA("a")}>${SHA("b")}`), { status: "unavailable", reason: "compare_failed" });
+  } finally {
+    await h3.cleanup();
+  }
+});
+
+test("at most COMPARES_PER_TICK comparisons per pass", async () => {
+  const videos = Array.from({ length: COMPARES_PER_TICK + 2 }, (_, i) => `V${10 + i}`);
+  const c = comparing({ baselines: async (_c, packages) => new Map(packages.map((p) => [p.manifestSha256, SHA("0")])) });
+  const packages = videos.map((v, i) => pkg(v, (i + 1).toString(16).repeat(64), { manifestSha256: (i + 1).toString(16).repeat(64) }));
+  const h = await harness({ ...c.w, packages: { UC1: packages } }, { extra: c.extra });
+  try {
+    for (const p of packages) h.rows.set(p.videoSha256!, readyRow(p.videoSha256!));
+    h.rows.set(SHA("0"), readyRow(SHA("0")));
+    assert.deepEqual(await h.job.tick(), { kind: "compared", pairs: COMPARES_PER_TICK });
+    assert.deepEqual(await h.job.tick(), { kind: "compared", pairs: 2 });
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("pruning: an mp4 neither waiting nor a baseline for 30 days goes (file, row, comparisons); a baseline and a waiting mp4 stay; orphan files go", async () => {
+  const removed: string[][] = [];
+  const c = comparing();
+  const h = await harness(c.w, {
+    extra: {
+      ...c.extra,
+      prune: { rows: async () => [...h.rows.values()], remove: async (shas) => void (removed.push(shas), shas.forEach((s) => h.rows.delete(s))) },
+    },
+  });
+  try {
+    const old = new Date(NOW - PRUNE_AFTER_MS - 1);
+    h.rows.set(SHA("a"), readyRow(SHA("a"), old)); // the baseline of V31: touched by the pass, kept
+    h.rows.set(SHA("c"), readyRow(SHA("c"), old)); // an uploaded video's mp4, unseen for 30 days: pruned
+    h.rows.set(SHA("d"), readyRow(SHA("d"), new Date(NOW - PRUNE_AFTER_MS + 60_000))); // unseen for 29.9 days: kept
+    for (const sha of ["a", "c", "d"]) await writeFile(path.join(h.dir, fingerprintFileName(SHA(sha))), "fp");
+    await writeFile(path.join(h.dir, `${SHA("e")}.fp1`), "orphan");
+    await writeFile(path.join(h.dir, "notes.txt"), "not ours");
+    await h.job.tick();
+    assert.deepEqual(removed, [[SHA("c")]]);
+    assert.deepEqual((await readdir(h.dir)).sort(), [`${SHA("a")}.fp1`, `${SHA("b")}.fp1`, `${SHA("d")}.fp1`, "notes.txt"].sort());
+    assert.ok(h.rows.get(SHA("a"))!.lastSeenAt.getTime() >= NOW, "the baseline was touched");
+    // Not again before 6 hours.
+    h.rows.set(SHA("f"), readyRow(SHA("f"), old));
+    await h.job.tick();
+    assert.equal(removed.length, 1);
+    h.advance(PRUNE_EVERY_MS);
+    await h.job.tick();
+    // Six hours later the 29.9-day mp4 is past 30 days too.
+    assert.deepEqual(removed[1].sort(), [SHA("d"), SHA("f")]);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("pruning never runs after an incomplete pass (a channel unreadable here, or its baselines unreadable)", async () => {
+  for (const incomplete of ["packages", "baselines"] as const) {
+    const removed: string[][] = [];
+    const c = comparing(incomplete === "baselines" ? { baselines: async () => { throw new Error("document unreadable"); } } : {});
+    const w = incomplete === "packages" ? { ...c.w, channels: ["UC1", "UC2"], gate: { UC1: true, UC2: true }, packages: { ...c.w.packages } } : c.w;
+    const h = await harness(w, {
+      extra: {
+        ...c.extra,
+        ...(incomplete === "packages" ? { packages: async (id: string) => (id === "UC2" ? null : w.packages[id] ?? []) } : {}),
+        prune: { rows: async () => [...h.rows.values()], remove: async (shas) => void removed.push(shas) },
+      },
+    });
+    try {
+      h.rows.set(SHA("c"), readyRow(SHA("c"), new Date(NOW - PRUNE_AFTER_MS - 1)));
+      await h.job.tick();
+      assert.deepEqual(removed, [], incomplete);
+    } finally {
+      await h.cleanup();
+    }
   }
 });

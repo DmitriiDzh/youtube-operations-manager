@@ -17,6 +17,7 @@ import {
 import { isMediaKeyed, latestOwnerDecision, ownerReviewStateOf, standingDecision, wellFormedDecision } from "./model";
 import { manifestSha256Schema, packageDecisionInputSchema, packageReviewDraftInputSchema, packageReviewSwitchInputSchema } from "./schemas";
 import { decisionsOfVideo, issueCounts, issuesOf } from "./issues";
+import { reviewChangesHoldOf, reviewChangesStateOf, type ReviewChangesInputs } from "./review-changes";
 import { roundSeconds, timedCommentsAsText, wellFormedDraft, wellFormedIssueActions, wellFormedTimedComments, withIssueIds, type DraftTimedComment, type IssueAction } from "./timed-comments";
 
 // BL-257 (ADR 0070, PACKAGE_REVIEW_PLAN.md stage 1): the owner's review of a channel's final release packages. Every port is
@@ -61,6 +62,11 @@ export type PackageReviewsDeps = {
   recodeAliases?(channelId: string): Promise<ReadonlyMap<string, string>>;
   /** Owner TG 4817 (AC-TC-03): the drafts of timed comments (device-local). Absent: the draft calls refuse, a decision clears nothing. */
   drafts?: PackageReviewDraftsStore;
+  /**
+   * BL-281 (ADR 0078 §1): what this computer recorded for the hold ahead of the owner (`readReviewChangesInputs`). Absent, failing or
+   * null: nothing is held (the hold fails open, ADR 0078 §2).
+   */
+  reviewChanges?(channelId: string): Promise<ReviewChangesInputs | null>;
 };
 
 const VIDEO_TYPES: Readonly<Record<string, string>> = { mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm" };
@@ -144,6 +150,26 @@ export function createPackageReviewsService(deps: PackageReviewsDeps) {
     };
   }
 
+  /** BL-281: what the hold reads for this channel (only while the gate is on); never throws. */
+  async function changesInputs(channelId: string, gate: OwnerReviewState): Promise<ReviewChangesInputs | null> {
+    if (!gate.required || !deps.reviewChanges) return null;
+    return deps.reviewChanges(channelId).catch(() => null);
+  }
+
+  /**
+   * BL-281 (ADR 0078 §1, TG 5311 answer 1): a package held ahead of the owner -- a change detected since his last decision on the video
+   * has no agent comment yet, or the comparison is still running. Judged by its key whatever its other problems, so a held package
+   * never reaches his list, his count or his decision.
+   */
+  function isHeld(gate: OwnerReviewState, pkg: ReviewPackage, inputs: ReviewChangesInputs | null): boolean {
+    if (!inputs || pkg.uploaded) return false;
+    try {
+      return reviewChangesHoldOf(reviewChangesStateOf(gate, { manifestSha256: pkg.manifestSha256, video: pkg.video, videoSha256: pkg.videoSha256, videoSizeBytes: pkg.videoSizeBytes, reviewChanges: pkg.reviewChanges }, inputs)) !== null;
+    } catch {
+      return false;
+    }
+  }
+
   /** The owner's screen: the switch, and every package of the channel not yet uploaded (pending first), plus the last decided uploads. */
   async function view(channelId: string): Promise<PackageReviewsView> {
     const snapshot = await snapshotOrUnreadable(channelId);
@@ -167,9 +193,12 @@ export function createPackageReviewsService(deps: PackageReviewsDeps) {
     const decided = new Set(decisions.map((d) => (d as { manifestSha256?: unknown }).manifestSha256));
     // The scan lists packages by planned date (oldest first): the decided uploads kept are the latest ones.
     const uploadedKept = new Set(found.packages.filter((p) => p.uploaded && decided.has(p.manifestSha256)).slice(-PACKAGE_REVIEW_LIMITS.uploadedShown));
+    const inputs = await changesInputs(channelId, gate);
     const items: PackageReviewItem[] = [];
     for (const pkg of found.packages) {
       if (pkg.uploaded && !uploadedKept.has(pkg)) continue;
+      // BL-281: held ahead of the owner -- not listed, so not counted in `waiting`, the bell or the Media badge.
+      if (isHeld(gate, pkg, inputs)) continue;
       items.push(await itemOf(pkg, gate, comments));
     }
     items.sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state]);
@@ -220,6 +249,12 @@ export function createPackageReviewsService(deps: PackageReviewsDeps) {
     await deps.assertDeviceAvailable();
     const pkg = await findPackage(channelId, parsed.manifestSha256, false);
     if (parsed.kind !== "packaging_comment" && pkg.uploaded) throw refuse("package_review_uploaded", `${pkg.video} is already on YouTube: its media is not reviewed any more (a packaging comment still is)`, { video: pkg.video });
+    // BL-281 (ADR 0078 §1, TG 5311 answer 1): the owner does not decide on a package held ahead of him (a detected change without the
+    // agent's comment, or still being compared); a packaging comment never decides anything and stays allowed.
+    if (parsed.kind !== "packaging_comment") {
+      const gate = await ownerReviewState(channelId);
+      if (isHeld(gate, pkg, await changesInputs(channelId, gate))) throw refuse("package_review_changes_held", `${pkg.video} is not ready for your review yet: the agent has not commented every change since your last decision`, { video: pkg.video });
+    }
     let media: { videoSha256: string; videoSizeBytes: number } | null = null;
     if (parsed.kind === "approved") {
       if (!pkg.videoSha256) throw refuse("package_review_no_sha256", `${pkg.video}'s manifest states no video sha256: it cannot be reviewed (the factory adds it)`, { video: pkg.video });

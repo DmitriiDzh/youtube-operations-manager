@@ -1,8 +1,21 @@
 import { createChannelConnectionsCore } from "@/lib/channel-connections";
-import { getMediaFingerprintRows, putMediaFingerprintRow, recordMediaFingerprintSource, requeueRunningMediaFingerprints, touchMediaFingerprintRows } from "@/lib/db";
+import {
+  getMediaFingerprintRows,
+  getReviewChangeDiff,
+  listMediaFingerprintRows,
+  listMediaFingerprintSources,
+  pruneMediaFingerprintIndex,
+  putMediaFingerprintRow,
+  putReviewChangeDiff,
+  recordMediaFingerprintSource,
+  requeueRunningMediaFingerprints,
+  touchMediaFingerprintRows,
+} from "@/lib/db";
 import { detectFfmpeg, type FfmpegTools } from "@/lib/ffmpeg-host";
 import { cachedSha256OfFile, statFileStamp } from "@/lib/file-fingerprint";
-import { extractFingerprint } from "@/lib/media-fingerprints";
+import { compareFingerprintFiles, extractFingerprint, FINGERPRINT_FORMAT_VERSION } from "@/lib/media-fingerprints";
+import { reviewChangesBaselineOf } from "@/lib/package-reviews";
+import { invalidatePlanPackages } from "@/lib/publishing-plan-progress";
 import { getProductionAppPaths } from "@/lib/platform-paths/runtime";
 import { createPackageScanCore, ownerReviewStateFor, type ScannedPackage } from "@/lib/publishing";
 import { createDefaultLogger } from "@/lib/shared-logger";
@@ -58,7 +71,8 @@ function createProductionFingerprintJob(): Job {
     gateOn: async (channelId) => (await ownerReviewStateFor(channelId)).required,
     async packages(channelId) {
       const result = await scan.scan(channelId);
-      if (result.status !== "ok") return [];
+      // Not readable here (no workspace, folder missing): not a channel without packages -- the pass is then incomplete (no pruning).
+      if (result.status !== "ok") return null;
       const resolved = new Map<string, string | null>();
       for (const p of result.packages) {
         if (!p.pkg) continue;
@@ -87,6 +101,31 @@ function createProductionFingerprintJob(): Job {
       if (!found) throw Object.assign(new Error("ffmpeg is not installed"), { code: "no_ffmpeg" });
       const result = await extractFingerprint({ tools: found, videoPath, videoSha256, outPath, signal });
       return { durationSeconds: result.header.durationSeconds || result.pictureFrames / result.header.frameRate, frameRate: result.header.frameRate, bytes: result.bytes };
+    },
+    // BL-281 stage 2 (plan §5.3): the baseline is package-reviews' rule over the owner's decisions (with the recode aliases) and the
+    // manifest snapshots this computer recorded.
+    async baselines(channelId, packages) {
+      const [state, sources] = await Promise.all([ownerReviewStateFor(channelId), listMediaFingerprintSources(channelId)]);
+      const byManifest = new Map(sources.map((s) => [s.manifestSha256, s]));
+      const sourceOf = (manifestSha256: string) => {
+        const row = byManifest.get(manifestSha256);
+        return row ? { videoSha256: row.videoSha256, packaging: null, firstSeenAtMs: row.firstSeenAt.getTime() } : null;
+      };
+      return new Map(packages.map((p) => [p.manifestSha256, reviewChangesBaselineOf(state, p.video, sourceOf)?.videoSha256 ?? null]));
+    },
+    async compare(args) {
+      const result = await compareFingerprintFiles(args, { signal: args.signal });
+      return result.status === "ok" ? { status: "ok", segments: result.segments } : { status: "unavailable", reason: result.reason };
+    },
+    diffs: {
+      has: async (oldSha256, newSha256) => (await getReviewChangeDiff(oldSha256, newSha256, FINGERPRINT_FORMAT_VERSION)) !== null,
+      put: (oldSha256, newSha256, result, at) => putReviewChangeDiff({ oldSha256, newSha256, formatVersion: FINGERPRINT_FORMAT_VERSION, resultJson: JSON.stringify(result), computedAt: at }),
+    },
+    // A stored comparison changes what the scan answers (the hold): the weekly plan's kept scan is dropped.
+    changed: (channelId) => invalidatePlanPackages(channelId),
+    prune: {
+      rows: () => listMediaFingerprintRows() as Promise<FingerprintIndexRow[]>,
+      remove: async (shas, before) => void (await pruneMediaFingerprintIndex({ videoSha256s: shas, sourcesSeenBefore: before })),
     },
     dir: getProductionAppPaths().mediaFingerprintsDir,
     now: () => Date.now(),

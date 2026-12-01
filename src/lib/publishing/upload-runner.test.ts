@@ -1611,6 +1611,16 @@ test("AC-MG-17 (gate): a re-package the owner's gate does not cover -> cancelled
   assert.deepEqual([h.row().status, h.row().errorCode, h.yt.log], ["cancelled", "owner_review_withdrawn", []]);
 });
 
+// BL-281 (AC-RC-11): a re-package held ahead of the owner (an uncommented change, or still compared) is the owner's gate too --
+// cancelled as withdrawn from his review, never failed as a broken package.
+test("AC-RC-11 (runner): a re-package held by the review-changes hold -> cancelled owner_review_withdrawn, nothing sent", async () => {
+  for (const problem of [{ code: "owner_review_changes_uncommented", params: { uncovered: 1, segments: 1 } }, { code: "owner_review_changes_checking" }]) {
+    const { h } = repackHarness({ problems: [problem] });
+    await h.runAll();
+    assert.deepEqual([h.row().status, h.row().errorCode, h.yt.log], ["cancelled", "owner_review_withdrawn", []]);
+  }
+});
+
 test("AC-MG-18: an unparseable manifest -> the row stays queued and is retried; after 10 minutes still unparseable -> failed package_changed; nothing sent", async () => {
   const { h, reads } = repackHarness({ text: '{"schema": "yt-release-pack' });
   await h.runner.tick();

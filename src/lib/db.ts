@@ -11456,7 +11456,6 @@ export async function findVidiqJobStart(jobId: string, database: AppDb = db): Pr
   return row ? toVidiqLedgerRow(row) : null;
 }
 
-/** One vidIQ cache row (stage 2). `resultJson` null = an asynchronous job's placeholder (keyed by its job id), never an answer. */
 // --- BL-281 stage 1: media fingerprints index (ADR 0078 §5) ---------------------------------------------------------------
 
 export type MediaFingerprintRow = typeof mediaFingerprints.$inferSelect;
@@ -11519,6 +11518,37 @@ export async function putReviewChangeDiff(row: ReviewChangeDiffRow, database: Ap
     .onConflictDoUpdate({ target: [reviewChangeDiffs.oldSha256, reviewChangeDiffs.newSha256, reviewChangeDiffs.formatVersion], set: { resultJson: row.resultJson, computedAt: row.computedAt } });
 }
 
+// BL-281 stage 2: whole-table reads for the hold (small device-local tables, bounded by the pruning) and the pruning itself.
+
+/** Every fingerprint index row of this computer. */
+export async function listMediaFingerprintRows(database: AppDb = db): Promise<MediaFingerprintRow[]> {
+  return database.select().from(mediaFingerprints);
+}
+
+/** Every manifest snapshot this computer recorded for the channel. */
+export async function listMediaFingerprintSources(channelId: string, database: AppDb = db): Promise<MediaFingerprintSourceRow[]> {
+  return database.select().from(mediaFingerprintSources).where(eq(mediaFingerprintSources.channelId, channelId));
+}
+
+/** Every stored comparison of one fingerprint format. */
+export async function listReviewChangeDiffs(formatVersion: number, database: AppDb = db): Promise<ReviewChangeDiffRow[]> {
+  return database.select().from(reviewChangeDiffs).where(eq(reviewChangeDiffs.formatVersion, formatVersion));
+}
+
+/**
+ * Removes these mp4s from the index (their fingerprint rows, every comparison that names them) and the manifest snapshots that state
+ * them and were last seen before `sourcesSeenBefore`. Returns the counts.
+ */
+export async function pruneMediaFingerprintIndex(input: { videoSha256s: readonly string[]; sourcesSeenBefore: Date }, database: AppDb = db): Promise<{ fingerprints: number; diffs: number; sources: number }> {
+  if (input.videoSha256s.length === 0) return { fingerprints: 0, diffs: 0, sources: 0 };
+  const shas = [...input.videoSha256s];
+  const fingerprints = await database.delete(mediaFingerprints).where(inArray(mediaFingerprints.videoSha256, shas));
+  const diffs = await database.delete(reviewChangeDiffs).where(or(inArray(reviewChangeDiffs.oldSha256, shas), inArray(reviewChangeDiffs.newSha256, shas)));
+  const sources = await database.delete(mediaFingerprintSources).where(and(inArray(mediaFingerprintSources.videoSha256, shas), lt(mediaFingerprintSources.lastSeenAt, input.sourcesSeenBefore)));
+  return { fingerprints: Number(fingerprints.rowsAffected ?? 0), diffs: Number(diffs.rowsAffected ?? 0), sources: Number(sources.rowsAffected ?? 0) };
+}
+
+/** One vidIQ cache row (stage 2). `resultJson` null = an asynchronous job's placeholder (keyed by its job id), never an answer. */
 export type VidiqCacheRow = {
   cacheKey: string;
   tool: string;

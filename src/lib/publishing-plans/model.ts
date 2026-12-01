@@ -75,7 +75,7 @@ export function mediaOfProgress(progress: PlanSlotProgress | null): PlanMediaKey
 }
 
 /** The owner-review problems: the template evaluates the media review on its own (plan §3.4), not as a package problem. */
-const REVIEW_PROBLEMS = new Set(["owner_review_pending", "owner_review_returned"]);
+const REVIEW_PROBLEMS = new Set(["owner_review_pending", "owner_review_returned", "owner_review_changes_uncommented", "owner_review_changes_checking"]);
 
 /**
  * BL-267 (plan §3.4): the package may be dated by the template -- uploaded (a video id), or ready apart from the owner's media review

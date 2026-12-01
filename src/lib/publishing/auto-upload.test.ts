@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { PackageProblem } from "./packages";
 import test from "node:test";
 import type { StoredPublishingUpload } from "@/lib/db";
 import { createAutoPrivateUpload, type AutoUploadDeps, type AutoUploadWaiting, type SlotDecision } from "./auto-upload";
@@ -702,7 +703,8 @@ test("AC-WP-56: the approved manifest gets the slot's date; another manifest of 
 // BL-257 (PACKAGE_REVIEW_PLAN.md AC-PR-02; ADR 0070 §2): a package the scan holds for the owner's review is not queued by the
 // automatic upload, and its video is not hashed -- the same as any package that is not ready.
 test("BL-257 AC-PR-02: a package waiting for the owner's review (or returned) is not queued and not hashed", async () => {
-  for (const problem of [{ code: "owner_review_pending" }, { code: "owner_review_returned", params: { comment: "redo the intro" } }]) {
+  // BL-281 (AC-RC-11): the holds ahead of the owner keep a package out exactly the same way.
+  for (const problem of <PackageProblem[]>[{ code: "owner_review_pending" }, { code: "owner_review_returned", params: { comment: "redo the intro" } }, { code: "owner_review_changes_uncommented", params: { uncovered: 1, segments: 1 } }, { code: "owner_review_changes_checking" }]) {
     const p: ScannedPackage = { ...scanned(release("V11"), "mf-11"), state: "not_ready", problems: [problem] };
     const h = harness({ packages: [p], files: fileOf(p) });
     assert.deepEqual((await h.auto.tick()).queued, []);

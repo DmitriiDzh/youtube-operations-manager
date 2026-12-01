@@ -1,7 +1,7 @@
 import { mkdir, open, readdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { fileStampKey, isSettledAt, type FileStamp } from "@/lib/file-fingerprint";
-import { FINGERPRINT_FORMAT_VERSION } from "@/lib/media-fingerprints";
+import { FINGERPRINT_FORMAT_VERSION, FINGERPRINT_MAX_ATTEMPTS } from "@/lib/media-fingerprints";
 
 // BL-281 stage 1 (docs/roadmap/plans/REVIEW_CHANGES_PLAN.md §2.1, §5.1, §5.2; ADR 0078 §5; AC-RC-16, AC-RC-31, AC-RC-36): the
 // background fingerprint job. The factory overwrites a package's mp4 in place, so the version the owner decides on can be compared
@@ -19,10 +19,23 @@ import { FINGERPRINT_FORMAT_VERSION } from "@/lib/media-fingerprints";
 // - nothing it writes leaves the computer (device-local rows, files under app data).
 //
 // Pure over its ports; `createProductionFingerprintJob` (review-changes-production.ts) wires the scan, the gate, the database and
-// ffmpeg. The comparison, the baseline and the hold are stage 2.
+// ffmpeg.
+//
+// BL-281 stage 2 (plan §5.2-§5.3): after the extraction step, the comparison step -- for every waiting package whose baseline (the
+// mp4 of the owner's latest approval or return on the video, package-reviews' rule) differs from its own mp4 and both are
+// fingerprinted, the two are compared off the event loop (a worker thread) and the result is stored by the sha pair. Only a
+// deterministic answer is stored at once (segments, or the frame rates differ); a crashed or timed-out comparison is retried up to
+// `MAX_ATTEMPTS` times in this process, then stored as `compare_failed` (the hold reads «сверка недоступна», never holds). Then, at
+// most every `PRUNE_EVERY_MS`, the pruning (plan §5.2): an mp4 is kept while a waiting package of a gated channel names it or it is
+// the baseline of one (both move its `last_seen_at` on every pass), and `PRUNE_AFTER_MS` after that; then its file, its row, every
+// comparison naming it and its old manifest snapshots go, and files with no row. Only after a pass that read every gated channel.
 
-export const MAX_ATTEMPTS = 3;
+export const MAX_ATTEMPTS = FINGERPRINT_MAX_ATTEMPTS;
 export const RETRY_AFTER_MS = 30 * 60_000;
+/** Comparisons per pass (each about 6 s per hour of video in its thread). */
+export const COMPARES_PER_TICK = 5;
+export const PRUNE_EVERY_MS = 6 * 3600_000;
+export const PRUNE_AFTER_MS = 30 * 86_400_000;
 
 /** A package as the job needs it (from the publishing scan). */
 export type JobPackage = {
@@ -60,7 +73,8 @@ export type FingerprintJobDeps = {
   channels(): Promise<string[]>;
   /** The owner's review switch for the channel (AC-RC-31: off → never fingerprinted). */
   gateOn(channelId: string): Promise<boolean>;
-  packages(channelId: string): Promise<JobPackage[]>;
+  /** The channel's packages on this computer; null when they cannot be read here (no workspace): the pass is then not complete. */
+  packages(channelId: string): Promise<JobPackage[] | null>;
   index: {
     get(videoSha256s: string[]): Promise<FingerprintIndexRow[]>;
     put(row: FingerprintIndexRow): Promise<void>;
@@ -79,11 +93,26 @@ export type FingerprintJobDeps = {
   /** Whether a process id is alive (the lock file of a dead process is taken over). */
   isAlive?(pid: number): boolean;
   log?(event: string, context: Record<string, unknown>): void;
+  /**
+   * BL-281 stage 2: the comparison step (absent: none). `baselines` -- per package (by manifest), the mp4 of the owner's latest gate
+   * decision on its video, or null (no decision, or an mp4 this computer never knew); `compare` -- the off-thread comparison of two
+   * fingerprint files; `diffs` -- the stored results; `changed` -- a result was stored for the channel (its cached scans go stale).
+   */
+  baselines?(channelId: string, packages: JobPackage[]): Promise<Map<string, string | null>>;
+  compare?(args: { oldPath: string; newPath: string; oldSha256: string; newSha256: string; signal: AbortSignal }): Promise<StoredDiff>;
+  diffs?: { has(oldSha256: string, newSha256: string): Promise<boolean>; put(oldSha256: string, newSha256: string, result: StoredDiff, at: Date): Promise<void> };
+  changed?(channelId: string): void;
+  /** BL-281 stage 2: the pruning (absent: none) -- every index row, and the removal of mp4s from the index (rows, comparisons, old snapshots). */
+  prune?: { rows(): Promise<FingerprintIndexRow[]>; remove(videoSha256s: string[], sourcesSeenBefore: Date): Promise<void> };
 };
+
+/** A stored comparison: the pure comparison's answer, or why there is none (the hold reads it; plan §5.3). */
+export type StoredDiff = { status: "ok"; segments: unknown[] } | { status: "unavailable"; reason: string };
 
 export type TickOutcome =
   | { kind: "busy" }
   | { kind: "idle" }
+  | { kind: "compared"; pairs: number }
   | { kind: "ready"; videoSha256: string }
   | { kind: "failed"; videoSha256: string; errorCode: string }
   | { kind: "changed_during_extraction"; videoSha256: string }
@@ -94,6 +123,8 @@ export const fingerprintFileName = (videoSha256: string) => `${videoSha256}.fp${
 const HEX64 = /^[a-f0-9]{64}$/;
 
 type Candidate = { channelId: string; pkg: JobPackage & { videoPath: string; videoSha256: string; sizeBytes: number }; row: FingerprintIndexRow | null };
+/** What one pass read: the extraction candidates, every channel's waiting packages, and whether every gated channel was read. */
+type Pass = { list: Candidate[]; eligible: Map<string, Candidate["pkg"][]>; complete: boolean };
 
 export function createFingerprintJob(deps: FingerprintJobDeps) {
   const priority: string[] = [];
@@ -104,6 +135,9 @@ export function createFingerprintJob(deps: FingerprintJobDeps) {
   // A file whose bytes are not the stated sha is not hashed again until its stamp moves (the factory has not rewritten the manifest yet).
   const knownMismatch = new Map<string, string>();
   const log = deps.log ?? (() => undefined);
+  // A comparison that crashed or timed out, by sha pair: retried at most MAX_ATTEMPTS times in this process.
+  const compareFailures = new Map<string, number>();
+  let lastPruneAt = Number.NEGATIVE_INFINITY;
 
   const needsWork = (row: FingerprintIndexRow | null, now: number): boolean => {
     if (!row || row.formatVersion !== FINGERPRINT_FORMAT_VERSION) return true;
@@ -112,14 +146,21 @@ export function createFingerprintJob(deps: FingerprintJobDeps) {
     return false; // ready, or running in this very process
   };
 
-  async function candidates(now: number): Promise<Candidate[]> {
+  async function candidates(now: number): Promise<Pass> {
     const all = await deps.channels();
     const ordered = [...priority.filter((c) => all.includes(c)), ...all.filter((c) => !priority.includes(c))];
     const out: Candidate[] = [];
+    const byChannel = new Map<string, Candidate["pkg"][]>();
+    let complete = true;
     for (const channelId of ordered) {
       try {
         if (!(await deps.gateOn(channelId))) continue;
-        const eligible = (await deps.packages(channelId)).filter(
+        const read = await deps.packages(channelId);
+        if (read === null) {
+          complete = false;
+          continue;
+        }
+        const eligible = read.filter(
           (p): p is Candidate["pkg"] => !p.uploaded && p.videoPath !== null && typeof p.videoSha256 === "string" && HEX64.test(p.videoSha256) && typeof p.sizeBytes === "number" && p.sizeBytes > 0
         );
         const at = new Date(now);
@@ -129,13 +170,107 @@ export function createFingerprintJob(deps: FingerprintJobDeps) {
         await deps.index.touch(shas, at);
         const rows = new Map((await deps.index.get(shas)).map((r) => [r.videoSha256, r]));
         for (const p of eligible) if (needsWork(rows.get(p.videoSha256) ?? null, now)) out.push({ channelId, pkg: p, row: rows.get(p.videoSha256) ?? null });
+        byChannel.set(channelId, eligible);
       } catch (error) {
+        complete = false;
         log("review_changes.fingerprint.channel_failed", { channelId, message: error instanceof Error ? error.message : String(error) });
       }
     }
     // One sha once (two manifests may state the same mp4).
     const seen = new Set<string>();
-    return out.filter((c) => (seen.has(c.pkg.videoSha256) ? false : (seen.add(c.pkg.videoSha256), true)));
+    return { list: out.filter((c) => (seen.has(c.pkg.videoSha256) ? false : (seen.add(c.pkg.videoSha256), true))), eligible: byChannel, complete };
+  }
+
+  /**
+   * The comparison step: every waiting package whose baseline mp4 differs from its own, both fingerprinted here and not compared yet
+   * (at most COMPARES_PER_TICK per pass). Returns how many were stored and the baseline shas it met (kept by the pruning), and
+   * whether every baseline read succeeded.
+   */
+  async function compareStep(pass: Pass): Promise<{ stored: number; baselines: Set<string>; complete: boolean }> {
+    const baselines = new Set<string>();
+    let complete = true;
+    if (!deps.baselines) return { stored: 0, baselines, complete };
+    const pairs: Array<{ channelId: string; oldSha256: string; newSha256: string }> = [];
+    for (const [channelId, packages] of pass.eligible) {
+      let found: Map<string, string | null>;
+      try {
+        found = await deps.baselines(channelId, packages);
+      } catch (error) {
+        complete = false;
+        log("review_changes.baselines_failed", { channelId, message: error instanceof Error ? error.message : String(error) });
+        continue;
+      }
+      for (const p of packages) {
+        const old = found.get(p.manifestSha256) ?? null;
+        if (old === null || !HEX64.test(old)) continue;
+        baselines.add(old);
+        if (old !== p.videoSha256 && !pairs.some((x) => x.oldSha256 === old && x.newSha256 === p.videoSha256)) pairs.push({ channelId, oldSha256: old, newSha256: p.videoSha256 });
+      }
+    }
+    if (baselines.size > 0) await deps.index.touch([...baselines], new Date(deps.now()));
+    if (!deps.compare || !deps.diffs) return { stored: 0, baselines, complete };
+    let stored = 0;
+    let tried = 0;
+    for (const pair of pairs) {
+      if (stopping || tried >= COMPARES_PER_TICK) break;
+      if (await deps.diffs.has(pair.oldSha256, pair.newSha256)) continue;
+      const rows = new Map((await deps.index.get([pair.oldSha256, pair.newSha256])).map((r) => [r.videoSha256, r]));
+      const oldRow = rows.get(pair.oldSha256);
+      const newRow = rows.get(pair.newSha256);
+      const usable = (r: FingerprintIndexRow | undefined): r is FingerprintIndexRow & { fileName: string } => r?.state === "ready" && r.formatVersion === FINGERPRINT_FORMAT_VERSION && typeof r.fileName === "string";
+      if (!usable(oldRow) || !usable(newRow)) continue;
+      tried++;
+      const key = `${pair.oldSha256}>${pair.newSha256}`;
+      let result: StoredDiff | null = null;
+      running = new AbortController();
+      try {
+        result = await deps.compare({ oldPath: path.join(deps.dir, oldRow.fileName), newPath: path.join(deps.dir, newRow.fileName), oldSha256: pair.oldSha256, newSha256: pair.newSha256, signal: running.signal });
+      } catch (error) {
+        const code = error && typeof error === "object" && "code" in error ? (error as { code: unknown }).code : null;
+        if (running.signal.aborted || code === "aborted") break; // a shutdown: tried again by the next process
+        // A file that is not the video it should be is deterministic; a crash, a hang or an unreadable file is retried a few times.
+        const failures = (compareFailures.get(key) ?? 0) + 1;
+        compareFailures.set(key, failures);
+        log("review_changes.compare_failed", { oldSha256: pair.oldSha256, newSha256: pair.newSha256, code, failures });
+        if (code === "sha_mismatch" || failures >= MAX_ATTEMPTS) result = { status: "unavailable", reason: "compare_failed" };
+      } finally {
+        running = null;
+      }
+      if (!result) continue;
+      await deps.diffs.put(pair.oldSha256, pair.newSha256, result, new Date(deps.now()));
+      compareFailures.delete(key);
+      stored++;
+      try {
+        deps.changed?.(pair.channelId);
+      } catch {
+        // a stale cache only delays what the scan shows
+      }
+    }
+    return { stored, baselines, complete };
+  }
+
+  /**
+   * The pruning (plan §5.2): rows not seen for PRUNE_AFTER_MS (their sha neither named by a waiting package nor a baseline of one in
+   * that time -- both touch it on every pass) are removed with their files, comparisons and old snapshots; files without a ready row
+   * (another format, a lost row) go too. Runs only after a complete pass, at most every PRUNE_EVERY_MS.
+   */
+  async function pruneStep(keep: Set<string>): Promise<void> {
+    if (!deps.prune) return;
+    const now = deps.now();
+    if (now - lastPruneAt < PRUNE_EVERY_MS) return;
+    lastPruneAt = now;
+    const rows = await deps.prune.rows();
+    const cutoff = now - PRUNE_AFTER_MS;
+    const stale = rows.filter((r) => !keep.has(r.videoSha256) && r.lastSeenAt.getTime() < cutoff && r.state !== "running").map((r) => r.videoSha256);
+    for (const sha of stale) await rm(path.join(deps.dir, fingerprintFileName(sha)), { force: true });
+    if (stale.length > 0) await deps.prune.remove(stale, new Date(cutoff));
+    const goneSet = new Set(stale);
+    const live = new Set(rows.filter((r) => !goneSet.has(r.videoSha256) && r.state === "ready" && r.fileName).map((r) => r.fileName!));
+    for (const name of await readdir(deps.dir)) {
+      if (!/^[a-f0-9]{64}\.fp\d+$/.test(name) || live.has(name)) continue;
+      await rm(path.join(deps.dir, name), { force: true });
+    }
+    if (stale.length > 0) log("review_changes.pruned", { fingerprints: stale.length });
   }
 
   /** The lock file `.extracting` holds the running process's id; a dead owner's lock is taken over. */
@@ -248,27 +383,36 @@ export function createFingerprintJob(deps: FingerprintJobDeps) {
           for (const name of await readdir(deps.dir)) if (/\.tmp-\d+$/.test(name)) await rm(path.join(deps.dir, name), { force: true });
           booted = true;
         }
-        const list = await candidates(deps.now());
+        const pass = await candidates(deps.now());
+        const list = pass.list;
+        let outcome: TickOutcome = { kind: "idle" };
         if (list.length === 0) {
           priority.length = 0;
-          return { kind: "idle" };
-        }
-        if (!(await takeLock())) return { kind: "skipped", videoSha256: list[0].pkg.videoSha256, reason: "locked" };
-        try {
-          let last: TickOutcome = { kind: "idle" };
-          for (const candidate of list) {
-            if (stopping) break;
-            last = await fingerprintOne(candidate);
-            if (last.kind !== "skipped") break;
+        } else if (!(await takeLock())) {
+          outcome = { kind: "skipped", videoSha256: list[0].pkg.videoSha256, reason: "locked" };
+        } else {
+          try {
+            for (const candidate of list) {
+              if (stopping) break;
+              outcome = await fingerprintOne(candidate);
+              if (outcome.kind !== "skipped") break;
+            }
+            if (outcome.kind === "skipped" || outcome.kind === "idle") {
+              const left = new Set(list.map((c) => c.channelId));
+              for (let i = priority.length - 1; i >= 0; i--) if (!left.has(priority[i])) priority.splice(i, 1);
+            }
+          } finally {
+            await releaseLock();
           }
-          if (last.kind === "skipped" || last.kind === "idle") {
-            const left = new Set(list.map((c) => c.channelId));
-            for (let i = priority.length - 1; i >= 0; i--) if (!left.has(priority[i])) priority.splice(i, 1);
-          }
-          return last;
-        } finally {
-          await releaseLock();
         }
+        // BL-281 stage 2: the comparisons a fresh fingerprint (or an earlier pass) made possible, then the pruning.
+        if (stopping) return outcome;
+        const compared = await compareStep(pass);
+        if (pass.complete && compared.complete && !stopping) {
+          const keep = new Set([...compared.baselines, ...[...pass.eligible.values()].flat().map((p) => p.videoSha256)]);
+          await pruneStep(keep).catch((error) => log("review_changes.prune_failed", { message: error instanceof Error ? error.message : String(error) }));
+        }
+        return outcome.kind === "idle" && compared.stored > 0 ? { kind: "compared", pairs: compared.stored } : outcome;
       } finally {
         busy = false;
       }

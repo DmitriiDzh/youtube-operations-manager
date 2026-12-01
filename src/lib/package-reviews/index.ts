@@ -1,10 +1,22 @@
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
-import { deletePackageReviewDraft, getPackageReviewDraft, insertVideoEditAuditEvent, prunePackageReviewDrafts, rawSqlClient, setPackageReviewDraft } from "@/lib/db";
+import {
+  deletePackageReviewDraft,
+  getPackageReviewDraft,
+  insertVideoEditAuditEvent,
+  listMediaFingerprintRows,
+  listMediaFingerprintSources,
+  listReviewChangeDiffs,
+  prunePackageReviewDrafts,
+  rawSqlClient,
+  setPackageReviewDraft,
+} from "@/lib/db";
 import { assertDeviceAvailableForMutation } from "@/lib/device-mutation-gate";
 import { createPackageReviewsCoreForProduction } from "@/lib/sync-gateway";
 import { hashPackageFile } from "./adapters/files";
 import type { OwnerReviewState } from "./contracts";
+import type { ReviewChangesInputs } from "./review-changes";
+import { reviewChangesInputsOf } from "./review-changes-inputs";
 import { createPackageReviewsService, packageReviewsOwnerSurface, type PackageReviewsDeps, type PackageReviewsOwnerSurface } from "./services";
 
 // BL-257 (ADR 0070): the package-reviews module of THIS server process. The write lock is one per process (keyed on globalThis: the
@@ -22,7 +34,7 @@ function hostLabel(): string | null {
 }
 
 /** The ports the composition layer gives: the channel's packages, their files, and what happens after a change. */
-export type PackageReviewsCompositionPorts = Pick<PackageReviewsDeps, "packages" | "resolveFile" | "afterChange" | "recodeAliases">;
+export type PackageReviewsCompositionPorts = Pick<PackageReviewsDeps, "packages" | "resolveFile" | "afterChange" | "recodeAliases" | "reviewChanges">;
 
 function service(ports: PackageReviewsCompositionPorts) {
   const holder = globalThis as GlobalWithLock;
@@ -82,6 +94,25 @@ export function carryReviewDecisionForRecode(channelId: string, input: { fromSha
   return service(NO_PACKAGES).carryDecision(channelId, input);
 }
 
+const OBSERVED_KEY = Symbol.for("ytom.packageReviews.reviewChangesObserved");
+type GlobalWithObserved = typeof globalThis & { [OBSERVED_KEY]?: Map<string, number> };
+
+/**
+ * BL-281 stage 2 (REVIEW_CHANGES_PLAN.md §5.2-§5.3, ADR 0078 §1-§2): what this computer recorded for the channel's hold -- the
+ * manifest snapshots, the fingerprint index and the stored comparisons (device-local rows, schema 130) -- read once per scan; nothing
+ * is computed here. `formatVersion` / `maxAttempts`: the fingerprint format and the job's retry bound, from the caller (this module
+ * imports no fingerprint code, AGENTS.md §M). Never throws: an unreadable index is null (no hold, ADR 0078 §2).
+ */
+export async function readReviewChangesInputs(channelId: string, options: { formatVersion: number; maxAttempts: number; now?: number }): Promise<ReviewChangesInputs | null> {
+  try {
+    const [sources, fingerprints, diffs] = await Promise.all([listMediaFingerprintSources(channelId), listMediaFingerprintRows(), listReviewChangeDiffs(options.formatVersion)]);
+    const observed = ((globalThis as GlobalWithObserved)[OBSERVED_KEY] ??= new Map());
+    return reviewChangesInputsOf({ channelId, sources, fingerprints, diffs, observed, formatVersion: options.formatVersion, maxAttempts: options.maxAttempts, now: options.now ?? Date.now() });
+  } catch {
+    return null;
+  }
+}
+
 export { createPackageReviewsService, packageReviewsOwnerSurface } from "./services";
 export type { PackageReviewDraftsStore, PackageReviewsDeps, PackageReviewsService, PackageReviewsOwnerSurface, PackageReviewsStore } from "./services";
 export {
@@ -101,3 +132,5 @@ export * from "./contracts";
 export * from "./schemas";
 export * from "./timed-comments";
 export * from "./issues";
+export * from "./review-changes";
+export { reviewChangesInputsOf } from "./review-changes-inputs";

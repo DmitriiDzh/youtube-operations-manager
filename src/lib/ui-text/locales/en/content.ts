@@ -770,6 +770,8 @@ export const content = {
   // BL-257 (ADR 0070): the owner reviews this channel's final packages before they count as ready.
   "publishingPackages.problem.owner_review_pending": "Waiting for your review in Media → «Videos for review».",
   "publishingPackages.problem.owner_review_returned": "You returned it: {comment}",
+  "publishingPackages.problem.owner_review_changes_uncommented": "Waiting for the agent: {uncovered} changes since your last review have no comment yet.",
+  "publishingPackages.problem.owner_review_changes_checking": "Comparing with the version you last reviewed.",
   // BL-255 (ADR 0069): replace an uploaded video's thumbnail.
   "thumbReplace.button": "Replace thumbnail",
   "thumbReplace.title": "Replace the thumbnail on YouTube",

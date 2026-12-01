@@ -61,7 +61,8 @@ import { createBootstrapConfigStore } from "@/lib/bootstrap-config";
 import { createChannelSyncCore } from "@/lib/channel-sync";
 import { getProductionAppPaths } from "@/lib/platform-paths/runtime";
 import { DomainError, isDomainError, type ResolvedCredentials } from "@/lib/shared-domain";
-import { readOwnerReviewState, reviewGateOf, triedKeysOf } from "@/lib/package-reviews";
+import { readOwnerReviewState, readReviewChangesInputs, reviewGateWithChanges, triedKeysOf } from "@/lib/package-reviews";
+import { FINGERPRINT_FORMAT_VERSION, FINGERPRINT_MAX_ATTEMPTS } from "@/lib/media-fingerprints";
 import { mediaKeyOf, type TriedPackages } from "./owner-review-gate";
 import { createVideoDetailsCore } from "@/lib/video-details";
 import { createVideoLocalizationsWriterCore } from "@/lib/shared-video-localizations";
@@ -280,6 +281,17 @@ export async function ownerReviewStateFor(channelId: string) {
   });
 }
 
+/**
+ * BL-257 / BL-265 / BL-281 (ADR 0070 §2, ADR 0072 §1, ADR 0078 §1-§2): the channel's owner-review gate as every consumer of the scan
+ * sees it -- package-reviews' rule, with the hold ahead of the owner composed in from what this computer recorded (stored rows only;
+ * the scan never compares). The hold's read never fails the gate: unreadable rows are no hold.
+ */
+export async function ownerReviewGateFor(channelId: string) {
+  const state = await ownerReviewStateFor(channelId);
+  const inputs = state.required ? await readReviewChangesInputs(channelId, { formatVersion: FINGERPRINT_FORMAT_VERSION, maxAttempts: FINGERPRINT_MAX_ATTEMPTS }) : null;
+  return reviewGateWithChanges(state, inputs);
+}
+
 /** BL-265 (ADR 0072 §6): package-reviews' tried keys in the publishing module's spelling. */
 function triedPackagesOf(keys: { manifests: Set<string>; media: Array<{ video: string; videoSha256: string; sizeBytes: number }> }): TriedPackages {
   return { manifests: keys.manifests, media: new Set(keys.media.map((k) => mediaKeyOf(k.video, k.videoSha256, k.sizeBytes))) };
@@ -381,7 +393,7 @@ function createPackageScanReads() {
     clock: { now: () => new Date() },
     // BL-257 (ADR 0070 §2): the owner's review of the channel's final packages -- every consumer of the scan (the weekly plan, the
     // automatic upload, the Producer's queue add, the owner's upload approval) sees the same gate. No document: no gate.
-    ownerReview: async (channelId) => reviewGateOf(await ownerReviewStateFor(channelId)),
+    ownerReview: (channelId) => ownerReviewGateFor(channelId),
   };
   return { reads: createPackageScan(deps), workspace: deps.workspace, resolveFile: deps.resolveFile, deps };
 }
@@ -520,7 +532,7 @@ export function createUploadRunnerCore(options: { slotDecisions?: (channelId: st
       await videoDetails.applyFieldsUpdate({ credentialRef, expectedChannelId: channelId, videoId, patch: { privacyStatus: "private", publishAt, containsSyntheticMedia } });
     },
     // BL-257 (review M1): the owner's package review now -- a queued row he no longer covers is cancelled before any byte.
-    ownerReview: async (channelId) => reviewGateOf(await ownerReviewStateFor(channelId)),
+    ownerReview: (channelId) => ownerReviewGateFor(channelId),
     // BL-265 (ADR 0072 §4): a queued row's manifest read once (hash and text of the same bytes), and the scan's own checks of a
     // re-packaged one with fresh facts.
     async readManifest(channelId, manifestPath) {

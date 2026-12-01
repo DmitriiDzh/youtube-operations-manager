@@ -8,7 +8,7 @@
 // writes off pauses a job (never fails it); quota and the channel's upload cap pause it until they reset.
 
 import type { StoredPublishingUpload } from "@/lib/db";
-import { CLOSED_OWNER_REVIEW_GATE, type OwnerReviewGate } from "./owner-review-gate";
+import { CLOSED_OWNER_REVIEW_GATE, OWNER_REVIEW_GATE_CODES, type OwnerReviewGate } from "./owner-review-gate";
 import { removedMarkFreesSlot, uploadTimeOf } from "@/lib/shared-video-presence";
 import { READ_BACK_RETRIES, READ_BACK_RETRY_DELAY_MS } from "@/lib/video-details/read-back";
 import type { PublishingSettings } from "./settings";
@@ -651,7 +651,8 @@ export function createUploadRunner(deps: UploadRunnerDeps) {
     }
     const checked = await deps.packageProblemsNow!(job.channelId, pkg.manifestPath, read.sha256);
     if (checked === "changed") return wait("it changed again while it was checked");
-    const review = checked.problems.find((p) => p.code === "owner_review_pending" || p.code === "owner_review_returned");
+    // BL-281: a hold ahead of the owner (a detected change without the agent's comment, or still being compared) is the owner's gate too.
+    const review = checked.problems.find((p) => OWNER_REVIEW_GATE_CODES.includes(p.code));
     const blocking = checked.problems.filter((p) => p !== review);
     if (blocking.length > 0) {
       await fail(job, "package_changed", `The package was re-packaged with a problem that blocks the upload: ${blocking.map((p) => p.code).join(", ")}.`);

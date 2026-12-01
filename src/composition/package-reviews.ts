@@ -1,4 +1,5 @@
-import { createPackageReviewsOwnerCore, OWNER_REVIEW_PROBLEM_CODES, wellFormedReplies, type PackageReviewsOwnerSurface, type ReviewPackage, type ReviewPackagesResult } from "@/lib/package-reviews";
+import { FINGERPRINT_FORMAT_VERSION, FINGERPRINT_MAX_ATTEMPTS } from "@/lib/media-fingerprints";
+import { createPackageReviewsOwnerCore, OWNER_REVIEW_PROBLEM_CODES, readReviewChangesInputs, wellFormedReplies, type PackageReviewsOwnerSurface, type ReviewPackage, type ReviewPackagesResult } from "@/lib/package-reviews";
 import { createPackageScanCore, type PackageScanResult, type ScannedPackage } from "@/lib/publishing";
 import { createVideoProjectsServiceForProduction } from "@/lib/video-projects";
 import { invalidatePlanPackages } from "@/lib/publishing-plan-progress";
@@ -33,6 +34,8 @@ export function reviewPackagesOf(scan: PackageScanResult): ReviewPackagesResult 
       videoId: p.youtube?.videoId ?? null,
       // Owner TG 4846 (AC-IS-03): the factory's answers to the owner's issues, read by package-reviews' lenient rule.
       ...(p.pkg.reviewReplies !== undefined ? { reviewReplies: wellFormedReplies(p.pkg.reviewReplies) } : {}),
+      // BL-281 (ADR 0078 §3): the agent's change list as written; package-reviews reads it strictly for the hold.
+      ...(p.pkg.reviewChanges !== undefined ? { reviewChanges: p.pkg.reviewChanges } : {}),
       otherProblems: p.problems.map((problem) => problem.code).filter((code) => !OWNER_REVIEW_PROBLEM_CODES.includes(code)),
     });
   }
@@ -69,6 +72,8 @@ export function packageReviewsForRoutes(): PackageReviewsOwnerSurface {
     resolveFile: (channelId, relativePath) => scanCore.resolvePackageFile(channelId, relativePath),
     // BL-265 (ADR 0072 §1): a media decision follows the BL-263 recode alias (V -> S) the video list knows.
     recodeAliases: (channelId) => createVideoProjectsServiceForProduction().recodeAliasesOf(channelId),
+    // BL-281 (ADR 0078 §1): the hold ahead of the owner, from this computer's recorded fingerprints and comparisons.
+    reviewChanges: (channelId) => readReviewChangesInputs(channelId, { formatVersion: FINGERPRINT_FORMAT_VERSION, maxAttempts: FINGERPRINT_MAX_ATTEMPTS }),
     afterChange(channelId) {
       memo.delete(channelId);
       invalidatePlanPackages(channelId);

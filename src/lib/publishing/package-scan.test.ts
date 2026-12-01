@@ -480,6 +480,34 @@ test("AC-PR-06: an uploaded package gets no review problem; a package with anoth
   assert.deepEqual(other.problems.map((p) => p.code), ["thumbnail_missing"]);
 });
 
+// BL-281 (REVIEW_CHANGES_PLAN.md §5.3, AC-RC-11/12/15/18): the scan hands the gate the manifest's raw `reviewChanges`, so the hold
+// ahead of the owner reads the agent's entries; a malformed list is no package problem of its own; the hold is `not_ready` like
+// `owner_review_pending` and never applies to a package with another problem (its other problem already keeps it from the owner's gate).
+test("AC-RC-11/12/18: the scan passes the manifest's reviewChanges to the gate; uncovered → held, covered → pending, malformed → held, never a package problem", async () => {
+  const { ownerReviewStateOf, reviewGateWithChanges } = await import("@/lib/package-reviews");
+  const OLD = "a".repeat(64);
+  const returned = { ...ownerDecision("d1", "1".repeat(64), "returned", null), videoSha256: OLD, videoSizeBytes: 900 };
+  const state = ownerReviewStateOf({ exists: true, required: { value: true, updatedAt: "", by: "owner", device: null }, decisions: { d1: returned } });
+  const gateWithChanges = reviewGateWithChanges(state, {
+    sourceOf: () => null,
+    firstSeenOfVideo: () => Date.now() - 60_000,
+    firstSeenOfManifest: () => null,
+    fingerprint: () => ({ state: "ready", attempts: 0 }),
+    diff: (o, n) => (o === OLD && n === MP4_65 ? { status: "ok", segments: [{ fromSeconds: 3, toSeconds: 8, kinds: ["picture"] }] } : null),
+    maxAttempts: 3,
+    now: Date.now(),
+  });
+  const v2 = (over: Record<string, unknown>) => packageFiles("04 Videos/10 October/1024 V65", "V65", { schema: "yt-release-package/2", slotId: null, sha256: MP4_65, ...over });
+  const held = await scanV65({ ownerReview: async () => gateWithChanges }, v2({}));
+  assert.deepEqual([held.state, held.problems], ["not_ready", [{ code: "owner_review_changes_uncommented", params: { uncovered: 1, segments: 1 } }]]);
+  const covered = await scanV65({ ownerReview: async () => gateWithChanges }, v2({ reviewChanges: [{ fromSeconds: 2, toSeconds: 9, areas: ["picture"], text: "Поправил." }] }));
+  assert.deepEqual([covered.state, covered.problems], ["not_ready", [{ code: "owner_review_pending" }]]);
+  const malformed = await scanV65({ ownerReview: async () => gateWithChanges }, v2({ reviewChanges: [{ fromSeconds: 2, toSeconds: 9, areas: ["picture"] }] }));
+  assert.deepEqual([malformed.state, malformed.problems], ["not_ready", [{ code: "owner_review_changes_uncommented", params: { uncovered: 1, segments: 1 } }]]);
+  const notList = await scanV65({ ownerReview: async () => gateWithChanges }, v2({ reviewChanges: "everything" }));
+  assert.deepEqual(notList.problems.map((p) => p.code), ["owner_review_changes_uncommented"]);
+});
+
 test("AC-PR-07: a gate port that fails holds the package (owner_review_pending), never a failed scan", async () => {
   const scanned = await scanV65({ ownerReview: async () => Promise.reject(new Error("document unreadable")) });
   assert.deepEqual([scanned.state, scanned.problems], ["not_ready", [{ code: "owner_review_pending" }]]);

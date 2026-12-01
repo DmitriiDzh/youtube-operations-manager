@@ -14,7 +14,13 @@ export type { PackageReviewDecision, PackageReviewDecisionKind, PackageReviewReq
 /** The package scan's problem codes this module adds (`publishingPackages.problem.<code>` in the interface). */
 export const OWNER_REVIEW_PENDING = "owner_review_pending";
 export const OWNER_REVIEW_RETURNED = "owner_review_returned";
-export const OWNER_REVIEW_PROBLEM_CODES: readonly string[] = [OWNER_REVIEW_PENDING, OWNER_REVIEW_RETURNED];
+/**
+ * BL-281 (ADR 0078 §1): the holds ahead of the owner -- a change detected since his last decision on the video has no agent comment
+ * yet, or the comparison is still running. Both keep the package `not_ready` exactly like `owner_review_pending`; neither reaches him.
+ */
+export const OWNER_REVIEW_CHANGES_UNCOMMENTED = "owner_review_changes_uncommented";
+export const OWNER_REVIEW_CHANGES_CHECKING = "owner_review_changes_checking";
+export const OWNER_REVIEW_PROBLEM_CODES: readonly string[] = [OWNER_REVIEW_PENDING, OWNER_REVIEW_RETURNED, OWNER_REVIEW_CHANGES_UNCOMMENTED, OWNER_REVIEW_CHANGES_CHECKING];
 
 export const PACKAGE_REVIEW_LIMITS = Object.freeze({
   comment: 2000,
@@ -42,6 +48,8 @@ export type ReviewKey = {
   video: string | null;
   videoSha256: string | null;
   videoSizeBytes: number | null;
+  /** BL-281: the manifest's raw `reviewChanges` (the hold reads it strictly); absent where the caller has no manifest. */
+  reviewChanges?: unknown;
 };
 
 export type PackageReviewItemState = "pending" | "approved" | "returned" | "uploaded";
@@ -118,6 +126,8 @@ export type ReviewPackage = {
   videoId?: string | null;
   /** Owner TG 4846 (AC-IS-03): the manifest's `reviewReplies`, read leniently (absent: none). */
   reviewReplies?: IssueReply[];
+  /** BL-281 (ADR 0078 §3): the manifest's raw `reviewChanges` (the hold reads it strictly; absent: none). */
+  reviewChanges?: unknown;
   /** Problem codes of the scan other than this module's own. */
   otherProblems: string[];
 };

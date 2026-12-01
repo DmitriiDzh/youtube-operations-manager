@@ -122,6 +122,12 @@ test("AC-UP-01b: not ready, already uploaded, or already queued is refused", asy
   const awaitingReview = harness([scanned("V65", { state: "not_ready", problems: [{ code: "owner_review_pending" }] })]);
   await refusedWith(awaitingReview.approval.approve({ channelId: "UC_t", userId: "u", items: [item("V65")], shownSettings: SETTINGS }), "upload_package_not_ready");
   assert.deepEqual(awaitingReview.inserted, []);
+  // BL-281 (AC-RC-11): a package held ahead of the owner is refused the same way.
+  for (const problem of [{ code: "owner_review_changes_uncommented", params: { uncovered: 2, segments: 3 } }, { code: "owner_review_changes_checking" }]) {
+    const held = harness([scanned("V65", { state: "not_ready", problems: [problem] })]);
+    await refusedWith(held.approval.approve({ channelId: "UC_t", userId: "u", items: [item("V65")], shownSettings: SETTINGS }), "upload_package_not_ready");
+    assert.deepEqual(held.inserted, []);
+  }
   const uploaded = harness([scanned("V65", { state: "scheduled", youtube: { videoId: "v", privacyStatus: "private", publishAt: null } })]);
   await refusedWith(uploaded.approval.approve({ channelId: "UC_t", userId: "u", items: [item("V65")], shownSettings: SETTINGS }), "upload_already_queued");
   const queued = harness([scanned("V65")], { liveVideos: async () => new Set(["V65"]) });

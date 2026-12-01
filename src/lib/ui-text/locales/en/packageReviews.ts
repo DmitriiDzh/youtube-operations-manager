@@ -65,6 +65,7 @@ export const packageReviews = {
   "packageReviews.error.package_review_thumbnail_missing": "The thumbnail file is not on this computer.",
   "packageReviews.error.package_review_not_found": "This package changed meanwhile: the list was reloaded.",
   "packageReviews.error.package_review_uploaded": "This video is already on YouTube.",
+  "packageReviews.error.package_review_changes_held": "This video is not ready for your review yet: the agent has not commented every change since your last decision.",
   "packageReviews.error.package_review_draft_changed": "Your comments at moments changed meanwhile (another tab or the phone): they were loaded again. Check them and decide again.",
   // BL-265 (ADR 0072 §2): a comment on the packaging -- never blocks anything.
   "packageReviews.action.comment": "Packaging comment",

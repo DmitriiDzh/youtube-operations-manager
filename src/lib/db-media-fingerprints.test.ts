@@ -11,6 +11,10 @@ import {
   getMediaFingerprintSource,
   getReviewChangeDiff,
   initializeDatabaseSchema,
+  listMediaFingerprintRows,
+  listMediaFingerprintSources,
+  listReviewChangeDiffs,
+  pruneMediaFingerprintIndex,
   putMediaFingerprintRow,
   putReviewChangeDiff,
   recordMediaFingerprintSource,
@@ -128,5 +132,37 @@ test("diffs: cached by (old, new, format); a recomputation replaces the result",
     assert.equal((await getReviewChangeDiff(SHA("a"), SHA("b"), 1, database))?.resultJson, '{"status":"unavailable"}');
     assert.equal(await getReviewChangeDiff(SHA("b"), SHA("a"), 1, database), null);
     assert.equal(await getReviewChangeDiff(SHA("a"), SHA("b"), 2, database), null);
+  });
+});
+
+// BL-281 stage 2: the hold's whole-table reads and the pruning -- an mp4 leaves the index with every comparison that names it and
+// with its manifest snapshots last seen before the cutoff; a snapshot seen since stays.
+test("lists by channel / format, and pruning removes the mp4's row, its comparisons and its old snapshots only", async () => {
+  await withDb(async (client) => {
+    const database = drizzle(client) as unknown as AppDb;
+    const T = (ms: number) => new Date(ms);
+    for (const sha of ["a", "b", "c"]) await putMediaFingerprintRow(row(SHA(sha), { state: "ready" }), database);
+    const source = (channelId: string, manifest: string, video: string, lastSeenAt: number) =>
+      recordMediaFingerprintSource({ channelId, manifestSha256: SHA(manifest), videoCode: "V1", videoSha256: SHA(video), sizeBytes: 1, packagingJson: "{}", firstSeenAt: T(1000), lastSeenAt: T(lastSeenAt) }, database);
+    await source("UC1", "1", "a", 1000);
+    await source("UC1", "2", "a", 9000);
+    await source("UC1", "3", "b", 1000);
+    await source("UC2", "4", "a", 1000);
+    const diff = (o: string, n: string, formatVersion = 1) => putReviewChangeDiff({ oldSha256: SHA(o), newSha256: SHA(n), formatVersion, resultJson: "{}", computedAt: T(1) }, database);
+    await diff("a", "b");
+    await diff("b", "a");
+    await diff("b", "c");
+    await diff("b", "c", 2);
+    assert.deepEqual((await listMediaFingerprintSources("UC1", database)).map((r) => r.manifestSha256).sort(), [SHA("1"), SHA("2"), SHA("3")]);
+    assert.equal((await listReviewChangeDiffs(1, database)).length, 3);
+    assert.equal((await listMediaFingerprintRows(database)).length, 3);
+    const counts = await pruneMediaFingerprintIndex({ videoSha256s: [SHA("a")], sourcesSeenBefore: T(5000) }, database);
+    assert.deepEqual(counts, { fingerprints: 1, diffs: 2, sources: 2 });
+    assert.deepEqual((await listMediaFingerprintRows(database)).map((r) => r.videoSha256).sort(), [SHA("b"), SHA("c")]);
+    assert.deepEqual((await listReviewChangeDiffs(1, database)).map((d) => `${d.oldSha256[0]}>${d.newSha256[0]}`), ["b>c"]);
+    // The snapshot seen after the cutoff stays (its manifest may still be a decision's baseline); the other channel's old one went.
+    assert.deepEqual((await listMediaFingerprintSources("UC1", database)).map((r) => r.manifestSha256).sort(), [SHA("2"), SHA("3")]);
+    assert.deepEqual(await listMediaFingerprintSources("UC2", database), []);
+    assert.deepEqual(await pruneMediaFingerprintIndex({ videoSha256s: [], sourcesSeenBefore: T(5000) }, database), { fingerprints: 0, diffs: 0, sources: 0 });
   });
 });

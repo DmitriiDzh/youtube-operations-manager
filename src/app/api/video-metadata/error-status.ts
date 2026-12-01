@@ -326,6 +326,7 @@ const DOMAIN_ERROR_STATUS = {
   // BL-257 (ADR 0070): the owner's review of a final release package.
   package_review_not_found: 404,
   package_review_uploaded: 409,
+  package_review_changes_held: 409,
   package_review_no_sha256: 422,
   package_review_video_missing: 409,
   package_review_video_mismatch: 409,

@@ -10,7 +10,15 @@ export type OwnerReviewKey = {
   video: string | null;
   videoSha256: string | null;
   videoSizeBytes: number | null;
+  /** BL-281 (ADR 0078 §3): the manifest's raw `reviewChanges` where the caller read the manifest (the hold's coverage reads it). */
+  reviewChanges?: unknown;
 };
+
+/**
+ * The problem codes the owner-review gate adds (package-reviews' `OWNER_REVIEW_PROBLEM_CODES`, spelled here so the runner stays
+ * import-free): waiting for him, returned by him, and BL-281's holds ahead of him (ADR 0078 §1). Each keeps a package `not_ready`.
+ */
+export const OWNER_REVIEW_GATE_CODES: readonly string[] = ["owner_review_pending", "owner_review_returned", "owner_review_changes_uncommented", "owner_review_changes_checking"];
 
 /**
  * BL-257 (ADR 0070 §2), BL-265 (ADR 0072 §1): the owner's review of the channel's final packages, as the package-reviews module answers
