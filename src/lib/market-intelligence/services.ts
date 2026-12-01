@@ -1509,6 +1509,11 @@ export function createMarketIntelligenceServices(deps: ServiceDependencies) {
         const storedRows = await listVideoSnapshots(researchChannelId);
         const knownIds = new Set(storedRows.map((row) => row.videoId));
         const freshDetails = videosWithFreshDetails(storedRows, deps.clock.now());
+        // Owner TG 2761 fix (2026-12-01): the videos with a known category (any row in the window carries one -- the notion
+        // videosNeedingCategory uses). A page video without one gets the page's details read below even when its duration is fresh:
+        // otherwise a small channel, whose every stored video is refreshed batch-only on each run, never got a category (the backfill
+        // skips videos already snapshotted in the collection).
+        const knownCategory = new Set(storedRows.filter((row) => (row.categoryId ?? null) !== null).map((row) => row.videoId));
         // Owner TG 2761: every video this collection already asked videos.list about (answered or omitted) -- never asked again by the
         // category backfill below in the same collection.
         const askedVideosList = new Set<string>();
@@ -1568,10 +1573,11 @@ export function createMarketIntelligenceServices(deps: ServiceDependencies) {
             try {
               videoSnapshots = await deps.youtubeApi.getPublicVideoStatsBatch({ credentials, videoIds });
               // FO-REQ-0015 item 4: batchGetStats returns neither duration nor live status (none of 10,957 stored rows had them,
-              // 2026-10-09). The videos whose details are missing or older than VIDEO_DETAILS_REFRESH_DAYS get this page's one
-              // `videos.list` instead -- the unit every page already reserves for the fallback below, so the budget is unchanged.
-              // A failure keeps the batch rows; the details are read on a later run.
-              const needDetails = videoIds.filter((id) => !freshDetails.has(id));
+              // 2026-10-09). The videos whose details are missing or older than VIDEO_DETAILS_REFRESH_DAYS, or (owner TG 2761) whose
+              // category is not known yet, get this page's one `videos.list` instead -- the unit every page already reserves for the
+              // fallback below (a page holds at most 50 ids = one call), so the budget is unchanged. A failure keeps the batch rows;
+              // the details are read on a later run.
+              const needDetails = videoIds.filter((id) => !freshDetails.has(id) || !knownCategory.has(id));
               if (needDetails.length > 0) {
                 unitsSpentThisChannel += VIDEOS_LIST_UNIT_COST;
                 remaining -= VIDEOS_LIST_UNIT_COST;
@@ -1581,6 +1587,7 @@ export function createMarketIntelligenceServices(deps: ServiceDependencies) {
                   for (const row of detailed) {
                     detailedIds.add(row.videoId);
                     freshDetails.add(row.videoId);
+                    if ((row.categoryId ?? null) !== null) knownCategory.add(row.videoId);
                   }
                   videoSnapshots = [...videoSnapshots.filter((row) => !detailedIds.has(row.videoId)), ...detailed];
                 } catch (error) {
