@@ -164,7 +164,8 @@ export function ReachPanel({ channelId, periodDays }: { channelId: string; perio
     <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
       <OperationOverlay state={op.state} onClose={op.reset} />
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h4 className="text-sm font-medium text-zinc-300">{t("reach.title")}</h4>
+        {/* BL-282: this panel sums every format; the per-format impressions / CTR are on the Overview's per-format charts. */}
+        <h4 className="text-sm font-medium text-zinc-300">{t("formats.allFormatsSuffix", { title: t("reach.title") })}</h4>
         <button
           onClick={syncNow}
           disabled={syncing}

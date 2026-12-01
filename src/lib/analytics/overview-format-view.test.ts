@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildChannelFormatOverviewView } from "./overview-view";
+import { buildChannelFormatOverviewView, pageFormatReadPolicy } from "./overview-view";
 import type { ChannelFormatOverview } from "./content-format-overview";
 
 // BL-282 AC15 (docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md §5; PRD-REQ-0212 "separate charts"), by hand: the Overview's per-format
@@ -51,4 +51,11 @@ test("BL-282 AC15: per-format figures unavailable -> no series and the reason, n
   });
   assert.equal(view.formats, null);
   assert.equal(view.reason, "not_collected");
+});
+
+// BL-282 AC8 ("no extra live YouTube calls on page open", PRD-REQ-0212 notes): the overview route reads the per-format figures from
+// stored days on page open; only the owner's explicit refresh may make the one live per-format read.
+test("BL-282 AC8: page open reads stored per-format days only; the explicit refresh allows the one live read", () => {
+  assert.deepEqual(pageFormatReadPolicy(false), { preferLocal: true, allowLive: false });
+  assert.deepEqual(pageFormatReadPolicy(true), { preferLocal: false, allowLive: true });
 });

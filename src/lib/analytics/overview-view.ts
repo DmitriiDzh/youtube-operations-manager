@@ -104,3 +104,12 @@ export function buildChannelFormatOverviewView(args: {
       : null,
   };
 }
+
+/**
+ * BL-282 AC8: how the Analytics page's overview route reads the per-format figures -- stored days only on page open, the one live
+ * `day,creatorContentType` read only on the owner's explicit refresh. One definition, tested, so the route cannot drift into a live
+ * call on every page open.
+ */
+export function pageFormatReadPolicy(refresh: boolean): { preferLocal: boolean; allowLive: boolean } {
+  return { preferLocal: !refresh, allowLive: refresh };
+}

@@ -2220,6 +2220,11 @@ MCP/CLI contract: `agent_list_hypotheses`/`agent_get_hypothesis_trail` (read) an
 
 ### Analytics API (Phase 8 + Studio-Parity S6b, BL-055..059/BL-072 — previously undocumented here)
 
+- BL-282 (stage 2): `GET /api/channels/{id}/analytics/overview` also returns `formats` { status, reason, source, collectedAt, coveredRanges,
+  unknownFormatVideos, formats: { shorts|live|regular|unknown: { totals, previousTotals|null, points } } | null } from the stored per-format
+  channel days (a live per-format read only with `?refresh=1`; absent if the read failed). `GET /api/channels/{id}/reach` also takes
+  `contentFormat`. New `GET /api/channels/{id}/reach/traffic-sources?startDate&endDate` → `getReportingTrafficSources` (stored Reporting
+  traffic sources with `byFormat`; local read, no Google call).
 - BL-120: `GET /api/channels/{id}/analytics/overview` now answers from the stored channel totals when they cover both periods (`?refresh=1` forces a live Analytics API read) and also returns `source`, `collectedAt`, `channelStartDate`, `previousPeriod { status: full|partial|predates_channel, note }`, `provisionalFromDate`, `granularity`, `buckets` (`?granularity=day|week|month`). New `GET /api/channels/{id}/analytics/history-status` → `{ remainingVideos, hasChannelGap }` (local read). `GET /api/channels/{id}/reach` also takes `videoId` and `groupBy=video_day`.
 
 - `GET /api/channels/[channelId]/analytics` — every locally-collected `video_metrics_daily` row for the channel (read-only, no YouTube call)

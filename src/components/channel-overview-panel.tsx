@@ -15,6 +15,7 @@ import { useTopVideos } from "./use-top-videos";
 import { VideoPerformanceTable } from "./video-performance-table";
 import { useUiText } from "./ui-text-provider";
 import { FormatCharts } from "./format-charts";
+import { CHARTED_FORMATS, FORMAT_NAME_KEYS } from "./content-format-ui";
 import type { ChannelFormatOverviewView } from "@/lib/analytics/overview-view";
 import type { ContentFormatFilter } from "@/lib/content-format";
 
@@ -102,6 +103,50 @@ const PERIOD_OPTIONS = [
   { days: 90, labelKey: "analytics.period.last90", previousKey: "analytics.previousPeriod.90" },
   { days: 365, labelKey: "analytics.period.last365", previousKey: "analytics.previousPeriod.365" },
 ] as const;
+
+/**
+ * BL-282 (AC15): a metric card in the by-format view -- the value of each format on its own line (Shorts / live streams / regular
+ * videos), never the mixed total; the mixed total is shown only in the «All formats» view. Views / watch time / subscribers come from
+ * the stored per-format channel days, impressions / CTR from Reach split by each video's format. Unknown figures are a dash, never 0.
+ */
+function FormatCardValues({
+  formats,
+  metric,
+  reach,
+  reachReady,
+}: {
+  formats: ChannelFormatOverviewView | undefined;
+  metric: OverviewMetricKey;
+  reach: ReturnType<typeof useReachSummary>["reach"];
+  reachReady: boolean;
+}) {
+  const { t, formatNumber, language } = useUiText();
+  const valueOf = (format: (typeof CHARTED_FORMATS)[number]): string => {
+    if (metric === "impressions" || metric === "ctr") {
+      const split = reachReady ? reach?.byFormat?.[format] : undefined;
+      if (!split) return "—";
+      return metric === "impressions" ? formatImpressions(split.impressions, language) : formatCtr(split.ctr, language);
+    }
+    const totals = formats?.formats?.[format]?.totals;
+    if (!totals) return "—";
+    if (metric === "watchTimeHours") return formatWatchTimeHours(totals.estimatedMinutesWatched, language);
+    if (metric === "subscribers") {
+      const net = totals.subscribersGained - totals.subscribersLost;
+      return `${net >= 0 ? "+" : ""}${formatNumber(net)}`;
+    }
+    return formatNumber(totals.views);
+  };
+  return (
+    <dl className="space-y-0.5">
+      {CHARTED_FORMATS.map((format) => (
+        <div key={format} className="flex items-baseline justify-between gap-2">
+          <dt className="text-xs text-zinc-500">{t(FORMAT_NAME_KEYS[format])}</dt>
+          <dd className="text-base font-semibold text-zinc-100">{valueOf(format)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: string }) {
   const { t, formatNumber, language } = useUiText();
@@ -434,6 +479,23 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
               {t("overview.viewCountingChange")}
             </p>
           )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex gap-1 rounded-lg border border-zinc-800 bg-zinc-900 p-1" role="group" aria-label={t("formats.view.label")}>
+              {(["byFormat", "allFormats"] as const).map((view) => (
+                <button
+                  key={view}
+                  onClick={() => setChartView(view)}
+                  aria-pressed={chartView === view}
+                  className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                    chartView === view ? "bg-indigo-600 text-white" : "text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  {t(view === "byFormat" ? "formats.view.byFormat" : "formats.view.allFormats")}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-zinc-500">{t(chartView === "byFormat" ? "formats.cardsCaptionByFormat" : "formats.cardsCaption")}</p>
+          </div>
           <div ref={metricCardsRef} className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-zinc-800 bg-zinc-800 sm:grid-cols-3 lg:grid-cols-5">
             <button
               type="button"
@@ -444,12 +506,18 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
               }`}
             >
               <div className="text-xs text-zinc-500">{t("overview.metric.views")}</div>
+              {chartView === "byFormat" ? (
+                <FormatCardValues formats={overview.formats} metric="views" reach={reach} reachReady={reachReady} />
+              ) : (
+                <>
               <div className="text-2xl font-semibold text-zinc-100">{formatNumber(overview.currentTotals.views)}</div>
               <MetricDelta
                 percent={computePercentChange(overview.currentTotals.views, overview.previousTotals.views)}
                 periodLabel={periodLabel}
                 previousStatus={overview.previousPeriod.status}
               />
+                </>
+              )}
             </button>
             <button
               type="button"
@@ -460,6 +528,10 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
               }`}
             >
               <div className="text-xs text-zinc-500">{t("overview.metric.watchTimeHours")}</div>
+              {chartView === "byFormat" ? (
+                <FormatCardValues formats={overview.formats} metric="watchTimeHours" reach={reach} reachReady={reachReady} />
+              ) : (
+                <>
               <div className="text-2xl font-semibold text-zinc-100">
                 {formatWatchTimeHours(overview.currentTotals.estimatedMinutesWatched, language)}
               </div>
@@ -471,6 +543,8 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
                 periodLabel={periodLabel}
                 previousStatus={overview.previousPeriod.status}
               />
+                </>
+              )}
             </button>
             <button
               type="button"
@@ -481,6 +555,10 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
               }`}
             >
               <div className="text-xs text-zinc-500">{t("overview.metric.subscribers")}</div>
+              {chartView === "byFormat" ? (
+                <FormatCardValues formats={overview.formats} metric="subscribers" reach={reach} reachReady={reachReady} />
+              ) : (
+                <>
               <div className="text-2xl font-semibold text-zinc-100">
                 {(() => {
                   const net = overview.currentTotals.subscribersGained - overview.currentTotals.subscribersLost;
@@ -495,6 +573,8 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
                 periodLabel={periodLabel}
                 previousStatus={overview.previousPeriod.status}
               />
+                </>
+              )}
             </button>
             {(["impressions", "ctr"] as const).map((key) => (
               <button
@@ -507,7 +587,9 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
                 }`}
               >
                 <div className="text-xs text-zinc-500">{t(OVERVIEW_METRIC_INFO[key].labelKey)}</div>
-                {reachReady && reach ? (
+                {reachReady && reach && chartView === "byFormat" ? (
+                  <FormatCardValues formats={overview.formats} metric={key} reach={reach} reachReady={reachReady} />
+                ) : reachReady && reach ? (
                   <>
                     <div className="text-2xl font-semibold text-zinc-100">
                       {key === "impressions" ? formatImpressions(reach.totals.impressions, language) : formatCtr(reach.totals.ctr, language)}
@@ -536,8 +618,6 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
             ))}
           </div>
 
-          <p className="text-xs text-zinc-500">{t("formats.cardsCaption")}</p>
-
           {openMetricInfo && (
             <div className="rounded-xl border border-zinc-700 bg-zinc-800 p-3 text-xs leading-relaxed text-zinc-300">
               <span className="font-medium text-zinc-100">
@@ -554,21 +634,7 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
           )}
 
           <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex gap-1 rounded-lg border border-zinc-800 bg-zinc-950/40 p-0.5" role="group" aria-label={t("formats.view.label")}>
-                {(["byFormat", "allFormats"] as const).map((view) => (
-                  <button
-                    key={view}
-                    onClick={() => setChartView(view)}
-                    aria-pressed={chartView === view}
-                    className={`rounded-md px-2.5 py-0.5 text-xs font-medium transition-colors ${
-                      chartView === view ? "bg-indigo-600 text-white" : "text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    {t(view === "byFormat" ? "formats.view.byFormat" : "formats.view.allFormats")}
-                  </button>
-                ))}
-              </div>
+            <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
             {selectedMetric !== "impressions" && selectedMetric !== "ctr" && (
               <div className="flex justify-end">
                 <div className="flex gap-1 rounded-lg border border-zinc-800 bg-zinc-950/40 p-0.5" role="group" aria-label={t("overview.granularity.label")}>

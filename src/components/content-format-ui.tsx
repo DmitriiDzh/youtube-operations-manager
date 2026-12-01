@@ -18,6 +18,7 @@ export const FORMAT_NAME_KEYS: Record<ContentFormatBucket, UiTextKey> = {
 /** The formats with their own chart, in the order the page shows them. */
 export const CHARTED_FORMATS = ["shorts", "live", "regular"] as const;
 
+/** The video tables' format filter: a segmented button group like the page's other filters (period, granularity). */
 export function FormatFilterSelect({
   value,
   onChange,
@@ -26,21 +27,25 @@ export function FormatFilterSelect({
   onChange: (value: ContentFormatFilter | "all") => void;
 }) {
   const { t } = useUiText();
+  const options: Array<{ key: ContentFormatFilter | "all"; labelKey: UiTextKey }> = [
+    { key: "all", labelKey: "formats.filter.all" },
+    ...(["shorts", "live", "regular", "unknown"] as const).map((bucket) => ({ key: bucket, labelKey: FORMAT_NAME_KEYS[bucket] })),
+  ];
   return (
-    <label className="flex items-center gap-2 text-xs text-zinc-500">
-      {t("formats.filter.label")}
-      <select
-        value={value}
-        onChange={(event) => onChange(event.target.value as ContentFormatFilter | "all")}
-        className="rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1 text-xs text-zinc-200"
-      >
-        <option value="all">{t("formats.filter.all")}</option>
-        {(["shorts", "live", "regular", "unknown"] as const).map((bucket) => (
-          <option key={bucket} value={bucket}>
-            {t(FORMAT_NAME_KEYS[bucket])}
-          </option>
-        ))}
-      </select>
-    </label>
+    <div className="flex flex-wrap gap-1 rounded-lg border border-zinc-800 bg-zinc-950/40 p-0.5" role="group" aria-label={t("formats.filter.label")}>
+      {options.map((option) => (
+        <button
+          key={option.key}
+          type="button"
+          onClick={() => onChange(option.key)}
+          aria-pressed={value === option.key}
+          className={`rounded-md px-2.5 py-0.5 text-xs font-medium transition-colors ${
+            value === option.key ? "bg-indigo-600 text-white" : "text-zinc-400 hover:text-zinc-200"
+          }`}
+        >
+          {t(option.labelKey)}
+        </button>
+      ))}
+    </div>
   );
 }

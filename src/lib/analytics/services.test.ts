@@ -2699,3 +2699,25 @@ test("BL-282 AC8: the page-open per-format read (allowLive off) makes no Analyti
     else assert.equal(result.status, "ok");
   }
 });
+
+// Review of stage 1 (minor 3): the live per-format read's own error code is kept. The read gateway throws a shared DomainError
+// `analytics_reads_disabled` when the Analytics reads switch is off (youtube-read-gateway/analytics-api.ts) and `youtube_quota_exceeded`
+// for a Google 403 quotaExceeded (error-classification.ts); a plain error stays a generic query_failed with no code.
+for (const [label, thrown, expected] of [
+  ["reads switched off", new DomainError({ code: "analytics_reads_disabled", message: "YouTube Analytics API reads are disabled" }), "analytics_reads_disabled"],
+  ["quota spent", new DomainError({ code: "youtube_quota_exceeded", message: "quota" }), "youtube_quota_exceeded"],
+  ["refused shape", new Error("The query is not supported."), null],
+] as const) {
+  test(`getChannelFormatOverview live read failing (${label}) -> query_failed with errorCode ${expected}`, async () => {
+    const fixture = createServicesFixture({
+      videosByChannel: {},
+      analyticsResponses: {},
+      channelBreakdownResponses: { "day,creatorContentType": thrown },
+      contentFormatStore: formatReadStore({ coverage: [], earliest: "2026-08-01", latest: "2026-09-11" }),
+    });
+    await fixture.channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+    const result = await fixture.services.getChannelFormatOverview({ ...FORMAT_INPUT, allowLive: true });
+    assert.equal(fixture.channelBreakdownCalls.length, 1);
+    assert.deepEqual([result.status, result.reason, result.errorCode], ["unavailable", "query_failed", expected]);
+  });
+}

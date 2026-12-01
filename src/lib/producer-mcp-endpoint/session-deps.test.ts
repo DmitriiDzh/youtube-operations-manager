@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   importReachReport,
   markChannelSynced,
+  saveChannelFormatMetrics,
+  saveVideoContentFormat,
   saveCollectedVideoMilestone,
   upsertChannel,
   upsertReportingJob,
@@ -93,7 +95,16 @@ test("AC-VM-07 (real wiring): stored milestones, their windows and the Reach of 
   const synced = result.channels.find((channel) => channel.channelId === SYNCED);
   const never = result.channels.find((channel) => channel.channelId === NEVER_SYNCED);
   assert.ok(synced && never, "both connected channels are listed");
-  assert.deepEqual(never, { channelId: NEVER_SYNCED, title: `Channel ${NEVER_SYNCED}`, reachState: "unavailable", reachError: null, uploads: null });
+  // BL-282 (PRD-REQ-0212 adds per-format blocks): never synced -> nothing per format either (null, never zero).
+  assert.deepEqual(never, {
+    channelId: NEVER_SYNCED,
+    title: `Channel ${NEVER_SYNCED}`,
+    reachState: "unavailable",
+    reachError: null,
+    uploads: null,
+    byFormat: null,
+    unknownFormatVideos: null,
+  });
   assert.equal(synced.reachState, "ready");
   assert.equal(synced.uploads?.length, 1);
   const [upload] = synced.uploads!;
@@ -119,6 +130,48 @@ test("AC-VM-07 (real wiring): stored milestones, their windows and the Reach of 
   assert.equal(day28.reach.daysWithData, 3);
   assert.equal(day28.reach.impressions, 1400);
   assert.ok(Math.abs(day28.reach.ctr - 562.5 / 1400) < 1e-12);
+});
+
+// BL-282 AC12 (docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md §5; real wiring of `producer_portfolio_overview` on this test process's
+// isolated database, after the test above stored its videos and Reach): per-format channel days and their coverage, Reach by each video's
+// label and uploads by label reach the row. Values by hand: sd-in is labelled shorts; the per-format days of January hold 70 Shorts views
+// and 4 channel-page subscribers (unknown).
+test("BL-282 AC12 (real wiring): producer_portfolio_overview carries byFormat from the stored per-format days, labels and Reach", async () => {
+  await saveVideoContentFormat({ channelId: SYNCED, videoId: "sd-in", format: "shorts", raw: "shorts", source: "analytics", at: new Date("2026-02-20T01:00:00Z") });
+  await saveChannelFormatMetrics({
+    channelId: SYNCED,
+    startDate: "2026-01-01",
+    endDate: "2026-01-31",
+    rows: [
+      { metricDate: "2026-01-10", contentTypeRaw: "shorts", metricName: "views", metricValue: 50 },
+      { metricDate: "2026-01-11", contentTypeRaw: "shorts", metricName: "views", metricValue: 20 },
+      { metricDate: "2026-01-11", contentTypeRaw: "creatorContentTypeUnspecified", metricName: "subscribersGained", metricValue: 4 },
+    ],
+    at: new Date("2026-02-20T02:00:00Z"),
+  });
+  const deps = createProducerSessionDeps({ tokenId: "producer-token", reverify: async () => {}, noteRecorded: () => {} });
+  const result = (await deps.portfolioOverview({ startDate: "2026-01-01", endDate: "2026-01-31" })) as {
+    channels: Array<{
+      channelId: string;
+      byFormat: Record<string, Record<string, number | null>> | null;
+      formatCoverage: { daysInRange: number; daysCovered: number } | null;
+      unknownFormatVideos: number | null;
+    }>;
+  };
+  const synced = result.channels.find((channel) => channel.channelId === SYNCED)!;
+  assert.equal(synced.byFormat!.shorts.views, 70);
+  assert.equal(synced.byFormat!.regular.views, 0);
+  assert.equal(synced.byFormat!.unknown.subscribersGained, 4);
+  assert.deepEqual([synced.formatCoverage!.daysInRange, synced.formatCoverage!.daysCovered], [31, 31]);
+  // Reach of January: sd-in (shorts) 100 + 300 + 1000 = 1400 impressions; sd-out (not labelled) 999 -> unknown.
+  assert.equal(synced.byFormat!.shorts.impressions, 1400);
+  assert.equal(synced.byFormat!.unknown.impressions, 999);
+  // Uploads in January by the portfolio's existing rule (stored videos by UTC publish date): sd-in (shorts) and sd-scheduled (01-15,
+  // not labelled -> unknown); sd-out is 2025-12-31.
+  assert.equal(synced.byFormat!.shorts.uploads, 1);
+  assert.equal(synced.byFormat!.unknown.uploads, 1);
+  // Labelable unknown videos: sd-out (public, unlabelled); sd-scheduled is private, so it is not counted.
+  assert.equal(synced.unknownFormatVideos, 1);
 });
 
 // BL-278 stage 2 (real wiring): the Producer session's `vidiq` reaches the vidIQ module through its dynamic import. On this test process's
