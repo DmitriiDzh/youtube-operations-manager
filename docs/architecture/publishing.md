@@ -677,7 +677,7 @@ flags the error as not sent; the mark keeps the retry count, so a failing insert
   ones). On Home it starts folded to a summary and opens by itself while never saved, so the playlist list (a Data API read) is not
   fetched on every Home visit. Settings → Channels keeps a pointer (bookmarks).
 
-## BL-281 — changes since the owner's last review (ADR 0078, REVIEW_CHANGES_PLAN.md; stages 1–2 on its branch)
+## BL-281 — changes since the owner's last review (ADR 0078, REVIEW_CHANGES_PLAN.md; stages 1–3 on its branch)
 
 - **Shape.** Two new pieces below the gate, neither aware of reviews: `ffmpeg-host`'s streaming runner (`runToolStream`, the one way
   a feature runs a long ffmpeg decode; low priority, abortable, scrubbed stderr, children killed on exit) and the leaf
@@ -709,3 +709,17 @@ flags the error as not sent; the mark keeps the retry count, so a failing insert
   left to the hold's time bound (never stored, so an environment fault is not made permanent). The
   pruning keeps an mp4 while a waiting package names it or it is one's baseline (both touch `last_seen_at`) plus 30 days, and runs
   only after a pass that read every gated channel and its decisions.
+- **Stage 3 -- the agents' check.** One core, `src/composition/review-changes-check.ts` (`createReviewChangesCheck`, pure over ports),
+  behind three tool names: `factory_review_changes_check` (FactoryChannelDeps `reviewChanges`), its channel-pinned worker copy
+  `agent_review_changes_check` (`pinFactoryDepsToChannel`, the same tool), and `producer_review_changes_check` (ProducerSession
+  `reviewChanges`, wired by the Producer route); the wait target `review_changes` reads the same core. It reuses package-reviews'
+  `reviewChangesStateOf` with the draft list in place of the manifest's, and `reviewGateWithChanges` with the manifest's own list
+  for `held` -- so nothing an agent sends can change the gate (AC-RC-26). Read-only by construction (its deps have no writer; a
+  source scan in its test asserts it); it never extracts or compares -- the background job does, and the check only wakes it.
+  Decision: the answer is only about the bytes the manifest states; a package folder whose mp4 differs answers
+  `file_differs_from_manifest` instead of fingerprinting unnamed bytes (the plan's "file as it is now" would have needed the job to
+  take unnamed shas and would have started the gate's checking clock for them). The folder's mp4 hash is kept by its file stamp,
+  one store for every call and wait poll.
+- **Stage 3 -- plan counts.** `publishing-plan-progress`'s `mediaReviewReaderOf` reads the recorded rows once per channel
+  (publishing `reviewChangesInputsFor`, the gate's own read) and gives each not-uploaded package package-reviews'
+  `reviewChangesSummaryOf`; the counts are presentation only and stay out of the slot fingerprint.

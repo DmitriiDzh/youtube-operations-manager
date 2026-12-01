@@ -1,8 +1,8 @@
 # Changes since the owner's last review (BL-281, ADR 0078 draft)
 
 Owner: Telegram 2026-12-01, TG 5304/5308 (relayed by the coordinator); the §8 questions answered in TG 5311 (same day) and applied
-below. Stages 1–2 (§6) are built on the branch: the ffmpeg streaming runner, `media-fingerprints`, the fingerprint job (§10), and
-the comparison, coverage rule and hold (§11). Builds on `PACKAGE_REVIEW_PLAN.md` (BL-257/BL-275: «Видео на проверку», timed comments, issues, `reviewReplies`)
+below. Stages 1–3 (§6) are built on the branch: the ffmpeg streaming runner, `media-fingerprints`, the fingerprint job (§10), the
+comparison, coverage rule and hold (§11), and the agents' check tools, wait target and plan counts (§12). Builds on `PACKAGE_REVIEW_PLAN.md` (BL-257/BL-275: «Видео на проверку», timed comments, issues, `reviewReplies`)
 and `MEDIA_GATE_PLAN.md` (BL-265: the gate covers the media only).
 
 ## 1. Requirement (owner's words, paraphrased by the coordinator)
@@ -236,8 +236,12 @@ Packaging differences (§2.3) are covered by a `packaging` entry whose `fields` 
 ### 5.5 Agent tools (read-only; contracts only, AGENTS.md §B)
 - `factory_review_changes_check` (Factory API), `agent_review_changes_check` (Agent API, own channel, pinned deps),
   `producer_review_changes_check` (Producer API). Input: `{ video, changes? }` -- `changes` is a draft `reviewChanges` array tested
-  instead of the manifest's (the pre-submit pass). The current mp4 is the package folder's file as it is now (hashed; it may already
-  differ from the manifest's `sha256` before the manifest is rewritten). Output: `state` (`first_review | same_media | no_baseline |
+  instead of the manifest's (the pre-submit pass). ~~The current mp4 is the package folder's file as it is now (hashed; it may already
+  differ from the manifest's `sha256` before the manifest is rewritten).~~ **Amended in stage 3:** the check answers only about the
+  mp4 the manifest states; the folder's file is hashed and, when it is not those bytes, the answer is `unavailable` /
+  `file_differs_from_manifest` (with the file's sha) -- the agent writes the manifest's new `sha256` first, then checks its draft.
+  Fingerprinting bytes no manifest names would have needed the job to take unnamed shas and would have started the gate's checking
+  clock for them. Output: `state` (`first_review | same_media | no_baseline |
   checking | ready | unavailable`), `jobId` while checking, `baseline { videoSha256, decision kind, decidedAt }`, `current {
   videoSha256 }`, `segments [{ id, fromSeconds, toSeconds, kinds, removedSeconds?, covered, coveredBy[] }]`, `entries [{ index, valid,
   problems[], tight, segments[] }]`, `uncovered`. Cached by the sha pair; starting a check queues the fingerprint job (one per
@@ -438,3 +442,31 @@ Added in stage 1 (from the stage 0 risks, §9):
     bundle cannot carry a worker, and the test runner's loader does not reach worker threads.
 - **Left for stage 3+:** the agent check tools and the `review_changes` wait target (they reuse `reviewChangesStateOf` with a draft
   list), the plan package fields, the screen.
+
+## 12. Stage 3 (built on the branch, 2026-12-01)
+
+- **Built:** one read-only core `src/composition/review-changes-check.ts` (`createReviewChangesCheck`; production wiring
+  `createProductionReviewChangesCheck` in `review-changes-production.ts`) behind `factory_review_changes_check`,
+  `agent_review_changes_check` (the same tool over channel-pinned deps; capability `channel_production.check_review_changes`) and
+  `producer_review_changes_check`; the wait target `review_changes` (id = the video code, `channelId` required, read every 15 s) for
+  `factory_wait` / `agent_wait` / `producer_wait`; the plan packages' `reviewChanges` counts (`reviewChangesSummaryOf` in
+  package-reviews, read once per channel by `publishing-plan-progress` through publishing's `reviewChangesInputsFor`); the error
+  code `review_changes_video_not_found`; Factory 1.58.0, Agent 4.32.0, Producer 1.40.0; contract in `docs/interfaces.md` (tools,
+  errors, the manifest field `reviewChanges`, the scan codes); ADR 0075 amended (the target), ADR 0078 status.
+- **Output shape:** `state` (`not_required | uploaded | first_review | same_media | no_baseline | checking | ready | unavailable`
+  with `reason`), `jobId` / `wait` / `checkingUntil` while checking, `baseline`, `current`, `changesSource`, `segments` (ids `s1…`,
+  coverage, `coveredBy`, `missingKinds`), `packaging`, `entries` (validity, problems, tight, segments, `nothingDetected` = ❔),
+  `listProblem`, `uncovered` / `uncoveredSegments` / `uncoveredPackaging`, and `held` -- the gate's hold from the manifest on disk.
+- **AC covered by tests:** AC-RC-26 (a draft covering everything answers `uncovered: 0` while `held` stays and a call without the
+  draft is uncovered again), AC-RC-27 (read-only source scan; another channel `CHANNEL_NOT_ACTIVE` for the worker and the core;
+  checking + `jobId`, then the stored result; the wait's outcome table and channel scoping), AC-RC-28 (the same list in the
+  manifest gives `held: null`), AC-RC-18 through the tool, and the negatives of the brief (unknown video, malformed draft, a gap,
+  unavailable reasons, a file that differs from the manifest). AC-RC-29 is stage 4 (the screen).
+- **Decisions:** the §5.5 amendment above; the state set gains `not_required` and `uploaded`; `no_baseline` is a state (not an
+  `unavailable` reason); the plan fields are one object `reviewChanges` (not two flat fields) and appear only while the package is
+  in review for an mp4 change; tool descriptions carry no version numbers (the bump lives in the three constants only).
+- **Version clash:** BL-282 (`feature/bl-282-analytics-by-format`, not merged) also takes Agent 4.32.0 / Producer 1.40.0 and schema
+  130. The second branch to merge renumbers: the three constants (`src/mcp/factory-server.ts`, `src/lib/agent-operations/contracts.ts`,
+  `src/mcp/producer-tools.ts`), their pins in `src/mcp/factory-server.test.ts`, `src/lib/factory-mcp-endpoint/factory-mcp-endpoint.test.ts`,
+  `src/lib/agent-operations/services.test.ts`, `src/mcp/server.test.ts`, `src/lib/producer-mcp-endpoint/producer-mcp-endpoint.test.ts`,
+  and the version lines in `docs/interfaces.md`.

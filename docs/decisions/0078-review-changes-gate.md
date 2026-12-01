@@ -1,7 +1,7 @@
 # 0078. Changes since the owner's last review: detected media changes must carry the agent's comment before the package reaches him
 
-Status: Proposed (BL-281; stages 1–2 -- fingerprints, their job, the comparison, the coverage rule and the hold -- built on the
-branch; agent tools and the screen not yet). The requirement is the
+Status: Proposed (BL-281; stages 1–3 -- fingerprints, their job, the comparison, the coverage rule, the hold, and the agents'
+read-only check tools with the `review_changes` wait target -- built on the branch; the screen not yet). The requirement is the
 owner's (Telegram 2026-12-01, TG 5304/5308, relayed by the coordinator); his answers to the plan's questions (TG 5311, same day,
 `docs/roadmap/plans/REVIEW_CHANGES_PLAN.md` §8) are applied below.
 
@@ -60,7 +60,10 @@ on the one real returned-then-fixed pair with a known answer (V31), one plausibl
 6. **Agents read, never decide.** `factory_/agent_/producer_review_changes_check` (read-only, job-shaped, cached by the SHA-256 pair)
    lists every detected segment with its coverage, every entry with what is wrong with it, and accepts a draft list to test before
    writing the manifest, so the agent comments everything in one pass. A `review_changes` target joins the `*_wait` tools. No MCP
-   path writes the review document (AC-PR-08 holds); no detected change is ever sent as a wake file.
+   path writes the review document (AC-PR-08 holds); no detected change is ever sent as a wake file. (Stage 3: the check answers
+   only about the mp4 bytes the manifest states -- a package folder whose file differs answers `file_differs_from_manifest`, so
+   the agent writes the manifest's new `sha256` first and then checks; it also reports the gate's own `held` from the manifest
+   on disk, which a draft never changes.)
 7. **One ffmpeg place.** The long extraction runs through a new streaming runner in `src/lib/ffmpeg-host/` (low priority, one at a
    time per computer, abortable), never a private `spawn("ffmpeg")`.
 

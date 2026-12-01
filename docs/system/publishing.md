@@ -208,7 +208,7 @@
 - **Перенос:** настройки публикации и очистка локальных копий активного канала — на «Главной» (раздел «Настройки канала», вместе с
   карточкой категории), в «Настройки → Каналы» осталась ссылка-указатель; ссылки «⋯» на «Плане» ведут на `/home#…`.
 
-### 2.9bu Сверка изменений между версиями видео на проверке (BL-281, owner TG 5304/5308/5311, ADR 0078, `docs/roadmap/plans/REVIEW_CHANGES_PLAN.md`) — **этапы 1–2 IMPLEMENTED на ветке** `feature/bl-281-review-changes` (не в dev; инструменты агентов и экран — этапы 3–4)
+### 2.9bu Сверка изменений между версиями видео на проверке (BL-281, owner TG 5304/5308/5311, ADR 0078, `docs/roadmap/plans/REVIEW_CHANGES_PLAN.md`) — **этапы 1–3 IMPLEMENTED на ветке** `feature/bl-281-review-changes` (не в dev; экран — этап 4)
 
 - **Что есть (этапы 1–2):** отпечатки mp4 и фоновое задание, которое их снимает и сравнивает с базой; удержание пакета до
   комментариев агента (коды в скане, экран владельца его не показывает). Инструментов MCP и списка изменений на экране пока нет.
@@ -269,3 +269,21 @@
 - **Чистка (план §5.2):** mp4 хранится, пока его называет ждущий пакет канала с проверкой или он база такого пакета (оба
   обновляют `last_seen_at` каждый проход), и ещё 30 дней; потом удаляются файл, строка и сравнения с ним; снимки манифестов
   старше срока — когда у их mp4 нет строки индекса; файлы без строки — тоже. Только после прохода, прочитавшего все каналы с проверкой, не чаще раза в 6 ч.
+- **Этап 3 — проверка для агентов (только чтение, ADR 0078 §6):** `factory_review_changes_check`, `agent_review_changes_check` (тот
+  же инструмент, свой канал) и `producer_review_changes_check` — одно ядро `src/composition/review-changes-check.ts`
+  (`createReviewChangesCheck`, проводка `createProductionReviewChangesCheck` в `review-changes-production.ts`). Вход `{ channelId,
+  video, changes? }`; черновик `changes` (до 200 записей) проверяется вместо списка манифеста только для этого ответа. Ответ:
+  состояние (`not_required | uploaded | first_review | same_media | no_baseline | checking | ready | unavailable` с причиной),
+  найденные места `s1…` с покрытием, отличия упаковки, разбор каждой записи (ошибки, «плотная», ❔), счётчики и `held` — ответ
+  ворот по манифесту на диске (черновик его не меняет, AC-RC-26). Сравнение берётся из `review_change_diffs` по паре sha, покрытие
+  считается при каждом вызове; ничего не извлекается и не пишется, при `checking` будится задание. Ответ только о байтах
+  манифеста: mp4 в папке пакета с другим размером или хэшем — `unavailable` / `file_differs_from_manifest` (хэш хранится по отметке
+  файла). Ошибки: `CHANNEL_NOT_ACTIVE`, `review_changes_video_not_found`, `package_no_workspace`, `package_workspace_unavailable`,
+  `validation_failed`.
+- **Этап 3 — ожидание:** цель `review_changes` у `factory_wait` / `agent_wait` / `producer_wait` (id — код видео, `channelId`
+  обязателен, опрос 15 с; `src/composition/wait-targets.ts` `reviewChangesOutcome`): `checking` — идёт; `ready`, `first_review`,
+  `same_media` — `succeeded`; `no_baseline`, `unavailable` — `failed`; `uploaded`, `not_required` — сразу `not_in_review`.
+- **Этап 3 — пакет недельного плана:** `reviewChanges { state: uncommented | checking | covered | unavailable, reason?, segments,
+  uncoveredSegments, packagingDifferences, uncoveredPackaging }` — только пока пакет не загружен и на проверке из-за смены mp4
+  (`publishing-plan-progress` `mediaReviewReaderOf` → `reviewChangesSummaryOf`; строки читаются раз на канал через publishing
+  `reviewChangesInputsFor`, тот же вход, что у ворот); в отпечаток слота не входит.
