@@ -1,6 +1,7 @@
 # Analytics split by content format: Shorts / live / regular (BL-282, PRD-REQ-0212)
 
-**Status: STAGE 1 IMPLEMENTED on branch `feature/bl-282-analytics-by-format` (not merged); stage 0 plan + acceptance criteria, live probe §2.1.** Owner requirement TG 2809
+**Status: STAGES 1 AND 2 IMPLEMENTED on branch `feature/bl-282-analytics-by-format` (not merged; released together ~10.12, owner TG 5316);
+stage 0 plan + acceptance criteria, live probe §2.1.** Owner requirement TG 2809
 (2026-12-01), relayed by the Producer as PRD-REQ-0212. Target: stage 1 live by ~05.12, stage 2 by ~10.12.
 
 Requirement in one line: Shorts, live streams (with their replays) and regular long videos never appear as one mixed number,
@@ -185,6 +186,30 @@ not share the new data: each device labels its own videos and collects its own p
   number. The three stored-data reads (breakdowns, search terms, suggested sources) carry `contentFormat` per video in stage 1; their
   filter / `byFormat` are left for stage 2. The CLI is unchanged (its analytics commands carry no new options yet).
 
+### 3.7b Stage 2 as built (deviations, 2026-12-01)
+
+- **Versions:** stage 1's Agent API 4.32.0 / Producer API 1.40.0 were not released, so stage 2 folds into them (one bump for the whole
+  feature, released together) instead of 4.33.0 / 1.41.0.
+- **Review of stage 1 (coordinator, 2026-12-01):** the format step runs after the run is marked and recorded; each request has a 30 s
+  timeout; the backfill reads at most 2 one-year pieces per run, newest first (**AC7 amended**: 3 pieces take two runs); a filtered
+  answer's `unknownFormatVideos` is counted before the filter; the channel-level count holds only labelable videos (public/unlisted, not
+  upcoming, not removed); a filtered channel query keeps the live fallback and passes `analytics_reads_disabled` /
+  `youtube_quota_exceeded` through (`formatCoverage.errorCode` without a filter); under a filter an unreadable label store is
+  `content_format_unavailable`; video analytics reads labels from `listVideoContentFormats` like Reach.
+- **Portfolio:** per-format analytics figures sum the per-format days stored inside the range's covered days (`formatCoverage`
+  { daysInRange, daysCovered, coveredRanges }); no covered day -> null. They can differ from the all-formats `analytics` figures when the
+  range is only partly covered.
+- **Milestones:** "per-format blocks" are `byFormat` sums of the collected windows' views and watch minutes per milestone (no averages).
+- **Comparable videos:** also `byFormat` (candidate counts before the format filter) and `excludedForMissingData.format`.
+- **Weekly report:** `reportFormatVersion` stays 1 (the new fields are optional); top 5 per format inside `byFormat`.
+- **Stored reads:** the filter needs `videoIds` (the channel form is all formats until stage 3: `byFormat: null`, reason
+  `not_collected_per_format`; a filter there is a validation error).
+- **UI:** the metric cards stay as the labelled all-formats totals that select the metric; the charts below default to the per-format
+  small multiples. Traffic sources per format come from the Reporting rows (new local route `reach/traffic-sources`); the Analytics
+  channel traffic card stays all formats, now titled so.
+- **Not built:** `agent_query_channel_breakdown` with `contentFormat` (a live, unprobed shape; left for a later item); the CLI gains no
+  new options.
+
 ### 3.8 ADR
 
 No new ADR: no new writer, gateway or role. Stage 1 adds **ADR 0034 Amendment 11** (one paragraph, the precedent for each new stored
@@ -215,7 +240,7 @@ dataset the Producer reads): content format as a read dimension, both sources, n
 6. Docs: `docs/system/analytics.md` + `docs/architecture/analytics.md` new section, SYSTEM_MAP / ARCHITECTURE index rows, the risk of
    §3.7 and the live-probe risk in `TECHNICAL_DEBT.md`, ADR 0034 Amendment 11, release notes of both API versions, ROADMAP_STATUS.
 
-### Stage 2, ~10.12: UI, portfolio, milestones, comparable, weekly report (Agent API 4.33.0, Producer API 1.41.0, next free at merge)
+### Stage 2, ~10.12: UI, portfolio, milestones, comparable, weekly report (folded into Agent API 4.32.0, Producer API 1.40.0, §3.7b)
 
 - **UI** (Analytics section, from stored data only): Overview shows one chart per format for views, watch time and subscribers,
   separate by default; the total is its own chart labelled "All formats". Content: impressions / CTR and traffic sources per format (both
@@ -272,7 +297,8 @@ Values below are written by hand from the request and the documentation, not fro
    `shorts` and `live` are present with zero figures for the covered days, `unknownFormatVideos = 0`; no error. Days not collected per format -> `null` figures and
    `formatCoverage` listing the covered days, never zero.
 7. Backfill: a channel with stored `channel_metrics_daily` and no per-format days gets the ranged per-format request(s) in one run
-   (count = number of 1-year pieces); the next run asks only the normal daily range. 250 unlabelled videos -> 100, 100, 50 requests
+   (count = number of 1-year pieces; amended 2026-12-01: at most 2 pieces per run, newest first, §3.7b); the run after the last piece
+   asks only the normal daily range. 250 unlabelled videos -> 100, 100, 50 requests
    over three runs, then none.
 8. This work adds no gateway call on page open or to a stored-data tool: with a fake gateway, opening the Analytics page and
    calling each stored-data tool records the same number of calls before and after the change (the existing live Audience breakdown

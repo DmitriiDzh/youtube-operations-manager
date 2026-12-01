@@ -111,7 +111,8 @@
 // "10"), read with the video's duration by the same videos.list, plus a category backfill of up to 4 units per channel per collection;
 // null = not captured. As Agent API 4.31.0. Additive.
 // 1.40.0 (BL-282, PRD-REQ-0212, owner TG 2809): content format on video rows and the contentFormat filter / byFormat on the channel analytics,
-// reach, Reporting traffic sources and video analytics reads -- as Agent API 4.32.0. Additive.
+// reach, Reporting traffic sources and video analytics reads -- as Agent API 4.32.0; stage 2 (same version): byFormat / formatCoverage
+// in producer_portfolio_overview, contentFormat filter + per-upload format + byFormat in producer_upload_milestones. Additive.
 export const PRODUCER_API_VERSION = "1.40.0";
 
 /** The channel agent's READ tools the Producer gets; each call names its channel and runs in that channel's agent scope. */

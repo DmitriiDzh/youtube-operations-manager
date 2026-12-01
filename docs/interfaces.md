@@ -571,6 +571,22 @@ Key MCP tools:
     `agent_get_video_context` metadata, `agent_get_video_milestones` rows, `agent_query_video_analytics` rows and the `videos` of the three
     stored-data reads; `contentFormat` filter + `byFormat` + `unknownFormatVideos` on `agent_query_channel_reach`,
     `agent_get_reporting_traffic_sources` and `agent_query_video_analytics` (`docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md`).
+    With `contentFormat`, the stored per-format days answer when they cover the period, otherwise ONE live `day,creatorContentType` read
+    (also without `refresh`); a live read refused because reads are off or the quota is spent fails with `analytics_reads_disabled` /
+    `youtube_quota_exceeded` (without a filter: `formatCoverage.errorCode`). Every filtered answer's `unknownFormatVideos` is counted
+    before the filter; the channel-level count holds only videos that can be labelled (public/unlisted, not upcoming, not removed).
+    **Stage 2 (same versions, released together):** `producer_portfolio_overview` rows add `byFormat` { shorts|live|regular|unknown:
+    { views, watchMinutes, subscribersGained, subscribersLost, impressions, ctr, uploads } } | null, `formatCoverage` { daysInRange,
+    daysCovered, coveredRanges } | null and `unknownFormatVideos`; `producer_upload_milestones` takes an optional `contentFormat`, each
+    upload carries `contentFormat`, each channel `byFormat` { videos, milestones: [{ milestoneDays, collected, views,
+    estimatedMinutesWatched }] } (sums of collected windows) and `unknownFormatVideos`; `agent_get_video_milestones` the same filter,
+    `byFormat` and `unknownFormatVideos`; `agent_find_comparable_videos` defaults to the anchor's format (`contentFormat` overrides; an
+    unknown anchor: `formatApplied: null` + `warnings`) and adds `contentFormat` on anchor and candidates, `formatSource`, `byFormat`
+    { candidates }, `unknownFormatVideos`, `excludedForMissingData.format`; new weekly reports (`analytics_weekly_report_get` / `_list`)
+    add `byFormat` { syncedVideoTotals, previousWeekTotals, channelTotals|null, previousWeekChannelTotals|null, topContent } and
+    `unknownFormatVideos` (older reports unchanged, without them); `agent_get_stored_breakdowns` / `_search_terms` / `_suggested_sources`
+    with `videoIds` take `contentFormat` and add `byFormat` (videos and summed rows per format) and `unknownFormatVideos`; their channel
+    form answers `byFormat: null`, `byFormatReason: "not_collected_per_format"` and refuses `contentFormat` (validation).
   - `agent_get_video_milestones` (BL-166, Agent API 3.9.0, `docs/roadmap/plans/VIDEO_MILESTONES_PLAN.md`) — `{ channelId, videoIds? (1-50),
     milestone? (7 | 28), credentialRef? }` → `{ channelId, milestones: [{ videoId, milestoneDays, windowStart, windowEnd, status
     (collected | retry | failed), attempts, lastError, collectedAt, durationSeconds, totals: { views, estimatedMinutesWatched,

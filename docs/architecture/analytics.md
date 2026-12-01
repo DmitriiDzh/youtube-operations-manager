@@ -737,7 +737,7 @@ stages. Stage 1 collects and measures. Stage 2 would show provisional values, an
   - Each day comes with its file's `createTime` and lag.
   - It is a local read; `state` is the traffic-source job's.
 
-## 53. Analytics split by content format (BL-282 stage 1, `docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md`)
+## 53. Analytics split by content format (BL-282 stages 1-2, `docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md`)
 
 - **Owner module:** `src/lib/content-format/` (pure, no imports): `ContentFormat`, `contentFormatFromRaw` (case-insensitive; only the
   on-demand value is `regular`; `creatorContentTypeUnspecified`, STORY and anything unknown are `null`), `labelVideoContentFormat`
@@ -747,11 +747,24 @@ stages. Stage 1 collects and measures. Stage 2 would show provisional values, an
 - **Two sources:** channel totals per raw `creatorContentType` (`channel_format_metrics_daily`, raw value stored, mapped on read;
   `channel_format_coverage` records each range read, because YouTube omits zero rows) and the per-video label on `videos` (v130).
   Per-video data is split by joining to the label when read; no stored row is rewritten.
-- **Collection:** only inside `collectMetrics`, after the existing per-video and channel collection, never throwing
-  (`content-format-collection.ts`): the window's per-format read, then once the uncovered older stored days in pieces of at most 365
-  days, then labels. All reads use the existing `queryChannelBreakdownReport` through the read gateway (no new gateway function).
+- **Collection:** only inside `collectMetrics`, AFTER the run is marked collected and recorded (a slow, hung or interrupted step changes
+  nothing already stored), never throwing (`content-format-collection.ts`): the window's per-format read, then the uncovered older stored
+  days in pieces of at most 365 days, at most 2 pieces per run, newest first, then labels; each request gives up after 30 s. All reads use the existing `queryChannelBreakdownReport` through the read gateway (no new gateway function).
 - **Reads:** `getChannelFormatOverview` answers from stored days when they cover the period (days outside the stored all-formats range
   need no per-format read), else one live request only when the caller allows it (`agent_query_channel_analytics` allows it only on its
   own live path or with a `contentFormat` filter), else `unavailable` with a reason. The Overview page's live read and every stored-data
   read make no new call (tested, criterion 8).
 - **Device-local:** neither table is in the snapshot or the analytics sharing file (`formatVersion: 1` stays as is; RISK-163).
+- **Unknown counts:** a filtered answer's `unknownFormatVideos` is counted before the filter (it says what the answer may miss); the
+  channel-level count holds only videos that can be labelled (`countUnlabelledVideos`: public/unlisted, not upcoming, not removed).
+  Under a filter an unreadable label store is `content_format_unavailable`; a filtered channel query keeps the one live fallback when
+  stored days do not cover the period and passes `analytics_reads_disabled` / `youtube_quota_exceeded` through.
+- **Stage 2 readers:** the portfolio sums stored per-format channel days over the covered days of the range (`formatCoverage`; no covered
+  day -> null figures), Reach by label and uploads by label; milestone groups (`summarizeMilestonesByFormat`, both milestone tools) sum
+  collected windows per format; comparable videos default to the anchor's format; a new weekly report stores `byFormat` (reports stay
+  `reportFormatVersion: 1`, the fields are optional, old rows are never recomputed; reports are not in the sharing file); the three stored
+  reads split their videos form by label (`groupByContentFormat`) and answer `byFormat: null` for the channel form (stage 3).
+- **UI:** the Overview's default view is one small-multiple chart per format (`format-charts.tsx`, single series each, one hue, the title
+  names it); the all-formats line is a separate, labelled view. Its data rides in the overview route's answer (`formats`), read with
+  `allowLive` only on the explicit refresh, so page open adds no YouTube call (AC8); per-format impressions / CTR and traffic sources are
+  local reads of the stored Reporting rows.

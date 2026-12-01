@@ -154,4 +154,6 @@ every channel's reads without a worker per channel, and nothing else.
   (`videos.content_format`, from the same dimension or a broadcast this app ran), joined on read.
 - Both are own-channel Analytics reads through the read gateway during the existing collection (III.E.4.b, device-local); the labelled
   all-formats totals stay in every answer.
+- Stage 2 (same versions): `producer_portfolio_overview` and `producer_upload_milestones` gain per-format blocks (`byFormat`) from the
+  same stored data; `producer_upload_milestones` an optional `contentFormat` filter. Still local reads only.
 - **Not changed:** no new tool, writer, gateway, role or permission; the closed list of channel tools and the per-call channel scope.
