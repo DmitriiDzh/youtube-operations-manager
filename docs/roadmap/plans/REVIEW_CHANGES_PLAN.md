@@ -1,7 +1,7 @@
 # Changes since the owner's last review (BL-281, ADR 0078 draft)
 
-Owner: Telegram 2026-12-01, TG 5304/5308 (relayed by the coordinator). Stage 0 (this document, the spike and the ADR draft) only;
-nothing is built. Builds on `PACKAGE_REVIEW_PLAN.md` (BL-257/BL-275: «Видео на проверку», timed comments, issues, `reviewReplies`)
+Owner: Telegram 2026-12-01, TG 5304/5308 (relayed by the coordinator); the §8 questions answered in TG 5311 (same day) and applied
+below. Stage 1 (§6) is built on the branch: the ffmpeg streaming runner, `media-fingerprints` and the fingerprint job (§10). Builds on `PACKAGE_REVIEW_PLAN.md` (BL-257/BL-275: «Видео на проверку», timed comments, issues, `reviewReplies`)
 and `MEDIA_GATE_PLAN.md` (BL-265: the gate covers the media only).
 
 ## 1. Requirement (owner's words, paraphrased by the coordinator)
@@ -14,8 +14,9 @@ jump to, like his comments, each with the agent's comment on what was changed th
 2. the program finds changed segments itself (per-second picture and sound fingerprints, no LLM, no tokens), with whole-video shift
    detection (3 s inserted at the start must not mark everything changed).
 
-Hard rule: **no bare system marks** -- every detected change must be covered by an agent comment. Promised to the owner: while any
-detected change is not covered, the video does not reach his review («ждёт комментариев агента»); the agent gets a read-only check that
+Hard rule: **no bare system marks** -- every detected change must be covered by an agent comment. Promised to the owner (TG 5311
+answer 1): while any detected change is not covered, the video does not reach his review at all -- not listed for him, not counted,
+no bell («ждёт комментариев агента» is the agent's state, not a list the owner sees), and he does not decide on it; the agent gets a read-only check that
 lists the uncovered places so it comments everything in one pass. Coverage is computed by the program, never asserted by the agent; one
 blanket 0:00–end comment does not count. Detected changes are never sent to agents as wake files.
 
@@ -82,18 +83,17 @@ picture at the source frame rate (30 fps), because 10 fps fails on shifts that a
   a shoe outline) has no surviving baseline to test; the patch moves of §3.3 are the stand-in.
 - **Verdict:** robust enough for the hold on this channel's renders -- zero false segments on every pair at the chosen format and
   thresholds, every synthetic edit above the floor found, shifts and cuts reported as single timing points. The promise depends on the
-  floor (§8 Q4) and on fingerprinting before the factory overwrites the mp4 (§2.1).
+  floor (accepted by the owner, §8 answer 4) and on fingerprinting before the factory overwrites the mp4 (§2.1).
 
-### 2.3 C. Packaging changes and ADR 0072
+### 2.3 C. Packaging changes and ADR 0072 (owner TG 5311 answer 3)
 
-ADR 0072 made the gate media-only: a packaging-only re-package never needs or resets an approval, so it never returns for review.
-Proposed and drafted in ADR 0078 §4: **only mp4 segments hold the package.** When a package is under review for a media change, title,
-description, tags, thumbnail, translations and caption files that differ from the baseline version are listed in a separate untimed
-block «Упаковка тоже изменилась» (with the agent's entry when there is one, area `packaging`), never as timeline marks, and never hold.
-This does not contradict ADR 0070/0072 (no gate on packaging; the approval still covers the media). Caveat for the owner (§8 Q3): an
-uncommented packaging difference is still a "system" line in that block -- the owner's no-bare-marks rule is honoured for the
-timeline, and the packaging block can either be required-to-be-commented but non-holding, or hold too. Showing packaging differences
-needs a snapshot of the baseline's packaging fields (stored with the fingerprint index row; the old manifest is overwritten too).
+ADR 0072 made the gate media-only: a packaging-only re-package never needs or resets an approval, so it **never returns for review**;
+this stays (ADR 0078 §4 says so). When a package is under review **because its mp4 changed**, title, description, tags, thumbnail,
+translations and caption files that differ from the baseline version are listed in their own untimed list «Упаковка тоже изменилась»
+(never timeline marks, no timecodes). **Each needs an agent comment** (a `packaging` entry naming the field); an uncommented packaging
+difference holds the package exactly like an uncommented mp4 segment. Showing and checking them needs a snapshot of the baseline's
+packaging fields, captured by the stage 1 job when it first sees a package (`media_fingerprint_sources.packaging_json`; the old
+manifest is overwritten too).
 
 ## 3. Spike details
 
@@ -141,7 +141,9 @@ is 0, so 10 fps is exact there).
 
 ## 4. Contract: the manifest field `reviewChanges`
 
-`yt-release-package/2` gains an optional array written by whoever re-packages after an owner decision:
+`yt-release-package/2` gains an optional array written by whoever re-packages after an owner decision. **The list is the primary
+record of what changed** (owner TG 5311 answer 5): the agent adds an entry at the moment it makes each edit; the program's detection
+is the cross-check that nothing was left out. The contract text in the interfaces docs (stage 3) says so in these words.
 
 ```json
 "reviewChanges": [
@@ -197,14 +199,17 @@ is 0, so 10 fps is exact there).
 For a package the gate would mark `owner_review_pending` (gate on, not uploaded, no other problem, no standing decision for its media):
 1. Baseline = the latest gate decision (approved/returned) of this video (code or recode alias) whose media key differs from the
    package's. None → no hold (first review). Its mp4 sha: the decision's `videoSha256`, else the sources map by its `manifestSha256`.
-2. Baseline fingerprint not `ready` (missing, failed, other computer) → «сверка недоступна» (`no_baseline`), no hold.
+2. Baseline fingerprint not `ready` (missing, failed, other computer) → the video is shown with the visible error «сверка недоступна»
+   (`no_baseline`), no hold (owner TG 5311 answer 2).
 3. Current fingerprint or diff not ready → `owner_review_changes_checking` while it is queued/running and less than 60 minutes old
    since the package was first seen with this sha; failed or older → «сверка недоступна» (`check_failed` / `check_timeout`), no hold.
-4. Diff ready → coverage (§5.4). Any uncovered segment → `owner_review_changes_uncommented` `{ uncovered, segments }`; none →
-   `owner_review_pending` as today.
+4. Diff ready → coverage (§5.4). Any uncovered mp4 segment **or uncovered packaging difference** (§2.3) →
+   `owner_review_changes_uncommented` `{ uncovered, segments }`; none → `owner_review_pending` as today.
 - Both new codes: `not_ready` everywhere `owner_review_pending` is (plan, automatic upload, queue add, upload approval, runner
   re-check); listed in `OWNER_REVIEW_PROBLEM_CODES`; **not** in `view().waiting`, the bell or the Media badge; no wake file.
-- The owner can still open a held package (shown under «Ждёт комментариев агента», muted) -- whether he may also decide on it is Q1.
+- A held package does not appear for the owner at all (TG 5311 answer 1): not in his review list, not counted, no bell; he cannot
+  decide on it from the review screen (the decide route refuses a held package). Only the agents' check tool and the plan's
+  problem code show it.
 
 ### 5.4 Coverage rule (program-computed)
 A detected segment S is covered when at least one well-formed timed entry E satisfies all of:
@@ -214,7 +219,10 @@ A detected segment S is covered when at least one well-formed timed entry E sati
 - **tight:** E is at most 30 s long, or at least 25 % of `[E.from, E.to]` is detected change (union of segments, a timing point counts
   1 s). A 0:00–end comment on a video with 26 s of change in 927 s (2.8 %) covers nothing; the factory's real "8:00–14:30 explanations
   moved to the plain background" covers its range when most of it changed.
-Entries with no detected segment under them are shown as ❔ («программа здесь изменений не нашла») and never hold.
+Every well-formed timed entry is a flag on the owner's timeline at its time with its comment (owner TG 5311 answer 4), whether or not
+the program found a change there; one with no detected segment under it carries ❔ («программа здесь изменений не нашла») and never
+holds. Faint changes below the sensitivity floor (§2.2) reach the owner only through these entries, which the owner accepted.
+Packaging differences (§2.3) are covered by a `packaging` entry whose `fields` names the differing field; they are never flags.
 
 ### 5.5 Agent tools (read-only; contracts only, AGENTS.md §B)
 - `factory_review_changes_check` (Factory API), `agent_review_changes_check` (Agent API, own channel, pinned deps),
@@ -231,12 +239,12 @@ Entries with no detected segment under them are shown as ❔ («программ
 
 ### 5.6 Review screen
 - Second flag colour on the timeline for changes (amber; the owner's issues stay violet); a range shows as a band.
-- List «Изменения с прошлой проверки»: ✅ detected and commented (time range, areas, the agent's text, linked issues); ⚠️ detected,
-  not commented (visible only on a held package the owner opens, or when coverage is not computed); ❔ the agent described a change the
-  program did not find; banner «сверка недоступна: <причина>» / «сверка идёт…».
+- List «Изменения с прошлой проверки»: ✅ detected and commented (time range, areas, the agent's text, linked issues); ❔ the agent
+  described a change the program did not find (still a flag); banner «сверка недоступна: <причина>». No ⚠️ row: an uncommented change
+  holds the video, so the owner never sees one (TG 5311 answer 1).
 - «Следующее изменение» (seek to the next segment start, paused) and «Только изменения» (play each segment with 2 s before and after,
   skipping the rest); phone width works (AC-PR-15).
-- «Упаковка тоже изменилась»: field, before → after (short), agent text.
+- «Упаковка тоже изменилась»: field, before → after (short), agent text; no timecodes.
 - Every text in `src/lib/ui-text/locales/en|ru/` (BL-152).
 
 ### 5.7 Which computer computes
@@ -247,9 +255,11 @@ uploads run on the Mac, which holds.
 ## 6. Stages (one branch `feature/bl-281-review-changes`, one merge on the owner's yes)
 
 1. `ffmpeg-host` streaming runner; `media-fingerprints` (extract, format v1, store, compare) with the stage-0 cases as fixtures
-   (short synthetic clips generated in tests, never the owner's files); schema 130.
-2. Background worker + baseline lookup + hold codes in the scan; `reviewChanges` read and coverage rule in package-reviews; alerts
-   exclude the hold.
+   (short synthetic clips generated in tests, never the owner's files); schema 130; the background fingerprint job (which packages,
+   one extraction at a time, the stamp rule, the baseline packaging snapshot) and its nudge on the owner's decision (moved here from
+   stage 2 by the coordinator's stage 1 brief).
+2. Baseline lookup, the diff job and hold codes in the scan; `reviewChanges` read and coverage rule (mp4 segments and packaging
+   differences) in package-reviews; alerts exclude the hold; the held package hidden from the owner.
 3. Agent tools, wait target, plan package fields, API bumps, interfaces docs.
 4. Review screen (flags, list, next/only-changes, packaging block), texts en/ru.
 5. Docs (SYSTEM_MAP 2.9bl, ARCHITECTURE BL-281 row, publishing system/architecture, persistence schema, interfaces, TECHNICAL_DEBT:
@@ -280,7 +290,8 @@ Baseline and hold (package-reviews + composition, with fake stores):
   «сверка недоступна» with the reason, `owner_review_pending` as today.
 - AC-RC-10 Same media as the standing decision (incl. a BL-263 recode alias with identical bytes) → no comparison, no hold.
 - AC-RC-11 A detected segment not covered → `owner_review_changes_uncommented`, package `not_ready` in plan, automatic upload, queue
-  add, upload approval and runner re-check; not counted in `waiting`, the bell or the badge; no wake file written.
+  add, upload approval and runner re-check; not in the owner's review list, not counted in `waiting`, the bell or the badge, the
+  decide route refuses it; no wake file written (TG 5311 answer 1).
 - AC-RC-12 All segments covered → `owner_review_pending`, counted as waiting exactly as today; the owner's approval alone makes it ready.
 - AC-RC-13 Comparison running → `owner_review_changes_checking` (not waiting); after 60 min or on failure → unavailable, no hold.
 - AC-RC-14 An approved package whose mp4 changed before upload → pending again, compared against the approved mp4.
@@ -297,7 +308,8 @@ Coverage (pure rule, hand-written cases):
 - AC-RC-21 A long entry over a long real change (≥ 25 % of its range detected) → covers it.
 - AC-RC-22 Sound-only segment with a `picture`-only entry → uncovered; with `sound` → covered.
 - AC-RC-23 Timing point (cut) at 8:23 covered by a point entry at 8:23 `timing` (±1 s).
-- AC-RC-24 An agent entry with no detected segment under it (e.g. a colour change below the sensitivity floor) → ❔, never holds.
+- AC-RC-24 An agent entry with no detected segment under it (e.g. a colour change below the sensitivity floor) → a timeline flag at
+  its time with its comment and ❔, never holds (TG 5311 answer 4).
 - AC-RC-25 `reviewReplies` alone (with `atSeconds`) never cover a segment.
 - AC-RC-26 Coverage is recomputed from the manifest on disk; nothing the agent sends to a tool can mark a segment covered in the gate
   (the tool's `changes` draft affects only that call's answer).
@@ -307,35 +319,47 @@ Tools and screen:
   next call; `review_changes` wait returns on the final state.
 - AC-RC-28 A draft `changes` with all segments covered answers `uncovered: 0`; the same draft written into the manifest releases the
   hold on the next scan.
-- AC-RC-29 The screen lists ✅/⚠️/❔ rows with times; a click seeks there paused; «Следующее изменение» walks segments in order;
+- AC-RC-29 The screen lists ✅/❔ rows with times (every timed entry is a flag); a click seeks there paused; «Следующее изменение» walks segments in order;
   «Только изменения» plays only the segments (±2 s); works at < 768 px; texts exist in every UI language.
-- AC-RC-30 Packaging differences appear only in the untimed block and never hold (ADR 0072).
+- AC-RC-30 Packaging differences appear only in the untimed list (no timecodes, no flags). On a package in review for an mp4 change
+  an uncommented packaging difference holds it (`owner_review_changes_uncommented`) and a `packaging` entry naming the field covers
+  it; a packaging-only re-package never returns for review at all (ADR 0072 unchanged) (TG 5311 answer 3).
 - AC-RC-31 A package of a gate-off channel is never fingerprinted and never held.
 - AC-RC-32 Detected changes never appear in a wake file; the Producer's existing review wake files are byte-identical.
+Added in stage 1 (from the stage 0 risks, §9):
+- AC-RC-33 A change at the very end (the last seconds replaced, or the ending trimmed or extended) is reported: a replaced ending as a
+  segment, a trimmed or extended ending as a timing point at the new end with `removedSeconds` / `insertedSeconds`.
+- AC-RC-34 A pair whose frame rates differ (e.g. 30 vs 25 fps) is not compared: `compare` answers unavailable `frame_rate_differs`,
+  never segments.
+- AC-RC-35 A cut inside a stretch of identical frames and silence is reported as one timing change whose range spans the stretch where
+  the cut cannot be placed (so an honest agent entry anywhere in it overlaps), never as a point seconds away from it.
+- AC-RC-36 The fingerprint job takes only packages of gate-on channels that are not uploaded and state a `sha256`, hashes the file
+  itself and fingerprints it only when the hash is the stated one; one extraction at a time per computer; the owner's decision on a
+  channel moves its packages to the front; a failure is recorded and retried a bounded number of times; nothing it writes leaves the
+  computer.
 
-## 8. Open questions for the owner (plain words, with the default)
+## 8. Owner answers (TG 5311, 2026-12-01)
 
-- Q1. Пока агент не прокомментировал все изменения, видео стоит в «Ждёт комментариев агента». Вы сами можете его открыть — разрешить
-  вам при этом одобрить или вернуть его, не дожидаясь комментариев? **По умолчанию: да, можно** (решаете всегда вы).
-- Q2. Если программе не удалось сравнить (нет старой версии, ошибка, дольше часа) — показывать видео вам сразу с пометкой «сверка
-  недоступна»? **По умолчанию: да, не задерживать.**
-- Q3. Изменения упаковки (название, описание, теги, обложка, переводы, субтитры-файлы) — показывать отдельным списком без отметок
-  на шкале и не задерживать видео? **По умолчанию: да.** Требовать ли на них комментарий агента (без задержки)? **По умолчанию: нет.**
-- Q4. Программа может не заметить очень слабые правки: еле видное изменение яркости или цвета всего кадра (около 3 %), крошечную
-  бледную деталь (меньше примерно 40×40 точек при слабом контрасте), что-то короче 0,3 с, тихую замену звука. Такие места покажет
-  только комментарий агента (со значком ❔ «программа здесь изменений не нашла»). Устраивает? **По умолчанию: да.**
-- Q5. Второй компьютер: лежат ли на нём те же папки с видео? Если нет — там сверка будет «недоступна». **По умолчанию: сверяет Mac.**
+1. A video reaches the owner's review only when every detected change has an agent comment; until then it is held and does not
+   appear for him at all (not counted, no bell). He does not decide on an uncommented video (§5.3).
+2. Comparison failed or unavailable → the video is shown with the visible error «сверка недоступна», not held (§5.3).
+3. Packaging/text changes: their own list without timecodes; each needs an agent comment; uncommented ones hold a video in review
+   for an mp4 change; a packaging-only re-package still never returns for review (§2.3, ADR 0072 unchanged).
+4. Every timed agent entry is a timeline flag with its time and comment, also where the program found nothing (❔); faint misses are
+   acceptable only through these entries (§5.4).
+5. The agent tags each change when it makes it: the manifest list is the primary record, the detection the cross-check (§4).
+   Q5 (the second computer) was not asked again: the default stands -- the computer that sees the package files compares (§5.7).
 
 ## 9. Risks
 - The hold fails open (by design) -- recorded in ADR 0078 §2; TECHNICAL_DEBT entry in stage 5.
 - Sensitivity floor (§2.2, §3.4): a whole-frame brightness or colour change of a few percent, a tiny low-contrast edit, or a
   quiet sound change can pass undetected; the agent's own list still shows it (❔).
 - Timing points in still, silent stretches: where frames and sound are identical for seconds, the alignment cannot tell where in the
-  stretch a cut happened, so the reported point may sit seconds from the agent's honest time and his ±1 s entry would miss. Untested
-  (AC-RC-07/23); stage 1 either widens the tolerance to the whole identical stretch or reports the point as a range.
+  stretch a cut happened. Decided in stage 1: the timing change is reported as a range over the stretch where both offsets fit
+  (AC-RC-35), so the ±1 s overlap rule still meets an honest entry.
 - Frame rate: the format assumes constant-frame-rate renders. A pair with different rates (30 vs 60 fps) or a variable-rate file is
   sampled at the lower rate with sub-frame residuals (the 10 fps failure of §3.3); stage 1 reports such a pair as «сверка недоступна»
-  (`frame_rate_differs`) rather than risk false segments. Picture above 30 fps is sampled at 30.
+  (`frame_rate_differs`, AC-RC-34) rather than risk false segments. Picture above 30 fps is sampled at 30.
 - Per-hour figures are extrapolated from 15.5-minute files; the offset voting grows with the product of the two lengths.
 - Camera footage and heavy grain were not measured (no gated channel has them); thresholds are format-versioned for retuning.
 - CPU and disk on the Mac: ≈ 7 min of background decoding and ≈ 17 MB per hour of video; one job at a time, low priority.

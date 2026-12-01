@@ -1,8 +1,8 @@
 # 0078. Changes since the owner's last review: detected media changes must carry the agent's comment before the package reaches him
 
-Status: Proposed (stage 0 draft, BL-281; nothing is built). The requirement is the owner's (Telegram 2026-12-01, TG 5304/5308,
-relayed by the coordinator). The coordinator promised him the hold («ждёт комментариев агента») and the pre-submit check; the open
-questions in `docs/roadmap/plans/REVIEW_CHANGES_PLAN.md` §8 go to him before stage 1.
+Status: Proposed (BL-281; stage 1 -- fingerprints and their job -- built on the branch, the hold not yet). The requirement is the
+owner's (Telegram 2026-12-01, TG 5304/5308, relayed by the coordinator); his answers to the plan's questions (TG 5311, same day,
+`docs/roadmap/plans/REVIEW_CHANGES_PLAN.md` §8) are applied below.
 
 **Date:** 2026-12-01.
 - **Plan:** `docs/roadmap/plans/REVIEW_CHANGES_PLAN.md`, acceptance AC-RC-01..32. Backlog BL-281.
@@ -29,21 +29,27 @@ on the one real returned-then-fixed pair with a known answer (V31), one plausibl
    not uploaded, has no other problem and whose media has no standing decision (today `owner_review_pending`) is first held by
    `owner_review_changes_uncommented` while a change the program detected since the owner's last gate decision on this video is not
    covered by a well-formed agent entry in the manifest, or by `owner_review_changes_checking` while the comparison is still running
-   (bounded, plan §5.3). Both codes keep the package `not_ready` exactly like `owner_review_pending`; neither is counted in the
-   owner's waiting number, bell or Media badge, and neither writes a wake file. When the hold ends the package is
+   (bounded, plan §5.3). Both codes keep the package `not_ready` exactly like `owner_review_pending`. A held package does not reach
+   the owner at all (TG 5311 answer 1): it is not in his review list, not counted in his waiting number, bell or Media badge, he
+   does not decide on it, and no wake file is written. When the hold ends the package is
    `owner_review_pending` as today: only the owner's approval makes it ready (ADR 0070 §2 and ADR 0072 §1 unchanged).
 2. **The hold fails open, the approval does not.** No baseline (first review, a decision on media this computer never fingerprinted,
    a legacy manifest-only decision with no known mp4, the file missing) or a comparison that failed or ran past its bound shows the
-   owner «сверка недоступна» with the reason and does not hold the package. This is deliberate: the hold is a promise about what the
+   owner the video with the visible error «сверка недоступна» and the reason, and does not hold it (TG 5311 answer 2). This is deliberate: the hold is a promise about what the
    owner sees first, not a safety gate; the approval stays fail-closed (AC-PR-07).
 3. **Coverage is computed by the program, never asserted by the agent.** The manifest field `reviewChanges` (plan §4) is read
    strictly for coverage: a malformed entry covers nothing; an entry covers a detected segment only when its time range overlaps it
    (±1 s), its areas fit the segment's kind, and the entry is tight (at most 30 s long, or at least 25 % of its range is detected
    change), so one blanket 0:00–end comment does not count. The field is otherwise read leniently (never a package problem by itself),
    like `reviewReplies`. Agent replies to issues (`reviewReplies`) do not count as coverage: they have a moment, not a range.
-4. **Only the media gates.** Title, description, tags, thumbnail, translations and caption files are shown as a separate, untimed
-   «упаковка тоже изменилась» block (with the agent's entry when he wrote one, area `packaging`) and never hold the package (ADR 0072:
-   packaging neither needs nor resets an approval; a packaging-only re-package never returns for review at all).
+   **The agent's list is the primary record** (TG 5311 answer 5): the agent adds an entry when it makes each edit; the detection is
+   the cross-check. Every well-formed timed entry is a flag on the owner's timeline at its time, also where nothing was detected (❔,
+   TG 5311 answer 4); changes below the detection floor reach the owner only this way.
+4. **Only an mp4 change brings a package back; its packaging differences then need comments too** (TG 5311 answer 3). ADR 0072 is
+   unchanged: packaging neither needs nor resets an approval, and **a packaging-only re-package never returns for review**. When a
+   package is in review because its mp4 changed, title, description, tags, thumbnail, translations and caption files that differ
+   from the baseline are shown as their own untimed list «упаковка тоже изменилась» (no timecodes, no flags); each needs an agent
+   entry (area `packaging` naming the field), and an uncommented one holds the package like an uncommented mp4 segment.
 5. **Fingerprints are local, keyed by the mp4's SHA-256, and bound to the bytes.** Taken in the background when a package of a gated
    channel is first seen waiting, and queued first when the owner decides (an approval already hashes this computer's mp4 against the
    manifest's `sha256`; a return only records the stated `sha256` without hashing, so the job itself checks that the file hashes to
@@ -84,4 +90,4 @@ on the one real returned-then-fixed pair with a known answer (V31), one plausibl
 
 Schema 130 adds device-local tables only (additive). The manifest field is optional and additive (`yt-release-package/2`); a build
 without this feature ignores it and does not hold. Both computers update together; a computer without the fingerprints shows
-«сверка недоступна» and does not hold (plan §8 Q5).
+«сверка недоступна» and does not hold (plan §5.7).
