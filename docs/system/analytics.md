@@ -92,3 +92,32 @@
       Хельсинки летом), рядом в скобках — местное время (`UtcTimeField`, `src/lib/zoned-time/`).
     - `POST /api/analytics/evening-collect` раз в 5 минут, пока виден дашборд.
     - Срабатывает раз за вечер и только если API ещё не вернул вчерашний день. Запрашивает 3 дня.
+
+### 2.9bu Аналитика по форматам: Shorts / эфиры / обычные (BL-282, PRD-REQ-0212, owner TG 2809, `docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md`) — **этапы 1 и 2 IMPLEMENTED на ветке `feature/bl-282-analytics-by-format`** (выпуск вместе, owner TG 5316)
+
+- **Что:** формат контента (`shorts` | `live` — эфир и его запись | `regular`; `null` = неизвестно, никогда не угадывается) хранится и
+  отдаётся в API; смешанное число остаётся только как отдельно подписанный итог (`totalsScope: "all_formats"`). Agent API 4.32.0 /
+  Producer API 1.40.0. Живая проверка `creatorContentType` 2026-12-01 — план §2.1.
+- **Файлы:** `src/lib/content-format/` (чистый модуль-владелец: сырое значение → формат, правило метки, выбор видео для метки, корзины);
+  схема v130 (`videos.content_format*`, `channel_format_metrics_daily`, `channel_format_coverage`); `src/lib/analytics/content-format-collection.ts`
+  (сбор внутри `collectMetrics`: канальный `day,creatorContentType` за окно, разовая догрузка старых дней кусками ≤365 дней, метки — до 100
+  запросов на канал за прогон, эфиры приложения без запроса); `content-format-overview.ts` + `getChannelFormatOverview` (итоги по форматам);
+  соединение с меткой в `reach-reports` (охват, трафик), `agent-operations` (аналитика канала и видео, контекст видео), `channel-sync`
+  (`channel_video_list`), вехи и три хранимых чтения.
+- **Этап 2 (те же версии 4.32.0 / 1.40.0, ещё не выпущены):** UI — Обзор открывается на трёх отдельных графиках (Shorts / трансляции /
+  обычные; `src/components/format-charts.tsx`, данные в ответе маршрута обзора `formats` из `buildChannelFormatOverviewView`, живое чтение
+  по форматам только по «Обновить»; показы/CTR — маршрут `reach` с `contentFormat`), общий график — отдельный вид «Все форматы»; колонка и
+  фильтр формата в таблице лучших видео (`rankTopVideos`: фильтр до лимита); вкладка «Контент» — источники трафика по форматам
+  (`format-traffic-sources.tsx`, маршрут `reach/traffic-sources`); по ревью этапа 2 вкладка «Контент» тоже открывается «По форматам»
+  (`content-format-model.ts`: `DEFAULT_FORMAT_VIEW`, `contentTabCards`), общие карточки охвата и трафика — только в «Все форматы»;
+  в «По форматам» `reach-panel.tsx` показывает показы/CTR каждого формата, а его таблица видео — колонку и фильтр формата (фильтр —
+  повторное чтение `reach` с `contentFormat`); пустые состояния различают «форматы не прочитаны», «ещё не размечены», «нет файлов
+  Reporting» и сбой (`splitState`), пока ничего не размечено, показы по форматам — прочерк, не 0. API: `byFormat` + `formatCoverage` + `unknownFormatVideos` в
+  `producer_portfolio_overview` (`portfolio-overview/services.ts`); `contentFormat` у загрузок, фильтр и `byFormat` с суммами собранных окон
+  в `producer_upload_milestones` и `agent_get_video_milestones` (`summarizeMilestonesByFormat`); похожие видео одного формата
+  (`formatApplied`, предупреждение для неизвестного опорного); `byFormat` в новых недельных отчётах (старые читаются как были); фильтр и
+  `byFormat` у трёх хранимых чтений по видео (канальная форма — `byFormat: null`, `not_collected_per_format`). По ревью этапа 1:
+  `unknownFormatVideos` считается до фильтра; канальный счёт неизвестных — только видео, которые можно разметить (`countUnlabelledVideos`);
+  шаг форматов идёт после записи прогона, таймаут 30 с на запрос, дочитка не больше 2 годовых кусков за прогон.
+- **Чего нет:** `agent_query_channel_breakdown` с форматом (живая неопробованная форма), канальные хранимые разбивки по форматам (этап 3),
+  CLI без новых опций, обмен данными между устройствами (RISK-163).

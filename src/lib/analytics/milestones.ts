@@ -1,5 +1,6 @@
 import { YOUTUBE_ANALYTICS_READ_SCOPE } from "@/lib/auth";
 import { z } from "zod";
+import { CONTENT_FORMAT_FILTERS, matchesContentFormat, summarizeMilestonesByFormat, type ByFormat, type ContentFormatFilter, type MilestoneFormatSummary } from "@/lib/content-format";
 import { DomainError, type ResolvedCredentials } from "./contracts";
 import { failureKind } from "./query-failure";
 import { parseWithSchema } from "./schemas";
@@ -57,7 +58,14 @@ export type MilestoneState = {
 };
 
 /** A synced video as the planner needs it. `privacyStatus` / `liveBroadcastContent` as of the last sync. */
-export type MilestoneVideo = { videoId: string; publishedAt: string | null; privacyStatus: string | null; liveBroadcastContent: string | null };
+export type MilestoneVideo = {
+  videoId: string;
+  publishedAt: string | null;
+  privacyStatus: string | null;
+  liveBroadcastContent: string | null;
+  /** BL-282: the video's content format; null/absent = unknown. */
+  contentFormat?: "shorts" | "live" | "regular" | null;
+};
 
 /**
  * Only a public video that is not an upcoming premiere or stream has a real publish date: while a video is private or scheduled, YouTube
@@ -119,6 +127,8 @@ export type VideoMilestone = {
   collectedAt: string | null;
   /** The video's stored length, so a reader can place a time on the curve (null when unknown). */
   durationSeconds: number | null;
+  /** BL-282: the video's content format (`shorts` | `live` | `regular`); null = unknown, never guessed. */
+  contentFormat: "shorts" | "live" | "regular" | null;
   totals: { views: number | null; estimatedMinutesWatched: number | null; averageViewDuration: number | null; averageViewPercentage: number | null };
   /** As returned (up to 100 points, 0.01 .. 1.00); empty when YouTube returned none or the milestone is not collected. */
   retention: RetentionPoint[];
@@ -146,7 +156,9 @@ export type VideoMilestoneDependencies = {
   clock: { now(): Date };
   authResolver: { resolve(args: { credentialRef: unknown; requiredScopes: readonly string[] }): Promise<ResolvedCredentials> };
   channelAccess: { assertActiveChannel(args: { userId: string | null | undefined; channelId: string }): Promise<string> };
-  videoStore: { listVideos(channelId: string): Promise<Array<MilestoneVideo & { durationSeconds: number | null }>> };
+  videoStore: {
+    listVideos(channelId: string): Promise<Array<MilestoneVideo & { durationSeconds: number | null; contentFormat?: "shorts" | "live" | "regular" | null }>>;
+  };
   youtubeApi: {
     queryChannelBreakdownReport(args: {
       credentials: ResolvedCredentials;
@@ -199,8 +211,22 @@ export const listVideoMilestonesInputSchema = z
     credentialRef: credentialRefSchema.optional(),
     videoIds: z.array(z.string().min(1)).min(1).max(50).optional(),
     milestone: z.union([z.literal(7), z.literal(28)]).optional(),
+    /** BL-282: only the milestones of videos with this content format (`unknown`: not known yet). */
+    contentFormat: z.enum(CONTENT_FORMAT_FILTERS).optional(),
   })
   .strict();
+
+/** BL-282: what `listVideoMilestones` answers. */
+export type ListVideoMilestonesResult = {
+  channelId: string;
+  milestones: VideoMilestone[];
+  /** Echo of the `contentFormat` filter (every milestone is then of that format). */
+  contentFormat?: ContentFormatFilter;
+  /** Without `contentFormat`: the same milestones per format, so a group never mixes formats (sums of collected windows only). */
+  byFormat?: ByFormat<MilestoneFormatSummary>;
+  /** Distinct videos with milestones whose format is unknown, counted before any `contentFormat` filter (always set by the service). */
+  unknownFormatVideos?: number;
+};
 
 function metricOrNull(row: BreakdownRow | undefined, name: string): number | null {
   const value = row?.metrics[name];
@@ -310,7 +336,7 @@ export function createVideoMilestoneServices(deps: VideoMilestoneDependencies) {
      * Stored milestones of the session channel's videos (any status), each with the video's length. Local only. A row whose window no
      * longer matches the video's publish date (the video went public later) is left out until it is collected again.
      */
-    async listVideoMilestones(input: unknown): Promise<{ channelId: string; milestones: VideoMilestone[] }> {
+    async listVideoMilestones(input: unknown): Promise<ListVideoMilestonesResult> {
       const parsed = parseWithSchema(listVideoMilestonesInputSchema, input, "list video milestones input");
       await deps.channelAccess.assertActiveChannel({ userId: userIdOf(parsed.credentialRef), channelId: parsed.channelId });
       const videos = await deps.videoStore.listVideos(parsed.channelId);
@@ -323,10 +349,12 @@ export function createVideoMilestoneServices(deps: VideoMilestoneDependencies) {
         return window.windowStart === row.windowStart && window.windowEnd === row.windowEnd;
       };
       const durationOf = new Map(videos.map((video) => [video.videoId, video.durationSeconds]));
-      return {
-        channelId: parsed.channelId,
-        milestones: rows
-          .filter(isCurrent)
+      const formatOf = (videoId: string) => videoOf.get(videoId)?.contentFormat ?? null;
+      const current = rows.filter(isCurrent);
+      // Review of stage 1: unknowns are counted BEFORE the format filter, so a filtered answer shows how much it may be missing.
+      const unknownFormatVideos = new Set(current.filter((row) => formatOf(row.videoId) === null).map((row) => row.videoId)).size;
+      const milestones: VideoMilestone[] = current
+          .filter((row) => !parsed.contentFormat || matchesContentFormat(formatOf(row.videoId), parsed.contentFormat))
           .map((row) => ({
             videoId: row.videoId,
             milestoneDays: row.milestoneDays,
@@ -337,6 +365,7 @@ export function createVideoMilestoneServices(deps: VideoMilestoneDependencies) {
             lastError: row.lastError,
             collectedAt: row.collectedAt ? row.collectedAt.toISOString() : null,
             durationSeconds: durationOf.get(row.videoId) ?? null,
+            contentFormat: videoOf.get(row.videoId)?.contentFormat ?? null,
             totals: {
               views: row.views,
               estimatedMinutesWatched: row.estimatedMinutesWatched,
@@ -344,7 +373,26 @@ export function createVideoMilestoneServices(deps: VideoMilestoneDependencies) {
               averageViewPercentage: row.averageViewPercentage,
             },
             retention: parseRetention(row.retentionJson),
-          })),
+          }));
+      const summary = parsed.contentFormat
+        ? null
+        : summarizeMilestonesByFormat(
+            milestones.map((milestone) => ({
+              videoId: milestone.videoId,
+              contentFormat: milestone.contentFormat,
+              milestoneDays: milestone.milestoneDays,
+              collected: milestone.status === "collected",
+              views: milestone.totals.views,
+              estimatedMinutesWatched: milestone.totals.estimatedMinutesWatched,
+            })),
+            parsed.milestone ? [parsed.milestone] : MILESTONE_DAYS
+          );
+      return {
+        channelId: parsed.channelId,
+        milestones,
+        ...(parsed.contentFormat ? { contentFormat: parsed.contentFormat } : {}),
+        ...(summary ? { byFormat: summary } : {}),
+        unknownFormatVideos,
       };
     },
   };

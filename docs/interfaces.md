@@ -165,7 +165,7 @@ npm run cli:video-metadata -- agent list-proposal-artifacts --channelId <UC...> 
 npm run cli:video-metadata -- agent list-operations-files
 npm run cli:video-metadata -- agent get-operations-file --path <RELATIVE_PATH>
 npm run cli:video-metadata -- agent channel-workspace --channelId <UC...>
-npm run cli:video-metadata -- agent find-comparable-videos --channelId <UC...> --anchorVideoId <VIDEO_ID> --sort publicationProximity|durationProximity|performanceMetric|titleTokenOverlap [--publicationWindowDays <N>] [--durationToleranceSeconds <N>] [--performanceMetric <name>] [--performanceThresholdOperator '>='|'<='] [--performanceThresholdValue <N>] [--limit <N>]
+npm run cli:video-metadata -- agent find-comparable-videos --channelId <UC...> --anchorVideoId <VIDEO_ID> --sort publicationProximity|durationProximity|performanceMetric|titleTokenOverlap [--publicationWindowDays <N>] [--durationToleranceSeconds <N>] [--performanceMetric <name>] [--performanceThresholdOperator '>='|'<='] [--performanceThresholdValue <N>] [--limit <N>] [--contentFormat shorts|live|regular|unknown]
 npm run cli:video-metadata -- agent list-asset-performance --channelId <UC...> [--assetType thumbnail|source_image|...] [--performanceMetric <name> --performanceDayOffset <N>] [--sort linkedVideoPublicationDate|lifetimeViewCount|performanceMetric] [--limit <N>]
 ```
 
@@ -285,7 +285,9 @@ the response's `excludedForMissingData`, never silently coerced to a fabricated 
 without being counted. `sharedTitleTokens` on each candidate is a literal lowercase word-overlap
 set, never topic/semantic similarity, never produced by an embedding model. The response's `anchor`
 block and `performanceAlignment` report the anchor's own facts and the exact comparison day, so
-each candidate's distance fields are interpretable without a second call. See
+each candidate's distance fields are interpretable without a second call. Since 4.32.0 (BL-282) the
+candidates are of the anchor's own content format by default; `--contentFormat` picks one
+(`shorts`, `live`, `regular`, `unknown`), and an anchor of unknown format is unfiltered. See
 `docs/AGENT_OPERATIONS_INTERFACE.md` §4g for the full design.
 
 `agent list-asset-performance` (Phase 7 slice L, owner spec §16) is a channel-scoped read
@@ -562,6 +564,31 @@ Key MCP tools:
     `period`, `freshness`, and, additively from Phase 13, `viewCountingChangeInComparison: boolean` -- true when the two periods straddle YouTube's 2026-08-27 view-counting change, so the totals are not like-for-like). Wraps `analytics_overview` unchanged — a **live** Analytics API read
     that counts against that API's quota. Requires `channelId` to be the caller's active channel
     (checked internally by the wrapped `analyticsCore` call, not a second check in this module).
+    **Content format (BL-282, Agent API 4.32.0 / Producer 1.40.0, additive):** optional `contentFormat` (`shorts` | `live` | `regular` |
+    `unknown`) answers that format only (daily, buckets, totals; `byFormat: null`), from the stored per-format channel days or one live
+    `day,creatorContentType` read; `content_format_unavailable` (409) when the period has no per-format data. Without it the answer adds
+    `totalsScope: "all_formats"`, `byFormat: { shorts|live|regular|unknown: { currentTotals, previousTotals|null } } | null`,
+    `formatCoverage: { status: ok|unavailable, reason: not_collected|partially_collected|query_failed|null, source, coveredRanges }` and
+    `unknownFormatVideos`. The same release adds `contentFormat` (null = unknown) to `channel_video_list` rows (and `fields`),
+    `agent_get_video_context` metadata, `agent_get_video_milestones` rows, `agent_query_video_analytics` rows and the `videos` of the three
+    stored-data reads; `contentFormat` filter + `byFormat` + `unknownFormatVideos` on `agent_query_channel_reach`,
+    `agent_get_reporting_traffic_sources` and `agent_query_video_analytics` (`docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md`).
+    With `contentFormat`, the stored per-format days answer when they cover the period, otherwise ONE live `day,creatorContentType` read
+    (also without `refresh`); a live read refused because reads are off or the quota is spent fails with `analytics_reads_disabled` /
+    `youtube_quota_exceeded` (without a filter: `formatCoverage.errorCode`). Every filtered answer's `unknownFormatVideos` is counted
+    before the filter; the channel-level count holds only videos that can be labelled (public/unlisted, not upcoming, not removed).
+    **Stage 2 (same versions, released together):** `producer_portfolio_overview` rows add `byFormat` { shorts|live|regular|unknown:
+    { views, watchMinutes, subscribersGained, subscribersLost, impressions, ctr, uploads } } | null, `formatCoverage` { daysInRange,
+    daysCovered, coveredRanges } | null and `unknownFormatVideos`; `producer_upload_milestones` takes an optional `contentFormat`, each
+    upload carries `contentFormat`, each channel `byFormat` { videos, milestones: [{ milestoneDays, collected, views,
+    estimatedMinutesWatched }] } (sums of collected windows) and `unknownFormatVideos`; `agent_get_video_milestones` the same filter,
+    `byFormat` and `unknownFormatVideos`; `agent_find_comparable_videos` defaults to the anchor's format (`contentFormat` overrides; an
+    unknown anchor: `formatApplied: null` + `warnings`) and adds `contentFormat` on anchor and candidates, `formatSource`, `byFormat`
+    { candidates }, `unknownFormatVideos`, `excludedForMissingData.format`; new weekly reports (`analytics_weekly_report_get` / `_list`)
+    add `byFormat` { syncedVideoTotals, previousWeekTotals, channelTotals|null, previousWeekChannelTotals|null, topContent } and
+    `unknownFormatVideos` (older reports unchanged, without them); `agent_get_stored_breakdowns` / `_search_terms` / `_suggested_sources`
+    with `videoIds` take `contentFormat` and add `byFormat` (videos and summed rows per format) and `unknownFormatVideos`; their channel
+    form answers `byFormat: null`, `byFormatReason: "not_collected_per_format"` and refuses `contentFormat` (validation).
   - `agent_get_video_milestones` (BL-166, Agent API 3.9.0, `docs/roadmap/plans/VIDEO_MILESTONES_PLAN.md`) — `{ channelId, videoIds? (1-50),
     milestone? (7 | 28), credentialRef? }` → `{ channelId, milestones: [{ videoId, milestoneDays, windowStart, windowEnd, status
     (collected | retry | failed), attempts, lastError, collectedAt, durationSeconds, totals: { views, estimatedMinutesWatched,
@@ -2195,6 +2222,11 @@ MCP/CLI contract: `agent_list_hypotheses`/`agent_get_hypothesis_trail` (read) an
 
 ### Analytics API (Phase 8 + Studio-Parity S6b, BL-055..059/BL-072 — previously undocumented here)
 
+- BL-282 (stage 2): `GET /api/channels/{id}/analytics/overview` also returns `formats` { status, reason, source, collectedAt, coveredRanges,
+  unknownFormatVideos, formats: { shorts|live|regular|unknown: { totals, previousTotals|null, points } } | null } from the stored per-format
+  channel days (a live per-format read only with `?refresh=1`; absent if the read failed). `GET /api/channels/{id}/reach` also takes
+  `contentFormat`. New `GET /api/channels/{id}/reach/traffic-sources?startDate&endDate` → `getReportingTrafficSources` (stored Reporting
+  traffic sources with `byFormat`; local read, no Google call).
 - BL-120: `GET /api/channels/{id}/analytics/overview` now answers from the stored channel totals when they cover both periods (`?refresh=1` forces a live Analytics API read) and also returns `source`, `collectedAt`, `channelStartDate`, `previousPeriod { status: full|partial|predates_channel, note }`, `provisionalFromDate`, `granularity`, `buckets` (`?granularity=day|week|month`). New `GET /api/channels/{id}/analytics/history-status` → `{ remainingVideos, hasChannelGap }` (local read). `GET /api/channels/{id}/reach` also takes `videoId` and `groupBy=video_day`.
 
 - `GET /api/channels/[channelId]/analytics` — every locally-collected `video_metrics_daily` row for the channel (read-only, no YouTube call)

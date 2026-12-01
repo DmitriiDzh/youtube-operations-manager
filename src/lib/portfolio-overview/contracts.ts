@@ -4,6 +4,8 @@
  * videos. Never a live YouTube call. A source with nothing stored for the range is reported as such (`null`), never as zero.
  */
 
+import type { ByFormat, ContentFormat, ContentFormatBucket, ContentFormatFilter, MilestoneFormatSummary } from "@/lib/content-format";
+
 export type PortfolioRange = { startDate: string; endDate: string };
 
 /** What the caller loads for one channel; this module only adds it up. */
@@ -25,6 +27,34 @@ export type PortfolioChannelSource = {
   videoPublishedAt: string[];
   lastVideoSyncAt: Date | null;
   lastAnalyticsCollectedAt: Date | null;
+  /**
+   * BL-282 (PRD-REQ-0212): the channel's stored per-format days in the range (raw YouTube `creatorContentType` per row) and the ranges
+   * read per format, merged and clipped to the range. Absent or null: per-format figures could not be read (`byFormat` null).
+   */
+  formats?: {
+    rows: Array<{ metricDate: string; contentTypeRaw: string; metricName: string; metricValue: number }>;
+    coveredRanges: Array<{ startDate: string; endDate: string }>;
+  } | null;
+  /** BL-282: Reach of the range split by each video's stored format (`getChannelReach().byFormat`); null when not available. */
+  reachByFormat?: Record<ContentFormatBucket, { impressions: number; ctr: number | null; videos: number }> | null;
+  /** BL-282: each synced video's publish time and stored format (null = unknown), for the uploads per format. */
+  videoFormats?: Array<{ publishedAt: string; contentFormat: ContentFormat | null }>;
+  /** BL-282: the channel's stored, not-removed videos whose format is unknown; null when not known. */
+  unknownFormatVideos?: number | null;
+};
+
+/** BL-282: one format's figures in a portfolio row; each is null when nothing stored backs it (never zero in place of missing data). */
+export type PortfolioFormatFigures = {
+  /** Sums of the channel's per-format days (YouTube's own split per row); null when no day of the range was read per format. */
+  views: number | null;
+  watchMinutes: number | null;
+  subscribersGained: number | null;
+  subscribersLost: number | null;
+  /** Imported Reach by each video's stored label; null when Reach has no day in the range (as `reach`). */
+  impressions: number | null;
+  ctr: number | null;
+  /** Uploads published in the range with this label; the four add up to `uploads`; null when never synced. */
+  uploads: number | null;
 };
 
 export type PortfolioChannelRow = {
@@ -42,6 +72,15 @@ export type PortfolioChannelRow = {
   /** Synced videos published within the range (UTC dates); null when the channel's videos were never synced on this device. */
   uploads: number | null;
   freshness: { lastVideoSyncAt: string | null; lastAnalyticsCollectedAt: string | null; reachCoveredThrough: string | null };
+  /**
+   * BL-282: the same row per content format (`unknown`: activity YouTube gives no format, e.g. subscribers from the channel page, and
+   * videos not labelled yet). Null when the per-format data could not be read at all. The fields above stay the all-formats totals.
+   */
+  byFormat: Record<ContentFormatBucket, PortfolioFormatFigures> | null;
+  /** BL-282: which days of the range have per-format channel figures (`daysCovered` of `daysInRange`; the ranges, oldest first). */
+  formatCoverage: { daysInRange: number; daysCovered: number; coveredRanges: Array<{ startDate: string; endDate: string }> } | null;
+  /** BL-282: the channel's stored videos whose format is not known yet; null when not known. */
+  unknownFormatVideos: number | null;
 };
 
 export type PortfolioOverview = PortfolioRange & { source: "local"; channels: PortfolioChannelRow[] };
@@ -86,6 +125,8 @@ export type UploadMilestonesDeps = {
     privacyStatus: string | null;
     liveBroadcastContent: string | null;
     durationSeconds: number | null;
+    /** BL-282: the stored content format; null/absent = unknown. */
+    contentFormat?: ContentFormat | null;
   }> | null>;
   /** The stored milestones of these videos (never called with none). */
   listStoredMilestones(channelId: string, videoIds: string[]): Promise<StoredUploadMilestone[]>;
@@ -120,6 +161,8 @@ export type UploadMilestonesUpload = {
   title: string;
   publishedAt: string;
   durationSeconds: number | null;
+  /** BL-282: the video's content format; null = unknown, never guessed. */
+  contentFormat: ContentFormat | null;
   milestones: UploadMilestoneView[];
 };
 
@@ -131,6 +174,16 @@ export type UploadMilestonesChannel = {
   reachError: string | null;
   /** Public uploads published in the range (UTC dates, like the portfolio overview), oldest first; null when never synced here. */
   uploads: UploadMilestonesUpload[] | null;
+  /**
+   * BL-282: without a `contentFormat` filter, the uploads' milestones per format (sums of collected windows; a group never mixes
+   * formats); null when the channel was never synced here.
+   */
+  byFormat?: ByFormat<MilestoneFormatSummary> | null;
+  /** BL-282: uploads of the range whose format is unknown, counted before any `contentFormat` filter; null when never synced. */
+  unknownFormatVideos: number | null;
 };
 
-export type UploadMilestones = PortfolioRange & { source: "local"; channels: UploadMilestonesChannel[] };
+/** BL-282: the optional filter of `producer_upload_milestones`. */
+export type UploadMilestonesRange = PortfolioRange & { contentFormat?: ContentFormatFilter };
+
+export type UploadMilestones = PortfolioRange & { source: "local"; contentFormat?: ContentFormatFilter; channels: UploadMilestonesChannel[] };

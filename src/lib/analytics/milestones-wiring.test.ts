@@ -31,7 +31,8 @@ test("milestone wiring: the adapter reads each video's publish time and length, 
   const adapter = createVideoMilestoneStoreAdapter();
   // Review of BL-166: the planner needs the privacy status and live state too (a scheduled video's publishedAt is its upload time).
   assert.deepEqual(await adapter.videoStore.listVideos("UC_MW"), [
-    { videoId: "mw1", publishedAt: "2026-09-01T17:00:00Z", privacyStatus: "public", liveBroadcastContent: null, durationSeconds: 7200 },
+    // BL-282: plus the video's content format (no label yet -> null, unknown).
+    { videoId: "mw1", publishedAt: "2026-09-01T17:00:00Z", privacyStatus: "public", liveBroadcastContent: null, durationSeconds: 7200, contentFormat: null },
   ]);
   await adapter.store.saveCollected({
     videoId: "mw1",

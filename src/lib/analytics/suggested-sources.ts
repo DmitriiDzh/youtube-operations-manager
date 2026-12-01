@@ -49,7 +49,16 @@ export type SuggestedSourceRow = {
 export type StoredSuggestedSourcesVideo = Omit<StoredTrafficDetailsVideo, "rows"> & { sources: SuggestedSourceRow[] };
 export type StoredSuggestedSourcesWeek = Omit<StoredTrafficDetailsWeek, "rows"> & { sources?: SuggestedSourceRow[] };
 export type ListStoredSuggestedSourcesResult =
-  | { channelId: string; videos: StoredSuggestedSourcesVideo[] }
+  | {
+      channelId: string;
+      videos: StoredSuggestedSourcesVideo[];
+      /** BL-282: echo of the `contentFormat` filter (only that format's videos are listed). */
+      contentFormat?: "shorts" | "live" | "regular" | "unknown";
+      /** BL-282: without a filter, per format the listed videos and their suggesting videos summed. */
+      byFormat?: Record<"shorts" | "live" | "regular" | "unknown", { videos: number; sources: SuggestedSourceRow[] }>;
+      /** BL-282: listed videos without a format, counted before any filter (always set by the service). */
+      unknownFormatVideos?: number;
+    }
   | {
       channelId: string;
       startDate: string;
@@ -58,6 +67,9 @@ export type ListStoredSuggestedSourcesResult =
       weeks: StoredSuggestedSourcesWeek[];
       /** Only with `groupBy: "total"`: each suggesting video summed over the weeks that were read (a sum of weekly top-25 lists). */
       sources?: SuggestedSourceRow[];
+      /** BL-282: the channel weeks are read for all formats together (per format: a later stage). */
+      byFormat?: null;
+      byFormatReason?: "not_collected_per_format";
     };
 
 type VideoInfo = { videoId: string; title: string | null; channelId: string | null; channelTitle: string | null };
@@ -148,9 +160,17 @@ export function createSuggestedSourceServices(deps: SuggestedSourceDependencies)
     async listStoredSuggestedSources(input: unknown): Promise<ListStoredSuggestedSourcesResult> {
       const result: ListStoredTrafficDetailsResult = await engine.listStored(input);
       if ("videos" in result) {
+        const { videos, byFormat, ...rest } = result;
         return {
-          channelId: result.channelId,
-          videos: await Promise.all(result.videos.map(async ({ rows, ...video }) => ({ ...video, sources: await classify(rows) }))),
+          ...rest,
+          videos: await Promise.all(videos.map(async ({ rows, ...video }) => ({ ...video, sources: await classify(rows) }))),
+          ...(byFormat
+            ? {
+                byFormat: Object.fromEntries(
+                  await Promise.all(Object.entries(byFormat).map(async ([bucket, entry]) => [bucket, { videos: entry.videos, sources: await classify(entry.rows) }]))
+                ) as NonNullable<Extract<ListStoredSuggestedSourcesResult, { videos: unknown }>["byFormat"]>,
+              }
+            : {}),
         };
       }
       const { rows, weeks, ...base } = result;

@@ -1,3 +1,4 @@
+import { bucketFormatRows, type ChannelFormatOverview } from "@/lib/analytics/content-format-overview";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DomainError } from "./contracts";
@@ -105,6 +106,7 @@ type FakeFindComparableVideosResult = {
     publishedAt: string;
     durationSeconds: number | null;
     performanceMetricValue: number | null;
+    contentFormat: "shorts" | "live" | "regular" | null;
   };
   performanceAlignment: { metricName: string; dayOffset: number } | null;
   candidates: Array<{
@@ -116,9 +118,15 @@ type FakeFindComparableVideosResult = {
     durationDistanceSeconds: number | null;
     performanceMetricValue: number | null;
     sharedTitleTokens: string[];
+    contentFormat: "shorts" | "live" | "regular" | null;
   }>;
-  excludedForMissingData: { duration: number; performance: number };
+  excludedForMissingData: { duration: number; performance: number; format: number };
   truncated: boolean;
+  formatApplied: "shorts" | "live" | "regular" | "unknown" | null;
+  formatSource: "anchor" | "request" | null;
+  byFormat: Record<"shorts" | "live" | "regular" | "unknown", { candidates: number }>;
+  unknownFormatVideos: number;
+  warnings: string[];
 };
 
 type FakeListAssetPerformanceResult = {
@@ -156,6 +164,8 @@ function createFixture(
     languageBaselineByChannel: Record<string, { defaultLanguage: string | null; defaultAudioLanguage: string | null }>;
     translationAlertsByChannel: Record<string, { byLanguage: Record<string, number>; videos: Array<{ videoId: string; missingLanguages: string[] }> }>;
     getChannelOverview: (input: unknown) => Promise<FakeChannelOverview>;
+    getChannelFormatOverview: (input: unknown) => Promise<ChannelFormatOverview>;
+    listVideoContentFormats: (channelId: string) => Promise<ReadonlyMap<string, "shorts" | "live" | "regular" | null>>;
     listMetrics: (input: unknown) => Promise<FakeListMetricsResult>;
     now: () => Date;
     assetCatalogListAssets: (input: unknown) => Promise<{ assets: FakeCreativeAsset[] }>;
@@ -204,6 +214,8 @@ function createFixture(
       ? { getTranslationAlerts: async (channelId: string) => overrides.translationAlertsByChannel?.[channelId] ?? { byLanguage: {}, videos: [] } }
       : {}),
     getChannelOverview: overrides.getChannelOverview ?? (async () => { throw new Error("getChannelOverview not stubbed"); }),
+    ...(overrides.getChannelFormatOverview ? { getChannelFormatOverview: overrides.getChannelFormatOverview } : {}),
+    ...(overrides.listVideoContentFormats ? { listVideoContentFormats: overrides.listVideoContentFormats } : {}),
     listMetrics: overrides.listMetrics ?? (async () => { throw new Error("listMetrics not stubbed"); }),
     now: overrides.now ?? (() => new Date("2026-09-24T12:00:00.000Z")),
     assetCatalogListAssets: overrides.assetCatalogListAssets ?? (async () => { throw new Error("assetCatalogListAssets not stubbed"); }),
@@ -246,7 +258,7 @@ test("getSystemCapabilities returns every field the spec requires, sourced from 
   // Bumped 0.15.0 -> 1.0.0, Phase 12 (docs/roadmap/plans/PHASE_12_PLAN.md AC-P12-13): a breaking
   // agent-contract change (token required, identity/credential overrides removed) -> MAJOR.
   // MINOR 3.16.0 (BL-182 stage 1): new READ capability video_context.query_publishing_calendar. Previously 3.15.0 (BL-181).
-  assert.equal(result.agentApiVersion, "4.31.0"); // MINOR 4.31.0 (owner TG 2761, new requirement): videoSnapshots categoryId; MINOR 4.30.0 (owner TG 2756, new requirement): approval approved_by_template; MINOR 4.29.0 (owner TG 4817, new requirement AC-TC-08): reviewTimedComments, reviewIssues; MINOR 4.28.0 (FO-REQ-0056 part 2, BL-273, new requirement): video tags in channel_video_list / agent_get_video_context; MINOR 4.27.0 (new requirement owner TG 4782, ADR 0048 amendment): a channel agent may make its playlist public, agent_set_privacy public for a playlist; MINOR 4.26.0 (new requirement owner TG 3700): Gemini Omni 1.2, durations 3-15 s, 1.1 alias; MINOR 4.25.0 (BL-271, new requirement owner TG 3617/3618, ADR 0075): agent_wait; MINOR 4.24.0 (BL-269, new requirement ADR 0074): captions in the calendar and plan; MINOR 4.23.0 (BL-267, new requirement PRD-REQ-0195 A, ADR 0073): agent_publishing_template_get, slot dating, slot_dated; MINOR 4.22.0 (BL-265, new requirement PRD-REQ-0195 B, ADR 0072): calendar / plan packages gain warnings, the media-keyed review gate; MINOR 4.21.0 (BL-263, new requirement PRD-REQ-0194, ADR 0071): S codes; MINOR 4.20.0 (BL-256, new requirement owner msgs 4380/4383): plan updatedBy may be owner; MINOR 4.19.0 (BL-257, new requirement ADR 0070): calendar problem codes owner_review_*; MINOR 4.18.0 (BL-250): speech status accountLimit / monthlyLimit; MINOR 4.17.0 (BL-243, ADR 0063): deleted_on_youtube, missingOnChannel, channel_video_list videoIds; MINOR 4.16.0 (BL-242, ADR 0062): plan approvalStage, state planned, approval awaiting_package; MINOR 4.15.0 (BL-240, ADR 0060): plan slots replacesSlotId, vetoed slots removable; MINOR 4.14.0 (BL-236, ADR 0057): agent_speech_* and agent_voice_list; MINOR 4.13.0 (BL-235): agent_publishing_coverage, agent_get_publishing_calendar coverage.due from the daily coverage; MINOR 4.12.0 (BL-234, FO-REQ-0048): agent_live_get_status gains sources; MINOR 4.11.0 (BL-233, FO-REQ-0047): agent_live_get_status gains encoders / upload; MINOR 4.10.0 (BL-232): agent_localization_propose_language_move; MINOR 4.9.0 (BL-229 part B): plan review forms, genre, answers; MINOR 4.8.0 (BL-227, LANGUAGES_REVIEW_PLAN.md §5): agent_localization_report_checks, proposal note; MINOR 4.7.0 (BL-225, WEEKLY_PUBLISHING_PLAN.md stage 1 item 5): agent_publishing_plan_save / _get / _list; MINOR 4.6.0 (BL-223, CHANNEL_BRANDING_PLAN.md §5 "Minor version bump"): agent_channel_get_branding / agent_channel_save_branding; MINOR 4.5.0 (BL-221): agent_video_list gains youtubeVideoId / hasVideoFile; MINOR 4.4.0 (BL-220, RESTART_WHEN_IDLE_PLAN.md "Agent API 4.4.0"): agent_restart_status, agent_hold_restart, agent_release_hold; MINOR 4.3.0 (BL-218): paid work the Operator's way; MINOR 4.2.0 (BL-217): channel_production tools; MINOR 4.1.0 (BL-216): agent_set_privacy; MAJOR 4.0.0 (BL-215, ADR 0048): playlist_delete owner-only and "public" refused for a channel agent, youtube_writes capabilities + EXECUTE, agent_list_worker_actions; MINOR 3.20.0 (BL-209): agent_get_publishing_calendar uploads gain automatic / progressPercent / finishedAt (additive); MINOR 3.19.0 (BL-193): agent_get_media_limits gains accountSpentTodayUsd / otherDevicesSpentTodayUsd (additive); MINOR 3.18.0 (BL-191, SUGGESTED_SOURCES_PLAN.md §2): new READ capability analytics.query_stored_suggested_sources; MINOR 3.17.0 (BL-182 stage 2): agent_get_publishing_calendar lists the release packages and this computer's uploads; MINOR 3.13.0 (BL-171, VIDEO_COMMENTS_PLAN.md §2): new READ capability video_context.query_video_comments; MINOR 3.12.0 (BL-170, EXPERIMENT_ARMS_PLAN.md §2 "Reads"): new READ capability decision_engine.query_experiment_results, experiment arms in the hypothesis trail; MINOR 3.11.0 (BL-169, VIDEO_SEARCH_TERMS_PLAN.md §2): new READ capability analytics.query_stored_search_terms; MINOR 3.10.0 (BL-168, VIDEO_BREAKDOWNS_PLAN.md §2 "Reads"): new READ capability analytics.query_stored_breakdowns; MINOR 3.9.0 (BL-166, VIDEO_MILESTONES_PLAN.md §2 "Versions"): new READ capability analytics.query_video_milestones; MINOR 3.6.0 (BL-135): agent_release_media_session + releaseWhenDone; MINOR 3.5.0 (BL-132): media template input parameters (image/audio/video), job inputs[], template source/models; before that 3.3.0 (Factory Operator access, logical path registry tools) on top of 3.2.0 + MINOR 3.4.0: the seven media_generation capabilities (Phase 14 slice 5, PHASE_14_PLAN.md §2.7) and agent_get_media_limits openSessions/maxConcurrentSessions/activeSessionCount (slice 6)
+  assert.equal(result.agentApiVersion, "4.32.0"); // MINOR 4.32.0 (BL-282, new requirement PRD-REQ-0212): contentFormat on video rows, filter and byFormat on analytics reads; MINOR 4.31.0 (owner TG 2761, new requirement): videoSnapshots categoryId; MINOR 4.30.0 (owner TG 2756, new requirement): approval approved_by_template; MINOR 4.29.0 (owner TG 4817, new requirement AC-TC-08): reviewTimedComments, reviewIssues; MINOR 4.28.0 (FO-REQ-0056 part 2, BL-273, new requirement): video tags in channel_video_list / agent_get_video_context; MINOR 4.27.0 (new requirement owner TG 4782, ADR 0048 amendment): a channel agent may make its playlist public, agent_set_privacy public for a playlist; MINOR 4.26.0 (new requirement owner TG 3700): Gemini Omni 1.2, durations 3-15 s, 1.1 alias; MINOR 4.25.0 (BL-271, new requirement owner TG 3617/3618, ADR 0075): agent_wait; MINOR 4.24.0 (BL-269, new requirement ADR 0074): captions in the calendar and plan; MINOR 4.23.0 (BL-267, new requirement PRD-REQ-0195 A, ADR 0073): agent_publishing_template_get, slot dating, slot_dated; MINOR 4.22.0 (BL-265, new requirement PRD-REQ-0195 B, ADR 0072): calendar / plan packages gain warnings, the media-keyed review gate; MINOR 4.21.0 (BL-263, new requirement PRD-REQ-0194, ADR 0071): S codes; MINOR 4.20.0 (BL-256, new requirement owner msgs 4380/4383): plan updatedBy may be owner; MINOR 4.19.0 (BL-257, new requirement ADR 0070): calendar problem codes owner_review_*; MINOR 4.18.0 (BL-250): speech status accountLimit / monthlyLimit; MINOR 4.17.0 (BL-243, ADR 0063): deleted_on_youtube, missingOnChannel, channel_video_list videoIds; MINOR 4.16.0 (BL-242, ADR 0062): plan approvalStage, state planned, approval awaiting_package; MINOR 4.15.0 (BL-240, ADR 0060): plan slots replacesSlotId, vetoed slots removable; MINOR 4.14.0 (BL-236, ADR 0057): agent_speech_* and agent_voice_list; MINOR 4.13.0 (BL-235): agent_publishing_coverage, agent_get_publishing_calendar coverage.due from the daily coverage; MINOR 4.12.0 (BL-234, FO-REQ-0048): agent_live_get_status gains sources; MINOR 4.11.0 (BL-233, FO-REQ-0047): agent_live_get_status gains encoders / upload; MINOR 4.10.0 (BL-232): agent_localization_propose_language_move; MINOR 4.9.0 (BL-229 part B): plan review forms, genre, answers; MINOR 4.8.0 (BL-227, LANGUAGES_REVIEW_PLAN.md §5): agent_localization_report_checks, proposal note; MINOR 4.7.0 (BL-225, WEEKLY_PUBLISHING_PLAN.md stage 1 item 5): agent_publishing_plan_save / _get / _list; MINOR 4.6.0 (BL-223, CHANNEL_BRANDING_PLAN.md §5 "Minor version bump"): agent_channel_get_branding / agent_channel_save_branding; MINOR 4.5.0 (BL-221): agent_video_list gains youtubeVideoId / hasVideoFile; MINOR 4.4.0 (BL-220, RESTART_WHEN_IDLE_PLAN.md "Agent API 4.4.0"): agent_restart_status, agent_hold_restart, agent_release_hold; MINOR 4.3.0 (BL-218): paid work the Operator's way; MINOR 4.2.0 (BL-217): channel_production tools; MINOR 4.1.0 (BL-216): agent_set_privacy; MAJOR 4.0.0 (BL-215, ADR 0048): playlist_delete owner-only and "public" refused for a channel agent, youtube_writes capabilities + EXECUTE, agent_list_worker_actions; MINOR 3.20.0 (BL-209): agent_get_publishing_calendar uploads gain automatic / progressPercent / finishedAt (additive); MINOR 3.19.0 (BL-193): agent_get_media_limits gains accountSpentTodayUsd / otherDevicesSpentTodayUsd (additive); MINOR 3.18.0 (BL-191, SUGGESTED_SOURCES_PLAN.md §2): new READ capability analytics.query_stored_suggested_sources; MINOR 3.17.0 (BL-182 stage 2): agent_get_publishing_calendar lists the release packages and this computer's uploads; MINOR 3.13.0 (BL-171, VIDEO_COMMENTS_PLAN.md §2): new READ capability video_context.query_video_comments; MINOR 3.12.0 (BL-170, EXPERIMENT_ARMS_PLAN.md §2 "Reads"): new READ capability decision_engine.query_experiment_results, experiment arms in the hypothesis trail; MINOR 3.11.0 (BL-169, VIDEO_SEARCH_TERMS_PLAN.md §2): new READ capability analytics.query_stored_search_terms; MINOR 3.10.0 (BL-168, VIDEO_BREAKDOWNS_PLAN.md §2 "Reads"): new READ capability analytics.query_stored_breakdowns; MINOR 3.9.0 (BL-166, VIDEO_MILESTONES_PLAN.md §2 "Versions"): new READ capability analytics.query_video_milestones; MINOR 3.6.0 (BL-135): agent_release_media_session + releaseWhenDone; MINOR 3.5.0 (BL-132): media template input parameters (image/audio/video), job inputs[], template source/models; before that 3.3.0 (Factory Operator access, logical path registry tools) on top of 3.2.0 + MINOR 3.4.0: the seven media_generation capabilities (Phase 14 slice 5, PHASE_14_PLAN.md §2.7) and agent_get_media_limits openSessions/maxConcurrentSessions/activeSessionCount (slice 6)
   assert.equal(result.schemaVersions.app, 14);
   assert.ok(Array.isArray(result.capabilities));
   assert.ok(Array.isArray(result.dataDomains));
@@ -864,7 +876,7 @@ test("findComparableVideos forwards its (schema-validated) input unchanged and e
   let captured: unknown;
   const fakeResult: FakeFindComparableVideosResult = {
     anchorVideoId: "vid-anchor",
-    anchor: { videoId: "vid-anchor", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: 630, performanceMetricValue: null },
+    anchor: { videoId: "vid-anchor", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: 630, performanceMetricValue: null, contentFormat: null },
     performanceAlignment: null,
     candidates: [
       {
@@ -876,10 +888,17 @@ test("findComparableVideos forwards its (schema-validated) input unchanged and e
         durationDistanceSeconds: 30,
         performanceMetricValue: null,
         sharedTitleTokens: ["candidate"],
+        contentFormat: null,
       },
     ],
-    excludedForMissingData: { duration: 0, performance: 0 },
+    excludedForMissingData: { duration: 0, performance: 0, format: 0 },
     truncated: false,
+    // BL-282: the comparable answer carries its format fields.
+    formatApplied: null,
+    formatSource: null,
+    byFormat: { shorts: { candidates: 0 }, live: { candidates: 0 }, regular: { candidates: 0 }, unknown: { candidates: 0 } },
+    unknownFormatVideos: 0,
+    warnings: [],
   };
   const { services } = createFixture({
     findComparableVideos: async (input) => {
@@ -897,11 +916,17 @@ test("findComparableVideos forwards its (schema-validated) input unchanged and e
 test("findComparableVideos populates metricDefinitions/freshness when the raw result carries a performanceAlignment", async () => {
   const fakeResult: FakeFindComparableVideosResult = {
     anchorVideoId: "vid-anchor",
-    anchor: { videoId: "vid-anchor", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: 630, performanceMetricValue: 40 },
+    anchor: { videoId: "vid-anchor", title: "Anchor", publishedAt: "2026-05-01T20:00:00.000Z", durationSeconds: 630, performanceMetricValue: 40, contentFormat: null },
     performanceAlignment: { metricName: "views", dayOffset: 3 },
     candidates: [],
-    excludedForMissingData: { duration: 0, performance: 0 },
+    excludedForMissingData: { duration: 0, performance: 0, format: 0 },
     truncated: false,
+    // BL-282: the comparable answer carries its format fields.
+    formatApplied: null,
+    formatSource: null,
+    byFormat: { shorts: { candidates: 0 }, live: { candidates: 0 }, regular: { candidates: 0 }, unknown: { candidates: 0 } },
+    unknownFormatVideos: 0,
+    warnings: [],
   };
   const { services } = createFixture({
     findComparableVideos: async () => fakeResult,
@@ -1188,7 +1213,8 @@ test("queryVideoAnalytics forwards input unchanged to listMetrics and wraps the 
   // has exactly 28 entries -- omitting `metricNames` must describe all of them, not a subset.
   assert.equal(result.metricDefinitions.length, 28);
   assert.equal(result.freshness.source, "local_collected_data");
-  assert.deepEqual(result.rows, [{ videoId: "v1", metricDate: "2026-09-01", metricName: "views", metricValue: 42 }]);
+  // BL-282 (PRD-REQ-0212): each row also carries its video's content format -- null here, the fixture video has no label (unknown).
+  assert.deepEqual(result.rows, [{ videoId: "v1", metricDate: "2026-09-01", metricName: "views", metricValue: 42, contentFormat: null }]);
 });
 
 test("queryVideoAnalytics with format wide returns one row per video per day with a column per requested metric, rows empty, and does not forward `format` to listMetrics", async () => {
@@ -1216,8 +1242,9 @@ test("queryVideoAnalytics with format wide returns one row per video per day wit
   assert.equal(result.format, "wide");
   assert.deepEqual(result.rows, []);
   assert.deepEqual(result.wideRows, [
-    { videoId: "v1", metricDate: "2026-09-01", views: 3, estimatedMinutesWatched: 10 },
-    { videoId: "v1", metricDate: "2026-09-02", views: 4, estimatedMinutesWatched: null },
+    // BL-282: plus the video's content format (no label in this fixture -> null).
+    { videoId: "v1", metricDate: "2026-09-01", views: 3, estimatedMinutesWatched: 10, contentFormat: null },
+    { videoId: "v1", metricDate: "2026-09-02", views: 4, estimatedMinutesWatched: null, contentFormat: null },
   ]);
 });
 
@@ -1476,4 +1503,246 @@ test("BL-178 C: getChannelContext carries the videos missing a tracked language,
       { videoId: "v2", missingLanguages: ["es"] },
     ],
   });
+});
+
+// ---- BL-282: contentFormat filter and byFormat (ANALYTICS_BY_FORMAT_PLAN.md §5 criteria 4-6, 9). Values by hand from the plan. ------------
+
+const FORMAT_ROWS = [
+  { metricDate: "2026-09-10", contentTypeRaw: "shorts", metricName: "views", metricValue: 600 },
+  { metricDate: "2026-09-11", contentTypeRaw: "shorts", metricName: "views", metricValue: 400 },
+  { metricDate: "2026-09-11", contentTypeRaw: "videoOnDemand", metricName: "views", metricValue: 400 },
+  { metricDate: "2026-09-11", contentTypeRaw: "creatorContentTypeUnspecified", metricName: "views", metricValue: 5 },
+  { metricDate: "2026-09-11", contentTypeRaw: "creatorContentTypeUnspecified", metricName: "subscribersGained", metricValue: 2 },
+  { metricDate: "2026-08-30", contentTypeRaw: "shorts", metricName: "views", metricValue: 70 },
+];
+const FQ = { credentialRef: { userId: "u1" }, channelId: "UC_A", startDate: "2026-09-10", endDate: "2026-09-11" };
+
+function formatOverview(over: Partial<ChannelFormatOverview> = {}): ChannelFormatOverview {
+  const previous = bucketFormatRows(FORMAT_ROWS, "2026-09-08", "2026-09-09");
+  return {
+    status: "ok",
+    reason: null,
+    source: "local",
+    previousStartDate: "2026-09-08",
+    previousEndDate: "2026-09-09",
+    collectedAt: "2026-09-20T09:00:00.000Z",
+    coveredRanges: [{ startDate: "2026-08-01", endDate: "2026-09-11" }],
+    current: bucketFormatRows(FORMAT_ROWS, "2026-09-10", "2026-09-11"),
+    previous: { shorts: previous.shorts.totals, live: previous.live.totals, regular: previous.regular.totals, unknown: previous.unknown.totals },
+    unknownFormatVideos: 3,
+    ...over,
+  };
+}
+
+function formatFixture(formats: ChannelFormatOverview | (() => Promise<ChannelFormatOverview>), overviewSource: "local" | "live" = "local") {
+  const overviewCalls: unknown[] = [];
+  const formatCalls: Array<Record<string, unknown>> = [];
+  const { services } = createFixture({
+    now: () => new Date("2026-09-20T12:00:00.000Z"),
+    channels: { UC_A: { channelId: "UC_A", title: "T", lastSyncedAt: null, publishedAt: "2026-01-01T00:00:00Z" } },
+    getChannelOverview: async (input) => {
+      overviewCalls.push(input);
+      return {
+        channelId: "UC_A",
+        startDate: "2026-09-10",
+        endDate: "2026-09-11",
+        previousStartDate: "2026-09-08",
+        previousEndDate: "2026-09-09",
+        daily: [
+          { date: "2026-09-10", views: 600, estimatedMinutesWatched: 0, subscribersGained: 0, subscribersLost: 0 },
+          { date: "2026-09-11", views: 805, estimatedMinutesWatched: 0, subscribersGained: 2, subscribersLost: 0 },
+        ],
+        currentTotals: { views: 1405, estimatedMinutesWatched: 0, subscribersGained: 2, subscribersLost: 0 },
+        previousTotals: { views: 0, estimatedMinutesWatched: 0, subscribersGained: 0, subscribersLost: 0 },
+        source: overviewSource,
+        collectedAt: "2026-09-20T10:00:00.000Z",
+      } as unknown as FakeChannelOverview;
+    },
+    getChannelFormatOverview: async (input) => {
+      formatCalls.push(input as Record<string, unknown>);
+      return typeof formats === "function" ? formats() : formats;
+    },
+  });
+  return { services, overviewCalls, formatCalls };
+}
+
+test("BL-282 AC4/AC5: without contentFormat -- labelled all-formats totals plus byFormat shorts 1000 / regular 400 / live 0 / unknown 5, adding up to 1405", async () => {
+  const { services, formatCalls } = formatFixture(formatOverview());
+  const result = await services.queryChannelAnalytics(FQ);
+  assert.equal(result.totalsScope, "all_formats");
+  assert.equal(result.currentTotals.views, 1405);
+  assert.equal(result.byFormat?.shorts.currentTotals.views, 1000);
+  assert.equal(result.byFormat?.regular.currentTotals.views, 400);
+  assert.equal(result.byFormat?.live.currentTotals.views, 0);
+  assert.equal(result.byFormat?.unknown.currentTotals.views, 5);
+  assert.equal(result.byFormat?.unknown.currentTotals.subscribersGained, 2);
+  const sum = (["shorts", "live", "regular", "unknown"] as const).reduce((total, bucket) => total + result.byFormat![bucket].currentTotals.views, 0);
+  assert.equal(sum, result.currentTotals.views);
+  assert.equal(result.unknownFormatVideos, 3);
+  assert.equal(result.formatCoverage?.status, "ok");
+  assert.deepEqual(result.filters, {});
+  // A local all-formats answer never allows a live per-format read.
+  assert.equal(formatCalls[0].allowLive, false);
+  assert.equal(formatCalls[0].preferLocal, true);
+});
+
+test("BL-282 AC5: contentFormat shorts returns only the Shorts rows and totals (1000), never the mixed 1405, and does not read the all-formats overview", async () => {
+  const { services, overviewCalls, formatCalls } = formatFixture(formatOverview());
+  const result = await services.queryChannelAnalytics({ ...FQ, contentFormat: "shorts" });
+  assert.equal(result.totalsScope, "shorts");
+  assert.deepEqual(result.filters, { contentFormat: "shorts" });
+  assert.equal(result.currentTotals.views, 1000);
+  assert.deepEqual(result.daily.map((d) => [d.date, d.views]), [["2026-09-10", 600], ["2026-09-11", 400]]);
+  assert.equal(result.byFormat, null);
+  assert.equal(overviewCalls.length, 0);
+  assert.equal(formatCalls[0].allowLive, true);
+  // A local per-format answer says when those days were read, not "now".
+  assert.equal(result.freshness.source, "local_collected_data");
+  assert.equal(result.freshness.asOf, "2026-09-20T09:00:00.000Z");
+});
+
+test("BL-282 AC5: contentFormat 'video' is not a value -> input validation error, nothing read", async () => {
+  const { services, overviewCalls, formatCalls } = formatFixture(formatOverview());
+  await assert.rejects(() => services.queryChannelAnalytics({ ...FQ, contentFormat: "video" }), (error: unknown) => (error as { code?: string }).code === "validation_failed");
+  assert.equal(overviewCalls.length + formatCalls.length, 0);
+});
+
+test("BL-282 AC6: a music channel with only regular videos -- regular equals the old views; shorts and live present with zeros; channel-page subscribers in unknown", async () => {
+  const rows = [
+    { metricDate: "2026-09-10", contentTypeRaw: "videoOnDemand", metricName: "views", metricValue: 600 },
+    { metricDate: "2026-09-11", contentTypeRaw: "videoOnDemand", metricName: "views", metricValue: 805 },
+    { metricDate: "2026-09-11", contentTypeRaw: "creatorContentTypeUnspecified", metricName: "subscribersGained", metricValue: 2 },
+  ];
+  const { services } = formatFixture(formatOverview({ current: bucketFormatRows(rows, "2026-09-10", "2026-09-11"), unknownFormatVideos: 0 }));
+  const result = await services.queryChannelAnalytics(FQ);
+  assert.equal(result.byFormat?.regular.currentTotals.views, result.currentTotals.views);
+  assert.deepEqual(result.byFormat?.shorts.currentTotals, { views: 0, estimatedMinutesWatched: 0, subscribersGained: 0, subscribersLost: 0 });
+  assert.deepEqual(result.byFormat?.live.currentTotals, { views: 0, estimatedMinutesWatched: 0, subscribersGained: 0, subscribersLost: 0 });
+  assert.equal(result.byFormat!.regular.currentTotals.subscribersGained + result.byFormat!.unknown.currentTotals.subscribersGained, result.currentTotals.subscribersGained);
+  assert.equal(result.unknownFormatVideos, 0);
+});
+
+test("BL-282 AC6/AC9: days not collected per format -> byFormat null with the reason, never zeros; the all-formats answer is unchanged; with contentFormat it is an error", async () => {
+  const unavailable = formatOverview({ status: "unavailable", reason: "partially_collected", source: null, current: null, previous: null, coveredRanges: [{ startDate: "2026-09-11", endDate: "2026-09-11" }] });
+  const { services } = formatFixture(unavailable);
+  const result = await services.queryChannelAnalytics(FQ);
+  assert.equal(result.byFormat, null);
+  assert.deepEqual(result.formatCoverage, { status: "unavailable", reason: "partially_collected", source: null, coveredRanges: [{ startDate: "2026-09-11", endDate: "2026-09-11" }] });
+  assert.equal(result.currentTotals.views, 1405);
+  await assert.rejects(
+    () => formatFixture(unavailable).services.queryChannelAnalytics({ ...FQ, contentFormat: "regular" }),
+    (error: unknown) => (error as { code?: string }).code === "content_format_unavailable"
+  );
+});
+
+test("BL-282: a live all-formats answer (refresh) allows the one live per-format read", async () => {
+  const { services, formatCalls } = formatFixture(formatOverview({ source: "live" }), "live");
+  const result = await services.queryChannelAnalytics({ ...FQ, refresh: true });
+  assert.equal(formatCalls[0].allowLive, true);
+  assert.equal(formatCalls[0].preferLocal, false);
+  assert.equal(result.formatCoverage?.source, "live_youtube_analytics_api");
+});
+
+// BL-282 criterion 11: the metadata section carries the video's content format, null when unknown; another channel's video is still rejected.
+test("BL-282: getVideoContext metadata carries contentFormat (null when unknown); another channel's video is rejected whatever its format", async () => {
+  const { services } = createFixture({
+    videosByChannel: {
+      UC_A: [fakeVideo({ videoId: "v1", contentFormat: "live" } as never), fakeVideo({ videoId: "v2" })],
+      UC_B: [fakeVideo({ videoId: "b1", channelId: "UC_B", contentFormat: "shorts" } as never)],
+    },
+  });
+  assert.equal((await services.getVideoContext({ channelId: "UC_A", videoId: "v1", include: ["metadata"] })).metadata!.contentFormat, "live");
+  assert.equal((await services.getVideoContext({ channelId: "UC_A", videoId: "v2", include: ["metadata"] })).metadata!.contentFormat, null);
+  await assert.rejects(() => services.getVideoContext({ channelId: "UC_A", videoId: "b1", include: ["metadata"] }));
+});
+
+// BL-282 (ANALYTICS_BY_FORMAT_PLAN.md §5 criterion 5 for per-video rows, by hand): rows carry their video's format; byFormat sums only the
+// additive counts per format (averages never); contentFormat keeps one format; a video not in this copy is unknown.
+test("BL-282: queryVideoAnalytics -- contentFormat on rows, byFormat without a filter (counts summed, averages not), a filter keeps one format", async () => {
+  const rows = [
+    { videoId: "s1", metricDate: "2026-09-01", metricName: "views", metricValue: 900 },
+    { videoId: "s1", metricDate: "2026-09-01", metricName: "averageViewPercentage", metricValue: 80 },
+    { videoId: "r1", metricDate: "2026-09-01", metricName: "views", metricValue: 40 },
+    { videoId: "gone", metricDate: "2026-09-01", metricName: "views", metricValue: 5 },
+  ];
+  const fixture = () =>
+    createFixture({
+      videosByChannel: { UC_A: [fakeVideo({ videoId: "s1", contentFormat: "shorts" } as never), fakeVideo({ videoId: "r1", contentFormat: "regular" } as never)] },
+      listMetrics: async () => ({ channelId: "UC_A", rows }),
+    }).services;
+  const all = await fixture().queryVideoAnalytics({ credentialRef: { userId: "u1" }, channelId: "UC_A" });
+  assert.deepEqual(all.rows.map((r) => [r.videoId, r.contentFormat]), [["s1", "shorts"], ["s1", "shorts"], ["r1", "regular"], ["gone", null]]);
+  assert.deepEqual(all.byFormat?.shorts, { videos: 1, totals: { views: 900 } });
+  assert.deepEqual(all.byFormat?.regular, { videos: 1, totals: { views: 40 } });
+  assert.deepEqual(all.byFormat?.live, { videos: 0, totals: {} });
+  assert.deepEqual(all.byFormat?.unknown, { videos: 1, totals: { views: 5 } });
+  assert.equal(all.unknownFormatVideos, 1);
+
+  const shorts = await fixture().queryVideoAnalytics({ credentialRef: { userId: "u1" }, channelId: "UC_A", contentFormat: "shorts" });
+  assert.deepEqual(shorts.rows.map((r) => r.videoId), ["s1", "s1"]);
+  assert.equal(shorts.byFormat, undefined);
+  assert.deepEqual(shorts.filters, { videoId: null, metricNames: null, contentFormat: "shorts" });
+  await assert.rejects(() => fixture().queryVideoAnalytics({ credentialRef: { userId: "u1" }, channelId: "UC_A", contentFormat: "video" }), (error: unknown) => error instanceof DomainError && error.code === "validation_failed");
+});
+
+// Review of stage 1 (should-fix 1, minor 4, minor 6), from the requirement "unknown is counted, never guessed": unknowns are counted over
+// the rows BEFORE the filter; the label read is the shared videoId -> format map (deleted videos included); under a filter a failed
+// label read is content_format_unavailable, without one the rows stand without byFormat.
+test("review: queryVideoAnalytics -- nothing labelled + contentFormat shorts reports the unknown videos; the shared label map is used; a failed read", async () => {
+  const rows = [
+    { videoId: "a", metricDate: "2026-09-01", metricName: "views", metricValue: 9 },
+    { videoId: "b", metricDate: "2026-09-01", metricName: "views", metricValue: 4 },
+    { videoId: "deleted", metricDate: "2026-09-01", metricName: "views", metricValue: 2 },
+  ];
+  const withLabels = (labels: () => Promise<ReadonlyMap<string, "shorts" | "live" | "regular" | null>>) =>
+    createFixture({ listMetrics: async () => ({ channelId: "UC_A", rows }), listVideoContentFormats: labels }).services;
+  // Right after release: nothing labelled. The Shorts answer is empty and says 3 videos have no format yet.
+  const empty = await withLabels(async () => new Map([["a", null], ["b", null]])).queryVideoAnalytics({ credentialRef: { userId: "u1" }, channelId: "UC_A", contentFormat: "shorts" });
+  assert.deepEqual(empty.rows, []);
+  assert.equal(empty.unknownFormatVideos, 3);
+  // A deleted video still has its stored label in the shared map: it lands in its own bucket, as in Reach.
+  const labelled = await withLabels(async () => new Map([["a", "shorts"], ["b", null], ["deleted", "regular"]])).queryVideoAnalytics({ credentialRef: { userId: "u1" }, channelId: "UC_A" });
+  assert.deepEqual(labelled.byFormat?.regular, { videos: 1, totals: { views: 2 } });
+  assert.equal(labelled.unknownFormatVideos, 1);
+  const failing = () => withLabels(async () => { throw new Error("SQLITE_BUSY"); });
+  await assert.rejects(
+    () => failing().queryVideoAnalytics({ credentialRef: { userId: "u1" }, channelId: "UC_A", contentFormat: "regular" }),
+    (error: unknown) => error instanceof DomainError && error.code === "content_format_unavailable"
+  );
+  const unfiltered = await failing().queryVideoAnalytics({ credentialRef: { userId: "u1" }, channelId: "UC_A" });
+  assert.equal(unfiltered.rows.length, 3);
+  assert.equal(unfiltered.byFormat, undefined);
+});
+
+// Review of stage 1 (minor 3, coordinator decision): a filtered query keeps the live fallback when stored per-format days do not cover the
+// period; a live read refused for a known reason passes its own code through instead of a generic failure.
+test("review: contentFormat with the live per-format read refused -> analytics_reads_disabled / youtube_quota_exceeded passed through", async () => {
+  for (const code of ["analytics_reads_disabled", "youtube_quota_exceeded"] as const) {
+    const calls: unknown[] = [];
+    const { services } = createFixture({
+      getChannelFormatOverview: async (input) => {
+        calls.push(input);
+        return {
+          status: "unavailable",
+          reason: "query_failed",
+          errorCode: code,
+          errorMessage: "refused (test)",
+          source: null,
+          previousStartDate: "2026-08-01",
+          previousEndDate: "2026-08-31",
+          collectedAt: null,
+          coveredRanges: [],
+          current: null,
+          previous: null,
+          unknownFormatVideos: 0,
+        };
+      },
+    });
+    await assert.rejects(
+      () => services.queryChannelAnalytics({ credentialRef: { userId: "u1" }, channelId: "UC_A", startDate: "2026-09-01", endDate: "2026-09-30", contentFormat: "shorts" }),
+      (error: unknown) => error instanceof DomainError && error.code === code
+    );
+    // The live fallback stays allowed for a filtered query.
+    assert.equal((calls[0] as { allowLive?: boolean }).allowLive, true);
+  }
 });

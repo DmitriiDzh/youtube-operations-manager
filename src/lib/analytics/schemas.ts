@@ -1,5 +1,6 @@
 import { z, ZodError } from "zod";
 import { credentialRefSchema } from "@/lib/video-metadata/schemas";
+import { CONTENT_FORMATS } from "@/lib/content-format";
 import { CUMULATIVE_COMPARISON_METRIC_NAMES } from "./comparable-age";
 import { CHANNEL_BREAKDOWN_PRESETS, DomainError, type ChannelBreakdownKind } from "./contracts";
 
@@ -149,6 +150,20 @@ export const getChannelOverviewOutputSchema = z
     source: z.enum(["live", "local"]).optional(),
     /** BL-118: when the stored rows were last collected (local source only). */
     collectedAt: z.string().nullable().optional(),
+  })
+  .strict();
+
+/** BL-282: `getChannelFormatOverview` -- the period of `getChannelOverview`, plus whether a live read is allowed when stored days do not cover it. */
+export const getChannelFormatOverviewInputSchema = z
+  .object({
+    credentialRef: credentialRefSchema,
+    channelId: z.string().min(1),
+    startDate: isoDateSchema,
+    endDate: isoDateSchema,
+    /** Read the stored per-format channel days when they cover the period. */
+    preferLocal: z.boolean().optional(),
+    /** When stored days do not cover the period (or `preferLocal` is off): one live `day,creatorContentType` request. Off: unavailable instead. */
+    allowLive: z.boolean().optional(),
   })
   .strict();
 
@@ -360,6 +375,22 @@ const weeklyReportTopContentEntrySchema = z
     videoId: z.string().min(1),
     title: z.string(),
     views: z.number(),
+    /** BL-282: absent in reports stored before stage 2. */
+    contentFormat: z.enum(CONTENT_FORMATS).nullable().optional(),
+  })
+  .strict();
+
+const byFormatOf = <T extends z.ZodTypeAny>(schema: T) =>
+  z.object({ shorts: schema, live: schema, regular: schema, unknown: schema }).strict();
+
+/** BL-282: `WeeklyReportByFormat` (`weekly-report.ts`). */
+const weeklyReportByFormatSchema = z
+  .object({
+    syncedVideoTotals: byFormatOf(weeklyReportMetricTotalsSchema),
+    previousWeekTotals: byFormatOf(weeklyReportMetricTotalsSchema),
+    channelTotals: byFormatOf(weeklyReportMetricTotalsSchema).nullable(),
+    previousWeekChannelTotals: byFormatOf(weeklyReportMetricTotalsSchema).nullable(),
+    topContent: byFormatOf(z.array(weeklyReportTopContentEntrySchema)),
   })
   .strict();
 
@@ -380,6 +411,9 @@ export const weeklyReportContentSchema = z
     currentWeekDataQuality: dataQualityReportShapeSchema,
     previousWeekDataQuality: dataQualityReportShapeSchema,
     topContent: z.array(weeklyReportTopContentEntrySchema),
+    /** BL-282: absent in reports stored before stage 2 (never recomputed); null when the labels could not be read. */
+    byFormat: weeklyReportByFormatSchema.nullable().optional(),
+    unknownFormatVideos: z.number().int().nonnegative().nullable().optional(),
   })
   .strict();
 

@@ -56,6 +56,8 @@ export type StoredVideoRecord = {
   liveBroadcastContent?: string | null;
   /** FO-REQ-0056: null = not read since tags were stored (absent in older stores: the same). */
   tags?: string[] | null;
+  /** BL-282: the video's content format (`shorts` | `live` | `regular`); null/absent = unknown, never guessed. */
+  contentFormat?: "shorts" | "live" | "regular" | null;
   publishAt: string | null;
   lastSyncedAt: Date;
 };
@@ -183,6 +185,7 @@ function mapStoredVideo(record: StoredVideoRecord): SyncedVideo {
     durationSeconds: record.durationSeconds ?? null,
     liveBroadcastContent: record.liveBroadcastContent ?? null,
     tags: record.tags ?? null,
+    contentFormat: record.contentFormat ?? null,
   };
 }
 
