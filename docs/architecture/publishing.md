@@ -676,3 +676,22 @@ flags the error as not sent; the mark keeps the retry count, so a failing insert
 - **UI:** the panel moved to Home (owner TG 4964: per-channel settings belong to the channel's page; Settings keeps YT Manager-wide
   ones). On Home it starts folded to a summary and opens by itself while never saved, so the playlist list (a Data API read) is not
   fetched on every Home visit. Settings → Channels keeps a pointer (bookmarks).
+
+## BL-281 — changes since the owner's last review (ADR 0078, REVIEW_CHANGES_PLAN.md; stage 1 on its branch)
+
+- **Shape.** Two new pieces below the gate, neither aware of reviews: `ffmpeg-host`'s streaming runner (`runToolStream`, the one way
+  a feature runs a long ffmpeg decode; low priority, abortable, scrubbed stderr, children killed on exit) and the leaf
+  `media-fingerprints` (format v1, file codec, `extractFingerprint`, pure `compareFingerprints`). The composition layer owns which
+  videos are fingerprinted (`src/composition/review-changes.ts`, pure over ports; production wiring in
+  `review-changes-production.ts`), the v130 index rows (`src/lib/db.ts`) and the trigger (the server loop in `instrumentation.ts`,
+  the owner's decision through `package-reviews` `afterChange`). Stage 2 adds the baseline lookup, the diff job and the hold codes
+  in the scan; `package-reviews` will take segments as plain data and import no fingerprint code.
+- **Why files, not blobs:** ≈ 17 MB per hour of video would be multiplied by the five kept migration backups of the database.
+- **Bound to the bytes (AC-RC-16):** stamp → hash → extract → stamp; a moved stamp discards the result. The job hashes the file
+  itself because a return records only the manifest's stated `sha256`.
+- **Comparison design decisions in stage 1:** a cut that cannot be placed (identical frames and silence on both sides) is reported
+  as a timing range over the ambiguous stretch, not a point (AC-RC-35); a trimmed ending is a timing change at the end (AC-RC-33);
+  a frame-rate mismatch is never compared (AC-RC-34). Sound threshold 3.5 dB (fixed before the swapped-sound fixture ran).
+- **Not yet:** pruning of old fingerprint files (needs the baseline lookup of stage 2: keep the current and the latest decided mp4 of
+  every package of the last 90 days); running `compareFingerprints` off the event loop (a worker or child process; ≈ 1 s per
+  15-minute pair, longer for an hour) -- both stage 2.

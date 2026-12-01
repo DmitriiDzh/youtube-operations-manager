@@ -281,7 +281,11 @@ Detection (pure `compare`, synthetic fixtures with hand-stated expectations):
 - AC-RC-04 Picture replaced over 5 s with the sound kept → one picture segment of 5 ± 0.2 s; sound replaced or silenced with the
   picture kept → one sound segment; a 1 s sound effect swapped for another, picture kept → one sound segment (the threshold is fixed
   in stage 1 from the re-encode noise, before this fixture is run).
-- AC-RC-05 A small local change (≥ 40×40 px at ≥ 20 levels contrast, ≥ 3 s, on 1920×1080) → detected at its time ± 0.3 s.
+- AC-RC-05 A small local change of ≥ 3 s on 1920×1080 → detected at its time ± 0.3 s when it is ≥ 60×60 px at ≥ 20 levels or
+  ≥ 40×40 px at ≥ 30 levels, wherever it sits; a 40×40 px change at 20 levels only when it lines up with the 30 px fingerprint grid.
+  (Amended in stage 1: the stage-0 wording "≥ 40×40 at ≥ 20 levels" cannot hold at every position -- a 40 px box split 20/20 across
+  two 30 px cells averages to 0.44 × 20 ≈ 9 levels, under the 12-level floor; the spike's box happened to line up. The owner accepted
+  faint misses through agent entries, TG 5311 answer 4.)
 - AC-RC-06 The sound moved by up to 100 ms against the picture at a joint (encoder padding) → no sound segment.
 - AC-RC-07 Static stretches (identical frames for minutes) and silence do not produce segments or spurious offset jumps.
 Baseline and hold (package-reviews + composition, with fake stores):
@@ -327,8 +331,9 @@ Tools and screen:
 - AC-RC-31 A package of a gate-off channel is never fingerprinted and never held.
 - AC-RC-32 Detected changes never appear in a wake file; the Producer's existing review wake files are byte-identical.
 Added in stage 1 (from the stage 0 risks, §9):
-- AC-RC-33 A change at the very end (the last seconds replaced, or the ending trimmed or extended) is reported: a replaced ending as a
-  segment, a trimmed or extended ending as a timing point at the new end with `removedSeconds` / `insertedSeconds`.
+- AC-RC-33 A change at either end is reported: the last seconds replaced, or the ending extended with new content, as a segment
+  reaching the new end; the ending trimmed as a timing change at the new end with `removedSeconds`; the first seconds cut as a timing
+  change at 0 with `removedSeconds`.
 - AC-RC-34 A pair whose frame rates differ (e.g. 30 vs 25 fps) is not compared: `compare` answers unavailable `frame_rate_differs`,
   never segments.
 - AC-RC-35 A cut inside a stretch of identical frames and silence is reported as one timing change whose range spans the stretch where
@@ -363,3 +368,20 @@ Added in stage 1 (from the stage 0 risks, §9):
 - Per-hour figures are extrapolated from 15.5-minute files; the offset voting grows with the product of the two lengths.
 - Camera footage and heavy grain were not measured (no gated channel has them); thresholds are format-versioned for retuning.
 - CPU and disk on the Mac: ≈ 7 min of background decoding and ≈ 17 MB per hour of video; one job at a time, low priority.
+
+## 10. Stage 1 (built on the branch, 2026-12-01)
+
+- **Built:** `ffmpeg-host` `runToolStream`; `src/lib/media-fingerprints/` (format v1, `<sha256>.fp1` gzip files, `extractFingerprint`,
+  `compareFingerprints`); schema 130 (`media_fingerprints` with an added `attempts` and `last_seen_at`, `media_fingerprint_sources`,
+  `review_change_diffs` holding the whole result as `result_json`); the fingerprint job (`src/composition/review-changes.ts`,
+  wiring `review-changes-production.ts`, loop in `src/instrumentation.ts`, nudge from the owner's decision). Docs: SYSTEM_MAP 2.9bu,
+  `docs/system/publishing.md`, `docs/architecture/publishing.md`, `docs/system/persistence-tests.md`.
+- **AC covered by tests:** AC-RC-01..07 (synthetic fingerprints in `compare.test.ts`; generated ffmpeg clips in `extract.test.ts`),
+  AC-RC-16, AC-RC-31 (never fingerprinted half), AC-RC-33..36. AC-RC-05 amended (above).
+- **Thresholds:** picture 12 levels / 1 pixel; sound 3.5 dB, fixed before the swapped-sound fixture ran.
+- **Real pair re-run (read-only, repo code):** V31 `1e2_returned → 1f`: `0.0–8.6 picture+sound` (the door sound now counts at 3.5
+  dB) and `34.2–52.4 picture`, nothing else -- the spike's places. A real re-encode of `1f` (`h264_videotoolbox` 4 Mb/s, AAC
+  128k) gives 0 segments at the 3.5 dB sound threshold. Extraction ≈ 80 s per 927 s file at normal priority (≈ 5.2 min per
+  hour of 1080p30, load ≈ 8), SHA-256 ≈ 2 s per 904 MB (file in the page cache; cold over USB it is bounded by the disk), comparison ≈ 1.2 s per pair, ≈ 4.3 MB per file.
+- **Left for stage 2:** pruning old fingerprint files (needs the baseline lookup); running the comparison off the event loop (a
+  worker or child process) before it is called from the job.
