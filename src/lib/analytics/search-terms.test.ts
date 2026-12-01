@@ -501,6 +501,7 @@ test("AC-ST-12 (videos): terms are returned most views first, then by term, only
       {
         videoId: "v1",
         publishedAt: "2026-09-01T12:00:00Z",
+        contentFormat: null, // BL-282: plus the video's content format (no label in this fixture -> null, unknown).
         window: { start: "2026-09-01", end: "2026-11-29" },
         coverage: { from: "2026-09-01", through: "2026-10-09", collectedAt: NOW.toISOString() },
         status: "collected",
@@ -514,6 +515,7 @@ test("AC-ST-12 (videos): terms are returned most views first, then by term, only
       {
         videoId: "v2",
         publishedAt: "2026-09-05T12:00:00Z",
+        contentFormat: null,
         window: { start: "2026-09-05", end: "2026-12-03" },
         coverage: null,
         status: "not_collected",

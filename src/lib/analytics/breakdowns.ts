@@ -245,7 +245,7 @@ export type ListStoredBreakdownsResult = {
   endDate: string;
   groupBy: "total" | "day";
   channel?: StoredBreakdownSubject;
-  videos?: Array<StoredBreakdownSubject & { videoId: string; publishedAt: string; window: { start: string; end: string } }>;
+  videos?: Array<StoredBreakdownSubject & { videoId: string; publishedAt: string; contentFormat: "shorts" | "live" | "regular" | null; window: { start: string; end: string } }>;
 };
 
 function userIdOf(credentialRef: unknown): string | null {
@@ -448,6 +448,8 @@ export function createBreakdownServices(deps: BreakdownDependencies) {
           return {
             videoId: video.videoId,
             publishedAt: video.publishedAt as string,
+            // BL-282: the video's content format; null = unknown.
+            contentFormat: video.contentFormat ?? null,
             window: { start: window.windowStart, end: window.windowEnd },
             ...subjectOf(video.videoId, window.windowStart, rows),
           };

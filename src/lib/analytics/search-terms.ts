@@ -137,6 +137,8 @@ export const listStoredSearchTermsInputSchema = listStoredTrafficDetailsInputSch
 export type StoredSearchTermsVideo = {
   videoId: string;
   publishedAt: string;
+  /** BL-282: the video's content format; null = unknown. */
+  contentFormat?: "shorts" | "live" | "regular" | null;
   window: { start: string; end: string };
   /** The range the stored terms cover (window start .. the last read's end) and when it was read; null when never read. */
   coverage: { from: string; through: string; collectedAt: string | null } | null;

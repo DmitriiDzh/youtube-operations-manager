@@ -57,7 +57,14 @@ export type MilestoneState = {
 };
 
 /** A synced video as the planner needs it. `privacyStatus` / `liveBroadcastContent` as of the last sync. */
-export type MilestoneVideo = { videoId: string; publishedAt: string | null; privacyStatus: string | null; liveBroadcastContent: string | null };
+export type MilestoneVideo = {
+  videoId: string;
+  publishedAt: string | null;
+  privacyStatus: string | null;
+  liveBroadcastContent: string | null;
+  /** BL-282: the video's content format; null/absent = unknown. */
+  contentFormat?: "shorts" | "live" | "regular" | null;
+};
 
 /**
  * Only a public video that is not an upcoming premiere or stream has a real publish date: while a video is private or scheduled, YouTube

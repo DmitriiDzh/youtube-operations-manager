@@ -97,6 +97,7 @@ export function createBreakdownStoreAdapter() {
           publishedAt: record.publishedAt ?? null,
           privacyStatus: record.privacyStatus ?? null,
           liveBroadcastContent: record.liveBroadcastContent ?? null,
+          contentFormat: record.contentFormat ?? null,
         }));
       },
     },

@@ -543,6 +543,7 @@ test("AC-VB-13: reads sum each value over the days asked for (or list them by da
       {
         videoId: "v1",
         publishedAt: "2026-09-01T12:00:00Z",
+        contentFormat: null, // BL-282: plus the video's content format (no label in this fixture -> null, unknown).
         window: { start: "2026-09-01", end: "2026-11-29" },
         coverage: { from: "2026-09-01", through: "2026-10-09", collectedAt: NOW.toISOString() },
         status: "collected",

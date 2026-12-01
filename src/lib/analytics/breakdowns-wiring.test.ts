@@ -29,7 +29,8 @@ test("breakdown wiring: the adapter reads each video's publish time and visibili
   );
   const adapter = createBreakdownStoreAdapter();
   assert.deepEqual(await adapter.videoStore.listVideos("UC_BW"), [
-    { videoId: "bw1", publishedAt: "2026-09-01T17:00:00Z", privacyStatus: "public", liveBroadcastContent: null },
+    // BL-282: plus the video's content format (no label in this fixture -> null, unknown).
+    { videoId: "bw1", publishedAt: "2026-09-01T17:00:00Z", privacyStatus: "public", liveBroadcastContent: null, contentFormat: null },
   ]);
   const at = new Date("2026-10-10T18:00:00Z");
   await adapter.store.saveCollected({

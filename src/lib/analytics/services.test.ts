@@ -2509,3 +2509,20 @@ test("getChannelFormatOverview: a channel that is not active fails closed", asyn
   const fixture = createServicesFixture({ videosByChannel: {}, analyticsResponses: {}, contentFormatStore: formatReadStore({ coverage: [], earliest: null, latest: null }) });
   await assert.rejects(() => fixture.services.getChannelFormatOverview(FORMAT_INPUT), (error: unknown) => error instanceof DomainError && error.code === "CHANNEL_NOT_ACTIVE");
 });
+
+// BL-282 criterion 8 (ANALYTICS_BY_FORMAT_PLAN.md §5): the work adds no gateway call on page open or to a stored-data read. With the
+// content-format store wired, the Overview's live read (the page-open path) still makes exactly its two channel queries and no
+// per-format request; the stored per-video list makes none.
+test("BL-282 AC8: with the content-format store wired, page-open and stored reads make the same calls as before (no creatorContentType request)", async () => {
+  const fixture = createServicesFixture({
+    videosByChannel: { UC_A: [{ videoId: "v1", channelId: "UC_A" }] },
+    analyticsResponses: {},
+    contentFormatStore: formatReadStore({ coverage: [], earliest: null, latest: null }),
+  });
+  await fixture.channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+  await fixture.services.getChannelOverview({ credentialRef: { userId: "user-1" }, channelId: "UC_A", startDate: "2026-09-01", endDate: "2026-09-07" });
+  await fixture.services.listMetrics({ credentialRef: { userId: "user-1" }, channelId: "UC_A" });
+  assert.equal(fixture.channelAnalyticsCalls.length, 2);
+  assert.equal(fixture.channelBreakdownCalls.length, 0);
+  assert.equal(fixture.analyticsCalls.length, 0);
+});

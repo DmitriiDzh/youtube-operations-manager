@@ -29,7 +29,8 @@ test("search-term wiring: the adapter lists the videos and round-trips a video's
   );
   const adapter = createSearchTermStoreAdapter();
   assert.deepEqual(await adapter.videoStore.listVideos("UC_ST"), [
-    { videoId: "st1", publishedAt: "2026-09-01T17:00:00Z", privacyStatus: "public", liveBroadcastContent: null },
+    // BL-282: plus the video's content format (no label in this fixture -> null, unknown).
+    { videoId: "st1", publishedAt: "2026-09-01T17:00:00Z", privacyStatus: "public", liveBroadcastContent: null, contentFormat: null },
   ]);
   const at = new Date("2026-10-10T18:00:00Z");
   await adapter.store.saveVideoTerms({

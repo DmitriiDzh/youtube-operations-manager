@@ -252,6 +252,8 @@ export type ListStoredTrafficDetailsInput = z.infer<ReturnType<typeof listStored
 export type StoredTrafficDetailsVideo = {
   videoId: string;
   publishedAt: string;
+  /** BL-282: the video's content format (`shorts` | `live` | `regular`); null = unknown. */
+  contentFormat: "shorts" | "live" | "regular" | null;
   window: { start: string; end: string };
   /** The range the stored rows cover (window start .. the last read's end) and when it was read; null when never read. */
   coverage: { from: string; through: string; collectedAt: string | null } | null;
@@ -425,6 +427,8 @@ export function createTrafficDetailServices(spec: TrafficDetailSpec, deps: Traff
           return {
             videoId: video.videoId,
             publishedAt: video.publishedAt as string,
+            // BL-282: the video's content format; null = unknown.
+            contentFormat: video.contentFormat ?? null,
             window: { start: windowStart, end: windowEnd },
             coverage: state?.collectedThrough
               ? { from: state.rangeStart, through: state.collectedThrough, collectedAt: state.collectedAt ? state.collectedAt.toISOString() : null }
