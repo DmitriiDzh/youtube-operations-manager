@@ -159,7 +159,13 @@ export const GRANTED_PERMISSIONS: readonly PermissionClass[] = ["READ", "DRAFT",
 // videos without one (a collection request's channel result gains categoryBackfill { videosRequested, videosStored }), the newest value within
 // the 30-day window carried onto the video's other rows; null = not captured. The public Data API has no per-channel default category
 // for other channels: aggregate over the videos. research_video_snapshots export files gain the last column categoryId. Additive.
-export const AGENT_API_VERSION = "4.31.0";
+// 4.32.0 (BL-282, PRD-REQ-0212, owner TG 2809): content format -- Shorts / live (streams and their replays) / regular -- never one mixed
+// number. contentFormat ("shorts" | "live" | "regular", null = unknown, never guessed) on video rows: channel_video_list (also in `fields`),
+// agent_get_video_context metadata, agent_get_video_milestones, agent_query_video_analytics rows, the videos of agent_get_stored_breakdowns /
+// _search_terms / _suggested_sources. A contentFormat filter ("unknown" too) and a byFormat block { shorts, live, regular, unknown } with
+// unknownFormatVideos on agent_query_channel_analytics (labelled all-formats totals kept, totalsScope, formatCoverage), agent_query_channel_reach,
+// agent_get_reporting_traffic_sources and agent_query_video_analytics. Error content_format_unavailable. Additive.
+export const AGENT_API_VERSION = "4.32.0";
 
 /**
  * One entry per capability an agent can actually call today -- never a speculative/planned entry

@@ -110,7 +110,9 @@
 // 1.39.0 (owner TG 2761): query_market_intelligence -- each videoSnapshots row gains categoryId, YouTube's raw snippet.categoryId (e.g.
 // "10"), read with the video's duration by the same videos.list, plus a category backfill of up to 4 units per channel per collection;
 // null = not captured. As Agent API 4.31.0. Additive.
-export const PRODUCER_API_VERSION = "1.39.0";
+// 1.40.0 (BL-282, PRD-REQ-0212, owner TG 2809): content format on video rows and the contentFormat filter / byFormat on the channel analytics,
+// reach, Reporting traffic sources and video analytics reads -- as Agent API 4.32.0. Additive.
+export const PRODUCER_API_VERSION = "1.40.0";
 
 /** The channel agent's READ tools the Producer gets; each call names its channel and runs in that channel's agent scope. */
 export const PRODUCER_CHANNEL_TOOLS: Readonly<Record<string, { capability: string }>> = Object.freeze({
