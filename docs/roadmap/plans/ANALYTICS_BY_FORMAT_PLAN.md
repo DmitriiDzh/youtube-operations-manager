@@ -62,6 +62,27 @@ Audience (`audience-analytics-panel.tsx`, breakdown cards including content form
 - **Precedent:** a doc-valid shape was rejected live more than once in this codebase (`video,day`; Reach metrics). Every shape below
   is probed read-only before code relies on it (stage 1, step 1).
 
+### 2.1 Live probe results (2026-12-01, read-only `reports.query` through `@/lib/youtube-read-gateway`, WWE and Tropico, 13 requests)
+
+- **Casing:** YouTube returns lowerCamelCase: `shorts`, `videoOnDemand`, `liveStream` and, for the unknown bucket,
+  **`creatorContentTypeUnspecified`** (not `UNSPECIFIED`). `STORY` was not seen.
+- **Channel `day,creatorContentType`** with the four overview metrics is accepted. WWE 02-29.11: shorts 8127 views / 1679 min,
+  videoOnDemand 60 / 79, unspecified 0 / 0; the all-formats `day` report: 8187 views / 1764 min. Views and subscribers add up
+  exactly; watch minutes differ by 6 of 1764 (0.34%; Tropico: 4 of 36909), inside the tolerance of criterion 4.
+- **Channel-page subscribers** land in `creatorContentTypeUnspecified` rows with 0 views: WWE 4 gained / 1 lost of 17 / 1 in 28 days,
+  Tropico 1 of 4 (17 gained / 6 lost over its whole history). So the channel `unknown` bucket carries subscribers, and on a real
+  channel `regular` alone does not equal the all-formats subscriber totals (criterion 6 amended).
+- **Tropico is not regular-only:** its 24/7 streams give `liveStream` rows (55 views / 646 min in 28 days). A music channel with only
+  regular videos is therefore tested on a fixture; on real Tropico the `live` bucket is legitimately non-zero.
+- **Replays:** a broadcast that ended 2026-10-20 12:36Z (`7WZyaxtQaho`) has `liveStream` rows on every viewed day up to 11-09, i.e.
+  replay views come back as `liveStream` both per video and at channel level. Channel `live` and per-video `live` agree for streams.
+- **Long ranges:** a 2025-06-01..2026-11-29 (18 months) channel `day,creatorContentType` request was accepted. Tropico's data starts
+  2026-08-05, so it held 115 days; a range with more than a year of real data is still unproven, so the backfill keeps 1-year pieces.
+- **Per-video classifier:** the preferred shape (`dimensions=creatorContentType`, `filters=video==<id>`, `metrics=views`) works: a
+  Short answers `[shorts 433]`, a long video `[videoOnDemand 12]`; a range before the publish date answers `[]`. **Fallback A** (top
+  videos `video,creatorContentType`) is refused: "The query is not supported." **Fallback B** (`day,creatorContentType` with a video
+  filter) was accepted for a 7-metric subset only, not proven for the whole collected list; not used.
+
 ## 3. Decisions
 
 ### 3.1 Two sources, because the acceptance needs both
@@ -88,7 +109,7 @@ returned them, mapped on read, so a new YouTube value never needs a data migrati
 Stored on `videos`: `content_format` (`shorts`/`live`/`regular`/NULL), `content_format_raw` (the deciding raw value),
 `content_format_source` (`analytics` | `app_broadcast`), `content_format_checked_at`.
 
-Classifier, chosen by the stage-1 probe, first shape that YouTube accepts:
+Classifier: the preferred shape (probe §2.1; A refused, B unproven for the full list and not used). The shapes as planned:
 1. **Preferred:** per video `dimensions=creatorContentType`, `filters=video==<id>`, `metrics=views`, from one day before the video's
    Pacific publish date to yesterday (the subscribed-status report shape, which lists 0-1 `day` and optional `creatorContentType`).
 2. **Fallback A:** "Top videos" `dimensions=video,creatorContentType`, `sort=-views`, `maxResults=200`, one request per calendar
@@ -134,7 +155,7 @@ channel totals, and per-video splits promise only that their buckets (with `unkn
 
 `agent_query_video_analytics` already has `format: "wide"` (output shape) and the research export has `formats`. The new field and
 filter are named **`contentFormat`** everywhere: values `"shorts" | "live" | "regular"`; on a row `null` = unknown; as a filter, also
-`"unknown"`. Open question for the owner / Producer (default: `contentFormat`).
+`"unknown"`. **Confirmed final by the Producer (2026-12-01).**
 
 ### 3.6 Answers without a filter
 
@@ -143,8 +164,8 @@ existing fields keep their meaning (all formats together; descriptions say so, l
 and a new `byFormat: { shorts, live, regular, unknown }` block is always present, plus `unknownFormatVideos` where videos are counted
 or grouped. With `contentFormat` given, the answer holds that format only. A format with no rows on days collected per format is a
 real zero (YouTube omits zero rows); a day not collected per format makes that format's figures `null` with `formatCoverage` saying
-which days are covered, never zero. Open question: should the mixed totals be dropped from the no-filter answer (a major version
-bump)? Default: keep them, labelled.
+which days are covered, never zero. **Decided by the Producer (2026-12-01): keep the labelled all-formats totals next to
+`byFormat`** in every API answer, the weekly report answer included (stage 2).
 
 ### 3.7 Device sharing
 
@@ -217,10 +238,10 @@ Values below are written by hand from the request and the documentation, not fro
 
 **Normalisation and labels (stage 1)**
 1. Raw -> format: `SHORTS` and `shorts` -> `shorts`; `LIVE_STREAM` and `liveStream` -> `live`; `VIDEO_ON_DEMAND` and `videoOnDemand`
-   -> `regular`; `STORY`, `UNSPECIFIED`, `""`, `"somethingNew"` -> `null`. No input yields `regular` except the on-demand value.
+   -> `regular`; `STORY`, `UNSPECIFIED`, `creatorContentTypeUnspecified` (the value seen live, §2.1), `""`, `"somethingNew"` -> `null`. No input yields `regular` except the on-demand value.
 2. Video label from rows (views): `{VIDEO_ON_DEMAND: 500}` -> `regular`; `{SHORTS: 1000}` -> `shorts`;
    `{LIVE_STREAM: 30, VIDEO_ON_DEMAND: 400}` -> `live`; `{SHORTS: 900, VIDEO_ON_DEMAND: 100}` -> `shorts`; `{UNSPECIFIED: 10}` ->
-   `null` (raw `UNSPECIFIED`); no rows -> `null`, `checked_at` set, asked again on a later run, a labelled video is never asked again.
+   `null` (raw `UNSPECIFIED`); `{creatorContentTypeUnspecified: 10}` -> `null`; no rows -> `null`, `checked_at` set, asked again on a later run, a labelled video is never asked again.
 3. A 30-second video with no Analytics rows stays `null` (duration never decides). A video of an app-run broadcast with no rows is
    `live` / `app_broadcast`, and stays `live` when Analytics later answers `{VIDEO_ON_DEMAND: 50}`. A video that returned no rows is
    asked again after 1, 3, 7 days, then weekly, and never ahead of a never-asked public video; a private or scheduled video is not
@@ -234,8 +255,10 @@ Values below are written by hand from the request and the documentation, not fro
 5. `agent_query_channel_analytics` with `contentFormat: "shorts"` returns only shorts rows and totals (1000), never 1405. Without
    `contentFormat` it returns `byFormat` with all four buckets next to the labelled all-formats totals. `contentFormat: "video"` (not
    a value) -> input validation error, no live call.
-6. Music channel (only on-demand rows, e.g. Tropico / Japan): `byFormat.regular` equals the old totals; `shorts` and `live` are present
-   with zero figures for the covered days, `unknownFormatVideos = 0`; no error. Days not collected per format -> `null` figures and
+6. Music channel with only regular videos (a fixture: real Tropico also has `liveStream` rows from its streams, §2.1):
+   `byFormat.regular` equals the old totals for views and watch minutes; channel-page subscribers sit in `unknown`
+   (`creatorContentTypeUnspecified`, 0 views; amended after the probe, §2.1), so `regular` + `unknown` equals the old subscriber totals;
+   `shorts` and `live` are present with zero figures for the covered days, `unknownFormatVideos = 0`; no error. Days not collected per format -> `null` figures and
    `formatCoverage` listing the covered days, never zero.
 7. Backfill: a channel with stored `channel_metrics_daily` and no per-format days gets the ranged per-format request(s) in one run
    (count = number of 1-year pieces); the next run asks only the normal daily range. 250 unlabelled videos -> 100, 100, 50 requests
@@ -258,9 +281,12 @@ Values below are written by hand from the request and the documentation, not fro
     equal the stored per-format channel days for the range. Manual check by the owner: they match YouTube Studio's Shorts tab.
 13. Comparable videos: a shorts anchor returns only shorts candidates; `contentFormat: "regular"` returns only regular ones; an
     unknown anchor returns unfiltered candidates with `formatApplied: null` and a warning.
-14. A new weekly report has `byFormat`; a report stored before stage 2 still reads, unchanged, with `byFormat` absent / null.
-15. UI: on WWE (last 28 days) the Overview shows separate Shorts and Regular charts by default and an "All formats" chart labelled
-    as such; on a music channel the Regular chart has data and Shorts / Live show an empty state, not an error; the top-videos table
+14. A new weekly report has `byFormat` next to its labelled all-formats figures, and the weekly report API answer
+    (`analytics_weekly_report_get` / `_list`) carries it (Producer 2026-12-01); a report stored before stage 2 still reads, unchanged,
+    with `byFormat` absent / null.
+15. UI: the Analytics page **opens on separate per-format charts by default** (owner's main point, Producer 2026-12-01): on WWE (last
+    28 days) the Overview shows separate Shorts and Regular charts; the combined total appears only as its own chart labelled "All
+    formats", never as the default view and never merged into a format chart; on a music channel the Regular chart has data and Shorts / Live show an empty state, not an error; the top-videos table
     has a format column and filter; every new text exists in `en` and `ru` (the ui-text tests enforce it).
 
 ## 6. Risks and open questions
