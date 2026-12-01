@@ -37,8 +37,9 @@ blanket 0:00–end comment does not count. Detected changes are never sent to ag
   alias matters only for finding the baseline decision. The stricter "same content, different bytes" case is the full re-encode in §3.
 - **After upload** the local mp4 may be deleted (`V31 … .mp4.deleted.json`); irrelevant here (the comparison is before upload).
 - **Conclusion -- when to fingerprint:** in the background as soon as a package of a gated channel is seen waiting (not uploaded,
-  `videoSha256` stated, no fingerprint for that sha yet), and at once when the owner decides (his decision already requires this
-  computer's mp4 to hash to the manifest `sha256`, ADR 0070 §3), keyed by `videoSha256`. The **baseline** is the fingerprint of the mp4
+  `videoSha256` stated, no fingerprint for that sha yet), and queued first when the owner decides, keyed by `videoSha256`. An approval
+  already hashes this computer's mp4 against the manifest (`services.ts` `decide`, ADR 0070 §3); **a return does not** -- it records
+  the manifest's stated `sha256` without hashing -- so the job itself hashes the file and fingerprints only if it matches (§5.2). The **baseline** is the fingerprint of the mp4
   of the owner's latest gate decision (approved or returned) on this video (code or recode alias). Between "package appears" and "factory
   re-renders" there are normally hours (the owner reviews first), and an extraction takes minutes (§2.2).
 - **No baseline** -- first review of the video; decisions made before this feature (their mp4 is already overwritten); a legacy
@@ -130,8 +131,12 @@ So the fingerprint format is **picture 64×36 grey at the source frame rate (≤
 ### 3.4 Real pair at 30 fps
 
 The real V31 pair at the chosen format gives the same two places as at 10 fps (`0.0–8.6`, `34.2–52.4`, picture only; the factory's
-replies at 0.7 s and 39.4 s fall inside them), no timing jump and no sound segment. Sound max 4.9 dB at one step against the 6 dB
-threshold is the smallest margin seen; stage 1 fixtures watch it. Analysis 2.2 s. EP-0004 `v8 → v9` was run at 10 fps only (its shift
+replies at 0.7 s and 39.4 s fall inside them), no timing jump and no sound segment. Analysis 2.2 s.
+
+**Sound floor (honest):** the V31 sound differs at 0.0–0.7 s by 1.8–4.9 dB (the door-swing sound of the redrawn opening, a real
+change), under the 6 dB threshold, so it was reported only because the picture changed there too. The re-encode's sound noise
+reached 2.1–2.7 dB. Only total silencing (and wholesale replacement in the insert) was tested above the threshold. Stage 1 retunes the
+sound threshold between those two (≈ 3.5 dB) with fixtures of a changed sound effect and a re-mix at −3 dB, and AC-RC-04 states it. EP-0004 `v8 → v9` was run at 10 fps only (its shift
 is 0, so 10 fps is exact there).
 
 ## 4. Contract: the manifest field `reviewChanges`
@@ -247,8 +252,13 @@ uploads run on the Mac, which holds.
    exclude the hold.
 3. Agent tools, wait target, plan package fields, API bumps, interfaces docs.
 4. Review screen (flags, list, next/only-changes, packaging block), texts en/ru.
-5. Docs (SYSTEM_MAP 2.9bl, ARCHITECTURE BL-281 row, publishing system/architecture, persistence schema, TECHNICAL_DEBT: the hold
-   fails open; sensitivity floor), ROADMAP_STATUS after acceptance.
+5. Docs (SYSTEM_MAP 2.9bl, ARCHITECTURE BL-281 row, publishing system/architecture, persistence schema, interfaces, TECHNICAL_DEBT:
+   the hold fails open; sensitivity floor), `docs/WRITE_AUTHORIZATIONS.md` «Owner package review» (the hold; still not a writer),
+   `docs/PROJECT_SPEC.md` if it has gained a paragraph on the gate by then (none in stage 0), ROADMAP_STATUS after acceptance.
+
+**Effort (revised after stage 0):** stage 1 ≈ 1.5–2 sessions (runner, extraction, compare with fixtures, schema), stage 2 ≈ 1.5
+(worker, baseline, hold in the scan, coverage), stage 3 ≈ 1 (three tools, wait target, plan fields), stage 4 ≈ 1.5 (screen), stage 5
+≈ 0.5, plus an independent review round: about 6–7 developer sessions in all.
 
 ## 7. Acceptance criteria (written from the requirement before any code; AGENTS.md §L)
 
@@ -259,7 +269,8 @@ Detection (pure `compare`, synthetic fixtures with hand-stated expectations):
 - AC-RC-03 A cut of k seconds in the middle → one timing point at the cut with `removedSeconds` ≈ k ± 0.2; nothing after it is
   changed.
 - AC-RC-04 Picture replaced over 5 s with the sound kept → one picture segment of 5 ± 0.2 s; sound replaced or silenced with the
-  picture kept → one sound segment.
+  picture kept → one sound segment; a 1 s sound effect swapped for another, picture kept → one sound segment (the threshold is fixed
+  in stage 1 from the re-encode noise, before this fixture is run).
 - AC-RC-05 A small local change (≥ 40×40 px at ≥ 20 levels contrast, ≥ 3 s, on 1920×1080) → detected at its time ± 0.3 s.
 - AC-RC-06 The sound moved by up to 100 ms against the picture at a joint (encoder padding) → no sound segment.
 - AC-RC-07 Static stretches (identical frames for minutes) and silence do not produce segments or spurious offset jumps.
@@ -310,12 +321,21 @@ Tools and screen:
   недоступна»? **По умолчанию: да, не задерживать.**
 - Q3. Изменения упаковки (название, описание, теги, обложка, переводы, субтитры-файлы) — показывать отдельным списком без отметок
   на шкале и не задерживать видео? **По умолчанию: да.** Требовать ли на них комментарий агента (без задержки)? **По умолчанию: нет.**
-- Q4. Очень мелкие правки (меньше примерно 40×40 точек и слабый контраст, короче 0,3 с) программа может не заметить; их покажет только
-  комментарий агента (значок ❔ не ставится — он для обратного случая). Устраивает? **По умолчанию: да.**
+- Q4. Программа может не заметить очень слабые правки: еле видное изменение яркости или цвета всего кадра (около 3 %), крошечную
+  бледную деталь (меньше примерно 40×40 точек при слабом контрасте), что-то короче 0,3 с, тихую замену звука. Такие места покажет
+  только комментарий агента (со значком ❔ «программа здесь изменений не нашла»). Устраивает? **По умолчанию: да.**
 - Q5. Второй компьютер: лежат ли на нём те же папки с видео? Если нет — там сверка будет «недоступна». **По умолчанию: сверяет Mac.**
 
 ## 9. Risks
 - The hold fails open (by design) -- recorded in ADR 0078 §2; TECHNICAL_DEBT entry in stage 5.
-- Sensitivity floor (§2.2): a tiny low-contrast edit can pass undetected; the agent's own list still shows it.
+- Sensitivity floor (§2.2, §3.4): a whole-frame brightness or colour change of a few percent, a tiny low-contrast edit, or a
+  quiet sound change can pass undetected; the agent's own list still shows it (❔).
+- Timing points in still, silent stretches: where frames and sound are identical for seconds, the alignment cannot tell where in the
+  stretch a cut happened, so the reported point may sit seconds from the agent's honest time and his ±1 s entry would miss. Untested
+  (AC-RC-07/23); stage 1 either widens the tolerance to the whole identical stretch or reports the point as a range.
+- Frame rate: the format assumes constant-frame-rate renders. A pair with different rates (30 vs 60 fps) or a variable-rate file is
+  sampled at the lower rate with sub-frame residuals (the 10 fps failure of §3.3); stage 1 reports such a pair as «сверка недоступна»
+  (`frame_rate_differs`) rather than risk false segments. Picture above 30 fps is sampled at 30.
+- Per-hour figures are extrapolated from 15.5-minute files; the offset voting grows with the product of the two lengths.
 - Camera footage and heavy grain were not measured (no gated channel has them); thresholds are format-versioned for retuning.
 - CPU and disk on the Mac: ≈ 7 min of background decoding and ≈ 17 MB per hour of video; one job at a time, low priority.

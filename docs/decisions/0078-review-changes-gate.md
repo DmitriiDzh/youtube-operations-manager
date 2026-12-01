@@ -18,9 +18,10 @@ every change between the version he last decided on and the new one listed with 
 comment, and no change shown as a bare system mark.
 
 Stage 0 measured (plan §3): the factory overwrites the package mp4 in place (same folder and file name), so the old version can be
-compared only if the program fingerprinted it while it was there. A per-frame 64×36 grey picture fingerprint at the source frame rate (30 fps) and a 12-band
-sound fingerprint at 25 ms hops, aligned with offset tracking, found exactly the factory's own fixes on two real returned-then-fixed
-pairs and nothing else, and no false change on a full re-encode by another encoder.
+compared only if the program fingerprinted it while it was there. A per-frame 64×36 grey picture fingerprint at the source frame
+rate (30 fps) and a 12-band sound fingerprint at 25 ms hops, aligned with offset tracking, found exactly the factory's two logged fixes
+on the one real returned-then-fixed pair with a known answer (V31), one plausible change on a second real pair of consecutive renders
+(no known answer), every synthetic edit above its sensitivity floor, and no false change on a full re-encode by another encoder.
 
 ## Decision
 
@@ -44,9 +45,10 @@ pairs and nothing else, and no false change on a full re-encode by another encod
    «упаковка тоже изменилась» block (with the agent's entry when he wrote one, area `packaging`) and never hold the package (ADR 0072:
    packaging neither needs nor resets an approval; a packaging-only re-package never returns for review at all).
 5. **Fingerprints are local, keyed by the mp4's SHA-256, and bound to the bytes.** Taken in the background when a package of a gated
-   channel is first seen waiting, and at once when the owner decides (his decision already requires this computer's mp4 to hash to
-   the manifest's `sha256`). A fingerprint is stored only if the file's stamp (BL-277 rule) did not change between the hash and the
-   end of extraction. Device-local SQLite rows (schema 130) index files under `<app data>/media-fingerprints/`; nothing goes into the
+   channel is first seen waiting, and queued first when the owner decides (an approval already hashes this computer's mp4 against the
+   manifest's `sha256`; a return only records the stated `sha256` without hashing, so the job itself checks that the file hashes to
+   it, and fingerprints nothing otherwise). A fingerprint is stored only if the file's stamp (BL-277 rule) did not change between the
+   hash and the end of extraction. Device-local SQLite rows (schema 130) index files under `<app data>/media-fingerprints/`; nothing goes into the
    synced `package_reviews` document and no fingerprint leaves the computer.
 6. **Agents read, never decide.** `factory_/agent_/producer_review_changes_check` (read-only, job-shaped, cached by the SHA-256 pair)
    lists every detected segment with its coverage, every entry with what is wrong with it, and accepts a draft list to test before
@@ -72,7 +74,11 @@ pairs and nothing else, and no false change on a full re-encode by another encod
 - New problem codes in the package scan and the calendar tools; new read tools; Factory, Agent and Producer minor bumps (additive).
 - The review screen gains a second flag colour, the changes list and «следующее изменение» / «только изменения» (texts in every UI
   language).
-- CPU: about 7 minutes of background decoding per hour of video on the Mac M4 (plan §3.3), at low priority.
+- CPU: about 7 minutes of background decoding per hour of video on the Mac M4 (estimated from 15.5-minute files, plan §3.3), at
+  low priority.
+- `docs/WRITE_AUTHORIZATIONS.md` «Owner package review» gains the hold (still not a YouTube writer; the approval rule unchanged).
+  `docs/PROJECT_SPEC.md` has no paragraph on the owner review gate itself (checked by search in stage 0); if one is added for BL-275 /
+  BL-265 before this merges, it is amended too. `docs/TECHNICAL_DEBT.md` records that the hold fails open and the sensitivity floor.
 
 ## Compatibility / migration impact
 
