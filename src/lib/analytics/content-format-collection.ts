@@ -14,6 +14,13 @@ import { perVideoQueryRange } from "./catch-up";
 
 /** The longest range one per-format backfill request asks for (plan §3.4: long ranges were accepted live, but >1 year of real data is unproven). */
 export const FORMAT_BACKFILL_PIECE_DAYS = 365;
+/**
+ * At most this many backfill pieces per run (review of stage 1, coordinator decision 2026-12-01): a channel with more stored years is
+ * backfilled over several runs, so the format step stays short.
+ */
+export const FORMAT_BACKFILL_PIECES_PER_RUN = 2;
+/** Each per-format or labelling request gives up after this long (review of stage 1): a hung request never holds the collection. */
+export const FORMAT_REQUEST_TIMEOUT_MS = 30_000;
 /** Labelling stops for the run after this many failures in a row (quota, reads switched off, ...): they are systemic, not per video. */
 const MAX_CONSECUTIVE_LABEL_FAILURES = 3;
 
@@ -66,6 +73,15 @@ type BreakdownQuery = (args: {
   metricNames: readonly string[];
   filters?: string;
 }) => Promise<Array<{ dimensionValues: string[]; metrics: Record<string, number> }>>;
+
+/** Rejects when `promise` has not settled within `ms` (its late answer, if any, is ignored). */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`The content-format request timed out after ${ms} ms.`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 
 function shiftDate(date: string, days: number): string {
   const d = new Date(`${date}T00:00:00Z`);
@@ -137,10 +153,14 @@ export async function collectContentFormats(
     queryChannelBreakdownReport: BreakdownQuery;
     clock: { now(): Date };
     logger: { error(payload: { event: string; context?: Record<string, unknown> }): void };
+    /** Per-request timeout (default `FORMAT_REQUEST_TIMEOUT_MS`). */
+    requestTimeoutMs?: number;
   },
   args: { credentials: ResolvedCredentials; channelId: string; startDate: string; endDate: string; labelCap?: number },
 ): Promise<ContentFormatCollectionResult> {
   const result: ContentFormatCollectionResult = { channelRequests: 0, channelRequestsFailed: 0, labelRequests: 0, labelsFromBroadcasts: 0, labelRequestsFailed: 0 };
+  const timeoutMs = deps.requestTimeoutMs ?? FORMAT_REQUEST_TIMEOUT_MS;
+  const query: BreakdownQuery = (queryArgs) => withTimeout(deps.queryChannelBreakdownReport(queryArgs), timeoutMs);
   const logFailure = (event: string, context: Record<string, unknown>, error: unknown) =>
     deps.logger.error({ event, context: { channelId: args.channelId, ...context, message: error instanceof Error ? error.message : "Unknown error" } });
 
@@ -148,7 +168,7 @@ export async function collectContentFormats(
   async function readChannelRange(range: { startDate: string; endDate: string }): Promise<boolean> {
     result.channelRequests += 1;
     try {
-      const rows = await deps.queryChannelBreakdownReport({
+      const rows = await query({
         credentials: args.credentials,
         channelId: args.channelId,
         startDate: range.startDate,
@@ -175,7 +195,9 @@ export async function collectContentFormats(
       const earliest = await deps.store.getEarliestChannelMetricDate(args.channelId);
       if (earliest !== null && earliest < args.startDate) {
         const gaps = uncoveredRanges({ startDate: earliest, endDate: shiftDate(args.startDate, -1) }, await deps.store.listCoverage(args.channelId));
-        for (const piece of gaps.flatMap((gap) => splitIntoPieces(gap))) {
+        // Newest pieces first, at most FORMAT_BACKFILL_PIECES_PER_RUN per run: the recent past (what readers ask most) fills first.
+        const pieces = gaps.flatMap((gap) => splitIntoPieces(gap)).reverse().slice(0, FORMAT_BACKFILL_PIECES_PER_RUN);
+        for (const piece of pieces) {
           if (!(await readChannelRange(piece))) break;
         }
       }
@@ -204,7 +226,7 @@ export async function collectContentFormats(
       const range = perVideoQueryRange({ publishedAt: publishedAtById.get(videoId)! }, { startDate: "2005-04-23", endDate: args.endDate })!;
       result.labelRequests += 1;
       try {
-        const rows = await deps.queryChannelBreakdownReport({
+        const rows = await query({
           credentials: args.credentials,
           channelId: args.channelId,
           startDate: range.from,

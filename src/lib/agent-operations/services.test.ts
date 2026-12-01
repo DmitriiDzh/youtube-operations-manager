@@ -158,6 +158,7 @@ function createFixture(
     translationAlertsByChannel: Record<string, { byLanguage: Record<string, number>; videos: Array<{ videoId: string; missingLanguages: string[] }> }>;
     getChannelOverview: (input: unknown) => Promise<FakeChannelOverview>;
     getChannelFormatOverview: (input: unknown) => Promise<ChannelFormatOverview>;
+    listVideoContentFormats: (channelId: string) => Promise<ReadonlyMap<string, "shorts" | "live" | "regular" | null>>;
     listMetrics: (input: unknown) => Promise<FakeListMetricsResult>;
     now: () => Date;
     assetCatalogListAssets: (input: unknown) => Promise<{ assets: FakeCreativeAsset[] }>;
@@ -207,6 +208,7 @@ function createFixture(
       : {}),
     getChannelOverview: overrides.getChannelOverview ?? (async () => { throw new Error("getChannelOverview not stubbed"); }),
     ...(overrides.getChannelFormatOverview ? { getChannelFormatOverview: overrides.getChannelFormatOverview } : {}),
+    ...(overrides.listVideoContentFormats ? { listVideoContentFormats: overrides.listVideoContentFormats } : {}),
     listMetrics: overrides.listMetrics ?? (async () => { throw new Error("listMetrics not stubbed"); }),
     now: overrides.now ?? (() => new Date("2026-09-24T12:00:00.000Z")),
     assetCatalogListAssets: overrides.assetCatalogListAssets ?? (async () => { throw new Error("assetCatalogListAssets not stubbed"); }),
@@ -1661,4 +1663,66 @@ test("BL-282: queryVideoAnalytics -- contentFormat on rows, byFormat without a f
   assert.equal(shorts.byFormat, undefined);
   assert.deepEqual(shorts.filters, { videoId: null, metricNames: null, contentFormat: "shorts" });
   await assert.rejects(() => fixture().queryVideoAnalytics({ credentialRef: { userId: "u1" }, channelId: "UC_A", contentFormat: "video" }), (error: unknown) => error instanceof DomainError && error.code === "validation_failed");
+});
+
+// Review of stage 1 (should-fix 1, minor 4, minor 6), from the requirement "unknown is counted, never guessed": unknowns are counted over
+// the rows BEFORE the filter; the label read is the shared videoId -> format map (deleted videos included); under a filter a failed
+// label read is content_format_unavailable, without one the rows stand without byFormat.
+test("review: queryVideoAnalytics -- nothing labelled + contentFormat shorts reports the unknown videos; the shared label map is used; a failed read", async () => {
+  const rows = [
+    { videoId: "a", metricDate: "2026-09-01", metricName: "views", metricValue: 9 },
+    { videoId: "b", metricDate: "2026-09-01", metricName: "views", metricValue: 4 },
+    { videoId: "deleted", metricDate: "2026-09-01", metricName: "views", metricValue: 2 },
+  ];
+  const withLabels = (labels: () => Promise<ReadonlyMap<string, "shorts" | "live" | "regular" | null>>) =>
+    createFixture({ listMetrics: async () => ({ channelId: "UC_A", rows }), listVideoContentFormats: labels }).services;
+  // Right after release: nothing labelled. The Shorts answer is empty and says 3 videos have no format yet.
+  const empty = await withLabels(async () => new Map([["a", null], ["b", null]])).queryVideoAnalytics({ credentialRef: { userId: "u1" }, channelId: "UC_A", contentFormat: "shorts" });
+  assert.deepEqual(empty.rows, []);
+  assert.equal(empty.unknownFormatVideos, 3);
+  // A deleted video still has its stored label in the shared map: it lands in its own bucket, as in Reach.
+  const labelled = await withLabels(async () => new Map([["a", "shorts"], ["b", null], ["deleted", "regular"]])).queryVideoAnalytics({ credentialRef: { userId: "u1" }, channelId: "UC_A" });
+  assert.deepEqual(labelled.byFormat?.regular, { videos: 1, totals: { views: 2 } });
+  assert.equal(labelled.unknownFormatVideos, 1);
+  const failing = () => withLabels(async () => { throw new Error("SQLITE_BUSY"); });
+  await assert.rejects(
+    () => failing().queryVideoAnalytics({ credentialRef: { userId: "u1" }, channelId: "UC_A", contentFormat: "regular" }),
+    (error: unknown) => error instanceof DomainError && error.code === "content_format_unavailable"
+  );
+  const unfiltered = await failing().queryVideoAnalytics({ credentialRef: { userId: "u1" }, channelId: "UC_A" });
+  assert.equal(unfiltered.rows.length, 3);
+  assert.equal(unfiltered.byFormat, undefined);
+});
+
+// Review of stage 1 (minor 3, coordinator decision): a filtered query keeps the live fallback when stored per-format days do not cover the
+// period; a live read refused for a known reason passes its own code through instead of a generic failure.
+test("review: contentFormat with the live per-format read refused -> analytics_reads_disabled / youtube_quota_exceeded passed through", async () => {
+  for (const code of ["analytics_reads_disabled", "youtube_quota_exceeded"] as const) {
+    const calls: unknown[] = [];
+    const { services } = createFixture({
+      getChannelFormatOverview: async (input) => {
+        calls.push(input);
+        return {
+          status: "unavailable",
+          reason: "query_failed",
+          errorCode: code,
+          errorMessage: "refused (test)",
+          source: null,
+          previousStartDate: "2026-08-01",
+          previousEndDate: "2026-08-31",
+          collectedAt: null,
+          coveredRanges: [],
+          current: null,
+          previous: null,
+          unknownFormatVideos: 0,
+        };
+      },
+    });
+    await assert.rejects(
+      () => services.queryChannelAnalytics({ credentialRef: { userId: "u1" }, channelId: "UC_A", startDate: "2026-09-01", endDate: "2026-09-30", contentFormat: "shorts" }),
+      (error: unknown) => error instanceof DomainError && error.code === code
+    );
+    // The live fallback stays allowed for a filtered query.
+    assert.equal((calls[0] as { allowLive?: boolean }).allowLive, true);
+  }
 });

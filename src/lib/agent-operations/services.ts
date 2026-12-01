@@ -1114,6 +1114,12 @@ type ServiceDependencies = {
     source?: "live" | "local";
     collectedAt?: string | null;
   }>;
+  /**
+   * BL-282: videoId -> stored content format (null = unknown) of every stored video of the channel, deleted ones included -- the same
+   * label read as Reach / traffic (`listVideoContentFormats`), so a video lands in the same bucket in every tool. Optional: absent =
+   * read from `channelStore.listVideosByChannel`.
+   */
+  listVideoContentFormats?(channelId: string): Promise<ReadonlyMap<string, "shorts" | "live" | "regular" | null>>;
   /** BL-282: the channel's totals per content format (`analyticsCore.getChannelFormatOverview`). Optional: absent = per-format figures unavailable. */
   getChannelFormatOverview?(input: unknown): Promise<ChannelFormatOverview>;
   listMetrics(input: unknown): Promise<{
@@ -1372,6 +1378,7 @@ export function createAgentOperationsServices(deps: ServiceDependencies) {
               reason: formats.reason,
               source: formats.source === "local" ? "local_collected_data" : formats.source === "live" ? "live_youtube_analytics_api" : null,
               coveredRanges: formats.coveredRanges,
+              ...(formats.reason === "query_failed" ? { errorCode: formats.errorCode ?? null } : {}),
             }
           : { status: "unavailable", reason: "not_collected", source: null, coveredRanges: [] };
 
@@ -1391,6 +1398,10 @@ export function createAgentOperationsServices(deps: ServiceDependencies) {
           deps.channelStore.getChannel(parsedInput.channelId),
         ]);
         if (!formats || formats.status !== "ok" || !formats.current) {
+          // Review of stage 1: a live read refused for a known reason passes that code through (reads switched off, quota spent).
+          if (formats?.errorCode === "analytics_reads_disabled" || formats?.errorCode === "youtube_quota_exceeded") {
+            throw new DomainError({ code: formats.errorCode, message: formats.errorMessage ?? "The live per-format read was refused." });
+          }
           throw new DomainError({
             code: "content_format_unavailable",
             message: `Per-format channel figures are not available for this period (${formats?.reason ?? "not_collected"}); the all-formats figures are returned without contentFormat.`,
@@ -1519,11 +1530,26 @@ export function createAgentOperationsServices(deps: ServiceDependencies) {
       const result = await deps.listMetrics(listInput);
       const metricNames = parsedInput.metricNames ?? ANALYTICS_METRIC_NAMES;
       // BL-282: each row's video format from the stored labels (listMetrics already checked the active channel); null = unknown.
-      const formatOf = new Map((await deps.channelStore.listVideosByChannel(result.channelId)).map((video) => [video.videoId, video.contentFormat ?? null]));
-      const labelled = result.rows
-        .map((row) => ({ ...row, contentFormat: formatOf.get(row.videoId) ?? null }))
-        .filter((row) => !contentFormat || matchesContentFormat(row.contentFormat, contentFormat));
-      const unknownFormatVideos = new Set(labelled.filter((row) => row.contentFormat === null).map((row) => row.videoId)).size;
+      // Under a filter an unreadable label store is `content_format_unavailable` (never unfiltered rows); without one the rows stand,
+      // every format unknown and no byFormat (AGENTS.md §M).
+      let formatOf: ReadonlyMap<string, "shorts" | "live" | "regular" | null> | null;
+      try {
+        formatOf = deps.listVideoContentFormats
+          ? await deps.listVideoContentFormats(result.channelId)
+          : new Map((await deps.channelStore.listVideosByChannel(result.channelId)).map((video) => [video.videoId, video.contentFormat ?? null]));
+      } catch (error) {
+        if (contentFormat) {
+          throw new DomainError({
+            code: "content_format_unavailable",
+            message: `The stored content formats could not be read: ${error instanceof Error ? error.message : "unknown error"}`,
+          });
+        }
+        formatOf = null;
+      }
+      const withFormat = result.rows.map((row) => ({ ...row, contentFormat: formatOf?.get(row.videoId) ?? null }));
+      // Review of stage 1: unknowns counted BEFORE the format filter, so a filtered answer shows how much it may be missing.
+      const unknownFormatVideos = new Set(withFormat.filter((row) => row.contentFormat === null).map((row) => row.videoId)).size;
+      const labelled = withFormat.filter((row) => !contentFormat || matchesContentFormat(row.contentFormat, contentFormat));
 
       const output: VideoAnalyticsContext = {
         channelId: result.channelId,
@@ -1537,11 +1563,11 @@ export function createAgentOperationsServices(deps: ServiceDependencies) {
             "Reflects whatever was last collected locally (via 'Collect now' or daily auto-collection), not a live read. Call the existing analytics_data_quality tool for exact per-date coverage of this range.",
         },
         rows: format === "wide" ? [] : labelled,
-        ...(contentFormat ? {} : { byFormat: videoRowsByFormat(labelled) }),
+        ...(contentFormat || !formatOf ? {} : { byFormat: videoRowsByFormat(labelled) }),
         unknownFormatVideos,
         ...(format ? { format } : {}),
         ...(format === "wide"
-          ? { wideRows: toWideMetricRows(labelled, metricNames).map((row) => ({ ...row, contentFormat: formatOf.get(String(row.videoId)) ?? null })) }
+          ? { wideRows: toWideMetricRows(labelled, metricNames).map((row) => ({ ...row, contentFormat: formatOf?.get(String(row.videoId)) ?? null })) }
           : {}),
       };
 

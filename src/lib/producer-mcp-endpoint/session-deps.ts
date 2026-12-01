@@ -17,6 +17,7 @@ import {
   listVideoMilestoneTotals,
 } from "@/lib/db";
 import { createPortfolioOverviewServices, createUploadMilestonesServices } from "@/lib/portfolio-overview";
+import { countUnlabelledVideos } from "@/lib/content-format";
 import { createReachReportsCore } from "@/lib/reach-reports";
 import { PRODUCER_API_VERSION } from "@/mcp/producer-tools";
 import { createLiveAnalyticsCore } from "@/lib/live-analytics";
@@ -94,7 +95,7 @@ export function createProducerSessionDeps(
         formats: formats ? { rows: formats[0], coveredRanges: mergeRanges(formats[1]) } : null,
         reachByFormat: reach?.byFormat ?? null,
         videoFormats: videos.map((video) => ({ publishedAt: video.publishedAt, contentFormat: video.contentFormat ?? null })),
-        unknownFormatVideos: formats ? formats[2].filter((video) => !video.removed && video.contentFormat === null).length : null,
+        unknownFormatVideos: formats ? countUnlabelledVideos(formats[2]) : null,
       };
     },
   });

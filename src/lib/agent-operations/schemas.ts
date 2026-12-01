@@ -279,6 +279,8 @@ export const formatCoverageSchema = z
     reason: z.enum(["not_collected", "partially_collected", "query_failed"]).nullable(),
     source: z.enum(["local_collected_data", "live_youtube_analytics_api"]).nullable(),
     coveredRanges: z.array(z.object({ startDate: z.string(), endDate: z.string() }).strict()),
+    /** With `query_failed`: the live read's own error code (e.g. analytics_reads_disabled, youtube_quota_exceeded); null otherwise. */
+    errorCode: z.string().nullable().optional(),
   })
   .strict();
 
@@ -375,7 +377,7 @@ export const videoAnalyticsContextOutputSchema = z
     byFormat: z
       .record(z.enum(CONTENT_FORMAT_FILTERS), z.object({ videos: z.number().int().nonnegative(), totals: z.record(z.string(), z.number()) }).strict())
       .optional(),
-    /** BL-282: distinct videos in the answer whose format is unknown. */
+    /** BL-282: distinct videos in the rows whose format is unknown, counted before any `contentFormat` filter. */
     unknownFormatVideos: z.number().int().nonnegative(),
     /** Echo of the requested layout; present only when the caller asked for one. */
     format: z.enum(["long", "wide"]).optional(),

@@ -16,7 +16,7 @@ const LABELS = new Map<string, "shorts" | "live" | "regular" | null>([
 ]);
 const IN = { credentialRef: { userId: "u1" }, channelId: "UC_X", startDate: "2026-10-10", endDate: "2026-10-11" };
 
-function setup(opts: { labels?: boolean } = {}) {
+function setup(opts: { labels?: boolean | "throws" | Map<string, "shorts" | "live" | "regular" | null> } = {}) {
   const deps = {
     authResolver: { resolve: async () => ({ credentialRef: { userId: "u1" }, accessToken: "t", scopeSet: new Set<string>() }) },
     reportingApi: {} as ReachReportsDependencies["reportingApi"],
@@ -54,7 +54,16 @@ function setup(opts: { labels?: boolean } = {}) {
         return [];
       },
     },
-    ...(opts.labels === false ? {} : { contentFormatStore: { listVideoContentFormats: async () => LABELS } }),
+    ...(opts.labels === false
+      ? {}
+      : {
+          contentFormatStore: {
+            listVideoContentFormats: async () => {
+              if (opts.labels === "throws") throw new Error("SQLITE_BUSY: database is locked");
+              return opts.labels instanceof Map ? opts.labels : LABELS;
+            },
+          },
+        }),
     channelAccess: {
       async assertActiveChannel({ channelId }: { channelId: string }) {
         if (channelId !== "UC_X") throw new DomainError({ code: "CHANNEL_NOT_ACTIVE", message: "not active" });
@@ -119,4 +128,33 @@ test("without stored labels: no byFormat, the answer is unchanged; a contentForm
 
 test("contentFormat 'video' is not a value -> validation error", async () => {
   await assert.rejects(() => setup().getChannelReach({ ...IN, contentFormat: "video" }), (error: unknown) => (error as { code?: string }).code === "validation_failed");
+});
+
+// Review of stage 1 (should-fix 1): unknowns are counted over the rows BEFORE the format filter, so a filtered answer says how much it
+// may be missing. Right after release nothing is labelled: a Shorts answer is empty and must say 3 videos (X, Y, Z) have no format.
+test("review: right after release (nothing labelled) a contentFormat answer reports the unknown videos it may be missing", async () => {
+  const nothingLabelled = new Map<string, "shorts" | "live" | "regular" | null>([["X", null], ["Y", null], ["R", null]]);
+  const reach = await setup({ labels: nothingLabelled }).getChannelReach({ ...IN, contentFormat: "shorts" });
+  assert.equal(reach.totals.impressions, 0);
+  assert.equal(reach.unknownFormatVideos, 3);
+  // With labels: the Shorts answer still names the 2 unknown videos (Y, Z) of the range.
+  assert.equal((await setup().getChannelReach({ ...IN, contentFormat: "shorts" })).unknownFormatVideos, 2);
+  // Traffic: X, R, Y are real videos (the "" remainder is not one): 3 unknown before the filter.
+  const traffic = await setup({ labels: nothingLabelled }).getReportingTrafficSources({ ...IN, contentFormat: "shorts" });
+  assert.ok(traffic.unknownFormatVideos! > 0);
+  assert.equal(traffic.unknownFormatVideos, 3);
+});
+
+// Review of stage 1 (minor 6): under a filter a failed label read is content_format_unavailable, never the raw store error; without a
+// filter the answer stands without byFormat.
+test("review: a failed label read under a filter -> content_format_unavailable; without a filter -> the answer without byFormat", async () => {
+  for (const read of [
+    () => setup({ labels: "throws" }).getChannelReach({ ...IN, contentFormat: "regular" }),
+    () => setup({ labels: "throws" }).getReportingTrafficSources({ ...IN, contentFormat: "regular" }),
+  ]) {
+    await assert.rejects(read, (error: unknown) => (error as { code?: string }).code === "content_format_unavailable");
+  }
+  const result = await setup({ labels: "throws" }).getChannelReach(IN);
+  assert.equal(result.byFormat, undefined);
+  assert.equal(result.totals.impressions, 200);
 });

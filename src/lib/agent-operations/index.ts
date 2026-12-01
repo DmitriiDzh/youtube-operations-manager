@@ -1,7 +1,7 @@
 import { getAgentSession } from "@/lib/agent-session";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { getChannelExpectedLanguages, getChannelTargetLanguages, SCHEMA_CURRENT_VERSION } from "@/lib/db";
+import { getChannelExpectedLanguages, getChannelTargetLanguages, listVideoContentFormats, SCHEMA_CURRENT_VERSION } from "@/lib/db";
 import { createChannelVideoStoreAdapter } from "@/lib/channel-video-store";
 import { createAiLocalizationCore } from "@/lib/ai-localization";
 import { createAnalyticsCore } from "@/lib/analytics";
@@ -64,6 +64,7 @@ export function createAgentOperationsCore() {
     // validation/credential-resolution/active-channel check.
     getChannelOverview: analyticsCore.getChannelOverview,
     getChannelFormatOverview: analyticsCore.getChannelFormatOverview,
+    listVideoContentFormats: (channelId: string) => listVideoContentFormats(channelId),
     listMetrics: analyticsCore.listMetrics,
     now: () => new Date(),
     // Slice D -- delegates unchanged to `assetCatalogCore`'s own already-tested functions

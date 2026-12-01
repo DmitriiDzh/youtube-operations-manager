@@ -29,7 +29,8 @@ function createServicesFixture(opts: {
   videosByChannel: Record<string, FakeVideo[]>;
   analyticsResponses: Record<string, FakeAnalyticsRow[] | Error>;
   channelAnalyticsResponses?: Record<string, FakeAnalyticsRow[] | Error>;
-  channelBreakdownResponses?: Record<string, FakeBreakdownRow[] | Error>;
+  /** `"hang"`: the request never answers (BL-282: a hung format step). */
+  channelBreakdownResponses?: Record<string, FakeBreakdownRow[] | Error | "hang">;
   videoDetailsByChannel?: Record<string, FakeVideoDetail[]>;
   syncSettings?: { localTime: string; timezone: string };
   now?: Date;
@@ -40,6 +41,7 @@ function createServicesFixture(opts: {
   freshnessProbes?: Array<{ channelId: string; probedAt: Date; requestedStartDate: string; requestedEndDate: string; newestChannelDate: string | null }>;
   /** BL-282: the content-format store; absent = no per-format collection (the dependency is optional). */
   contentFormatStore?: ContentFormatStore;
+  contentFormatRequestTimeoutMs?: number;
 }) {
   const channelAccess = createFakeChannelAccess();
   const analyticsCalls: Array<{ channelId: string; videoId: string }> = [];
@@ -101,6 +103,7 @@ function createServicesFixture(opts: {
       });
       const response = (opts.channelBreakdownResponses ?? {})[args.dimensions];
       if (response instanceof Error) throw response;
+      if (response === "hang") return new Promise<FakeBreakdownRow[]>(() => {});
       return response ?? [];
     },
   };
@@ -251,6 +254,7 @@ function createServicesFixture(opts: {
   const services = createAnalyticsServices({
     channelMetricStore,
     contentFormatStore: opts.contentFormatStore,
+    ...(opts.contentFormatRequestTimeoutMs !== undefined ? { contentFormatRequestTimeoutMs: opts.contentFormatRequestTimeoutMs } : {}),
     historyStore,
     authResolver,
     youtubeApi,
@@ -2400,6 +2404,57 @@ for (const failing of [true, false]) {
     }
   });
 }
+
+// Review of stage 1 (should-fix 2, AC9): the format step runs only AFTER the run is marked and recorded, so a slow, hung or interrupted
+// format step never affects the existing collection. "Interrupted" is checked at the moment the step starts: the run is already recorded
+// and the channel marked collected, so nothing is lost if the process stops there.
+test("AC9: a hung format step times out; collectMetrics still returns, the run is recorded and the channel marked", async () => {
+  const formats = contentFormatMemoryStore();
+  const fixture = createServicesFixture({
+    videosByChannel: { UC_A: [{ videoId: "v1", channelId: "UC_A" }] },
+    analyticsResponses: { v1: [{ date: "2026-09-01", metrics: { views: 100 } }] },
+    channelAnalyticsResponses: { "2026-09-01|2026-09-01": [{ date: "2026-09-01", metrics: { views: 120 } }] },
+    channelBreakdownResponses: { "day,creatorContentType": "hang", creatorContentType: "hang" },
+    contentFormatStore: formats.store,
+    contentFormatRequestTimeoutMs: 20,
+  });
+  await fixture.channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+  const result = await fixture.services.collectMetrics({ credentialRef: { userId: "user-1" }, channelId: "UC_A", startDate: "2026-09-01", endDate: "2026-09-01" });
+  assert.equal(result.upsertsIssued, 1);
+  assert.equal(fixture.collectionRuns.length, 1);
+  assert.ok(fixture.lastAutoCollectedAtByChannel.has("UC_A"));
+  assert.equal(formats.saved.length, 0);
+  assert.deepEqual(formats.labels, [{ videoId: "v1", format: null }]);
+});
+
+test("AC9: when the format step starts, the run is already recorded and marked; a store failure inside it is swallowed", async () => {
+  const seenAtStart: Array<{ runs: number; marked: boolean }> = [];
+  let fixtureRef: ReturnType<typeof createServicesFixture> | null = null;
+  const base = contentFormatMemoryStore();
+  const interrupted: ContentFormatStore = {
+    ...base.store,
+    async saveChannelFormatMetrics() {
+      seenAtStart.push({ runs: fixtureRef!.collectionRuns.length, marked: fixtureRef!.lastAutoCollectedAtByChannel.has("UC_A") });
+      throw new Error("SQLITE_IOERR: disk I/O error");
+    },
+    async listVideoStates() {
+      throw new Error("SQLITE_IOERR: disk I/O error");
+    },
+  };
+  const fixture = createServicesFixture({
+    videosByChannel: { UC_A: [{ videoId: "v1", channelId: "UC_A" }] },
+    analyticsResponses: { v1: [{ date: "2026-09-01", metrics: { views: 100 } }] },
+    channelAnalyticsResponses: { "2026-09-01|2026-09-01": [{ date: "2026-09-01", metrics: { views: 120 } }] },
+    channelBreakdownResponses: { "day,creatorContentType": [{ dimensionValues: ["2026-09-01", "shorts"], metrics: { views: 120 } }] },
+    contentFormatStore: interrupted,
+  });
+  fixtureRef = fixture;
+  await fixture.channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+  const result = await fixture.services.collectMetrics({ credentialRef: { userId: "user-1" }, channelId: "UC_A", startDate: "2026-09-01", endDate: "2026-09-01" });
+  assert.equal(result.upsertsIssued, 1);
+  assert.deepEqual(seenAtStart, [{ runs: 1, marked: true }]);
+  assert.equal(fixture.collectionRuns.length, 1);
+});
 
 // BL-282 (ANALYTICS_BY_FORMAT_PLAN.md §3.6, criteria 4, 6, 8): getChannelFormatOverview -- stored per-format days when they cover the
 // period (no call); else one live request only when allowed; else unavailable with a reason, never zeros.

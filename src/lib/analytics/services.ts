@@ -1,6 +1,6 @@
 import { collectContentFormats, mergeRanges, type ContentFormatStore } from "./content-format-collection";
 import { bucketFormatRows, formatRangeCovered, type ChannelFormatOverview } from "./content-format-overview";
-import { CONTENT_FORMAT_BUCKETS } from "@/lib/content-format";
+import { CONTENT_FORMAT_BUCKETS, countUnlabelledVideos } from "@/lib/content-format";
 import type { ProgressReporter } from "@/lib/operation-progress";
 import { rangesStraddleViewCountingChange } from "@/lib/youtube-quota";
 import { YOUTUBE_ANALYTICS_READ_SCOPE } from "@/lib/auth";
@@ -175,6 +175,8 @@ type ServiceDependencies = {
    * on a read (optional so older wiring keeps its behavior; `content-format-collection.ts`).
    */
   contentFormatStore?: ContentFormatStore;
+  /** BL-282: per-request timeout of the format step (default `FORMAT_REQUEST_TIMEOUT_MS`; tests pass a short one). */
+  contentFormatRequestTimeoutMs?: number;
   /** BL-118: per-video history coverage ("collected from the publish date through ..."). Optional like the above. */
   historyStore?: {
     listByChannel(channelId: string): Promise<Array<{ videoId: string; historyThrough: string }>>;
@@ -788,17 +790,6 @@ export function createAnalyticsServices(deps: ServiceDependencies) {
         const channelTotals = await collectChannelLevel({ credentials, channelId: parsedInput.channelId, startDate: parsedInput.startDate, endDate: parsedInput.endDate });
         const channelLevel = channelTotals.collected;
 
-        // BL-282: the per-format channel totals (same window, plus a one-time backfill of older stored days) and the per-video labels.
-        // Isolated: it never throws and never changes what was collected above.
-        if (deps.contentFormatStore) {
-          progress?.stage("Reading content formats (Shorts / live / regular)");
-          const formats = await collectContentFormats(
-            { store: deps.contentFormatStore, queryChannelBreakdownReport: deps.youtubeApi.queryChannelBreakdownReport, clock: deps.clock, logger: deps.logger },
-            { credentials, channelId: parsedInput.channelId, startDate: parsedInput.startDate, endDate: parsedInput.endDate }
-          );
-          deps.logger.info({ event: "analytics.content_format.collected", context: { channelId: parsedInput.channelId, ...formats } });
-        }
-
         const output = {
           channelId: parsedInput.channelId,
           startDate: parsedInput.startDate,
@@ -859,6 +850,28 @@ export function createAnalyticsServices(deps: ServiceDependencies) {
             channelLevel: true,
             newestChannelDate: channelTotals.newestDate,
           });
+        }
+
+        // BL-282: the per-format channel totals (same window, plus the backfill of older stored days, at most 2 pieces a run) and the
+        // per-video labels -- only AFTER the run is marked and recorded (review of stage 1), so a slow, hung or interrupted format step
+        // never changes what the existing collection stored or recorded. Each request has its own timeout; it never throws here.
+        if (deps.contentFormatStore) {
+          progress?.stage("Reading content formats (Shorts / live / regular)");
+          try {
+            const formats = await collectContentFormats(
+              {
+                store: deps.contentFormatStore,
+                queryChannelBreakdownReport: deps.youtubeApi.queryChannelBreakdownReport,
+                clock: deps.clock,
+                logger: deps.logger,
+                ...(deps.contentFormatRequestTimeoutMs !== undefined ? { requestTimeoutMs: deps.contentFormatRequestTimeoutMs } : {}),
+              },
+              { credentials, channelId: parsedInput.channelId, startDate: parsedInput.startDate, endDate: parsedInput.endDate }
+            );
+            deps.logger.info({ event: "analytics.content_format.collected", context: { channelId: parsedInput.channelId, ...formats } });
+          } catch (error) {
+            deps.logger.error({ event: "analytics.content_format.step_failed", context: { channelId: parsedInput.channelId, message: error instanceof Error ? error.message : "Unknown error" } });
+          }
         }
 
         deps.logger.info({
@@ -1291,7 +1304,7 @@ export function createAnalyticsServices(deps: ServiceDependencies) {
         Object.fromEntries(CONTENT_FORMAT_BUCKETS.map((bucket) => [bucket, buckets[bucket].totals])) as ChannelFormatOverview["previous"];
       if (!store?.listMetricsInRange) return unavailable("not_collected");
       try {
-        unknownFormatVideos = (await store.listVideoStates(parsedInput.channelId)).filter((video) => !video.removed && video.contentFormat === null).length;
+        unknownFormatVideos = countUnlabelledVideos(await store.listVideoStates(parsedInput.channelId));
         const [coverage, earliestStored, latestStored, publishedAt, runs] = await Promise.all([
           store.listCoverage(parsedInput.channelId),
           store.getEarliestChannelMetricDate(parsedInput.channelId),
@@ -1354,7 +1367,11 @@ export function createAnalyticsServices(deps: ServiceDependencies) {
         };
       } catch (error) {
         deps.logger.error({ event: "analytics.content_format.overview_live_failed", context: { channelId: parsedInput.channelId, message: error instanceof Error ? error.message : "Unknown error" } });
-        return unavailable("query_failed");
+        return {
+          ...unavailable("query_failed"),
+          errorCode: isDomainError(error) ? error.code : null,
+          errorMessage: error instanceof Error ? error.message : null,
+        };
       }
     },
 

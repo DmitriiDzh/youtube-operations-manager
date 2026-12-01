@@ -83,20 +83,25 @@ test("range helpers: gaps outside the covered ranges; pieces of at most 365 days
   assert.deepEqual(splitIntoPieces({ startDate: "2026-01-01", endDate: "2026-01-01" }), [{ startDate: "2026-01-01", endDate: "2026-01-01" }]);
 });
 
-test("AC7: stored channel days without per-format days get the ranged backfill once (1-year pieces); the next run asks only the window", async () => {
-  // Earliest stored channel day 2024-06-01; the window starts 2026-11-04: 2024-06-01..2026-11-03 is 886 days -> 3 pieces.
+// AC7 as amended by the review of stage 1 (coordinator decision 2026-12-01: cap the backfill pieces per run at 2, newest first, so the
+// format step stays short): the 1-year pieces of the old stored days are read over consecutive runs, then only the window.
+test("AC7: stored channel days without per-format days get the ranged backfill in 1-year pieces, at most 2 per run, newest first; then only the window", async () => {
+  // Earliest stored channel day 2024-06-01; the window starts 2026-11-04: 2024-06-01..2026-11-03 is 886 days -> 3 pieces:
+  // 2024-06-01..2025-05-31, 2025-06-01..2026-05-31, 2026-06-01..2026-11-03.
   const mem = memoryStore({ earliest: "2024-06-01" });
   const first: Call[] = [];
   await run(mem, first, () => [{ dimensionValues: ["2026-11-05", "shorts"], metrics: { views: 10 } }]);
   const channelCalls = first.filter((c) => c.dimensions === "day,creatorContentType");
-  assert.equal(channelCalls.length, 1 + 3);
   assert.deepEqual(channelCalls[0], { dimensions: "day,creatorContentType", startDate: "2026-11-04", endDate: "2026-12-01", filters: undefined });
-  assert.equal(channelCalls[1].startDate, "2024-06-01");
-  assert.equal(channelCalls[3].endDate, "2026-11-03");
+  assert.deepEqual(channelCalls.slice(1).map((c) => [c.startDate, c.endDate]), [["2026-06-01", "2026-11-03"], ["2025-06-01", "2026-05-31"]]);
 
   const second: Call[] = [];
   await run(mem, second, () => []);
-  assert.deepEqual(second.map((c) => [c.startDate, c.endDate]), [["2026-11-04", "2026-12-01"]]);
+  assert.deepEqual(second.map((c) => [c.startDate, c.endDate]), [["2026-11-04", "2026-12-01"], ["2024-06-01", "2025-05-31"]]);
+
+  const third: Call[] = [];
+  await run(mem, third, () => []);
+  assert.deepEqual(third.map((c) => [c.startDate, c.endDate]), [["2026-11-04", "2026-12-01"]]);
 });
 
 test("AC7: 250 unlabelled videos -> 100, 100, 50 labelling requests over three runs, then none", async () => {
@@ -162,4 +167,28 @@ test("AC9: the per-format and labelling requests fail -> nothing thrown, labels 
   assert.equal(result.channelRequests, 1); // no backfill after a failed window read
   assert.equal(result.labelRequestsFailed, 3);
   assert.ok([...mem.labels.values()].every((l) => l.format === null));
+});
+
+// Review of stage 1 (should-fix 2, AC9): a hung request gives up after the per-request timeout -- the step finishes, nothing is stored
+// for it, labelling goes on to the next video.
+test("AC9: a hung per-format or labelling request times out; the step finishes and stores nothing for it", async () => {
+  const mem = memoryStore({ earliest: null, videos: [{ videoId: "v1" }, { videoId: "v2" }] });
+  const started = Date.now();
+  const result = await collectContentFormats(
+    {
+      store: mem.store,
+      clock: { now: () => new Date("2026-12-02T12:00:00Z") },
+      logger,
+      requestTimeoutMs: 20,
+      queryChannelBreakdownReport: async (args) =>
+        args.filters === "video==v2" ? [{ dimensionValues: ["shorts"], metrics: { views: 5 } }] : new Promise<never>(() => {}),
+    },
+    { credentials, channelId: "UC1", startDate: "2026-11-04", endDate: "2026-12-01" },
+  );
+  assert.ok(Date.now() - started < 5_000);
+  assert.equal(result.channelRequestsFailed, 1);
+  assert.equal(mem.coverage.length, 0);
+  assert.equal(result.labelRequestsFailed, 1);
+  assert.equal(mem.labels.get("v1")!.format, null);
+  assert.equal(mem.labels.get("v2")!.format, "shorts");
 });

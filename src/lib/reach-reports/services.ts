@@ -297,7 +297,13 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
     try {
       return await deps.contentFormatStore.listVideoContentFormats(channelId);
     } catch (error) {
-      if (required) throw error;
+      // Review of stage 1: under a filter a failed label read is `content_format_unavailable`, never the raw store error.
+      if (required) {
+        throw new DomainError({
+          code: "content_format_unavailable",
+          message: `The stored content formats could not be read: ${error instanceof Error ? error.message : "unknown error"}`,
+        });
+      }
       return null;
     }
   }
@@ -594,7 +600,8 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
         endDate: parsed.endDate,
         ...aggregateReach(scoped),
         ...(parsed.videoId ? { videoId: parsed.videoId } : {}),
-        ...(parsed.contentFormat ? { contentFormat: parsed.contentFormat, unknownFormatVideos: countUnknownVideos(scoped, labels!) } : {}),
+        // Review of stage 1: unknowns counted BEFORE the format filter, so a filtered answer shows how much it may be missing.
+        ...(parsed.contentFormat ? { contentFormat: parsed.contentFormat, unknownFormatVideos: countUnknownVideos(byVideo, labels!) } : {}),
         ...(split ? { byFormat: split.byFormat, unknownFormatVideos: split.unknownFormatVideos } : {}),
         ...(videoDaily ? { videoDaily: videoDaily.points, videoDailyTruncated: videoDaily.truncated } : {}),
       };
@@ -691,7 +698,7 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
         totals,
         files: files.map((file) => ({ date: file.startTime.slice(0, 10), createTime: file.createTime, lagHours: hoursBetween(file.endTime, file.createTime) })),
         ...(parsed.videoId ? { videoId: parsed.videoId } : {}),
-        ...(parsed.contentFormat ? { contentFormat: parsed.contentFormat, unknownFormatVideos: countUnknownVideos(rows, labels!) } : {}),
+        ...(parsed.contentFormat ? { contentFormat: parsed.contentFormat, unknownFormatVideos: countUnknownVideos(byVideo, labels!) } : {}),
         ...(!parsed.contentFormat && labels ? trafficByFormat(rows, formatOf, labels) : {}),
         ...(videoDaily ? { videoDaily: videoDaily.slice(0, MAX_VIDEO_DAY_ROWS), videoDailyTruncated: videoDaily.length > MAX_VIDEO_DAY_ROWS } : {}),
       };

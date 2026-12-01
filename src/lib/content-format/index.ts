@@ -105,6 +105,19 @@ export type LabelCandidate = {
   attempts: number;
 };
 
+/** Whether a video can be labelled now: public or unlisted, not upcoming, not removed (a private or scheduled one waits until public). */
+export function isLabelable(video: Pick<LabelCandidate, "privacyStatus" | "liveBroadcastContent" | "removed">): boolean {
+  return !video.removed && (video.privacyStatus === "public" || video.privacyStatus === "unlisted") && video.liveBroadcastContent !== "upcoming";
+}
+
+/**
+ * The channel-level `unknownFormatVideos` (review of stage 1): stored videos that can be labelled (`isLabelable`) but have no format
+ * yet. Private, scheduled, upcoming and removed videos are not counted: they are not asked until public, so they are not "missing".
+ */
+export function countUnlabelledVideos(videos: ReadonlyArray<Pick<LabelCandidate, "privacyStatus" | "liveBroadcastContent" | "removed" | "contentFormat">>): number {
+  return videos.filter((video) => video.contentFormat === null && isLabelable(video)).length;
+}
+
 /** Per channel per collection run (plan §3.4); a channel with N unlabelled videos is labelled over ceil(N/100) runs. */
 export const LABEL_REQUESTS_PER_RUN = 100;
 
@@ -115,13 +128,7 @@ export const LABEL_REQUESTS_PER_RUN = 100;
  */
 export function selectVideosToLabel(args: { videos: readonly LabelCandidate[]; now: Date; cap?: number }): string[] {
   const cap = args.cap ?? LABEL_REQUESTS_PER_RUN;
-  const eligible = args.videos.filter(
-    (video) =>
-      video.contentFormat === null &&
-      !video.removed &&
-      (video.privacyStatus === "public" || video.privacyStatus === "unlisted") &&
-      video.liveBroadcastContent !== "upcoming",
-  );
+  const eligible = args.videos.filter((video) => video.contentFormat === null && isLabelable(video));
   const neverAsked = eligible
     .filter((video) => video.checkedAt === null)
     .sort((a, b) => (b.publishedAt ?? "").localeCompare(a.publishedAt ?? "") || a.videoId.localeCompare(b.videoId));

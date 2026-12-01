@@ -21,6 +21,12 @@ export type ChannelFormatOverview = {
   /** `ok`: `current` holds every bucket. `unavailable`: no per-format figures (see `reason`), never zeros in their place. */
   status: "ok" | "unavailable";
   reason: null | "not_collected" | "partially_collected" | "query_failed";
+  /**
+   * With `query_failed`: the live read's own error code when it had one (e.g. `analytics_reads_disabled`, `youtube_quota_exceeded`),
+   * so a caller can pass it through instead of a generic failure (review of stage 1); null otherwise.
+   */
+  errorCode?: string | null;
+  errorMessage?: string | null;
   source: "local" | "live" | null;
   /** The comparison period (the same length, just before `startDate`). */
   previousStartDate: string;
@@ -32,7 +38,7 @@ export type ChannelFormatOverview = {
   current: ByFormat<{ daily: FormatDailyRow[]; totals: FormatTotals }> | null;
   /** Null when the comparison period is not covered per format (never zero). */
   previous: ByFormat<FormatTotals> | null;
-  /** Stored, not-removed videos of the channel whose format is unknown (null when the store cannot tell). */
+  /** Stored videos that can be labelled (public / unlisted, not upcoming, not removed) with no format yet (null when the store cannot tell). */
   unknownFormatVideos: number | null;
 };
 

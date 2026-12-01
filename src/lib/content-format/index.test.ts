@@ -10,6 +10,8 @@ import {
   splitReachByFormat,
   sumChannelRowsByFormat,
   type LabelCandidate,
+  countUnlabelledVideos,
+  groupByContentFormat,
 } from ".";
 
 test("AC1: raw creatorContentType maps case-insensitively; only the on-demand value is regular", () => {
@@ -148,4 +150,33 @@ test("AC10: reach split by label, impressions-weighted CTR, unknown counts video
   assert.equal(byFormat.regular.impressions + byFormat.live.impressions + byFormat.shorts.impressions + byFormat.unknown.impressions, 200);
   assert.equal(byFormat.regular.ctr, null);
   assert.equal(unknownFormatVideos, 2);
+});
+
+// Review of stage 1 (minor 5): the channel-level unknown count holds only videos that can be labelled (public / unlisted, not upcoming,
+// not removed): private and scheduled videos are not asked until public (criterion 3), so they are not "missing" a format.
+test("countUnlabelledVideos: only labelable videos without a format", () => {
+  const v = (privacyStatus: string, contentFormat: "shorts" | null, extra: { removed?: boolean; liveBroadcastContent?: string } = {}) => ({
+    privacyStatus,
+    contentFormat,
+    removed: extra.removed ?? false,
+    liveBroadcastContent: extra.liveBroadcastContent ?? "none",
+  });
+  assert.equal(
+    countUnlabelledVideos([
+      v("public", null), // counted
+      v("unlisted", null), // counted
+      v("public", "shorts"), // labelled
+      v("private", null), // private: not asked yet
+      v("public", null, { liveBroadcastContent: "upcoming" }), // scheduled stream / premiere
+      v("public", null, { removed: true }), // removed on YouTube
+    ]),
+    2
+  );
+  assert.equal(countUnlabelledVideos([]), 0);
+});
+
+// PRD-REQ-0212 "a group must hold only one format": grouping puts every item in exactly one bucket, null in `unknown`.
+test("groupByContentFormat: every bucket present, null goes to unknown, nothing guessed as regular", () => {
+  const grouped = groupByContentFormat([{ id: 1, f: "shorts" as const }, { id: 2, f: null }, { id: 3, f: undefined }], (item) => item.f);
+  assert.deepEqual(grouped, { shorts: [{ id: 1, f: "shorts" }], live: [], regular: [], unknown: [{ id: 2, f: null }, { id: 3, f: undefined }] });
 });

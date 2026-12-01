@@ -445,6 +445,7 @@ export type ChannelAnalyticsContext = {
     reason: "not_collected" | "partially_collected" | "query_failed" | null;
     source: "local_collected_data" | "live_youtube_analytics_api" | null;
     coveredRanges: Array<{ startDate: string; endDate: string }>;
+    errorCode?: string | null;
   };
   unknownFormatVideos?: number | null;
   metricDefinitions: MetricDefinition[];
