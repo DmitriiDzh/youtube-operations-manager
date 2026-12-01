@@ -433,7 +433,11 @@ or agent contract changed.
 YouTube's raw `snippet.categoryId`, mapped by `getPublicVideoSnapshots` from the `videos.list` call that already reads the duration
 (no new read category; apart from the backfill below, no extra quota). Like duration, only `youtube.videos.list` rows carry it; `withKnownVideoDetails` puts the
 video's newest category within the 30-day window on its other rows at read time (never copied into storage). The details refresh
-rule (`videosWithFreshDetails`, 20 days) is unchanged; instead a bounded category backfill runs at the end of each successful
+rule (`videosWithFreshDetails`, 20 days) is unchanged, but (fix 2026-12-01) a page video with no known category (no row in the window
+carries one) also gets the page's details read, inside the one `videos.list` unit each page already reserves (a page is at most 50 ids,
+one call); without it a small channel, whose stored videos are all refreshed batch-only every run, never got a category, because the
+backfill skips videos snapshotted in the same collection. A video YouTube returns without a category is therefore read again on each
+collection of its page. In addition a bounded category backfill runs at the end of each successful
 channel collection: stored videos (rows inside the window) with no category on any row and not yet asked about in this collection
 (`videosNeedingCategory`, most-viewed first) get the same `getPublicVideoSnapshots` read, at most
 `CATEGORY_BACKFILL_MAX_CALLS_PER_CHANNEL` (4) calls of 50 ids, 1 unit each, charged to the channel's run like the other calls and only
