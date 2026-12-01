@@ -402,6 +402,8 @@ export type AnalyticsFreshness = {
   note: string;
 };
 
+type ChannelTotals = { views: number; estimatedMinutesWatched: number; subscribersGained: number; subscribersLost: number };
+
 export type ChannelAnalyticsContext = {
   channelId: string;
   /** BL-118: the date (YYYY-MM-DD, UTC) the channel was created; null until a sync recorded it. */
@@ -425,7 +427,18 @@ export type ChannelAnalyticsContext = {
    * `metricNames`) -- always an empty object here. Present for shape-parity with
    * `VideoAnalyticsContext.filters` and to satisfy owner spec §9's "every result must include...
    * dimensional filters" literally even when there are none to report. */
-  filters: Record<string, never>;
+  /** BL-282: `contentFormat` when one was asked (the answer then holds that format only). */
+  filters: { contentFormat?: "shorts" | "live" | "regular" | "unknown" };
+  /** BL-282: what the daily rows and totals hold -- every format together (`all_formats`) or the one asked for. */
+  totalsScope?: "all_formats" | "shorts" | "live" | "regular" | "unknown";
+  byFormat?: Record<"shorts" | "live" | "regular" | "unknown", { currentTotals: ChannelTotals; previousTotals: ChannelTotals | null }> | null;
+  formatCoverage?: {
+    status: "ok" | "unavailable";
+    reason: "not_collected" | "partially_collected" | "query_failed" | null;
+    source: "local_collected_data" | "live_youtube_analytics_api" | null;
+    coveredRanges: Array<{ startDate: string; endDate: string }>;
+  };
+  unknownFormatVideos?: number | null;
   metricDefinitions: MetricDefinition[];
   freshness: AnalyticsFreshness;
   /** FACT: one row per day, as collected/reported -- never zero-filled to hide a real gap beyond

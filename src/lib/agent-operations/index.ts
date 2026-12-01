@@ -63,6 +63,7 @@ export function createAgentOperationsCore() {
     // functions (AGENTS.md §D). Both accept `input: unknown` and do their own internal
     // validation/credential-resolution/active-channel check.
     getChannelOverview: analyticsCore.getChannelOverview,
+    getChannelFormatOverview: analyticsCore.getChannelFormatOverview,
     listMetrics: analyticsCore.listMetrics,
     now: () => new Date(),
     // Slice D -- delegates unchanged to `assetCatalogCore`'s own already-tested functions

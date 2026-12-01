@@ -1,3 +1,4 @@
+import { bucketFormatRows, type ChannelFormatOverview } from "@/lib/analytics/content-format-overview";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { DomainError } from "./contracts";
@@ -156,6 +157,7 @@ function createFixture(
     languageBaselineByChannel: Record<string, { defaultLanguage: string | null; defaultAudioLanguage: string | null }>;
     translationAlertsByChannel: Record<string, { byLanguage: Record<string, number>; videos: Array<{ videoId: string; missingLanguages: string[] }> }>;
     getChannelOverview: (input: unknown) => Promise<FakeChannelOverview>;
+    getChannelFormatOverview: (input: unknown) => Promise<ChannelFormatOverview>;
     listMetrics: (input: unknown) => Promise<FakeListMetricsResult>;
     now: () => Date;
     assetCatalogListAssets: (input: unknown) => Promise<{ assets: FakeCreativeAsset[] }>;
@@ -204,6 +206,7 @@ function createFixture(
       ? { getTranslationAlerts: async (channelId: string) => overrides.translationAlertsByChannel?.[channelId] ?? { byLanguage: {}, videos: [] } }
       : {}),
     getChannelOverview: overrides.getChannelOverview ?? (async () => { throw new Error("getChannelOverview not stubbed"); }),
+    ...(overrides.getChannelFormatOverview ? { getChannelFormatOverview: overrides.getChannelFormatOverview } : {}),
     listMetrics: overrides.listMetrics ?? (async () => { throw new Error("listMetrics not stubbed"); }),
     now: overrides.now ?? (() => new Date("2026-09-24T12:00:00.000Z")),
     assetCatalogListAssets: overrides.assetCatalogListAssets ?? (async () => { throw new Error("assetCatalogListAssets not stubbed"); }),
@@ -1476,4 +1479,138 @@ test("BL-178 C: getChannelContext carries the videos missing a tracked language,
       { videoId: "v2", missingLanguages: ["es"] },
     ],
   });
+});
+
+// ---- BL-282: contentFormat filter and byFormat (ANALYTICS_BY_FORMAT_PLAN.md §5 criteria 4-6, 9). Values by hand from the plan. ------------
+
+const FORMAT_ROWS = [
+  { metricDate: "2026-09-10", contentTypeRaw: "shorts", metricName: "views", metricValue: 600 },
+  { metricDate: "2026-09-11", contentTypeRaw: "shorts", metricName: "views", metricValue: 400 },
+  { metricDate: "2026-09-11", contentTypeRaw: "videoOnDemand", metricName: "views", metricValue: 400 },
+  { metricDate: "2026-09-11", contentTypeRaw: "creatorContentTypeUnspecified", metricName: "views", metricValue: 5 },
+  { metricDate: "2026-09-11", contentTypeRaw: "creatorContentTypeUnspecified", metricName: "subscribersGained", metricValue: 2 },
+  { metricDate: "2026-08-30", contentTypeRaw: "shorts", metricName: "views", metricValue: 70 },
+];
+const FQ = { credentialRef: { userId: "u1" }, channelId: "UC_A", startDate: "2026-09-10", endDate: "2026-09-11" };
+
+function formatOverview(over: Partial<ChannelFormatOverview> = {}): ChannelFormatOverview {
+  const previous = bucketFormatRows(FORMAT_ROWS, "2026-09-08", "2026-09-09");
+  return {
+    status: "ok",
+    reason: null,
+    source: "local",
+    previousStartDate: "2026-09-08",
+    previousEndDate: "2026-09-09",
+    coveredRanges: [{ startDate: "2026-08-01", endDate: "2026-09-11" }],
+    current: bucketFormatRows(FORMAT_ROWS, "2026-09-10", "2026-09-11"),
+    previous: { shorts: previous.shorts.totals, live: previous.live.totals, regular: previous.regular.totals, unknown: previous.unknown.totals },
+    unknownFormatVideos: 3,
+    ...over,
+  };
+}
+
+function formatFixture(formats: ChannelFormatOverview | (() => Promise<ChannelFormatOverview>), overviewSource: "local" | "live" = "local") {
+  const overviewCalls: unknown[] = [];
+  const formatCalls: Array<Record<string, unknown>> = [];
+  const { services } = createFixture({
+    now: () => new Date("2026-09-20T12:00:00.000Z"),
+    channels: { UC_A: { channelId: "UC_A", title: "T", lastSyncedAt: null, publishedAt: "2026-01-01T00:00:00Z" } },
+    getChannelOverview: async (input) => {
+      overviewCalls.push(input);
+      return {
+        channelId: "UC_A",
+        startDate: "2026-09-10",
+        endDate: "2026-09-11",
+        previousStartDate: "2026-09-08",
+        previousEndDate: "2026-09-09",
+        daily: [
+          { date: "2026-09-10", views: 600, estimatedMinutesWatched: 0, subscribersGained: 0, subscribersLost: 0 },
+          { date: "2026-09-11", views: 805, estimatedMinutesWatched: 0, subscribersGained: 2, subscribersLost: 0 },
+        ],
+        currentTotals: { views: 1405, estimatedMinutesWatched: 0, subscribersGained: 2, subscribersLost: 0 },
+        previousTotals: { views: 0, estimatedMinutesWatched: 0, subscribersGained: 0, subscribersLost: 0 },
+        source: overviewSource,
+        collectedAt: "2026-09-20T10:00:00.000Z",
+      } as unknown as FakeChannelOverview;
+    },
+    getChannelFormatOverview: async (input) => {
+      formatCalls.push(input as Record<string, unknown>);
+      return typeof formats === "function" ? formats() : formats;
+    },
+  });
+  return { services, overviewCalls, formatCalls };
+}
+
+test("BL-282 AC4/AC5: without contentFormat -- labelled all-formats totals plus byFormat shorts 1000 / regular 400 / live 0 / unknown 5, adding up to 1405", async () => {
+  const { services, formatCalls } = formatFixture(formatOverview());
+  const result = await services.queryChannelAnalytics(FQ);
+  assert.equal(result.totalsScope, "all_formats");
+  assert.equal(result.currentTotals.views, 1405);
+  assert.equal(result.byFormat?.shorts.currentTotals.views, 1000);
+  assert.equal(result.byFormat?.regular.currentTotals.views, 400);
+  assert.equal(result.byFormat?.live.currentTotals.views, 0);
+  assert.equal(result.byFormat?.unknown.currentTotals.views, 5);
+  assert.equal(result.byFormat?.unknown.currentTotals.subscribersGained, 2);
+  const sum = (["shorts", "live", "regular", "unknown"] as const).reduce((total, bucket) => total + result.byFormat![bucket].currentTotals.views, 0);
+  assert.equal(sum, result.currentTotals.views);
+  assert.equal(result.unknownFormatVideos, 3);
+  assert.equal(result.formatCoverage?.status, "ok");
+  assert.deepEqual(result.filters, {});
+  // A local all-formats answer never allows a live per-format read.
+  assert.equal(formatCalls[0].allowLive, false);
+  assert.equal(formatCalls[0].preferLocal, true);
+});
+
+test("BL-282 AC5: contentFormat shorts returns only the Shorts rows and totals (1000), never the mixed 1405, and does not read the all-formats overview", async () => {
+  const { services, overviewCalls, formatCalls } = formatFixture(formatOverview());
+  const result = await services.queryChannelAnalytics({ ...FQ, contentFormat: "shorts" });
+  assert.equal(result.totalsScope, "shorts");
+  assert.deepEqual(result.filters, { contentFormat: "shorts" });
+  assert.equal(result.currentTotals.views, 1000);
+  assert.deepEqual(result.daily.map((d) => [d.date, d.views]), [["2026-09-10", 600], ["2026-09-11", 400]]);
+  assert.equal(result.byFormat, null);
+  assert.equal(overviewCalls.length, 0);
+  assert.equal(formatCalls[0].allowLive, true);
+});
+
+test("BL-282 AC5: contentFormat 'video' is not a value -> input validation error, nothing read", async () => {
+  const { services, overviewCalls, formatCalls } = formatFixture(formatOverview());
+  await assert.rejects(() => services.queryChannelAnalytics({ ...FQ, contentFormat: "video" }), (error: unknown) => (error as { code?: string }).code === "validation_failed");
+  assert.equal(overviewCalls.length + formatCalls.length, 0);
+});
+
+test("BL-282 AC6: a music channel with only regular videos -- regular equals the old views; shorts and live present with zeros; channel-page subscribers in unknown", async () => {
+  const rows = [
+    { metricDate: "2026-09-10", contentTypeRaw: "videoOnDemand", metricName: "views", metricValue: 600 },
+    { metricDate: "2026-09-11", contentTypeRaw: "videoOnDemand", metricName: "views", metricValue: 805 },
+    { metricDate: "2026-09-11", contentTypeRaw: "creatorContentTypeUnspecified", metricName: "subscribersGained", metricValue: 2 },
+  ];
+  const { services } = formatFixture(formatOverview({ current: bucketFormatRows(rows, "2026-09-10", "2026-09-11"), unknownFormatVideos: 0 }));
+  const result = await services.queryChannelAnalytics(FQ);
+  assert.equal(result.byFormat?.regular.currentTotals.views, result.currentTotals.views);
+  assert.deepEqual(result.byFormat?.shorts.currentTotals, { views: 0, estimatedMinutesWatched: 0, subscribersGained: 0, subscribersLost: 0 });
+  assert.deepEqual(result.byFormat?.live.currentTotals, { views: 0, estimatedMinutesWatched: 0, subscribersGained: 0, subscribersLost: 0 });
+  assert.equal(result.byFormat!.regular.currentTotals.subscribersGained + result.byFormat!.unknown.currentTotals.subscribersGained, result.currentTotals.subscribersGained);
+  assert.equal(result.unknownFormatVideos, 0);
+});
+
+test("BL-282 AC6/AC9: days not collected per format -> byFormat null with the reason, never zeros; the all-formats answer is unchanged; with contentFormat it is an error", async () => {
+  const unavailable = formatOverview({ status: "unavailable", reason: "partially_collected", source: null, current: null, previous: null, coveredRanges: [{ startDate: "2026-09-11", endDate: "2026-09-11" }] });
+  const { services } = formatFixture(unavailable);
+  const result = await services.queryChannelAnalytics(FQ);
+  assert.equal(result.byFormat, null);
+  assert.deepEqual(result.formatCoverage, { status: "unavailable", reason: "partially_collected", source: null, coveredRanges: [{ startDate: "2026-09-11", endDate: "2026-09-11" }] });
+  assert.equal(result.currentTotals.views, 1405);
+  await assert.rejects(
+    () => formatFixture(unavailable).services.queryChannelAnalytics({ ...FQ, contentFormat: "regular" }),
+    (error: unknown) => (error as { code?: string }).code === "content_format_unavailable"
+  );
+});
+
+test("BL-282: a live all-formats answer (refresh) allows the one live per-format read", async () => {
+  const { services, formatCalls } = formatFixture(formatOverview({ source: "live" }), "live");
+  const result = await services.queryChannelAnalytics({ ...FQ, refresh: true });
+  assert.equal(formatCalls[0].allowLive, true);
+  assert.equal(formatCalls[0].preferLocal, false);
+  assert.equal(result.formatCoverage?.source, "live_youtube_analytics_api");
 });

@@ -11158,6 +11158,15 @@ export async function listChannelFormatCoverage(
   return rows.map((r) => ({ startDate: r.startDate, endDate: r.endDate, collectedAt: r.collectedAt }));
 }
 
+/** The latest stored all-formats channel day, or null. */
+export async function getLatestChannelMetricDate(channelId: string, database: AppDb = db): Promise<string | null> {
+  const [row] = await database
+    .select({ last: sql<string | null>`MAX(${channelMetricsDaily.metricDate})` })
+    .from(channelMetricsDaily)
+    .where(eq(channelMetricsDaily.channelId, channelId));
+  return row?.last ?? null;
+}
+
 /** The earliest stored all-formats channel day, or null (the per-format backfill starts there). */
 export async function getEarliestChannelMetricDate(channelId: string, database: AppDb = db): Promise<string | null> {
   const [row] = await database

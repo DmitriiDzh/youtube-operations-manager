@@ -77,6 +77,7 @@ export type DomainErrorCode =
   | "reporting_download_rejected"
   | "analytics_reads_disabled"
   | "analytics_data_current"
+  | "content_format_unavailable"
   | "youtube_quota_exceeded"
   | "quota_insufficient"
   | "quota_unknown"

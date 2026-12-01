@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { parseWithSchema } from "@/lib/shared-domain";
 import { credentialRefSchema } from "@/lib/video-metadata/schemas";
+import { CONTENT_FORMAT_FILTERS } from "@/lib/content-format";
 import {
   AGENT_CAPABILITY_DOMAINS,
   AGENT_DATA_DOMAINS,
@@ -222,6 +223,8 @@ export const queryChannelAnalyticsInputSchema = z
     granularity: z.enum(["day", "week", "month"]).optional(),
     /** BL-118: force a live YouTube Analytics API read. Default: answer from the locally stored channel totals when they cover the range. */
     refresh: z.boolean().optional(),
+    /** BL-282: only this content format (`unknown`: activity YouTube gives no format, e.g. subscribers from the channel page). */
+    contentFormat: z.enum(CONTENT_FORMAT_FILTERS).optional(),
   })
   .strict();
 
@@ -263,6 +266,20 @@ const channelBucketSchema = z
   })
   .strict();
 
+const formatTotalsPairSchema = z
+  .object({ currentTotals: channelAnalyticsTotalsSchema, previousTotals: channelAnalyticsTotalsSchema.nullable() })
+  .strict();
+
+/** BL-282: whether, and from where, the per-format channel figures are known. */
+export const formatCoverageSchema = z
+  .object({
+    status: z.enum(["ok", "unavailable"]),
+    reason: z.enum(["not_collected", "partially_collected", "query_failed"]).nullable(),
+    source: z.enum(["local_collected_data", "live_youtube_analytics_api"]).nullable(),
+    coveredRanges: z.array(z.object({ startDate: z.string(), endDate: z.string() }).strict()),
+  })
+  .strict();
+
 export const channelAnalyticsContextOutputSchema = z
   .object({
     channelId: z.string().min(1),
@@ -281,7 +298,17 @@ export const channelAnalyticsContextOutputSchema = z
         previousEndDate: z.string(),
       })
       .strict(),
-    filters: z.object({}).strict(),
+    filters: z.object({ contentFormat: z.enum(CONTENT_FORMAT_FILTERS).optional() }).strict(),
+    /** BL-282: what `daily` / `buckets` / `currentTotals` / `previousTotals` hold: every format together, or the one asked for. */
+    totalsScope: z.enum(["all_formats", ...CONTENT_FORMAT_FILTERS]),
+    /** BL-282: per format (no `contentFormat` asked); null with `contentFormat`, or when `formatCoverage.status` is `unavailable`. */
+    byFormat: z
+      .object({ shorts: formatTotalsPairSchema, live: formatTotalsPairSchema, regular: formatTotalsPairSchema, unknown: formatTotalsPairSchema })
+      .strict()
+      .nullable(),
+    formatCoverage: formatCoverageSchema,
+    /** BL-282: the channel's stored videos whose format is not known yet (null when not known). */
+    unknownFormatVideos: z.number().int().nonnegative().nullable(),
     metricDefinitions: z.array(metricDefinitionSchema),
     freshness: analyticsFreshnessSchema,
     daily: z.array(

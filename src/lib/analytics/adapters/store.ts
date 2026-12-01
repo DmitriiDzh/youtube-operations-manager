@@ -1,5 +1,7 @@
 import {
   getEarliestChannelMetricDate,
+  getLatestChannelMetricDate,
+  listChannelFormatMetricsInRange,
   listAppBroadcastIds,
   listChannelFormatCoverage,
   listVideoContentFormatStates,
@@ -193,6 +195,8 @@ export function createAnalyticsStoreAdapter() {
       listVideoStates: (channelId: string) => listVideoContentFormatStates(channelId),
       listAppBroadcastIds: (channelId: string) => listAppBroadcastIds(channelId),
       saveVideoLabel: (input: Parameters<typeof saveVideoContentFormat>[0]) => saveVideoContentFormat(input),
+      listMetricsInRange: (channelId: string, range: { startDate: string; endDate: string }) => listChannelFormatMetricsInRange(channelId, range),
+      getLatestChannelMetricDate: (channelId: string) => getLatestChannelMetricDate(channelId),
     },
     // BL-118: per-video history coverage.
     historyStore: {

@@ -1,4 +1,6 @@
-import { collectContentFormats, type ContentFormatStore } from "./content-format-collection";
+import { collectContentFormats, mergeRanges, type ContentFormatStore } from "./content-format-collection";
+import { bucketFormatRows, formatRangeCovered, type ChannelFormatOverview } from "./content-format-overview";
+import { CONTENT_FORMAT_BUCKETS } from "@/lib/content-format";
 import type { ProgressReporter } from "@/lib/operation-progress";
 import { rangesStraddleViewCountingChange } from "@/lib/youtube-quota";
 import { YOUTUBE_ANALYTICS_READ_SCOPE } from "@/lib/auth";
@@ -68,6 +70,7 @@ import {
   runWeeklyReportIfDueInputSchema,
   runWeeklyReportIfDueOutputSchema,
   weeklyReportContentSchema,
+  getChannelFormatOverviewInputSchema,
 } from "./schemas";
 
 export type StoredVideoRef = {
@@ -1246,6 +1249,100 @@ export function createAnalyticsServices(deps: ServiceDependencies) {
      * same "silently defaulted a missing per-day-per-metric value to 0" case `collectMetrics`'s
      * own doc comment warns against for the raw per-row display.
      */
+    /**
+     * BL-282 (ANALYTICS_BY_FORMAT_PLAN.md §3.6): the channel's totals per content format for the period and its comparison period --
+     * stored per-format days when they cover it (no call); otherwise, only when `allowLive`, one live `day,creatorContentType`
+     * request for both periods; otherwise `unavailable` with a reason (never zeros in place of missing days). Never throws for a
+     * missing or failed per-format read: the caller's all-formats answer stands on its own (AGENTS.md §M).
+     */
+    async getChannelFormatOverview(input: unknown): Promise<ChannelFormatOverview> {
+      const parsedInput = parseWithSchema(getChannelFormatOverviewInputSchema, input, "get channel format overview input");
+      let previousStartDate: string;
+      let previousEndDate: string;
+      try {
+        ({ previousStartDate, previousEndDate } = computePreviousPeriod(parsedInput.startDate, parsedInput.endDate));
+      } catch (error) {
+        throw new DomainError({ code: "validation_failed", message: error instanceof Error ? error.message : "Invalid date range" });
+      }
+      await deps.channelAccess.assertActiveChannel({ userId: getCredentialUserId(parsedInput.credentialRef), channelId: parsedInput.channelId });
+
+      const store = deps.contentFormatStore;
+      let unknownFormatVideos: number | null = null;
+      let coveredRanges: Array<{ startDate: string; endDate: string }> = [];
+      const unavailable = (reason: ChannelFormatOverview["reason"]): ChannelFormatOverview => ({
+        status: "unavailable",
+        reason,
+        source: null,
+        previousStartDate,
+        previousEndDate,
+        coveredRanges,
+        current: null,
+        previous: null,
+        unknownFormatVideos,
+      });
+      const totalsOf = (buckets: ReturnType<typeof bucketFormatRows>) =>
+        Object.fromEntries(CONTENT_FORMAT_BUCKETS.map((bucket) => [bucket, buckets[bucket].totals])) as ChannelFormatOverview["previous"];
+      if (!store?.listMetricsInRange) return unavailable("not_collected");
+      try {
+        unknownFormatVideos = (await store.listVideoStates(parsedInput.channelId)).filter((video) => !video.removed && video.contentFormat === null).length;
+        const [coverage, earliestStored, latestStored, publishedAt] = await Promise.all([
+          store.listCoverage(parsedInput.channelId),
+          store.getEarliestChannelMetricDate(parsedInput.channelId),
+          store.getLatestChannelMetricDate ? store.getLatestChannelMetricDate(parsedInput.channelId) : Promise.resolve(null),
+          deps.channelStore.getChannelPublishedAt(parsedInput.channelId),
+        ]);
+        coveredRanges = mergeRanges(coverage);
+        const channelStartDate = publishedAt ? publishedAt.slice(0, 10) : null;
+        const covers = (from: string, to: string) => formatRangeCovered({ from, to, coverage, earliestStored, latestStored, channelStartDate });
+        if (parsedInput.preferLocal && covers(parsedInput.startDate, parsedInput.endDate)) {
+          const rows = await store.listMetricsInRange(parsedInput.channelId, { startDate: previousStartDate, endDate: parsedInput.endDate });
+          return {
+            status: "ok",
+            reason: null,
+            source: "local",
+            previousStartDate,
+            previousEndDate,
+            coveredRanges,
+            current: bucketFormatRows(rows, parsedInput.startDate, parsedInput.endDate),
+            previous: covers(previousStartDate, previousEndDate) ? totalsOf(bucketFormatRows(rows, previousStartDate, previousEndDate)) : null,
+            unknownFormatVideos,
+          };
+        }
+        if (!parsedInput.allowLive) return unavailable(coverage.length === 0 ? "not_collected" : "partially_collected");
+      } catch (error) {
+        deps.logger.error({ event: "analytics.content_format.overview_store_failed", context: { channelId: parsedInput.channelId, message: error instanceof Error ? error.message : "Unknown error" } });
+        return unavailable("not_collected");
+      }
+      try {
+        const credentials = await deps.authResolver.resolve({ credentialRef: parsedInput.credentialRef, requiredScopes: [YOUTUBE_ANALYTICS_READ_SCOPE] });
+        const answer = await deps.youtubeApi.queryChannelBreakdownReport({
+          credentials,
+          channelId: parsedInput.channelId,
+          startDate: previousStartDate,
+          endDate: parsedInput.endDate,
+          dimensions: "day,creatorContentType",
+          metricNames: CHANNEL_OVERVIEW_METRIC_NAMES,
+        });
+        const rows = answer.flatMap((row) =>
+          Object.entries(row.metrics).map(([metricName, metricValue]) => ({ metricDate: row.dimensionValues[0] ?? "", contentTypeRaw: row.dimensionValues[1] ?? "", metricName, metricValue }))
+        );
+        return {
+          status: "ok",
+          reason: null,
+          source: "live",
+          previousStartDate,
+          previousEndDate,
+          coveredRanges,
+          current: bucketFormatRows(rows, parsedInput.startDate, parsedInput.endDate),
+          previous: totalsOf(bucketFormatRows(rows, previousStartDate, previousEndDate)),
+          unknownFormatVideos,
+        };
+      } catch (error) {
+        deps.logger.error({ event: "analytics.content_format.overview_live_failed", context: { channelId: parsedInput.channelId, message: error instanceof Error ? error.message : "Unknown error" } });
+        return unavailable("query_failed");
+      }
+    },
+
     async getChannelOverview(input: unknown): Promise<GetChannelOverviewResult> {
       const parsedInput = parseWithSchema(getChannelOverviewInputSchema, input, "get channel overview input");
 

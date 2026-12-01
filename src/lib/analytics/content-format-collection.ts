@@ -41,6 +41,12 @@ export type ContentFormatStore = {
     }>
   >;
   listAppBroadcastIds(channelId: string): Promise<string[]>;
+  /** Reads for `getChannelFormatOverview` (optional: a collection-only store has none). */
+  listMetricsInRange?(
+    channelId: string,
+    range: { startDate: string; endDate: string },
+  ): Promise<Array<{ metricDate: string; contentTypeRaw: string; metricName: string; metricValue: number }>>;
+  getLatestChannelMetricDate?(channelId: string): Promise<string | null>;
   saveVideoLabel(input: {
     channelId: string;
     videoId: string;
@@ -88,6 +94,19 @@ export function uncoveredRanges(
   }
   if (cursor <= need.endDate) gaps.push({ startDate: cursor, endDate: need.endDate });
   return gaps;
+}
+
+/** Covered ranges merged where they overlap or touch, oldest first. */
+export function mergeRanges(ranges: ReadonlyArray<{ startDate: string; endDate: string }>): Array<{ startDate: string; endDate: string }> {
+  const sorted = [...ranges].filter((r) => r.startDate <= r.endDate).sort((a, b) => a.startDate.localeCompare(b.startDate));
+  const merged: Array<{ startDate: string; endDate: string }> = [];
+  for (const range of sorted) {
+    const last = merged[merged.length - 1];
+    if (last && range.startDate <= shiftDate(last.endDate, 1)) {
+      if (range.endDate > last.endDate) last.endDate = range.endDate;
+    } else merged.push({ startDate: range.startDate, endDate: range.endDate });
+  }
+  return merged;
 }
 
 /** Splits a range into pieces of at most `pieceDays` days. */

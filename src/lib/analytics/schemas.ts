@@ -152,6 +152,20 @@ export const getChannelOverviewOutputSchema = z
   })
   .strict();
 
+/** BL-282: `getChannelFormatOverview` -- the period of `getChannelOverview`, plus whether a live read is allowed when stored days do not cover it. */
+export const getChannelFormatOverviewInputSchema = z
+  .object({
+    credentialRef: credentialRefSchema,
+    channelId: z.string().min(1),
+    startDate: isoDateSchema,
+    endDate: isoDateSchema,
+    /** Read the stored per-format channel days when they cover the period. */
+    preferLocal: z.boolean().optional(),
+    /** When stored days do not cover the period (or `preferLocal` is off): one live `day,creatorContentType` request. Off: unavailable instead. */
+    allowLive: z.boolean().optional(),
+  })
+  .strict();
+
 export type GetChannelOverviewInput = z.infer<typeof getChannelOverviewInputSchema>;
 export type GetChannelOverviewOutput = z.infer<typeof getChannelOverviewOutputSchema>;
 
