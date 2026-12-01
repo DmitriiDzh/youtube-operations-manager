@@ -562,6 +562,15 @@ Key MCP tools:
     `period`, `freshness`, and, additively from Phase 13, `viewCountingChangeInComparison: boolean` -- true when the two periods straddle YouTube's 2026-08-27 view-counting change, so the totals are not like-for-like). Wraps `analytics_overview` unchanged — a **live** Analytics API read
     that counts against that API's quota. Requires `channelId` to be the caller's active channel
     (checked internally by the wrapped `analyticsCore` call, not a second check in this module).
+    **Content format (BL-282, Agent API 4.32.0 / Producer 1.40.0, additive):** optional `contentFormat` (`shorts` | `live` | `regular` |
+    `unknown`) answers that format only (daily, buckets, totals; `byFormat: null`), from the stored per-format channel days or one live
+    `day,creatorContentType` read; `content_format_unavailable` (409) when the period has no per-format data. Without it the answer adds
+    `totalsScope: "all_formats"`, `byFormat: { shorts|live|regular|unknown: { currentTotals, previousTotals|null } } | null`,
+    `formatCoverage: { status: ok|unavailable, reason: not_collected|partially_collected|query_failed|null, source, coveredRanges }` and
+    `unknownFormatVideos`. The same release adds `contentFormat` (null = unknown) to `channel_video_list` rows (and `fields`),
+    `agent_get_video_context` metadata, `agent_get_video_milestones` rows, `agent_query_video_analytics` rows and the `videos` of the three
+    stored-data reads; `contentFormat` filter + `byFormat` + `unknownFormatVideos` on `agent_query_channel_reach`,
+    `agent_get_reporting_traffic_sources` and `agent_query_video_analytics` (`docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md`).
   - `agent_get_video_milestones` (BL-166, Agent API 3.9.0, `docs/roadmap/plans/VIDEO_MILESTONES_PLAN.md`) — `{ channelId, videoIds? (1-50),
     milestone? (7 | 28), credentialRef? }` → `{ channelId, milestones: [{ videoId, milestoneDays, windowStart, windowEnd, status
     (collected | retry | failed), attempts, lastError, collectedAt, durationSeconds, totals: { views, estimatedMinutesWatched,

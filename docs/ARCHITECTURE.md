@@ -108,6 +108,7 @@ Every section below was moved verbatim (2026-11-17, `docs/roadmap/plans/DOCS_SPL
 | 50 | Cloud APIs together: one Settings tab, a Gemini card in Servers, spend and limi… | `docs/architecture/cloud.md` |
 | 51 | Video numbers given by YT Manager | `docs/architecture/video-costs.md` |
 | 52 | The visual cost of each video | `docs/architecture/video-costs.md` |
+| 53 | Analytics split by content format (Shorts / live / regular) | `docs/architecture/analytics.md` |
 | BL-199/BL-134 | one store for this computer's secrets; gated Hugging Face pulls | `docs/architecture/media-generation-runpod.md` |
 | BL-200 | pod runtimes the Factory Operator manages | `docs/architecture/media-generation-runpod.md` |
 | BL-207 | live stream translations at publish | `docs/architecture/live-streams.md` |

@@ -1,6 +1,6 @@
 # Analytics split by content format: Shorts / live / regular (BL-282, PRD-REQ-0212)
 
-**Status: STAGE 0 (plan + acceptance criteria), branch `feature/bl-282-analytics-by-format`.** Owner requirement TG 2809
+**Status: STAGE 1 IMPLEMENTED on branch `feature/bl-282-analytics-by-format` (not merged); stage 0 plan + acceptance criteria, live probe §2.1.** Owner requirement TG 2809
 (2026-12-01), relayed by the Producer as PRD-REQ-0212. Target: stage 1 live by ~05.12, stage 2 by ~10.12.
 
 Requirement in one line: Shorts, live streams (with their replays) and regular long videos never appear as one mixed number,
@@ -173,6 +173,17 @@ The sharing file is `.strict()` with `formatVersion: 1`, so a new key would make
 not share the new data: each device labels its own videos and collects its own per-format days (in practice the Mac). Sharing it
 (a sibling file or `formatVersion: 2` once both devices run the new build) is a later item, recorded as a risk in
 `docs/TECHNICAL_DEBT.md` in stage 1.
+
+### 3.7a Stage 1 as built (deviations, 2026-12-01)
+
+- Which ranges were read per format is kept in its own table `channel_format_coverage` (not a subject in `analytics_breakdown_state`,
+  whose readers treat subjects as videos); `videos.content_format_attempts` counts the answers without a format (the retry wait).
+- No new gateway function: the probed shapes use the existing `queryChannelBreakdownReport` of the read gateway (AGENTS.md §D).
+- A labelling request that fails stamps the video like an empty answer (so one refused video cannot hold the queue); labelling stops for
+  the run after 3 failures in a row.
+- `agent_query_channel_analytics` with `contentFormat` and no per-format data answers `content_format_unavailable`, never the mixed
+  number. The three stored-data reads (breakdowns, search terms, suggested sources) carry `contentFormat` per video in stage 1; their
+  filter / `byFormat` are left for stage 2. The CLI is unchanged (its analytics commands carry no new options yet).
 
 ### 3.8 ADR
 

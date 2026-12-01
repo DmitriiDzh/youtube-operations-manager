@@ -92,3 +92,19 @@
       Хельсинки летом), рядом в скобках — местное время (`UtcTimeField`, `src/lib/zoned-time/`).
     - `POST /api/analytics/evening-collect` раз в 5 минут, пока виден дашборд.
     - Срабатывает раз за вечер и только если API ещё не вернул вчерашний день. Запрашивает 3 дня.
+
+### 2.9bu Аналитика по форматам: Shorts / эфиры / обычные (BL-282, PRD-REQ-0212, owner TG 2809, `docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md`) — **этап 1 IMPLEMENTED на ветке `feature/bl-282-analytics-by-format`**
+
+- **Что:** формат контента (`shorts` | `live` — эфир и его запись | `regular`; `null` = неизвестно, никогда не угадывается) хранится и
+  отдаётся в API; смешанное число остаётся только как отдельно подписанный итог (`totalsScope: "all_formats"`). Agent API 4.32.0 /
+  Producer API 1.40.0. Живая проверка `creatorContentType` 2026-12-01 — план §2.1.
+- **Файлы:** `src/lib/content-format/` (чистый модуль-владелец: сырое значение → формат, правило метки, выбор видео для метки, корзины);
+  схема v130 (`videos.content_format*`, `channel_format_metrics_daily`, `channel_format_coverage`); `src/lib/analytics/content-format-collection.ts`
+  (сбор внутри `collectMetrics`: канальный `day,creatorContentType` за окно, разовая догрузка старых дней кусками ≤365 дней, метки — до 100
+  запросов на канал за прогон, эфиры приложения без запроса); `content-format-overview.ts` + `getChannelFormatOverview` (итоги по форматам);
+  соединение с меткой в `reach-reports` (охват, трафик), `agent-operations` (аналитика канала и видео, контекст видео), `channel-sync`
+  (`channel_video_list`), вехи и три хранимых чтения.
+- **Чего нет (этап 2+):** UI (отдельные графики по форматам по умолчанию), `producer_portfolio_overview`, `producer_upload_milestones`,
+  похожие видео, недельный отчёт, `agent_query_channel_breakdown` с форматом; фильтр/`byFormat` у трёх хранимых чтений; обмен данными между
+  устройствами (RISK-163).
+

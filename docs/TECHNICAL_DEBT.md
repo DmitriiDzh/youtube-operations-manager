@@ -2277,6 +2277,20 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
 - **Amended (BL-267, ADR 0073 §5):** decisions are now read by slot id across weeks (a moved slot keeps its veto and approvals); a
   build without BL-267 still reads them by week, which is why a vetoed slot cannot be moved.
 
+## RISK-163 — Content-format data is per device and fills in over several runs — OPEN, 2026-12-01
+
+- **Affected components:** `src/lib/analytics/content-format-collection.ts`, `channel_format_metrics_daily`, `channel_format_coverage`,
+  `videos.content_format*` (schema v130, BL-282, `docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md` §3.4 / §3.7).
+- **Risk:** (1) the device sharing file (`analytics-data-sync`, `formatVersion: 1`, `.strict()` at every level) does not carry the new
+  data, so each computer labels its own videos and reads its own per-format days; a computer that does not run the Analytics collection
+  answers `byFormat: null` (`formatCoverage.reason: not_collected`) and `contentFormat: null`. (2) Labels are asked at most 100 videos
+  per channel per run, so right after the merge a large channel shows `unknownFormatVideos > 0` for ceil(N/100) runs; per-video splits
+  put those videos in `unknown`, never in `regular`. (3) The per-format channel days rely on one undocumented-casing value
+  (`creatorContentTypeUnspecified`, seen live 2026-12-01) mapping to unknown; a new YouTube value also reads as unknown until mapped.
+- **Why accepted:** a new key in the strict v1 file would make an older peer reject the whole file; sharing needs a sibling file or
+  `formatVersion: 2` once both devices run the new build (a later item). The cap keeps a collection run short.
+- **Re-evaluate when:** the owner reads analytics on the second computer, or the Producer needs labels on day one.
+
 ## RISK-162 — vidIQ results are untrusted third-party text handed to the Producer and shown to the owner — OPEN, 2026-11-28
 
 - **Affected components:** `vidiq-research` (`producerCall` / `ownerCall`, the cache), `producer_vidiq_call`, the Research tab's «vidIQ»

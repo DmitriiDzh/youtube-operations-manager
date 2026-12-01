@@ -736,3 +736,23 @@ stages. Stage 1 collects and measures. Stage 2 would show provisional values, an
   - Labels are Google's code names.
   - Each day comes with its file's `createTime` and lag.
   - It is a local read; `state` is the traffic-source job's.
+
+## 53. Analytics split by content format (BL-282 stage 1, `docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md`)
+
+- **Owner module:** `src/lib/content-format/` (pure, no imports): `ContentFormat`, `contentFormatFromRaw` (case-insensitive; only the
+  on-demand value is `regular`; `creatorContentTypeUnspecified`, STORY and anything unknown are `null`), `labelVideoContentFormat`
+  (any live views -> live; else the most-viewed known value; app-run broadcast -> live / app_broadcast), `selectVideosToLabel` (never a
+  labelled video; public/unlisted only; never-asked newest first, then retries after 1, 3, 7 days, then weekly; cap 100),
+  `sumChannelRowsByFormat`, `splitReachByFormat`. Analytics, reach-reports and agent-operations depend on it (§M).
+- **Two sources:** channel totals per raw `creatorContentType` (`channel_format_metrics_daily`, raw value stored, mapped on read;
+  `channel_format_coverage` records each range read, because YouTube omits zero rows) and the per-video label on `videos` (v130).
+  Per-video data is split by joining to the label when read; no stored row is rewritten.
+- **Collection:** only inside `collectMetrics`, after the existing per-video and channel collection, never throwing
+  (`content-format-collection.ts`): the window's per-format read, then once the uncovered older stored days in pieces of at most 365
+  days, then labels. All reads use the existing `queryChannelBreakdownReport` through the read gateway (no new gateway function).
+- **Reads:** `getChannelFormatOverview` answers from stored days when they cover the period (days outside the stored all-formats range
+  need no per-format read), else one live request only when the caller allows it (`agent_query_channel_analytics` allows it only on its
+  own live path or with a `contentFormat` filter), else `unavailable` with a reason. The Overview page's live read and every stored-data
+  read make no new call (tested, criterion 8).
+- **Device-local:** neither table is in the snapshot or the analytics sharing file (`formatVersion: 1` stays as is; RISK-163).
+
