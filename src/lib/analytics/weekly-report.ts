@@ -281,7 +281,12 @@ export function computeWeeklyReportContent(args: {
       previousWeekChannelTotals: args.channelFormatTotals?.previous ?? null,
       topContent: perBucket((bucket) => topByFormat[bucket].slice(0, TOP_CONTENT_LIMIT)),
     };
-    unknownFormatVideos = [...viewsByVideo.keys()].filter((videoId) => formatOf(videoId) === null).length;
+    // Review of stage 2: every video with any metric row this week (not only a views row), as the field's description says.
+    const videosThisWeek = new Set<string>();
+    for (const record of args.metricRecords) {
+      if (record.metricDate >= args.weekStartDate && record.metricDate <= args.weekEndDate) videosThisWeek.add(record.videoId);
+    }
+    unknownFormatVideos = [...videosThisWeek].filter((videoId) => formatOf(videoId) === null).length;
   }
 
   return {

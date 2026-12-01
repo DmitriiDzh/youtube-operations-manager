@@ -342,3 +342,26 @@ test("BL-282 AC14: labels that could not be read -> byFormat null; wiring withou
   assert.equal("byFormat" in old, false);
   assert.equal("unknownFormatVideos" in old, false);
 });
+
+// Review of stage 2 (finding 7), by hand: unknownFormatVideos counts the unlabelled videos with ANY metric row this week. u1 has a views
+// row, u2 only a watch-time row, u3 only a subscribers row; u4's only row is in the previous week; s1 is labelled. -> 3.
+test("review: unknownFormatVideos counts unlabelled videos with any metric row this week, not only a views row", () => {
+  const content = computeWeeklyReportContent({
+    channelId: "UC_A",
+    weekStartDate: "2026-09-14",
+    weekEndDate: "2026-09-20",
+    now: new Date("2026-09-25T00:00:00Z"),
+    runs: [],
+    datesWithAnyMetricRow: new Set(),
+    metricRecords: [
+      metricRow("s1", "2026-09-14", "views", 10),
+      metricRow("u1", "2026-09-15", "views", 4),
+      metricRow("u2", "2026-09-16", "estimatedMinutesWatched", 7),
+      metricRow("u3", "2026-09-20", "subscribersGained", 1),
+      metricRow("u4", "2026-09-13", "views", 9),
+    ],
+    videoTitlesById: new Map(),
+    videoFormatsById: new Map([["s1", "shorts"]]),
+  });
+  assert.equal(content.unknownFormatVideos, 3);
+});
