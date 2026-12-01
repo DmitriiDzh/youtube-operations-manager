@@ -189,3 +189,7 @@ export async function keyframeAtOrBefore(
   const output = await (options.run ?? runTool)(tools.ffprobePath, keyframeProbeArgs(file, offsetSeconds, options.windowSeconds ?? 30), { timeoutMs: 60_000 });
   return pickKeyframeAtOrBefore(output, offsetSeconds);
 }
+
+// BL-281 stage 1 (ADR 0078 §7): the long, streamed run (low priority, abort, idle and total timeouts, scrubbed stderr).
+export { FfmpegStreamError, lowPriorityCommand, runToolStream, runningStreamCount, scrubStderr, STDERR_TAIL_LINES } from "./stream";
+export type { FfmpegStreamErrorCode, RunStreamOptions } from "./stream";
