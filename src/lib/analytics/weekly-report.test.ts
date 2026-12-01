@@ -278,3 +278,67 @@ test("13.7: a weekly report whose previous week lies before 2026-08-27 is flagge
   const after = computeWeeklyReportContent({ ...base, weekStartDate: "2026-09-14", weekEndDate: "2026-09-20" });
   assert.equal(after.viewCountingChangeInComparison, false);
 });
+
+// BL-282 AC14 (docs/roadmap/plans/ANALYTICS_BY_FORMAT_PLAN.md §5, PRD-REQ-0212 "weekly reports compare groups of videos; a group must
+// hold only one format"), by hand: s1 is a Short, r1 regular, u1 not labelled; the all-formats fields stay as they were.
+test("BL-282 AC14: a new report carries byFormat next to its all-formats figures; the buckets add up to them", () => {
+  const formatsOf = new Map<string, "shorts" | "live" | "regular" | null>([["s1", "shorts"], ["r1", "regular"], ["u1", null]]);
+  const zero = { views: 0, estimatedMinutesWatched: 0, subscribersGained: 0, subscribersLost: 0 };
+  const channelCurrent = { shorts: { ...zero, views: 900 }, live: zero, regular: { ...zero, views: 70 }, unknown: { ...zero, subscribersGained: 2 } };
+  const content = computeWeeklyReportContent({
+    channelId: "UC_A",
+    weekStartDate: "2026-09-14",
+    weekEndDate: "2026-09-20",
+    now: new Date("2026-09-25T00:00:00Z"),
+    runs: [],
+    datesWithAnyMetricRow: new Set(),
+    metricRecords: [
+      metricRow("s1", "2026-09-14", "views", 800),
+      metricRow("s1", "2026-09-15", "subscribersGained", 3),
+      metricRow("r1", "2026-09-16", "views", 60),
+      metricRow("r1", "2026-09-16", "estimatedMinutesWatched", 79),
+      metricRow("u1", "2026-09-17", "views", 5),
+      metricRow("s1", "2026-09-10", "views", 40), // previous week
+    ],
+    videoTitlesById: new Map([["s1", "Short"], ["r1", "Long"], ["u1", "New"]]),
+    videoFormatsById: formatsOf,
+    channelFormatTotals: { current: channelCurrent, previous: null },
+  });
+  // All formats, labelled by their own fields, unchanged: 800 + 60 + 5 views.
+  assert.equal(content.syncedVideoTotals.views, 865);
+  assert.deepEqual(content.byFormat!.syncedVideoTotals, {
+    shorts: { views: 800, estimatedMinutesWatched: 0, subscribersGained: 3, subscribersLost: 0 },
+    live: zero,
+    regular: { views: 60, estimatedMinutesWatched: 79, subscribersGained: 0, subscribersLost: 0 },
+    unknown: { views: 5, estimatedMinutesWatched: 0, subscribersGained: 0, subscribersLost: 0 },
+  });
+  assert.deepEqual(content.byFormat!.previousWeekTotals.shorts, { views: 40, estimatedMinutesWatched: 0, subscribersGained: 0, subscribersLost: 0 });
+  const sum = Object.values(content.byFormat!.syncedVideoTotals).reduce((total, bucket) => total + bucket.views, 0);
+  assert.equal(sum, content.syncedVideoTotals.views);
+  assert.deepEqual(content.byFormat!.channelTotals, channelCurrent);
+  // The previous week was not read per format: null, never zeros.
+  assert.equal(content.byFormat!.previousWeekChannelTotals, null);
+  assert.deepEqual(content.byFormat!.topContent.shorts, [{ videoId: "s1", title: "Short", views: 800, contentFormat: "shorts" }]);
+  assert.deepEqual(content.byFormat!.topContent.live, []);
+  assert.deepEqual(content.topContent.map((entry) => [entry.videoId, entry.contentFormat]), [["s1", "shorts"], ["r1", "regular"], ["u1", null]]);
+  assert.equal(content.unknownFormatVideos, 1);
+});
+
+test("BL-282 AC14: labels that could not be read -> byFormat null; wiring without labels -> no byFormat at all", () => {
+  const base = {
+    channelId: "UC_A",
+    weekStartDate: "2026-09-14",
+    weekEndDate: "2026-09-20",
+    now: new Date("2026-09-25T00:00:00Z"),
+    runs: [],
+    datesWithAnyMetricRow: new Set<string>(),
+    metricRecords: [metricRow("s1", "2026-09-14", "views", 800)],
+    videoTitlesById: new Map<string, string>(),
+  };
+  const unreadable = computeWeeklyReportContent({ ...base, videoFormatsById: null });
+  assert.equal(unreadable.byFormat, null);
+  assert.equal(unreadable.unknownFormatVideos, null);
+  const old = computeWeeklyReportContent(base);
+  assert.equal("byFormat" in old, false);
+  assert.equal("unknownFormatVideos" in old, false);
+});

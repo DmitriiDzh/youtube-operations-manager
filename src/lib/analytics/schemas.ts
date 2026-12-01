@@ -1,5 +1,6 @@
 import { z, ZodError } from "zod";
 import { credentialRefSchema } from "@/lib/video-metadata/schemas";
+import { CONTENT_FORMATS } from "@/lib/content-format";
 import { CUMULATIVE_COMPARISON_METRIC_NAMES } from "./comparable-age";
 import { CHANNEL_BREAKDOWN_PRESETS, DomainError, type ChannelBreakdownKind } from "./contracts";
 
@@ -374,6 +375,22 @@ const weeklyReportTopContentEntrySchema = z
     videoId: z.string().min(1),
     title: z.string(),
     views: z.number(),
+    /** BL-282: absent in reports stored before stage 2. */
+    contentFormat: z.enum(CONTENT_FORMATS).nullable().optional(),
+  })
+  .strict();
+
+const byFormatOf = <T extends z.ZodTypeAny>(schema: T) =>
+  z.object({ shorts: schema, live: schema, regular: schema, unknown: schema }).strict();
+
+/** BL-282: `WeeklyReportByFormat` (`weekly-report.ts`). */
+const weeklyReportByFormatSchema = z
+  .object({
+    syncedVideoTotals: byFormatOf(weeklyReportMetricTotalsSchema),
+    previousWeekTotals: byFormatOf(weeklyReportMetricTotalsSchema),
+    channelTotals: byFormatOf(weeklyReportMetricTotalsSchema).nullable(),
+    previousWeekChannelTotals: byFormatOf(weeklyReportMetricTotalsSchema).nullable(),
+    topContent: byFormatOf(z.array(weeklyReportTopContentEntrySchema)),
   })
   .strict();
 
@@ -394,6 +411,9 @@ export const weeklyReportContentSchema = z
     currentWeekDataQuality: dataQualityReportShapeSchema,
     previousWeekDataQuality: dataQualityReportShapeSchema,
     topContent: z.array(weeklyReportTopContentEntrySchema),
+    /** BL-282: absent in reports stored before stage 2 (never recomputed); null when the labels could not be read. */
+    byFormat: weeklyReportByFormatSchema.nullable().optional(),
+    unknownFormatVideos: z.number().int().nonnegative().nullable().optional(),
   })
   .strict();
 

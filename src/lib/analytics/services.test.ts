@@ -2600,3 +2600,80 @@ test("getChannelFormatOverview: per-format days stored but the all-formats runs 
   assert.equal(live.source, "live");
   assert.equal(fixture.channelBreakdownCalls.length, 1);
 });
+
+// BL-282 AC14 (ANALYTICS_BY_FORMAT_PLAN.md §5; the weekly report API answer carries byFormat, Producer 2026-12-01), by hand: a new
+// report made with the content-format store has byFormat (labels and the per-format channel days of a covered week); a report stored
+// before stage 2 still reads, unchanged, with no byFormat.
+test("BL-282 AC14: a new weekly report carries byFormat through get/list; a report stored before stage 2 reads unchanged", async () => {
+  const formatStore: ContentFormatStore = {
+    async saveChannelFormatMetrics() {},
+    async listCoverage() {
+      return [{ startDate: "2026-09-01", endDate: "2026-09-20" }];
+    },
+    async getEarliestChannelMetricDate() {
+      return "2026-09-01";
+    },
+    async listMetricsInRange(_channelId, range) {
+      return [
+        { metricDate: "2026-09-14", contentTypeRaw: "shorts", metricName: "views", metricValue: 30 },
+        { metricDate: "2026-09-15", contentTypeRaw: "videoOnDemand", metricName: "views", metricValue: 12 },
+        { metricDate: "2026-09-10", contentTypeRaw: "shorts", metricName: "views", metricValue: 7 },
+      ].filter((row) => row.metricDate >= range.startDate && row.metricDate <= range.endDate);
+    },
+    async listVideoStates() {
+      return [
+        { videoId: "v1", privacyStatus: "public", publishedAt: "2026-09-01T00:00:00Z", liveBroadcastContent: "none", removed: false, contentFormat: "shorts", contentFormatSource: "analytics", checkedAt: null, attempts: 1 },
+      ];
+    },
+    async listAppBroadcastIds() {
+      return [];
+    },
+    async saveVideoLabel() {},
+  };
+  const { services, channelAccess, upsertedRows, weeklyReports } = createServicesFixture({
+    videosByChannel: {},
+    analyticsResponses: {},
+    videoDetailsByChannel: { UC_A: [{ videoId: "v1", title: "Video 1", publishedAt: "2026-09-01T00:00:00Z" }] },
+    now: new Date("2026-09-21T13:00:00Z"),
+    contentFormatStore: formatStore,
+  });
+  await channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+  upsertedRows.push({ channelId: "UC_A", videoId: "v1", metricDate: "2026-09-14", metricName: "views", metricValue: 42 });
+  // An older stored report (week 09-07), written before stage 2: no byFormat, no contentFormat on its top content.
+  const oldReport = {
+    reportFormatVersion: 1,
+    channelId: "UC_A",
+    weekStartDate: "2026-09-07",
+    weekEndDate: "2026-09-13",
+    generatedAt: "2026-09-14T13:00:00.000Z",
+    status: "final",
+    source: "local video_metrics_daily rows for currently-synced videos -- no live YouTube API call",
+    metricDefinitions: {},
+    syncedVideoTotals: { views: 1, estimatedMinutesWatched: 0, subscribersGained: 0, subscribersLost: 0 },
+    previousWeekTotals: { views: 0, estimatedMinutesWatched: 0, subscribersGained: 0, subscribersLost: 0 },
+    percentChange: null,
+    currentWeekDataQuality: { coveredDates: [], uncoveredDates: [], tooRecentDates: [], videosWithSkips: [] },
+    previousWeekDataQuality: { coveredDates: [], uncoveredDates: [], tooRecentDates: [], videosWithSkips: [] },
+    topContent: [{ videoId: "v1", title: "Video 1", views: 1 }],
+  };
+  weeklyReports.push({ channelId: "UC_A", weekStartDate: "2026-09-07", weekEndDate: "2026-09-13", status: "final", reportJson: JSON.stringify(oldReport), generatedAt: new Date("2026-09-14T13:00:00Z") });
+
+  const generated = await services.runWeeklyReportIfDue({ credentialRef: { userId: "user-1" }, channelId: "UC_A" });
+  assert.equal(generated.generated, true);
+  const fresh = await services.getWeeklyReport({ credentialRef: { userId: "user-1" }, channelId: "UC_A", weekStartDate: "2026-09-14" });
+  const report = fresh.report!.report;
+  assert.equal(report.syncedVideoTotals.views, 42);
+  assert.equal(report.byFormat!.syncedVideoTotals.shorts.views, 42);
+  assert.equal(report.byFormat!.syncedVideoTotals.regular.views, 0);
+  // Channel per-format days of the covered week (09-14..09-20) and of the previous week (09-07..09-13).
+  assert.equal(report.byFormat!.channelTotals!.shorts.views, 30);
+  assert.equal(report.byFormat!.channelTotals!.regular.views, 12);
+  assert.equal(report.byFormat!.previousWeekChannelTotals!.shorts.views, 7);
+  assert.equal(report.unknownFormatVideos, 0);
+
+  const old = await services.getWeeklyReport({ credentialRef: { userId: "user-1" }, channelId: "UC_A", weekStartDate: "2026-09-07" });
+  assert.equal(old.report!.report.byFormat, undefined);
+  assert.deepEqual(old.report!.report.topContent, [{ videoId: "v1", title: "Video 1", views: 1 }]);
+  const listed = await services.listWeeklyReports({ credentialRef: { userId: "user-1" }, channelId: "UC_A" });
+  assert.deepEqual(listed.reports.map((entry) => [entry.weekStartDate, entry.report.byFormat === undefined]), [["2026-09-14", false], ["2026-09-07", true]]);
+});

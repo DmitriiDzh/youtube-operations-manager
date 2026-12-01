@@ -1,6 +1,6 @@
-import { collectContentFormats, mergeRanges, type ContentFormatStore } from "./content-format-collection";
-import { bucketFormatRows, formatRangeCovered, type ChannelFormatOverview } from "./content-format-overview";
-import { CONTENT_FORMAT_BUCKETS, countUnlabelledVideos } from "@/lib/content-format";
+import { collectContentFormats, mergeRanges, uncoveredRanges, type ContentFormatStore } from "./content-format-collection";
+import { bucketFormatRows, formatRangeCovered, type ChannelFormatOverview, type FormatTotals } from "./content-format-overview";
+import { CONTENT_FORMAT_BUCKETS, countUnlabelledVideos, type ByFormat } from "@/lib/content-format";
 import type { ProgressReporter } from "@/lib/operation-progress";
 import { rangesStraddleViewCountingChange } from "@/lib/youtube-quota";
 import { YOUTUBE_ANALYTICS_READ_SCOPE } from "@/lib/auth";
@@ -386,6 +386,37 @@ function latestCoverageAt(coverage: ReadonlyArray<{ collectedAt?: Date }>): stri
 }
 
 export function createAnalyticsServices(deps: ServiceDependencies) {
+  /**
+   * BL-282 (AC14): the per-format part of a new weekly report -- each stored video's label (removed ones included, their old rows still
+   * count) and the channel's per-format totals of the week and the previous one, each only when every one of its days was read per
+   * format (else null, never zeros). Stored data only. No store: nothing (the report has no `byFormat`); a failed read: labels null.
+   */
+  async function readWeeklyFormatPart(channelId: string, weekStartDate: string, weekEndDate: string) {
+    const store = deps.contentFormatStore;
+    if (!store) return {};
+    try {
+      const previousStart = shiftIsoDate(weekStartDate, -7);
+      const previousEnd = shiftIsoDate(weekStartDate, -1);
+      const [states, coverage, rows] = await Promise.all([
+        store.listVideoStates(channelId),
+        store.listCoverage(channelId),
+        store.listMetricsInRange ? store.listMetricsInRange(channelId, { startDate: previousStart, endDate: weekEndDate }) : Promise.resolve(null),
+      ]);
+      const totalsOf = (from: string, to: string) => {
+        if (!rows || uncoveredRanges({ startDate: from, endDate: to }, coverage).length > 0) return null;
+        const buckets = bucketFormatRows(rows, from, to);
+        return Object.fromEntries(CONTENT_FORMAT_BUCKETS.map((bucket) => [bucket, buckets[bucket].totals])) as ByFormat<FormatTotals>;
+      };
+      return {
+        videoFormatsById: new Map(states.map((video) => [video.videoId, video.contentFormat])),
+        channelFormatTotals: { current: totalsOf(weekStartDate, weekEndDate), previous: totalsOf(previousStart, previousEnd) },
+      };
+    } catch (error) {
+      deps.logger.error({ event: "analytics.content_format.weekly_failed", context: { channelId, message: error instanceof Error ? error.message : "Unknown error" } });
+      return { videoFormatsById: null };
+    }
+  }
+
   // BL-118: items whose catch-up query failed are not retried for a while (a removed/private video would otherwise be re-queried on every
   // dashboard open). In-process only: a restart simply tries again.
   const catchUpFailedAt = new Map<string, number>();
@@ -1896,6 +1927,7 @@ export function createAnalyticsServices(deps: ServiceDependencies) {
           deps.collectionRunStore.listByChannel(parsedInput.channelId),
         ]);
 
+        const formatPart = await readWeeklyFormatPart(parsedInput.channelId, dueWeek.weekStartDate, dueWeek.weekEndDate);
         const content = computeWeeklyReportContent({
           channelId: parsedInput.channelId,
           weekStartDate: dueWeek.weekStartDate,
@@ -1905,6 +1937,7 @@ export function createAnalyticsServices(deps: ServiceDependencies) {
           datesWithAnyMetricRow: new Set(metricRecords.map((record) => record.metricDate)),
           metricRecords,
           videoTitlesById: new Map(videoDetails.map((video) => [video.videoId, video.title])),
+          ...formatPart,
         });
 
         // Accepted, low-impact gap (independent review round 2, 2026-09-23): this response is
