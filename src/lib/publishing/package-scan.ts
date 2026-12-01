@@ -289,7 +289,8 @@ export function createPackageScan(deps: PackageScanDeps) {
     // problem, is ready only once the owner approved its MEDIA (the manifest's mp4 sha256 + size under this video code). Nothing is
     // hashed here: the owner's approval hashed the mp4, and the runner hashes it again before the first byte.
     if (copy.review?.required && !recordFile && problems.length === 0) {
-      const reviewProblem = copy.review.problemOf({ manifestSha256: base.manifestSha256, video: pkg.video, videoSha256: pkg.sha256 ?? null, videoSizeBytes: pkg.sizeBytes });
+      // BL-281 (ADR 0078 §1): with the manifest's raw `reviewChanges`, so the hold ahead of the owner reads the agent's entries.
+      const reviewProblem = copy.review.problemOf({ manifestSha256: base.manifestSha256, video: pkg.video, videoSha256: pkg.sha256 ?? null, videoSizeBytes: pkg.sizeBytes, reviewChanges: pkg.reviewChanges });
       if (reviewProblem) problems.push(reviewProblem);
     }
     const uploaded = record ? videos.find((video) => video.videoId === record.videoId) : undefined;

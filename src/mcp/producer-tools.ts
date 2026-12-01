@@ -113,7 +113,11 @@
 // 1.40.0 (BL-282, PRD-REQ-0212, owner TG 2809): content format on video rows and the contentFormat filter / byFormat on the channel analytics,
 // reach, Reporting traffic sources and video analytics reads -- as Agent API 4.32.0; stage 2 (same version): byFormat / formatCoverage
 // in producer_portfolio_overview, contentFormat filter + per-upload format + byFormat in producer_upload_milestones. Additive.
-export const PRODUCER_API_VERSION = "1.40.0";
+// 1.41.0 (BL-281 stage 3, REVIEW_CHANGES_PLAN.md §5.5, ADR 0078 §6): producer_review_changes_check (READ, as factory_review_changes_check
+// 1.58.0, any of its channels) -- a package's changes since the owner's last decision with their coverage by reviewChanges, a draft
+// list tested for that answer only; producer_wait target review_changes; producer_publishing_plan_get / _list -- a slot's package gains
+// reviewChanges (counts); the calendar and plan problem codes owner_review_changes_uncommented / owner_review_changes_checking. Additive.
+export const PRODUCER_API_VERSION = "1.41.0";
 
 /** The channel agent's READ tools the Producer gets; each call names its channel and runs in that channel's agent scope. */
 export const PRODUCER_CHANNEL_TOOLS: Readonly<Record<string, { capability: string }>> = Object.freeze({
@@ -238,6 +242,8 @@ export const PRODUCER_ONLY_TOOLS = [
   "producer_vidiq_tools",
   "producer_vidiq_call",
   "producer_vidiq_balance",
+  // BL-281 stage 3 (ADR 0078 §6): a package's changes since the owner's last decision (a read; it decides and writes nothing).
+  "producer_review_changes_check",
 ] as const;
 
 /**

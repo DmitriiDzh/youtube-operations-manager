@@ -676,3 +676,67 @@ flags the error as not sent; the mark keeps the retry count, so a failing insert
 - **UI:** the panel moved to Home (owner TG 4964: per-channel settings belong to the channel's page; Settings keeps YT Manager-wide
   ones). On Home it starts folded to a summary and opens by itself while never saved, so the playlist list (a Data API read) is not
   fetched on every Home visit. Settings → Channels keeps a pointer (bookmarks).
+
+## BL-281 — changes since the owner's last review (ADR 0078, REVIEW_CHANGES_PLAN.md; stages 1–4 on its branch)
+
+- **Shape.** Two new pieces below the gate, neither aware of reviews: `ffmpeg-host`'s streaming runner (`runToolStream`, the one way
+  a feature runs a long ffmpeg decode; low priority, abortable, scrubbed stderr, children killed on exit) and the leaf
+  `media-fingerprints` (format v1, file codec, `extractFingerprint`, pure `compareFingerprints`). The composition layer owns which
+  videos are fingerprinted (`src/composition/review-changes.ts`, pure over ports; production wiring in
+  `review-changes-production.ts`), the v131 index rows (`src/lib/db.ts`) and the trigger (the server loop in `instrumentation.ts`,
+  the owner's decision through `package-reviews` `afterChange`). Stage 2 adds the baseline lookup, the diff job and the hold codes
+  in the scan; `package-reviews` will take segments as plain data and import no fingerprint code.
+- **Why files, not blobs:** ≈ 17 MB per hour of video would be multiplied by the five kept migration backups of the database.
+- **Bound to the bytes (AC-RC-16):** stamp → hash → extract → stamp; a moved stamp discards the result. The job hashes the file
+  itself because a return records only the manifest's stated `sha256`.
+- **Comparison design decisions in stage 1:** a cut that cannot be placed (identical frames and silence on both sides) is reported
+  as a timing range over the ambiguous stretch, not a point (AC-RC-35); a trimmed ending is a timing change at the end (AC-RC-33);
+  a frame-rate mismatch is never compared (AC-RC-34). Sound threshold 3.5 dB (fixed before the swapped-sound fixture ran).
+- **Stage 2 -- the hold.** `package-reviews/review-changes.ts` is pure: the strict/lenient `reviewChanges` read, the coverage rule,
+  the packaging differences, the state of one package and `reviewGateWithChanges`, which composes the hold into the gate port so
+  that only `owner_review_pending` can become a hold code (AC-RC-15 by construction; any failure leaves pending). Its inputs are
+  plain data built from the v131 rows (`review-changes-inputs.ts`, read by `readReviewChangesInputs` in the module's production
+  index; the format version and the retry bound come from the caller, so package-reviews imports no fingerprint code). Publishing
+  composes it once (`ownerReviewGateFor`) for the scan and the runner; the owner surface reads the same inputs through a
+  `reviewChanges` port and hides a held package by its key. The scan never compares: a package not yet compared is `checking`,
+  bounded by 60 minutes from the first sighting of its mp4 (or, without a row, the first read that met it in this process).
+- **Stage 2 -- off the event loop.** The comparison runs in a `worker_threads` worker. The server is a Turbopack bundle and the
+  test runner's loader does not reach workers, so the worker's entry (`media-fingerprints/compare-worker.mjs`) runs the module's
+  TypeScript sources from the repository (Node's type stripping, plus a resolve hook for extensionless relative imports in that
+  folder only) -- the same "run from `src/` of the server's working folder" dependency as the live-stream encoder helper.
+- **Stage 2 -- the job's comparison step and pruning.** Baselines come from package-reviews' `reviewChangesBaselineOf` (one rule
+  for the job and the hold). Only deterministic results are cached; a crashed comparison is tried three times in-process and then
+  left to the hold's time bound (never stored, so an environment fault is not made permanent). The
+  pruning keeps an mp4 while a waiting package names it or it is one's baseline (both touch `last_seen_at`) plus 30 days, and runs
+  only after a pass that read every gated channel and its decisions.
+- **Stage 3 -- the agents' check.** One core, `src/composition/review-changes-check.ts` (`createReviewChangesCheck`, pure over ports),
+  behind three tool names: `factory_review_changes_check` (FactoryChannelDeps `reviewChanges`), its channel-pinned worker copy
+  `agent_review_changes_check` (`pinFactoryDepsToChannel`, the same tool), and `producer_review_changes_check` (ProducerSession
+  `reviewChanges`, wired by the Producer route); the wait target `review_changes` reads the same core. It reuses package-reviews'
+  `reviewChangesStateOf` with the draft list in place of the manifest's, and `reviewGateWithChanges` with the manifest's own list
+  for `held` -- so nothing an agent sends can change the gate (AC-RC-26). Read-only by construction (its deps have no writer; a
+  source scan in its test asserts it); it never extracts or compares -- the background job does, and the check only wakes it.
+  Decision: the answer is only about the bytes the manifest states; a package folder whose mp4 differs answers
+  `file_differs_from_manifest` instead of fingerprinting unnamed bytes (the plan's "file as it is now" would have needed the job to
+  take unnamed shas and would have started the gate's checking clock for them). The folder's mp4 hash is kept by its file stamp,
+  one store for every call and wait poll.
+- **Stage 3 -- plan counts.** `publishing-plan-progress`'s `mediaReviewReaderOf` reads the recorded rows once per channel
+  (publishing `reviewChangesInputsFor`, the gate's own read) and gives each not-uploaded package package-reviews'
+  `reviewChangesSummaryOf`; the counts are presentation only and stay out of the slot fingerprint.
+- **Review fixes (2026-12-01).** Display reads leniently with the strict index (`lenientReviewChangesIndexed`), coverage strictly;
+  the tight rule is per entry and segment (`entryTightFor`: length ≤ segment + 10 s, or ≥ 25 % detected); the current thumbnail
+  is an input read at gate time (`currentThumbnailSha256`, publishing's `reviewChangesInputsFor` hashes it by file stamp, the one
+  read every consumer shares); the gate's reads are narrowed (`listMediaFingerprintSourceKeys`, `listReviewChangeDiffsForNew`,
+  packaging by manifest); `jobPackagesFromScan` is the job's scan read (no workspace = empty and complete); the lock file carries
+  pid, start and lock time with a 4 h stale bound; `compareEnvironmentProblem` turns a computer that cannot run the worker into a
+  stored `compare_failed` (logged once). The worker's entry and sources ship with `src/` (the snapshot copies all of `src/`; the
+  server runs from its working folder).
+- **Stage 4 -- the owner's screen.** package-reviews' `view()` computes each listed package's changes state once (the same state the
+  hold uses) and turns it into display data with the pure `reviewChangesViewOf` (`review-changes-view.ts`): rows keyed by the strict
+  read's index (`e<n>`) so they line up with the coverage's `coveredBy`; ✅ / ❔ only where a comparison exists (`unavailable` rows
+  carry no mark -- ❔ would claim the program looked); a defensive ⚠️ row instead of dropping an uncovered segment; short packaging
+  details only (title, tag and language sets; never the descriptions; no old thumbnail -- the file is overwritten in place). No new
+  route, no live call; a failure reads «сверка недоступна». The UI reuses the shared player: change flags are a new `FlagTone`
+  (teal; amber is the owner's draft) with a per-flag `label`, detected bands are `markers` with new tones (no `region`, so no pins),
+  and N / P are a new `playerKeyAction` kind behind a `changeKeys` scope flag (other players unchanged). «Только изменения» is a
+  100 ms check of the playhead against the merged ±2 s windows while playing (`onlyChangesStep`).

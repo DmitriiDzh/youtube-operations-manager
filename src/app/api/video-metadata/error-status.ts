@@ -327,6 +327,7 @@ const DOMAIN_ERROR_STATUS = {
   // BL-257 (ADR 0070): the owner's review of a final release package.
   package_review_not_found: 404,
   package_review_uploaded: 409,
+  package_review_changes_held: 409,
   package_review_no_sha256: 422,
   package_review_video_missing: 409,
   package_review_video_mismatch: 409,
@@ -334,6 +335,8 @@ const DOMAIN_ERROR_STATUS = {
   package_review_workspace_unavailable: 409,
   package_review_draft_changed: 409,
   package_review_issue_unknown: 409,
+  // BL-281 stage 3: the agents' changes check -- no release package names the video here.
+  review_changes_video_not_found: 404,
   // BL-246 (ADR 0065): the owner's comment attachments.
   clip_attachment_too_many: 422,
   clip_attachment_too_large: 413,

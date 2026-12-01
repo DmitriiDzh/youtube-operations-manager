@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { PackageProblem } from "./packages";
 import test from "node:test";
 import { ownerReviewStateOf, triedKeysOf } from "@/lib/package-reviews/model";
 import { mediaKeyOf } from "./owner-review-gate";
@@ -438,7 +439,8 @@ test("AC-STOP-07: after its own stop the Producer may add the same manifest vers
 // BL-257 (PACKAGE_REVIEW_PLAN.md AC-PR-02; ADR 0070 §2): the Producer's add refuses a package the scan holds for the owner's package
 // review (or one he returned) like any package that is not ready, and queues nothing.
 test("BL-257 AC-PR-02: the Producer cannot add a package waiting for the owner's review or returned by him", async () => {
-  for (const problem of [{ code: "owner_review_pending" }, { code: "owner_review_returned", params: { comment: "redo the intro" } }]) {
+  // BL-281 (AC-RC-11): the holds ahead of the owner keep a package out exactly the same way.
+  for (const problem of <PackageProblem[]>[{ code: "owner_review_pending" }, { code: "owner_review_returned", params: { comment: "redo the intro" } }, { code: "owner_review_changes_uncommented", params: { uncovered: 1, segments: 1 } }, { code: "owner_review_changes_checking" }]) {
     const h = harness([], { packages: [pkg("V61", { state: "not_ready", problems: [problem] })] });
     await refused(h.control.add({ channelId: "UC_x", video: "V61" }, PRODUCER), "upload_package_not_ready");
     assert.deepEqual([h.store.size, h.hashed], [0, []]);

@@ -106,6 +106,7 @@ function setup(initial: { enabled?: boolean; core?: Parameters<typeof createMcpS
   const playlistCalls: Array<Record<string, unknown>> = [];
   const categoryCalls: Array<Record<string, unknown>> = [];
   const checkCalls: Array<Record<string, unknown>> = [];
+  const reviewChangesCalls: Array<Record<string, unknown>> = [];
   const planCalls: Array<[string, unknown]> = [];
   const vidiqCalls: Array<[string, Record<string, unknown>]> = [];
   const endpoint = createProducerMcpEndpoint({
@@ -221,6 +222,9 @@ function setup(initial: { enabled?: boolean; core?: Parameters<typeof createMcpS
         publishingCheck: {
           check: async (input) => (checkCalls.push(input), { channelId: input.channelId, settingsSaved: true, videos: [], mismatched: 0, quotaUnits: 1 }),
         },
+        reviewChanges: {
+          check: async (input) => (reviewChangesCalls.push(input), { channelId: input.channelId, video: input.video, state: "ready", segments: [], uncovered: 0, held: null }),
+        },
         vidiq: {
           tools: async () => (vidiqCalls.push(["tools", {}]), { contractDate: "2026-11-26", tools: [], driftReadAt: null, driftError: null }),
           call: async (input) => {
@@ -234,7 +238,7 @@ function setup(initial: { enabled?: boolean; core?: Parameters<typeof createMcpS
       return createMcpServer(initial.core, { connectionEnabled: true, producerSession });
     },
   });
-  return { endpoint, tokens, state, calls, refused, proposalCalls, queueCalls, clipCalls, imageCalls, thumbnailCalls, metadataCalls, captionsCalls, planCalls, playlistCalls, categoryCalls, checkCalls, vidiqCalls };
+  return { endpoint, tokens, state, calls, refused, proposalCalls, queueCalls, clipCalls, imageCalls, thumbnailCalls, metadataCalls, captionsCalls, planCalls, playlistCalls, categoryCalls, checkCalls, vidiqCalls, reviewChangesCalls };
 }
 
 function rpc(body: unknown, headers: Record<string, string> = {}, method = "POST"): Request {
@@ -864,7 +868,7 @@ test("AC-PR-07 / AC-PR-10: the Producer's own tools -- its channels with their f
   // BL-278 stage 2 (owner TG 4949/4953/4961, ADR 0077 decision 8, VIDIQ_INTEGRATION_PLAN.md AC-VQ-2.7 -- new requirement: the Producer
   // researches through vidIQ within the owner's credits budget): 1.37.0 adds producer_vidiq_tools / _call / _balance, the permission
   // VIDIQ_RESEARCH and vidiqTools.
-  assert.equal(PRODUCER_API_VERSION, "1.40.0"); // 1.40.0 (BL-282, new requirement PRD-REQ-0212): contentFormat on video rows, filter and byFormat on analytics reads; 1.39.0 (owner TG 2761, new requirement): videoSnapshots categoryId; 1.38.0 (owner TG 2756, new requirement): approval approved_by_template; 1.37.0 (new requirement BL-278 stage 2, ADR 0077): the three vidIQ tools, VIDIQ_RESEARCH; 1.36.0 (new requirement FO-REQ-0062 B, BL-280): clip `source`; 1.35.0 (new requirement owner TG 4963/4964, BL-279): producer_video_category_fix, producer_video_publishing_check; 1.33.0 (new requirement owner TG 4858/4859, package playlists, BL-276): producer_video_playlists; 1.32.0 (owner TG 4817, new requirement AC-TC-08): reviewTimedComments, reviewIssues and the wake file sections; 1.31.0 (BL-274, new requirement owner TG 4839/4842, ADR 0072 amendment 1): producer_video_metadata_update localizations: true; 1.30.0 (FO-REQ-0056 part 2, BL-273, new requirement): video tags in channel_video_list / agent_get_video_context; 1.29.0 (owner TG 4782, ADR 0048 amendment): the five channel playlist tools, PLAYLIST_WRITE; 1.28.0 (BL-272): producer_image_review_*; 1.27.0 (BL-271, new requirement owner TG 3617/3618, ADR 0075): producer_wait; 1.26.0 (BL-269): producer_video_captions_add; 1.24.0 (BL-265, new requirement PRD-REQ-0195 B, ADR 0072): producer_video_metadata_update, METADATA_WRITE / metadataTools, calendar warnings, the media-keyed review gate; 1.23.0 (BL-263, new requirement PRD-REQ-0194, ADR 0071): S codes in the calendar, the queue tools and wake file names; 1.22.0 = PRD-REQ-0195 C (queue add after an approved, cancelled-before-approval version); 1.21.0 (BL-257, new requirement ADR 0070): calendar problem codes owner_review_pending / _returned; 1.20.0 (BL-255): producer_video_thumbnail_replace; 1.19.0 (BL-246): clip review answers carry the owner's attachments; 1.18.0 (BL-244): producer_upload_queue_cancel also stops a row being sent before its last chunk; 1.17.0 (BL-243): the calendar read's deleted_on_youtube / missingOnChannel, channel_video_list videoIds; 1.16.0 (BL-242): the add dates only the approved manifest in the packaged stage; 1.14.0 (BL-239): the upload queue tools; 1.13.0 (BL-235): the calendar read's due / gapDates from the daily coverage, published_pending; 1.12.0 (BL-221): a live sample without a count is 0 viewers; 1.10.0 (BL-209): the calendar read's uploads gain automatic / progressPercent / finishedAt; 1.8.0 (BL-182 stage 2): the calendar read lists packages and uploads
+  assert.equal(PRODUCER_API_VERSION, "1.41.0"); // 1.41.0 (BL-281 stage 3, new requirement, ADR 0078 §6): producer_review_changes_check, producer_wait target review_changes, plan package reviewChanges; 1.40.0 (BL-282, new requirement PRD-REQ-0212): contentFormat on video rows, filter and byFormat on analytics reads; 1.39.0 (owner TG 2761, new requirement): videoSnapshots categoryId; 1.38.0 (owner TG 2756, new requirement): approval approved_by_template; 1.37.0 (new requirement BL-278 stage 2, ADR 0077): the three vidIQ tools, VIDIQ_RESEARCH; 1.36.0 (new requirement FO-REQ-0062 B, BL-280): clip `source`; 1.35.0 (new requirement owner TG 4963/4964, BL-279): producer_video_category_fix, producer_video_publishing_check; 1.33.0 (new requirement owner TG 4858/4859, package playlists, BL-276): producer_video_playlists; 1.32.0 (owner TG 4817, new requirement AC-TC-08): reviewTimedComments, reviewIssues and the wake file sections; 1.31.0 (BL-274, new requirement owner TG 4839/4842, ADR 0072 amendment 1): producer_video_metadata_update localizations: true; 1.30.0 (FO-REQ-0056 part 2, BL-273, new requirement): video tags in channel_video_list / agent_get_video_context; 1.29.0 (owner TG 4782, ADR 0048 amendment): the five channel playlist tools, PLAYLIST_WRITE; 1.28.0 (BL-272): producer_image_review_*; 1.27.0 (BL-271, new requirement owner TG 3617/3618, ADR 0075): producer_wait; 1.26.0 (BL-269): producer_video_captions_add; 1.24.0 (BL-265, new requirement PRD-REQ-0195 B, ADR 0072): producer_video_metadata_update, METADATA_WRITE / metadataTools, calendar warnings, the media-keyed review gate; 1.23.0 (BL-263, new requirement PRD-REQ-0194, ADR 0071): S codes in the calendar, the queue tools and wake file names; 1.22.0 = PRD-REQ-0195 C (queue add after an approved, cancelled-before-approval version); 1.21.0 (BL-257, new requirement ADR 0070): calendar problem codes owner_review_pending / _returned; 1.20.0 (BL-255): producer_video_thumbnail_replace; 1.19.0 (BL-246): clip review answers carry the owner's attachments; 1.18.0 (BL-244): producer_upload_queue_cancel also stops a row being sent before its last chunk; 1.17.0 (BL-243): the calendar read's deleted_on_youtube / missingOnChannel, channel_video_list videoIds; 1.16.0 (BL-242): the add dates only the approved manifest in the packaged stage; 1.14.0 (BL-239): the upload queue tools; 1.13.0 (BL-235): the calendar read's due / gapDates from the daily coverage, published_pending; 1.12.0 (BL-221): a live sample without a count is 0 viewers; 1.10.0 (BL-209): the calendar read's uploads gain automatic / progressPercent / finishedAt; 1.8.0 (BL-182 stage 2): the calendar read lists packages and uploads
   assert.ok(PRODUCER_TOOL_NAMES.includes("agent_get_stored_suggested_sources"));
   assert.ok(PRODUCER_TOOL_NAMES.includes("agent_get_publishing_calendar"));
   assert.ok(PRODUCER_TOOL_NAMES.includes("agent_get_video_comments"));
@@ -1817,4 +1821,27 @@ test("BL-278 AC-VQ-2.6: no channel agent's or the factory's tool list holds a vi
   assert.deepEqual(FACTORY_TOOL_NAMES.filter((name) => /vidiq/i.test(name)), []);
   for (const tool of PRODUCER_VIDIQ_TOOLS) assert.equal(MCP_TOOL_CLASSIFICATION[tool], "producer-only", tool);
   assert.deepEqual(PRODUCER_TOOL_NAMES.filter((name) => /vidiq/i.test(name)), ["producer_vidiq_tools", "producer_vidiq_call", "producer_vidiq_balance"]);
+});
+
+// BL-281 stage 3 (REVIEW_CHANGES_PLAN.md §5.5, ADR 0078 §6; AC-RC-27): the changes check reaches only the session's reviewChanges, takes a
+// strict input (channelId, video, an optional draft list of at most 200 entries whose entries stay unchecked here) and is logged under
+// its channel; producer_wait accepts the review_changes target.
+test("BL-281: producer_review_changes_check reaches only the session's reviewChanges; strict input; logged; producer_wait takes review_changes", async () => {
+  const { endpoint, tokens, calls, reviewChangesCalls } = setup();
+  const token = (await tokens.issueToken({})).token;
+  const args = { channelId: "UC_PR_X", video: "V31", changes: [{ fromSeconds: 0, toSeconds: 8.5, areas: ["picture"], text: "x" }, "malformed entry"] };
+  const result = await toolResult(await endpoint.handle(rpc(call("producer_review_changes_check", args), bearer(token))));
+  assert.equal(result.isError, false, result.text);
+  assert.equal(payloadOf(result.text).forChannelId, "UC_PR_X");
+  for (const bad of [{ channelId: "UC_PR_X" }, { video: "V31" }, { ...args, changes: { fromSeconds: 0 } }, { ...args, changes: Array.from({ length: 201 }, () => ({})) }, { ...args, approve: true }]) {
+    const refusedResult = await toolResult(await endpoint.handle(rpc(call("producer_review_changes_check", bad), bearer(token))));
+    assert.equal(refusedResult.isError, true, JSON.stringify(bad).slice(0, 80));
+  }
+  assert.deepEqual(reviewChangesCalls, [args]);
+  assert.ok(calls.some((c) => c.tool === "producer_review_changes_check" && c.channelId === "UC_PR_X" && c.outcome === "ok"));
+  // The wait no longer refuses the target itself (no wait wired in this fake session: not an invalid_request).
+  const waited = await toolResult(await endpoint.handle(rpc(call("producer_wait", { target: "review_changes", id: "V31", channelId: "UC_PR_X" }), bearer(token))));
+  assert.doesNotMatch(waited.text, /waits only on target/);
+  const refusedTarget = await toolResult(await endpoint.handle(rpc(call("producer_wait", { target: "media_job", id: "j1" }), bearer(token))));
+  assert.match(refusedTarget.text, /invalid_request/);
 });

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { WAIT_POLL_MS } from "./contracts";
 import test from "node:test";
 import { isDomainError } from "@/lib/shared-domain";
 import { clampTimeoutSeconds, createOperationWait, exitCodeFor, WaitNotFoundError, type WaitObservation, type WaitPort, type WaitTarget } from "./index";
@@ -152,6 +153,9 @@ test("input: unknown target, wrong until, missing channelId / storyboardId, bad 
     { target: "translation_request", id: "r1" },
     { target: "storyboard_review", id: "sb1" },
     { target: "storyboard_render", id: "rd1", channelId: "UC_A" },
+    // BL-281 stage 3: the changes check is per channel.
+    { target: "review_changes", id: "V31" },
+    { target: "review_changes", id: "V31", channelId: "UC_A", until: "finished" },
     { target: "media_job", id: "j1", timeoutSeconds: "60" },
   ]) {
     assert.equal((await refusal(h.wait.waitFor(bad, scope))).code, "invalid_request", JSON.stringify(bad));
@@ -164,4 +168,9 @@ test("exit codes (plan §3.3): 0 succeeded; 1 failed, partly_failed, cancelled, 
   for (const outcome of ["failed", "partly_failed", "cancelled", "rejected", "changes_requested", "expired"] as const) assert.equal(exitCodeFor(outcome), 1, outcome);
   for (const outcome of ["still_running", "blocked", "not_in_review", "restarting", "server_stopping"] as const) assert.equal(exitCodeFor(outcome), 2, outcome);
   assert.equal(exitCodeFor(null), 2);
+});
+
+// BL-281 review (load): a `review_changes` wait scans the channel's package folders on every read -- it reads every 30 s.
+test("the review_changes target is read every 30 s", () => {
+  assert.equal(WAIT_POLL_MS.review_changes, 30_000);
 });

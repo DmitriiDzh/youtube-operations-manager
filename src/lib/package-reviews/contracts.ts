@@ -1,6 +1,7 @@
 import { DomainError, isDomainError } from "@/lib/shared-domain";
 import type { PackageReviewDecision, PackageReviewDecisionKind, PackageReviewRequired, PackageReviewsSnapshot } from "@/lib/sync-gateway";
 import type { IssueCounts, ReviewIssue } from "./issues";
+import type { PackageReviewChangesView } from "./review-changes-view";
 import type { DraftTimedComment, IssueAction, IssueReply, TimedComment } from "./timed-comments";
 
 export { DomainError, isDomainError };
@@ -14,7 +15,13 @@ export type { PackageReviewDecision, PackageReviewDecisionKind, PackageReviewReq
 /** The package scan's problem codes this module adds (`publishingPackages.problem.<code>` in the interface). */
 export const OWNER_REVIEW_PENDING = "owner_review_pending";
 export const OWNER_REVIEW_RETURNED = "owner_review_returned";
-export const OWNER_REVIEW_PROBLEM_CODES: readonly string[] = [OWNER_REVIEW_PENDING, OWNER_REVIEW_RETURNED];
+/**
+ * BL-281 (ADR 0078 §1): the holds ahead of the owner -- a change detected since his last decision on the video has no agent comment
+ * yet, or the comparison is still running. Both keep the package `not_ready` exactly like `owner_review_pending`; neither reaches him.
+ */
+export const OWNER_REVIEW_CHANGES_UNCOMMENTED = "owner_review_changes_uncommented";
+export const OWNER_REVIEW_CHANGES_CHECKING = "owner_review_changes_checking";
+export const OWNER_REVIEW_PROBLEM_CODES: readonly string[] = [OWNER_REVIEW_PENDING, OWNER_REVIEW_RETURNED, OWNER_REVIEW_CHANGES_UNCOMMENTED, OWNER_REVIEW_CHANGES_CHECKING];
 
 export const PACKAGE_REVIEW_LIMITS = Object.freeze({
   comment: 2000,
@@ -42,6 +49,8 @@ export type ReviewKey = {
   video: string | null;
   videoSha256: string | null;
   videoSizeBytes: number | null;
+  /** BL-281: the manifest's raw `reviewChanges` (the hold reads it strictly); absent where the caller has no manifest. */
+  reviewChanges?: unknown;
 };
 
 export type PackageReviewItemState = "pending" | "approved" | "returned" | "uploaded";
@@ -80,6 +89,11 @@ export type PackageReviewItem = {
   packagingComments: Array<{ id: string; comment: string; at: string; device: string | null }>;
   /** BL-265: the YouTube video id once uploaded (the review screen links the uploaded package's own row), else null. */
   videoId: string | null;
+  /**
+   * BL-281 stage 4 (ADR 0078, AC-RC-29/30): the changes since the owner's last decision on this video -- first review, «сверка
+   * недоступна» with its reason, or the agent's entries with what the program detected; null when not in review for a change.
+   */
+  reviewChanges: PackageReviewChangesView | null;
 };
 
 export type PackageReviewsView = {
@@ -118,6 +132,8 @@ export type ReviewPackage = {
   videoId?: string | null;
   /** Owner TG 4846 (AC-IS-03): the manifest's `reviewReplies`, read leniently (absent: none). */
   reviewReplies?: IssueReply[];
+  /** BL-281 (ADR 0078 §3): the manifest's raw `reviewChanges` (the hold reads it strictly; absent: none). */
+  reviewChanges?: unknown;
   /** Problem codes of the scan other than this module's own. */
   otherProblems: string[];
 };

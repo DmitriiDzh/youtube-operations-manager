@@ -31,7 +31,7 @@ function capture(event: { currentTarget: Element; pointerId: number }) {
   }
 }
 
-export type VideoMarker = { start: number; end: number | null; label: string | null; tone: "finding" | "mark" | "question"; region?: PlanMarkerRegion };
+export type VideoMarker = { start: number; end: number | null; label: string | null; tone: "finding" | "mark" | "question" | "change" | "changeMissing"; region?: PlanMarkerRegion };
 
 export type VideoPlayerHandle = {
   togglePlay(): void;
@@ -49,11 +49,21 @@ export type VideoPlayerHandle = {
 };
 
 /** Owner TG 4817: a comment flag above the timeline (`draft`: not sent yet; `sent`: part of the owner's sent decision). */
-export type VideoFlag = { id: string; atSeconds: number; number: number | string; text: string; tone: FlagTone; active?: boolean };
+export type VideoFlag = { id: string; atSeconds: number; number: number | string; text: string; tone: FlagTone; active?: boolean; /** The hover / screen-reader text instead of «Комментарий N на t: …». */ label?: string };
 /** Owner TG 4846: `issue` -- an open issue from an earlier review (violet); `closed` -- resolved or noted (grey). */
-export type FlagTone = "draft" | "sent" | "issue" | "closed";
-const FLAG_CHIP_TONES: Record<FlagTone, string> = { draft: "border-amber-400 bg-amber-950/90 text-amber-100", sent: "border-sky-400 bg-sky-950/90 text-sky-100", issue: "border-violet-400 bg-violet-950/90 text-violet-100", closed: "border-zinc-500 bg-zinc-900/90 text-zinc-300" };
-const FLAG_LINE_TONES: Record<FlagTone, string> = { draft: "bg-amber-400", sent: "bg-sky-400", issue: "bg-violet-400", closed: "bg-zinc-500" };
+/** BL-281 stage 4: `change` -- an agent's change since the last review (teal: amber is the owner's own draft); `changeQuestion` -- ❔
+ * nothing detected there; `changeMissing` -- ⚠️ detected without a comment. */
+export type FlagTone = "draft" | "sent" | "issue" | "closed" | "change" | "changeQuestion" | "changeMissing";
+const FLAG_CHIP_TONES: Record<FlagTone, string> = {
+  draft: "border-amber-400 bg-amber-950/90 text-amber-100",
+  sent: "border-sky-400 bg-sky-950/90 text-sky-100",
+  issue: "border-violet-400 bg-violet-950/90 text-violet-100",
+  closed: "border-zinc-500 bg-zinc-900/90 text-zinc-300",
+  change: "border-teal-400 bg-teal-950/90 text-teal-100",
+  changeQuestion: "border-dashed border-teal-400/70 bg-zinc-900/90 text-teal-200",
+  changeMissing: "border-red-400 bg-red-950/90 text-red-100",
+};
+const FLAG_LINE_TONES: Record<FlagTone, string> = { draft: "bg-amber-400", sent: "bg-sky-400", issue: "bg-violet-400", closed: "bg-zinc-500", change: "bg-teal-400", changeQuestion: "bg-teal-400/60", changeMissing: "bg-red-400" };
 /** A flag's width in px: the number only on a narrow timeline, the number and the start of the text on a wide one. */
 const FLAG_CHIP_NARROW = 26;
 const FLAG_CHIP_WIDE = 150;
@@ -63,7 +73,7 @@ const FLAG_ROW_PX = 22;
 export type VideoOverlay = { src: string; mode: "wipe" | "difference"; split: number; onSplit: (split: number) => void; labels: { first: string; second: string } };
 
 const RATES = PLAYBACK_RATES;
-const TONE_COLORS = { finding: "bg-red-500/40", mark: "bg-amber-400/50", question: "bg-sky-400/45" } as const;
+const TONE_COLORS = { finding: "bg-red-500/40", mark: "bg-amber-400/50", question: "bg-sky-400/45", change: "bg-teal-400/40", changeMissing: "bg-red-500/50" } as const;
 /** Without a known frame rate a step is 1/30 s. */
 const FALLBACK_FPS = 30;
 /** A pin of a point marker shows this long after its start. */
@@ -116,8 +126,10 @@ export const MediaVideoPlayer = forwardRef<
     keysWithoutFocus?: boolean;
     /** Owner TG 4817: a full-screen button (the native controls' one is gone with them). */
     fullscreen?: boolean;
+    /** BL-281 stage 4: N / P asked for the next / previous change (same scope as the seek keys; absent: the keys do nothing). */
+    onChangeKey?: (direction: 1 | -1) => void;
   }
->(function MediaVideoPlayer({ src, markers, fps: reportedFps, onAddPin, onPlayStart, onUserSeek, onUserPlay, onPlayingChange, autoPlay = true, onReady, initialTime = null, seam = false, overlay, className = "h-[48vh]", startMuted = true, compact = false, loop = true, preload = "auto", onMetadata, flags, onFlagClick, fullscreen = false, rememberRate, seekKeys = false, keysWithoutFocus = false }, ref) {
+>(function MediaVideoPlayer({ src, markers, fps: reportedFps, onAddPin, onPlayStart, onUserSeek, onUserPlay, onPlayingChange, autoPlay = true, onReady, initialTime = null, seam = false, overlay, className = "h-[48vh]", startMuted = true, compact = false, loop = true, preload = "auto", onMetadata, flags, onFlagClick, fullscreen = false, rememberRate, seekKeys = false, keysWithoutFocus = false, onChangeKey }, ref) {
   const { t } = useUiText();
   const video = useRef<HTMLVideoElement | null>(null);
   const frameBox = useRef<HTMLDivElement | null>(null);
@@ -327,10 +339,10 @@ export const MediaVideoPlayer = forwardRef<
   }, [rate]);
   // Owner TG 4856: ← / → seek 5 s and Space plays / pauses on a screen that asks for it (`seekKeys`) -- in full screen, with the focus,
   // or (`keysWithoutFocus`) when this is the only video open and nothing else has the focus. The rule is `playerKeyAction`'s.
-  const keysRef = useRef({ seekKeys, keysWithoutFocus });
+  const keysRef = useRef({ seekKeys, keysWithoutFocus, onChangeKey });
   useEffect(() => {
-    keysRef.current = { seekKeys, keysWithoutFocus };
-  }, [seekKeys, keysWithoutFocus]);
+    keysRef.current = { seekKeys, keysWithoutFocus, onChangeKey };
+  }, [seekKeys, keysWithoutFocus, onChangeKey]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const box = root.current;
@@ -347,12 +359,14 @@ export const MediaVideoPlayer = forwardRef<
           seekKeys: keysRef.current.seekKeys,
           // A hidden player (its tab or screen not shown) takes no key.
           rendered: box.getClientRects().length > 0,
+          changeKeys: keysRef.current.onChangeKey !== undefined,
         }
       );
       if (!action) return;
       event.preventDefault();
       const v = video.current;
-      if (action.kind === "rate") setRate(stepRate(rateRef.current, action.direction));
+      if (action.kind === "change") keysRef.current.onChangeKey?.(action.direction);
+      else if (action.kind === "rate") setRate(stepRate(rateRef.current, action.direction));
       else if (!v) return;
       else if (action.kind === "toggle") {
         if (v.paused) play();
@@ -643,7 +657,7 @@ export const MediaVideoPlayer = forwardRef<
               <div className="relative" style={{ height: rows * FLAG_ROW_PX }}>
                 {sorted.map((flag, i) => {
                   const place = places[i];
-                  const label = t("review.visual.flagLabel", { number: flag.number, time: formatPlayerTime(flag.atSeconds), text: flag.text });
+                  const label = flag.label ?? t("review.visual.flagLabel", { number: flag.number, time: formatPlayerTime(flag.atSeconds), text: flag.text });
                   const tone = FLAG_CHIP_TONES[flag.tone];
                   return (
                     <button

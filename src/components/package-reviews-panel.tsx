@@ -53,6 +53,7 @@ const ERROR_KEYS: Record<string, UiTextKey> = {
   package_review_thumbnail_missing: "packageReviews.error.package_review_thumbnail_missing",
   package_review_not_found: "packageReviews.error.package_review_not_found",
   package_review_uploaded: "packageReviews.error.package_review_uploaded",
+  package_review_changes_held: "packageReviews.error.package_review_changes_held",
   package_review_draft_changed: "packageReviews.error.package_review_draft_changed",
   package_review_issue_unknown: "packageReviews.error.package_review_issue_unknown",
 };
@@ -338,6 +339,11 @@ export function PackageReviewsPanel({ channelId, visible, onWaiting }: { channel
               <span className="hidden shrink-0 rounded bg-violet-500/15 px-1.5 py-0.5 text-[11px] text-violet-200 sm:inline">{t("packageReviews.issues.counts", issueBadgeCounts(item.issueCounts))}</span>
             </>
           )}
+          {/* BL-281 stage 4: a video back for review says so on its folded card -- how many changes, or that the comparison failed. */}
+          {item.reviewChanges?.state === "ready" && item.reviewChanges.rows.length + item.reviewChanges.packaging.length > 0 && (
+            <span className="shrink-0 rounded bg-teal-500/15 px-1.5 py-0.5 text-[11px] tabular-nums text-teal-200">{t("packageReviews.changes.badge", { count: item.reviewChanges.rows.length + item.reviewChanges.packaging.length })}</span>
+          )}
+          {item.reviewChanges?.state === "unavailable" && <span className="shrink-0 rounded bg-orange-500/15 px-1.5 py-0.5 text-[11px] text-orange-200">{t("packageReviews.changes.badgeUnavailable")}</span>}
           <span className="shrink-0 text-xs tabular-nums text-zinc-500">{durationLabel(item.durationSeconds)}</span>
           <span aria-hidden className="shrink-0 text-zinc-500">
             {expanded ? "▾" : "▸"}
@@ -363,6 +369,9 @@ export function PackageReviewsPanel({ channelId, visible, onWaiting }: { channel
                   if (drafts[item.manifestSha256]?.loaded) saveDraft(item.manifestSha256, draftOf(item.manifestSha256), draftActionsOf(item.manifestSha256));
                   else void loadDraft(item.manifestSha256, true);
                 }}
+                changes={item.reviewChanges ?? null}
+                thumbnailSrc={item.thumbnailPath ? mediaSrcOf(base!, item.manifestSha256, "thumbnail") : null}
+                formatWhen={at}
               />
               {/* Owner TG 4887: the text under the player keeps a readable line length on a wide screen. */}
               <div className="min-w-0 max-w-[90ch] space-y-3 text-sm">

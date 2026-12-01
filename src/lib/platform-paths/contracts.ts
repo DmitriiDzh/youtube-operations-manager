@@ -132,6 +132,8 @@ export type AppPaths = {
   clipReviewsDiscardedBackupsDir: string;
   /** BL-246 (ADR 0065): the owner's comment attachments staged on this computer before a decision (device-local, swept after 24 h). */
   clipReviewUploadsDir: string;
+  /** BL-281 (ADR 0078 §5): this computer's media fingerprint files `<sha256>.fp1` (device-local, never synced). */
+  mediaFingerprintsDir: string;
   /** BL-272 (ADR 0076): the per-channel master still images for review (sync-gateway `image-reviews`). */
   imageReviewsDocDir: string;
   imageReviewsSyncFallbackDir: string;

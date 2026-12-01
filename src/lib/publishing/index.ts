@@ -61,7 +61,8 @@ import { createBootstrapConfigStore } from "@/lib/bootstrap-config";
 import { createChannelSyncCore } from "@/lib/channel-sync";
 import { getProductionAppPaths } from "@/lib/platform-paths/runtime";
 import { DomainError, isDomainError, type ResolvedCredentials } from "@/lib/shared-domain";
-import { readOwnerReviewState, reviewGateOf, triedKeysOf } from "@/lib/package-reviews";
+import { readOwnerReviewState, readReviewChangesInputs, reviewGateWithChanges, triedKeysOf } from "@/lib/package-reviews";
+import { FINGERPRINT_FORMAT_VERSION, FINGERPRINT_MAX_ATTEMPTS } from "@/lib/media-fingerprints";
 import { mediaKeyOf, type TriedPackages } from "./owner-review-gate";
 import { createVideoDetailsCore } from "@/lib/video-details";
 import { createVideoLocalizationsWriterCore } from "@/lib/shared-video-localizations";
@@ -72,7 +73,7 @@ import { getQuotaLedgerSyncCore } from "@/lib/quota-ledger-sync";
 import { nextYoutubeQuotaReset, startOfYoutubeQuotaDay } from "@/lib/youtube-quota";
 import { assertDeviceAvailableForMutation } from "@/lib/device-mutation-gate";
 import { detectFfmpeg, probeMedia, type FfmpegTools } from "@/lib/ffmpeg-host";
-import { cachedForFile, statFileStamp } from "@/lib/file-fingerprint";
+import { cachedForFile, cachedSha256OfFile, statFileStamp } from "@/lib/file-fingerprint";
 import { resolveGoogleCredentials } from "@/lib/google-credentials";
 import { isPathInsideOrEqual, validateOperatorDirectoryPath } from "@/lib/local-path-validation";
 import { createWriteContextCore } from "@/lib/write-context";
@@ -230,6 +231,8 @@ const scanHolder = globalThis as typeof globalThis & { [key: symbol]: unknown };
 const FFMPEG_KEY = Symbol.for("ytom.publishing.ffmpeg");
 // BL-277: new value shape (duration and frame together), so a process still holding the older maps starts fresh.
 const PROBE_CACHE_KEY = Symbol.for("ytom.publishing.probeCache.v2");
+/** BL-281 review: hashes of package thumbnails by path and stamp (the changes check reads the current cover). */
+const THUMB_HASH_KEY = Symbol.for("ytom.publishing.reviewChangesThumbHashes");
 type ProbedVideo = { durationSeconds: number | null; frame: { width: number; height: number } | null };
 const NO_FFPROBE = Symbol("no_ffprobe");
 
@@ -276,6 +279,36 @@ export async function ownerReviewStateFor(channelId: string) {
     recodeAliases: async (id) => {
       const { createVideoProjectsServiceForProduction } = await import("@/lib/video-projects");
       return createVideoProjectsServiceForProduction().recodeAliasesOf(id);
+    },
+  });
+}
+
+/**
+ * BL-257 / BL-265 / BL-281 (ADR 0070 §2, ADR 0072 §1, ADR 0078 §1-§2): the channel's owner-review gate as every consumer of the scan
+ * sees it -- package-reviews' rule, with the hold ahead of the owner composed in from what this computer recorded (stored rows only;
+ * the scan never compares). The hold's read never fails the gate: unreadable rows are no hold.
+ */
+export async function ownerReviewGateFor(channelId: string) {
+  const state = await ownerReviewStateFor(channelId);
+  return reviewGateWithChanges(state, await reviewChangesInputsFor(channelId, state));
+}
+
+/**
+ * BL-281 (ADR 0078 §1-§2): what this computer recorded for the channel's changes since the owner's last review, in the current
+ * fingerprint format -- the one read the gate, the weekly plan's counts and the agents' check share. Null when the gate is off or the
+ * rows cannot be read (never a hold).
+ */
+export async function reviewChangesInputsFor(channelId: string, state: { required: boolean }) {
+  if (!state.required) return null;
+  // BL-281 review: the current side's thumbnail is hashed at read time, cached by the file stamp (one store per process).
+  const hashes = (scanHolder[THUMB_HASH_KEY] ??= new Map<string, string>()) as Map<string, string>;
+  const scan = createPackageScanCore();
+  return readReviewChangesInputs(channelId, {
+    formatVersion: FINGERPRINT_FORMAT_VERSION,
+    maxAttempts: FINGERPRINT_MAX_ATTEMPTS,
+    async thumbnailHash(relativePath) {
+      const file = await scan.resolvePackageFile(channelId, relativePath);
+      return file ? cachedSha256OfFile({ store: hashes, absolutePath: file.path }) : null;
     },
   });
 }
@@ -381,7 +414,7 @@ function createPackageScanReads() {
     clock: { now: () => new Date() },
     // BL-257 (ADR 0070 §2): the owner's review of the channel's final packages -- every consumer of the scan (the weekly plan, the
     // automatic upload, the Producer's queue add, the owner's upload approval) sees the same gate. No document: no gate.
-    ownerReview: async (channelId) => reviewGateOf(await ownerReviewStateFor(channelId)),
+    ownerReview: (channelId) => ownerReviewGateFor(channelId),
   };
   return { reads: createPackageScan(deps), workspace: deps.workspace, resolveFile: deps.resolveFile, deps };
 }
@@ -520,7 +553,7 @@ export function createUploadRunnerCore(options: { slotDecisions?: (channelId: st
       await videoDetails.applyFieldsUpdate({ credentialRef, expectedChannelId: channelId, videoId, patch: { privacyStatus: "private", publishAt, containsSyntheticMedia } });
     },
     // BL-257 (review M1): the owner's package review now -- a queued row he no longer covers is cancelled before any byte.
-    ownerReview: async (channelId) => reviewGateOf(await ownerReviewStateFor(channelId)),
+    ownerReview: (channelId) => ownerReviewGateFor(channelId),
     // BL-265 (ADR 0072 §4): a queued row's manifest read once (hash and text of the same bytes), and the scan's own checks of a
     // re-packaged one with fresh facts.
     async readManifest(channelId, manifestPath) {

@@ -206,3 +206,14 @@ test("AC-IS-03: reviewReplies passes through a v2 manifest untouched and never m
   assert.deepEqual(odd.problems, []);
   assert.equal(parseReleasePackage({ ...MANIFEST, reviewReplies: replies }).pkg?.reviewReplies, undefined);
 });
+
+// BL-281 (REVIEW_CHANGES_PLAN.md §4, AC-RC-18): v2 `reviewChanges` passes through as written -- a malformed field or entry is never a
+// package problem (the strict read for the hold is package-reviews'); a v1 manifest does not carry it.
+test("AC-RC-18 (scan side): reviewChanges passes through a v2 manifest untouched and never makes a problem", () => {
+  const changes = [{ fromSeconds: 0, toSeconds: 8.5, areas: ["picture"], text: "Холодильник закрыт." }, "garbage", { areas: ["colour"] }];
+  const v2 = parseReleasePackage({ ...MANIFEST, schema: "yt-release-package/2", slotId: null, reviewChanges: changes });
+  assert.deepEqual(v2.problems, []);
+  assert.deepEqual(v2.pkg?.reviewChanges, changes);
+  for (const odd of ["not a list", 42, null, { fromSeconds: 1 }]) assert.deepEqual(parseReleasePackage({ ...MANIFEST, schema: "yt-release-package/2", slotId: null, reviewChanges: odd }).problems, []);
+  assert.equal(parseReleasePackage({ ...MANIFEST, reviewChanges: changes }).pkg?.reviewChanges, undefined);
+});

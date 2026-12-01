@@ -170,7 +170,11 @@ export const GRANTED_PERMISSIONS: readonly PermissionClass[] = ["READ", "DRAFT",
 // form byFormat null); unknownFormatVideos counted before any filter; formatCoverage.errorCode. Additive in shape, with one behaviour
 // change: agent_find_comparable_videos now returns only the anchor's format by default (before: every format); contentFormat restores
 // a chosen format, and an anchor of unknown format is unfiltered as before.
-export const AGENT_API_VERSION = "4.32.0";
+// 4.33.0 (BL-281 stage 3, REVIEW_CHANGES_PLAN.md §5.5, ADR 0078 §6): agent_review_changes_check (READ, as factory_review_changes_check
+// 1.58.0, this channel only) -- a package's changes since the owner's last decision with their coverage by reviewChanges; agent_wait
+// target review_changes; agent_publishing_plan_get / _list -- a slot's package gains reviewChanges (counts); the calendar and plan problem
+// codes owner_review_changes_uncommented / owner_review_changes_checking; yt-release-package/2 documents reviewChanges. Additive.
+export const AGENT_API_VERSION = "4.33.0";
 
 /**
  * One entry per capability an agent can actually call today -- never a speculative/planned entry

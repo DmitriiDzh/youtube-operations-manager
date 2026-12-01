@@ -365,7 +365,7 @@ export function rateKeyDirection(event: { key: string; code: string; shiftKey: b
 /** Owner TG 4856: ← / → seek this many seconds. */
 export const SEEK_KEY_SECONDS = 5;
 
-export type PlayerKeyAction = { kind: "seek"; delta: number } | { kind: "rate"; direction: 1 | -1 } | { kind: "toggle" } | null;
+export type PlayerKeyAction = { kind: "seek"; delta: number } | { kind: "rate"; direction: 1 | -1 } | { kind: "toggle" } | { kind: "change"; direction: 1 | -1 } | null;
 
 /**
  * Owner TG 4844 / 4856 and review fix 4: what a key does in a player. Never while typing (an input, a textarea, a select, an editable
@@ -376,7 +376,7 @@ export type PlayerKeyAction = { kind: "seek"; delta: number } | { kind: "rate"; 
 export function playerKeyAction(
   event: { key: string; code: string; shiftKey: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean },
   target: { tag: string | null; editable: boolean; role?: string | null },
-  scope: { full: boolean; focused: boolean; alone: boolean; seekKeys: boolean; rendered?: boolean }
+  scope: { full: boolean; focused: boolean; alone: boolean; seekKeys: boolean; rendered?: boolean; changeKeys?: boolean }
 ): PlayerKeyAction {
   if (target.editable || target.tag === "INPUT" || target.tag === "TEXTAREA" || target.tag === "SELECT") return null;
   // Review 2 #2: a player that is not on screen (its tab hidden) never takes a key.
@@ -390,6 +390,10 @@ export function playerKeyAction(
   if (event.key === " " || event.key.toLowerCase() === "k" || event.code === "KeyK") return watching && !control ? { kind: "toggle" } : null;
   if (scope.seekKeys && (event.key === "ArrowLeft" || event.key === "ArrowRight") && (scope.full || scope.focused || scope.alone)) {
     return { kind: "seek", delta: event.key === "ArrowLeft" ? -SEEK_KEY_SECONDS : SEEK_KEY_SECONDS };
+  }
+  // BL-281 stage 4: N / P -- the next / previous change since the last review (by the key's place, so any keyboard layout works).
+  if (scope.changeKeys && !event.shiftKey && (event.code === "KeyN" || event.code === "KeyP") && (scope.full || scope.focused || scope.alone)) {
+    return { kind: "change", direction: event.code === "KeyN" ? 1 : -1 };
   }
   return null;
 }

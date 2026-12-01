@@ -383,3 +383,39 @@ test("TG 4836: reviewComment / reviewCommentKind for approval notes, returns and
   assert.equal(returned("redo the ending", timed)?.reviewCommentKind, "returned");
   assert.deepEqual([returned("0:03 black frame", timed)?.reviewComment, returned("0:03 black frame", timed)?.reviewCommentKind], ["0:03 black frame", "returned_timed"]);
 });
+
+// BL-281 stage 3 (REVIEW_CHANGES_PLAN.md §5.5, AC-RC-11): the plan's package shows why a held slot waits -- the changes counts by
+// package-reviews' rule over what this computer recorded, read once per channel; only for a package not on YouTube yet; an unreadable
+// record gives no field (never a wrong count).
+test("BL-281: reviewChanges counts on a held package; absent once uploaded, on a first review and when nothing can be read", async () => {
+  const { mediaReviewReaderOf } = await import("./index");
+  const OLD = "a".repeat(64);
+  const NEW = "b".repeat(64);
+  const ret = { id: "pr_1", kind: "returned", video: "V1", manifestSha256: "c".repeat(64), videoSha256: OLD, videoSizeBytes: 5, by: "owner", device: null, at: "2026-11-24T10:00:00Z", seq: 1, comment: "fix the intro" };
+  let reads = 0;
+  const recorded = async () => {
+    reads++;
+    return {
+      sourceOf: () => null,
+      firstSeenOfVideo: () => Date.now() - 60_000,
+      firstSeenOfManifest: () => null,
+      fingerprint: () => ({ state: "ready" as const, attempts: 0 }),
+      diff: (o: string, n: string) => (o === OLD && n === NEW ? { status: "ok" as const, segments: [{ fromSeconds: 0, toSeconds: 8.6, kinds: ["picture" as const] }, { fromSeconds: 34.2, toSeconds: 52.4, kinds: ["picture" as const] }] } : null),
+      maxAttempts: 3,
+      now: Date.now(),
+    };
+  };
+  const reader = await mediaReviewReaderOf("UC", async () => ({ required: true, decisions: [ret], aliases: new Map() }) as never, recorded);
+  const pkgOver = { sha256: NEW, sizeBytes: 1000, reviewChanges: [{ fromSeconds: 0, toSeconds: 8.5, areas: ["picture"], text: "Закрыл холодильник." }] };
+  const held = { state: "not_ready" as const, problems: [{ code: "owner_review_changes_uncommented", params: { uncovered: 1, segments: 2 } }], manifestSha256: "d".repeat(64) };
+  const map = progressOfSlots([scanned("V1", "s1", held, pkgOver), scanned("V1", "s2", { ...held, youtube: { videoId: "vid1", privacyStatus: "private", publishAt: null } }, pkgOver), scanned("V2", "s3", held, { sha256: NEW, sizeBytes: 1000 })], ["s1", "s2", "s3"], false, [], reader);
+  assert.deepEqual(map.get("s1")?.package?.reviewChanges, { state: "uncommented", segments: 2, uncoveredSegments: 1, packagingDifferences: 0, uncoveredPackaging: 0 });
+  assert.equal("reviewChanges" in (map.get("s2")?.package ?? {}), false, "uploaded: no field");
+  assert.equal("reviewChanges" in (map.get("s3")?.package ?? {}), false, "no decision on V2: first review, no field");
+  assert.equal(reads, 1, "the recorded rows are read once per channel");
+  // The slot's fingerprint (what an approval names) does not carry the counts.
+  const { fingerprintOf } = await import("@/lib/publishing-plans");
+  assert.deepEqual(Object.keys(fingerprintOf(map.get("s1") ?? null) ?? {}).sort(), ["manifestSha256", "video", "videoId"]);
+  const unreadable = await mediaReviewReaderOf("UC", async () => ({ required: true, decisions: [ret], aliases: new Map() }) as never, async () => null);
+  assert.equal("reviewChanges" in (progressOfSlots([scanned("V1", "s1", held, pkgOver)], ["s1"], false, [], unreadable).get("s1")?.package ?? {}), false);
+});

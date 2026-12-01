@@ -80,6 +80,7 @@ function fakeDeps() {
       list: note("plan.list"),
     },
     publishingCoverage: { get: note("coverage.get") },
+    reviewChanges: { check: note("review_changes.check") },
     localizationChecks: {
       report: async (input: unknown, by: unknown) => {
         calls.push(`checks.report:${JSON.stringify(input)}:${String(by)}`);
@@ -200,7 +201,8 @@ test("AC-WF-05/06: the worker gets exactly the listed tools, renamed, and none o
   // (47 -> 51); no voice design or approval tool (owner and Operator only).
   // BL-267 (ADR 0073 §1): + agent_publishing_template_get (51 -> 52); no move or propose tool for a worker.
   // BL-271 (WAIT_TOOLS_PLAN.md §3.2, a new requirement -- owner TG 3617/3618): + agent_wait (52 -> 53), a read.
-  assert.equal(names.length, 53);
+  // BL-281 stage 3 (REVIEW_CHANGES_PLAN.md §5.5, a new requirement -- ADR 0078 §6): + agent_review_changes_check (53 -> 54), a read.
+  assert.equal(names.length, 54);
   for (const forbidden of ["agent_publishing_plan_move_slot", "agent_week_template_propose", "agent_publishing_template_propose"]) assert.ok(!names.includes(forbidden), forbidden);
   for (const forbidden of ["agent_plan_move", "agent_media_pull_model", "agent_media_list_models", "agent_media_create_runtime", "agent_media_get_gpu_stats", "agent_channel_get_localizations", "agent_channel_save_localizations", "agent_voice_design", "agent_voice_pick", "agent_voice_update"]) {
     assert.ok(!names.includes(forbidden), forbidden);
@@ -394,4 +396,24 @@ test("BL-271 AC-WT-10: the pinned wait puts the worker's channel in, refuses ano
   ]);
   const tool = workerFactoryTools(() => deps as never, TROPICO, async () => undefined).find((entry) => entry.name === "agent_wait");
   assert.ok(tool, "agent_wait is a worker tool");
+});
+
+// BL-281 stage 3 (REVIEW_CHANGES_PLAN.md §5.5, AC-RC-27): the worker checks its own channel's packages only -- another channel, or none
+// named, fails closed with CHANNEL_NOT_ACTIVE before anything is read; a malformed draft is refused by the tool's own schema.
+test("AC-RC-27: agent_review_changes_check reaches the check for the own channel only", async () => {
+  const { deps, calls } = fakeDeps();
+  const pinned = pinFactoryDepsToChannel(() => deps, TROPICO, async () => undefined);
+  await assert.rejects(pinned.reviewChanges.check({ channelId: JAPAN, video: "V31" }), code("CHANNEL_NOT_ACTIVE"));
+  await assert.rejects(pinned.reviewChanges.check({ video: "V31" }), code("CHANNEL_NOT_ACTIVE"));
+  assert.deepEqual(calls, []);
+  const tool = workerFactoryTools(() => deps, TROPICO, async () => undefined).find((entry) => entry.name === "agent_review_changes_check");
+  assert.ok(tool);
+  const wrong = (await tool.handler({ channelId: JAPAN, video: "V31" })) as { isError?: boolean; content: Array<{ text: string }> };
+  assert.equal(JSON.parse(wrong.content[0].text).error.code, "CHANNEL_NOT_ACTIVE");
+  const notList = (await tool.handler({ channelId: TROPICO, video: "V31", changes: { fromSeconds: 0 } })) as { isError?: boolean };
+  assert.equal(notList.isError, true);
+  assert.deepEqual(calls, []);
+  const ok = (await tool.handler({ channelId: TROPICO, video: "V31", changes: [{ fromSeconds: 0, toSeconds: 8.5, areas: ["picture"], text: "x" }, "bad"] })) as { isError?: boolean };
+  assert.equal(ok.isError, undefined);
+  assert.deepEqual(calls, [`review_changes.check:${JSON.stringify({ channelId: TROPICO, video: "V31", changes: [{ fromSeconds: 0, toSeconds: 8.5, areas: ["picture"], text: "x" }, "bad"] })}`]);
 });

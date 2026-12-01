@@ -36,7 +36,9 @@ Constraints found in the code and the clients:
    - `media_job`, `gemini_job`, `speech_job`, `sound_job`;
    - `translation_request` (`until` claimed | finished);
    - `storyboard_review`, `storyboard_render`;
-   - `restart`.
+   - `restart`;
+   - `review_changes` (amendment, BL-281 stage 3, ADR 0078 §6): a release package's changes check, id = the video code with
+     `channelId`; final when the check is no longer `checking`. The Producer's wait takes it too (upload, restart, review_changes).
 
    All are on this computer only, with the status mapping in the plan's §2. Two are left out on purpose:
    - **The weekly build has no state in YT Manager.** It lives in the factory launcher, every read runs Python, and BL-231 AC 11

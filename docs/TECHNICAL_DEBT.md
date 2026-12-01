@@ -2277,6 +2277,27 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
 - **Amended (BL-267, ADR 0073 §5):** decisions are now read by slot id across weeks (a moved slot keeps its veto and approvals); a
   build without BL-267 still reads them by week, which is why a vetoed slot cannot be moved.
 
+## RISK-164 — The changes hold before the owner's review fails open and has a sensitivity floor — OPEN, 2026-12-01
+
+- **Affected components:** `package-reviews` (`reviewGateWithChanges`, `reviewChangesStateOf`), `media-fingerprints` (`compareFingerprints`),
+  the fingerprint job (`src/composition/review-changes.ts`) -- BL-281, ADR 0078 §2.
+- **Risk (fails open, by design):** with no baseline (first review on this computer, a decision on media never fingerprinted here,
+  the mp4 overwritten before the job saw it, a legacy manifest-only decision), a failed comparison or one past its 60-minute bound, the
+  package reaches the owner with «сверка недоступна» and no hold -- an uncommented change can then reach him unlisted.
+- **Risk (floor):** changes under 12 grey levels after 30×30 px averaging (a whole-frame brightness or colour shift of a few percent, a
+  tiny low-contrast edit), shorter than 0.3 s, or a quiet sound change under 3.5 dB are not detected; they reach the owner only if the
+  agent lists them (❔ rows, owner TG 5311 answer 4).
+- **Risk (coverage, accepted in the BL-281 review):** an entry covers a segment when it is at most the segment's length + 10 s, or at
+  least 25 % of its own range is detected change. A long entry over a large real rework passes by the 25 % rule even if its text is
+  vague; tiles of a fixed length pass wherever a quarter of each tile changed. Coverage proves that every detected place has an entry
+  near it, never that the entry describes it well -- the owner reads the text. The check tool names a text repeated on several entries
+  (`text_repeated`), which is advisory only.
+- **Bounded by:** the hold is a promise about what the owner sees first, never a safety gate -- only his approval makes a package ready
+  (AC-RC-15), and that approval stays fail-closed (AC-PR-07); the screen says «сверка недоступна» with the reason, never silence.
+- **Re-evaluate:** if a changed version reaches the owner unlisted in practice, or a channel with camera footage turns the gate on
+  (thresholds were measured on animation only; the format is versioned for retuning).
+- **Gate(s):** none. **Status:** open, accepted (owner TG 5311 answers 2 and 4).
+
 ## RISK-163 — Content-format data is per device and fills in over several runs — OPEN, 2026-12-01
 
 - **Affected components:** `src/lib/analytics/content-format-collection.ts`, `channel_format_metrics_daily`, `channel_format_coverage`,

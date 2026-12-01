@@ -132,6 +132,7 @@ Every section below was moved verbatim (2026-11-17, `docs/roadmap/plans/DOCS_SPL
 | BL-267 | the week template replaces slot approval | `docs/architecture/publishing.md` |
 | BL-265 | the media-only gate and packaging fixes after upload | `docs/architecture/publishing.md` |
 | BL-263 | the second video code `S<n>` and the Short recode | `docs/architecture/publishing.md` |
+| BL-281 | changes since the owner's last review: media fingerprints (`src/lib/media-fingerprints/`), the fingerprint and comparison job, the hold ahead of the owner (`package-reviews` `reviewGateWithChanges`), the agents' read-only check (`src/composition/review-changes-check.ts`), the owner's screen view (`package-reviews/review-changes-view.ts`, `src/components/package-review-changes.tsx`) | `docs/architecture/publishing.md` |
 | BL-277 | file-stamp caches safe on whole-second file systems (`src/lib/file-fingerprint/`) | `docs/architecture/media-review.md` |
 | BL-278 | vidIQ research through one gateway (`src/lib/vidiq-gateway/`, `src/lib/vidiq-research/`) | `docs/architecture/vidiq-research.md` |
 | BL-279 | channel publishing defaults: the upload guard, the category fix and the Producer's check (ADR 0072 amendment 2) | `docs/architecture/publishing.md` |

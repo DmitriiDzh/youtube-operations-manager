@@ -91,6 +91,11 @@ export type ReleasePackage = {
    * raw: the package-reviews rule reads it (leniently); it is never a package problem.
    */
   reviewReplies?: unknown;
+  /**
+   * BL-281 (REVIEW_CHANGES_PLAN.md §4, ADR 0078 §3): v2 `reviewChanges` as written -- what the agent changed since the owner's last
+   * decision. Kept raw: package-reviews reads it (strictly for the hold's coverage, leniently for display); never a package problem.
+   */
+  reviewChanges?: unknown;
 };
 
 /** Why a package cannot be uploaded; `params` fill the interface text (`publishingPackages.problem.<code>`). */
@@ -234,6 +239,7 @@ export function parseReleasePackage(raw: unknown): { pkg: ReleasePackage | null;
       captions,
       ...(playlists ? { playlists } : {}),
       ...(v2 && raw.reviewReplies !== undefined ? { reviewReplies: raw.reviewReplies } : {}),
+      ...(v2 && raw.reviewChanges !== undefined ? { reviewChanges: raw.reviewChanges } : {}),
     },
     problems: [],
   };

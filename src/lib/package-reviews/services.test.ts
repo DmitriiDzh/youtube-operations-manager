@@ -37,7 +37,7 @@ function pkg(over: Partial<ReviewPackage> = {}): ReviewPackage {
   };
 }
 
-function harness(options: { packages?: ReviewPackage[]; hashes?: Record<string, string>; files?: string[]; unreadable?: boolean; now?: () => Date; aliases?: Map<string, string> } = {}) {
+function harness(options: { packages?: ReviewPackage[]; hashes?: Record<string, string>; files?: string[]; unreadable?: boolean; now?: () => Date; aliases?: Map<string, string>; reviewChanges?: PackageReviewsDeps["reviewChanges"] } = {}) {
   let required: PackageReviewRequired | null = null;
   const decisions: Record<string, PackageReviewDecision> = {};
   let exists = false;
@@ -77,6 +77,7 @@ function harness(options: { packages?: ReviewPackage[]; hashes?: Record<string, 
     audit: async (e) => void audits.push(e),
     afterChange: (channelId) => void afterChange.push(channelId),
     ...(options.aliases ? { recodeAliases: async () => options.aliases! } : {}),
+    ...(options.reviewChanges ? { reviewChanges: options.reviewChanges } : {}),
   };
   // A decision already in the document (e.g. one a BL-257 build wrote, without the media key).
   const seed = (decision: PackageReviewDecision) => {
@@ -426,4 +427,92 @@ test("waiting: a channel without the gate is 0 and its packages are never scanne
   await uploaded.service.setRequired(CH, { required: true });
   assert.equal(await uploaded.service.waiting(CH), 0, "an uploaded package waits for nobody");
   assert.equal(typeof packageReviewsOwnerSurface(off.service).waiting, "function", "the owner's routes reach the count");
+});
+
+// BL-281 stage 2 (REVIEW_CHANGES_PLAN.md AC-RC-11/12, TG 5311 answer 1): a package held ahead of the owner is not in his list, not in
+// his waiting count (the bell and the Media badge read the same number) and he cannot approve or return it; a packaging comment stays
+// allowed. Judged by the package's key, also when it has another problem. A failing read of the recorded changes holds nothing.
+const OLD_SHA = "e".repeat(64);
+const changesInputs = (segments: Array<{ fromSeconds: number; toSeconds: number; kinds: Array<"picture" | "sound" | "timing"> }>): NonNullable<PackageReviewsDeps["reviewChanges"]> => async () => ({
+  sourceOf: () => null,
+  firstSeenOfVideo: () => Date.parse("2026-11-15T11:50:00Z"),
+  firstSeenOfManifest: () => null,
+  fingerprint: () => ({ state: "ready", attempts: 0 }),
+  diff: (o, n) => (o === OLD_SHA && n === VIDEO_SHA ? { status: "ok", segments } : null),
+  maxAttempts: 3,
+  now: Date.parse("2026-11-15T12:00:00Z"),
+});
+const returnedOldMp4: PackageReviewDecision = { id: "pr_old", manifestSha256: "b".repeat(64), video: "V11", thumbnailSha256: null, kind: "returned", comment: "Холодильник открыт.", by: "owner", device: "Mac", at: "2026-11-14T10:00:00.000Z", videoSha256: OLD_SHA, videoSizeBytes: 900 };
+
+test("AC-RC-11: a package with an uncommented detected change is not listed, not counted and cannot be approved or returned", async () => {
+  for (const otherProblems of [[], ["thumbnail_missing"]]) {
+    const h = harness({ packages: [pkg({ otherProblems })], reviewChanges: changesInputs([{ fromSeconds: 3, toSeconds: 8, kinds: ["picture"] }]) });
+    await h.service.setRequired(CH, { required: true });
+    h.seed(returnedOldMp4);
+    const view = await h.service.view(CH);
+    assert.deepEqual(view.items.map((i) => i.video), []);
+    assert.equal(view.waiting, 0);
+    assert.equal(await h.service.waiting(CH), 0);
+    await refusedWith(h.service.decide(CH, { manifestSha256: MANIFEST, kind: "approved" }), "package_review_changes_held");
+    await refusedWith(h.service.decide(CH, { manifestSha256: MANIFEST, kind: "returned", comment: "Нет." }), "package_review_changes_held");
+    const comment = await h.service.decide(CH, { manifestSha256: MANIFEST, kind: "packaging_comment", comment: "Заголовок длинный." });
+    assert.equal(comment.decision.kind, "packaging_comment");
+  }
+});
+
+test("AC-RC-12: with every detected change commented the package waits for the owner as today, and his approval decides", async () => {
+  const entries = [{ fromSeconds: 2, toSeconds: 9, areas: ["picture"], text: "Холодильник закрыт." }];
+  const h = harness({ packages: [pkg({ reviewChanges: entries })], reviewChanges: changesInputs([{ fromSeconds: 3, toSeconds: 8, kinds: ["picture"] }]) });
+  await h.service.setRequired(CH, { required: true });
+  h.seed(returnedOldMp4);
+  const view = await h.service.view(CH);
+  assert.deepEqual(view.items.map((i) => [i.video, i.state]), [["V11", "pending"]]);
+  assert.equal(view.waiting, 1);
+  const approved = await h.service.decide(CH, { manifestSha256: MANIFEST, kind: "approved" });
+  assert.equal(approved.decision.kind, "approved");
+});
+
+test("the hold fails open: an unreadable record of the changes leaves the package waiting for the owner", async () => {
+  const h = harness({ packages: [pkg()], reviewChanges: async () => { throw new Error("db"); } });
+  await h.service.setRequired(CH, { required: true });
+  h.seed(returnedOldMp4);
+  assert.equal((await h.service.view(CH)).waiting, 1);
+  const none = harness({ packages: [pkg()], reviewChanges: async () => null });
+  await none.service.setRequired(CH, { required: true });
+  none.seed(returnedOldMp4);
+  assert.equal((await none.service.view(CH)).waiting, 1);
+});
+
+// BL-281 stage 4 (AC-RC-29, TG 5311 answers 2 and 4): the owner's list carries what his screen shows of the changes -- read-only, from
+// the recorded inputs and the manifest. First review: nothing to compare with. A failing or missing record: «сверка недоступна»,
+// still listed. A commented change: the agent's entry as a row with what was detected under it.
+test("AC-RC-29: the owner's list says first review, «сверка недоступна» or the commented changes; nothing for a standing decision", async () => {
+  const first = harness({ packages: [pkg()], reviewChanges: changesInputs([]) });
+  await first.service.setRequired(CH, { required: true });
+  assert.deepEqual((await first.service.view(CH)).items[0].reviewChanges, { state: "first_review" });
+
+  const failing = harness({ packages: [pkg()], reviewChanges: async () => { throw new Error("db"); } });
+  await failing.service.setRequired(CH, { required: true });
+  failing.seed(returnedOldMp4);
+  const unavailable = (await failing.service.view(CH)).items[0].reviewChanges;
+  assert.equal(unavailable?.state, "unavailable");
+  assert.equal(unavailable?.state === "unavailable" && unavailable.reason, "no_baseline");
+
+  const entries = [{ fromSeconds: 2, toSeconds: 9, areas: ["picture"], text: "Холодильник закрыт." }, { fromSeconds: 300, toSeconds: 302, areas: ["picture"], text: "Цвет неба чуть теплее." }];
+  const ready = harness({ packages: [pkg({ reviewChanges: entries })], reviewChanges: changesInputs([{ fromSeconds: 3, toSeconds: 8, kinds: ["picture"] }]) });
+  await ready.service.setRequired(CH, { required: true });
+  ready.seed(returnedOldMp4);
+  const view = (await ready.service.view(CH)).items[0].reviewChanges;
+  assert.equal(view?.state, "ready");
+  if (view?.state !== "ready") return;
+  assert.deepEqual(view.baseline, { decision: "returned", decidedAt: "2026-11-14T10:00:00.000Z" });
+  assert.deepEqual(view.rows.map((r) => [r.id, r.fromSeconds, r.toSeconds, r.mark, r.text]), [
+    ["e0", 2, 9, "detected", "Холодильник закрыт."],
+    ["e1", 300, 302, "nothing_detected", "Цвет неба чуть теплее."],
+  ]);
+  assert.deepEqual(view.bands, [{ fromSeconds: 3, toSeconds: 8, kinds: ["picture"], covered: true }]);
+
+  const off = harness({ packages: [pkg({ reviewChanges: entries })], reviewChanges: changesInputs([{ fromSeconds: 3, toSeconds: 8, kinds: ["picture"] }]) });
+  off.seed(returnedOldMp4);
+  assert.equal((await off.service.view(CH)).items[0].reviewChanges, null, "the gate off: nothing to compare");
 });

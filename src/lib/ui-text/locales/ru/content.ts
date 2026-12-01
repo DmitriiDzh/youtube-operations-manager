@@ -774,6 +774,8 @@ export const content: Record<keyof typeof en, string> = {
   // BL-257 (ADR 0070): владелец проверяет итоговые пакеты канала, прежде чем они станут готовыми.
   "publishingPackages.problem.owner_review_pending": "Ждёт вашей проверки в Медиа → «Видео на проверку».",
   "publishingPackages.problem.owner_review_returned": "Вы вернули: {comment}",
+  "publishingPackages.problem.owner_review_changes_uncommented": "Ждёт агента: изменений с прошлой проверки без комментария — {uncovered}.",
+  "publishingPackages.problem.owner_review_changes_checking": "Сверяется с версией, которую вы проверяли в прошлый раз.",
   // BL-255 (ADR 0069): replace an uploaded video's thumbnail.
   "thumbReplace.button": "Заменить обложку",
   "thumbReplace.title": "Заменить обложку на YouTube",

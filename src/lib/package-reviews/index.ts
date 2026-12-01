@@ -1,10 +1,23 @@
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
-import { deletePackageReviewDraft, getPackageReviewDraft, insertVideoEditAuditEvent, prunePackageReviewDrafts, rawSqlClient, setPackageReviewDraft } from "@/lib/db";
+import {
+  deletePackageReviewDraft,
+  getPackageReviewDraft,
+  insertVideoEditAuditEvent,
+  getMediaFingerprintRows,
+  listMediaFingerprintSourceKeys,
+  listMediaFingerprintSourcePackaging,
+  listReviewChangeDiffsForNew,
+  prunePackageReviewDrafts,
+  rawSqlClient,
+  setPackageReviewDraft,
+} from "@/lib/db";
 import { assertDeviceAvailableForMutation } from "@/lib/device-mutation-gate";
 import { createPackageReviewsCoreForProduction } from "@/lib/sync-gateway";
 import { hashPackageFile } from "./adapters/files";
 import type { OwnerReviewState } from "./contracts";
+import type { ReviewChangesInputs } from "./review-changes";
+import { reviewChangesInputsOf } from "./review-changes-inputs";
 import { createPackageReviewsService, packageReviewsOwnerSurface, type PackageReviewsDeps, type PackageReviewsOwnerSurface } from "./services";
 
 // BL-257 (ADR 0070): the package-reviews module of THIS server process. The write lock is one per process (keyed on globalThis: the
@@ -22,7 +35,7 @@ function hostLabel(): string | null {
 }
 
 /** The ports the composition layer gives: the channel's packages, their files, and what happens after a change. */
-export type PackageReviewsCompositionPorts = Pick<PackageReviewsDeps, "packages" | "resolveFile" | "afterChange" | "recodeAliases">;
+export type PackageReviewsCompositionPorts = Pick<PackageReviewsDeps, "packages" | "resolveFile" | "afterChange" | "recodeAliases" | "reviewChanges">;
 
 function service(ports: PackageReviewsCompositionPorts) {
   const holder = globalThis as GlobalWithLock;
@@ -82,6 +95,51 @@ export function carryReviewDecisionForRecode(channelId: string, input: { fromSha
   return service(NO_PACKAGES).carryDecision(channelId, input);
 }
 
+const OBSERVED_KEY = Symbol.for("ytom.packageReviews.reviewChangesObserved");
+type GlobalWithObserved = typeof globalThis & { [OBSERVED_KEY]?: Map<string, number> };
+
+/**
+ * BL-281 stage 2 (REVIEW_CHANGES_PLAN.md §5.2-§5.3, ADR 0078 §1-§2): what this computer recorded for the channel's hold -- the
+ * manifest snapshots, the fingerprint index and the stored comparisons (device-local rows, schema 131) -- read once per scan; nothing
+ * is computed here. `formatVersion` / `maxAttempts`: the fingerprint format and the job's retry bound, from the caller (this module
+ * imports no fingerprint code, AGENTS.md §M). Never throws: an unreadable index is null (no hold, ADR 0078 §2).
+ */
+export async function readReviewChangesInputs(
+  channelId: string,
+  options: { formatVersion: number; maxAttempts: number; now?: number; /** BL-281 review: the hash of a package file now (cached by its stamp), by its workspace path. */ thumbnailHash?: (relativePath: string) => Promise<string | null> }
+): Promise<ReviewChangesInputs | null> {
+  try {
+    // BL-281 review (load): only what the hold can use -- the channel's snapshot keys, the comparisons whose new side is one of its
+    // mp4s, the index rows of those mp4s, and the packaging of only the manifests on either side of a stored comparison.
+    const keys = await listMediaFingerprintSourceKeys(channelId);
+    const shas = [...new Set(keys.map((k) => k.videoSha256))];
+    const diffs = await listReviewChangeDiffsForNew(options.formatVersion, shas);
+    const compared = new Set(diffs.flatMap((d) => [d.oldSha256, d.newSha256]));
+    const newSides = new Set(diffs.map((d) => d.newSha256));
+    const [fingerprints, packaging] = await Promise.all([
+      getMediaFingerprintRows([...new Set([...shas, ...compared])]),
+      listMediaFingerprintSourcePackaging(channelId, keys.filter((k) => compared.has(k.videoSha256)).map((k) => k.manifestSha256)),
+    ]);
+    const sources = keys.map((k) => ({ ...k, packagingJson: packaging.get(k.manifestSha256) ?? "null" }));
+    // BL-281 review: the CURRENT side's thumbnail is hashed now (a cover overwritten after the manifest still counts), cached by stamp.
+    const currentThumbnails = new Map<string, string | null>();
+    if (options.thumbnailHash) {
+      await Promise.all(
+        sources
+          .filter((s) => newSides.has(s.videoSha256))
+          .map(async (s) => {
+            const thumb = (JSON.parse(s.packagingJson) as { thumbnailPath?: unknown } | null)?.thumbnailPath;
+            if (typeof thumb === "string") currentThumbnails.set(s.manifestSha256, await options.thumbnailHash!(thumb).catch(() => null));
+          })
+      );
+    }
+    const observed = ((globalThis as GlobalWithObserved)[OBSERVED_KEY] ??= new Map());
+    return reviewChangesInputsOf({ channelId, sources, fingerprints, diffs, observed, currentThumbnails, formatVersion: options.formatVersion, maxAttempts: options.maxAttempts, now: options.now ?? Date.now() });
+  } catch {
+    return null;
+  }
+}
+
 export { createPackageReviewsService, packageReviewsOwnerSurface } from "./services";
 export type { PackageReviewDraftsStore, PackageReviewsDeps, PackageReviewsService, PackageReviewsOwnerSurface, PackageReviewsStore } from "./services";
 export {
@@ -101,3 +159,6 @@ export * from "./contracts";
 export * from "./schemas";
 export * from "./timed-comments";
 export * from "./issues";
+export * from "./review-changes";
+export * from "./review-changes-view";
+export { reviewChangesInputsOf } from "./review-changes-inputs";

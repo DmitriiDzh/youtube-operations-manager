@@ -1203,6 +1203,10 @@ nothing. This replaces BL-091's per-capability zones, which are retired in
     Timed comments (owner TG 4817, Agent API 4.29.0, additive): `agent_publishing_plan_get` / `_list` packages gain `reviewTimedComments: [{ atSeconds, time, text }]` as in Factory 1.56.0.
     Template-dated slots (owner TG 2756, Agent API 4.30.0, additive): `agent_publishing_plan_get` / `_list` -- a slot the week template dates reads `approval: "approved_by_template"` (not `needs_approval`) as in Factory 1.57.0.
     Video category (owner TG 2761, Agent API 4.31.0, additive): `query_market_intelligence` `videoSnapshots` rows gain `categoryId` (see that tool above); `agent_export_research_data`'s video files gain the last column `categoryId` (always empty in `own_video_snapshots`).
+    Changes check (BL-281 stage 3, ADR 0078 §6, Agent API 4.33.0, additive): `agent_review_changes_check` is
+    `factory_review_changes_check` (below) for the bound channel -- another channel → `CHANNEL_NOT_ACTIVE` (capability
+    `channel_production.check_review_changes`, READ, not in the worker log); `agent_wait` takes the target `review_changes`; plan
+    packages gain `reviewChanges`; the calendar and plan problem codes `owner_review_changes_uncommented` / `_checking`.
     Wait (BL-271, ADR 0075, Agent API 4.25.0, additive): `agent_wait` is `factory_wait` (below) for the bound channel -- `channelId`
     put in when left out, another channel → `CHANNEL_NOT_ACTIVE`, another channel's upload / session / job / request / storyboard /
     render → `not_found` exactly like a missing id. READ; not logged in the worker log; not counted as an MCP call.
@@ -1234,7 +1238,7 @@ A second agent role, separate from the channel agents. Technical contract only (
   POST only (405), the MCP connection switch (403 `MCP_CONNECTION_DISABLED`), a token (401 `AGENT_TOKEN_REQUIRED`), the token (401 `AGENT_TOKEN_INVALID` for an
   unknown, revoked or wrong-type token, including a channel token; 503 `AGENT_ENDPOINT_UNAVAILABLE` if the database cannot answer). The token is re-verified on
   every tool call, so a revocation applies to the next call. A factory token on `/api/mcp` is rejected the same way.
-- **Factory API version:** `1.57.0` since owner TG 2756 (additive: in `factory_publishing_plan_get` / `_list` and the plan `factory_publishing_plan_save` returns, a slot the owner-approved week template dates (`dating.source: "template"`, `dating.state` `dated` or `will_date`; a `foreign_date` slot keeps its earlier value and its YouTube date until an explicit move, a `released` one its earlier value) reads `approval: "approved_by_template"` instead of `needs_approval` -- nothing waits for the owner, its upload takes the template's date by itself; `approved` stays the owner's own approval (his explicit date); `counts.approved` counts both, `counts.needsApproval` neither; the dating rule and the upload gate are unchanged; Agent API `4.30.0` and Producer API `1.38.0` the same); `1.56.0` since owner TG 4817 (PACKAGE_REVIEW_PLAN.md AC-TC-08, additive: plan packages gain `reviewTimedComments: [{ atSeconds, time, text }]` -- the owner's comments at moments of the video sent with his standing package-review decision -- and `reviewCommentKind` (returned | returned_timed | approved_notes; owner TG 4836: `reviewComment` also carries an approval's notes for future videos, non-blocking, wake file line «Notes: Одобрено с замечаниями на будущее»); owner TG 4846: each timed comment is an ISSUE with id `<decisionId>.<n>` that outlives the package version (key: channel + video code or its recode alias) -- `yt-release-package/2` gains the optional `reviewReplies: [{ issueId, status: fixed | not_fixed | partly, text (1-2000), atSeconds? }]` written by whoever re-packages (read leniently: a malformed entry or an unknown issue is ignored, never a package problem; the replies the owner saw are kept in his next decision), plan packages gain `reviewIssues: [{ id, atSeconds, time, state: open | resolved | noted, thread: [{ by: owner | agent, kind?, status?, text, atSeconds?, time?, at }] }]` and `reviewIssueCounts`, and the wake file gains the section «Issues» (as of its decision); the owner resolves («Исправлено, принимаю») or follows up per issue with his next approve / return (Web UI only; no MCP path writes the review document); the wake file `REVIEW-DECISION-package-…` gains the section «Timed comments», one line `<seconds> s (<m:ss>): <text>` per comment, absent when none); `1.55.0` since owner TG 3700 (additive in shape: the Gemini video model is `gemini-omni-1.2-flash` at Google's 1.2 prices, `video.durationSeconds` any whole second 3-15 (at most 10 with a `lastFrame`), `gemini-omni-1.1-flash` a deprecated alias sent and recorded as 1.2, the catalog's video entries gain `durationSeconds` and `aliases`; the default `maxUsdPerJob` is $2 (owner TG 4789, was $1), which every clip fits (the largest, 1080p 15 s, about $1.58); a stored limit, the owner's own or one received through the shared Gemini settings, is kept, and at $1 a 720p 15 s clip ($1.06) and 1080p clips of 10 s or more are refused with `gemini_limit_exceeded` `per_job` until the owner raises it; Agent API `4.26.0` the same through `agent_gemini_*`); `1.54.0` since BL-271 (ADR 0075, additive: `factory_wait` below); `1.53.0` since BL-269 (FO-REQ-0055, ADR 0074, additive: `yt-release-package/2` `captions: [{ language, file, name, sha256 }]`
+- **Factory API version:** `1.58.0` since BL-281 stage 3 (ADR 0078 §6, additive: `factory_review_changes_check` and the manifest field `reviewChanges` below, the `factory_wait` target `review_changes`, the plan packages' `reviewChanges` counts, the package scan problem codes `owner_review_changes_uncommented` / `owner_review_changes_checking`; Agent API `4.33.0` and Producer API `1.41.0` the same; BL-282, merged first at `dev` c4b0a3b5, took Agent `4.32.0` / Producer `1.40.0`, so BL-281 is Agent `4.33.0` / Producer `1.41.0`); `1.57.0` since owner TG 2756 (additive: in `factory_publishing_plan_get` / `_list` and the plan `factory_publishing_plan_save` returns, a slot the owner-approved week template dates (`dating.source: "template"`, `dating.state` `dated` or `will_date`; a `foreign_date` slot keeps its earlier value and its YouTube date until an explicit move, a `released` one its earlier value) reads `approval: "approved_by_template"` instead of `needs_approval` -- nothing waits for the owner, its upload takes the template's date by itself; `approved` stays the owner's own approval (his explicit date); `counts.approved` counts both, `counts.needsApproval` neither; the dating rule and the upload gate are unchanged; Agent API `4.30.0` and Producer API `1.38.0` the same); `1.56.0` since owner TG 4817 (PACKAGE_REVIEW_PLAN.md AC-TC-08, additive: plan packages gain `reviewTimedComments: [{ atSeconds, time, text }]` -- the owner's comments at moments of the video sent with his standing package-review decision -- and `reviewCommentKind` (returned | returned_timed | approved_notes; owner TG 4836: `reviewComment` also carries an approval's notes for future videos, non-blocking, wake file line «Notes: Одобрено с замечаниями на будущее»); owner TG 4846: each timed comment is an ISSUE with id `<decisionId>.<n>` that outlives the package version (key: channel + video code or its recode alias) -- `yt-release-package/2` gains the optional `reviewReplies: [{ issueId, status: fixed | not_fixed | partly, text (1-2000), atSeconds? }]` written by whoever re-packages (read leniently: a malformed entry or an unknown issue is ignored, never a package problem; the replies the owner saw are kept in his next decision), plan packages gain `reviewIssues: [{ id, atSeconds, time, state: open | resolved | noted, thread: [{ by: owner | agent, kind?, status?, text, atSeconds?, time?, at }] }]` and `reviewIssueCounts`, and the wake file gains the section «Issues» (as of its decision); the owner resolves («Исправлено, принимаю») or follows up per issue with his next approve / return (Web UI only; no MCP path writes the review document); the wake file `REVIEW-DECISION-package-…` gains the section «Timed comments», one line `<seconds> s (<m:ss>): <text>` per comment, absent when none); `1.55.0` since owner TG 3700 (additive in shape: the Gemini video model is `gemini-omni-1.2-flash` at Google's 1.2 prices, `video.durationSeconds` any whole second 3-15 (at most 10 with a `lastFrame`), `gemini-omni-1.1-flash` a deprecated alias sent and recorded as 1.2, the catalog's video entries gain `durationSeconds` and `aliases`; the default `maxUsdPerJob` is $2 (owner TG 4789, was $1), which every clip fits (the largest, 1080p 15 s, about $1.58); a stored limit, the owner's own or one received through the shared Gemini settings, is kept, and at $1 a 720p 15 s clip ($1.06) and 1080p clips of 10 s or more are refused with `gemini_limit_exceeded` `per_job` until the owner raises it; Agent API `4.26.0` the same through `agent_gemini_*`); `1.54.0` since BL-271 (ADR 0075, additive: `factory_wait` below); `1.53.0` since BL-269 (FO-REQ-0055, ADR 0074, additive: `yt-release-package/2` `captions: [{ language, file, name, sha256 }]`
   is read and checked -- plan / calendar packages gain `captions` and the blocking codes `captions_missing` / `captions_invalid` (reason:
   `channel_disabled`, `not_horizontal`, `orientation_unknown`, `count`, `language`, `name`, `size`, `sha256`, `format`); the upload record
   `yt-release-upload/1` gains `videoSha256` (or null), `videoSizeBytes` and `captions: [{ trackId, language, name, sha256, at, by, verified?, pending? }]` (`pending: true` with `verified: false`: sent, YouTube
@@ -1548,7 +1552,10 @@ A second agent role, separate from the channel agents. Technical contract only (
       `speech_job`, `sound_job` (sfx / music); `translation_request` (`channelId` required; `until:
       finished` default -- `partly_done` is `partly_failed`; `until: claimed`); `storyboard_review` (`channelId`); `storyboard_render`
       (`channelId`, `storyboardId`); `restart` (a request id, or `current`; `done` with `toVersion` / `toSchema`, `expired`,
-      `cancelled`). Not targets: the weekly build (no state in YT Manager), recode / rename (synchronous).
+      `cancelled`); `review_changes` (BL-281 stage 3, Factory 1.58.0: the video code, `channelId` required, read every 30 s; final
+      when `factory_review_changes_check` is no longer `checking` -- `ready` / `first_review` / `same_media` succeeded, `no_baseline` /
+      `unavailable` failed; `uploaded` / `not_required` answer at once with `not_in_review`; snapshot `state`, `reason`, `held`,
+      `segments` (count), `uncovered`, `uncoveredSegments`, `uncoveredPackaging`, `checkingUntil`, `baseline`). Not targets: the weekly build (no state in YT Manager), recode / rename (synchronous).
     - Outcomes: `succeeded`, `failed`, `partly_failed`, `cancelled`, `rejected`, `changes_requested`, `expired`, `still_running`,
       `blocked`, `not_in_review`, `restarting`, `server_stopping`. Errors: `not_found`, `invalid_request`, `target_unavailable` (the
       target's module cannot be read), `no_restart_request` (`details.serverStartedAt`, `details.lastRestart`).
@@ -1556,6 +1563,54 @@ A second agent role, separate from the channel agents. Technical contract only (
       (`docs/AGENT_ISOLATION_SETUP.md` §3); for longer waits use the Wait CLI (above).
     - Example: `factory_wait { "target": "media_job", "id": "mj_41", "timeoutSeconds": 50 }` →
       `{"target":"media_job","id":"mj_41","final":true,"outcome":"succeeded","status":"done","snapshot":{"jobId":"mj_41","channelId":"UC…","status":"done","outputs":[…],…},"waitedSeconds":35}`.
+  - **BL-281 changes check (Factory API 1.58.0, ADR 0078 §6, `docs/roadmap/plans/REVIEW_CHANGES_PLAN.md` §4, §5.4-§5.5).**
+    - **Manifest field `reviewChanges`** (`yt-release-package/2`, optional, written by whoever re-packages after an owner decision).
+      The list is the primary record of what changed: the agent adds an entry when it makes each edit; the program's detection is the
+      cross-check that nothing was left out. At most 200 entries; times on the NEW video's timeline.
+      - Timed entry: `{ fromSeconds, toSeconds (both required, 0-86400, one decimal; a point repeats the time; toSeconds >= fromSeconds),
+        areas (non-empty, each of picture | sound | on_screen_text | subtitles (burned in) | timing), text (1-2000 characters, no
+        control characters, line breaks included), issueIds? (the owner's issues it answers; unknown ids ignored) }`.
+      - Packaging entry: `{ areas: ["packaging"], fields (non-empty, each of title | description | tags | thumbnail | localizations |
+        captions | chapters), text }`, no times and no other area.
+      - Read twice: leniently for display and the package scan (never a package problem, like `reviewReplies`); strictly for
+        coverage (a malformed entry covers nothing; the check below lists it with its problems). `reviewReplies` never cover.
+    - **Coverage rule (program-computed):** a detected segment is covered when each of its kinds is answered by a well-formed timed
+      entry that overlaps it within 1 s on both sides, is tight against it (the entry is at most the segment's length + 10 s, or at
+      least 25 % of the entry's range is detected change; a timing point counts 1 s) and has a fitting area: picture <- picture | on_screen_text | subtitles; sound <- sound; timing <-
+      timing | picture | sound (one entry or several). When the package is in review because its mp4 changed, a packaging difference
+      from the decided version (title, description, tags, thumbnail, localizations, captions -- thumbnail and captions by file hash)
+      is covered by a packaging entry naming the field (`chapters` answers description). Anything uncovered holds the package.
+    - **Package scan problems:** in place of `owner_review_pending` -- `owner_review_changes_uncommented` (`params: { uncovered,
+      segments }`) or `owner_review_changes_checking`; both `not_ready` everywhere `owner_review_pending` is (plan, automatic upload,
+      `producer_upload_queue_add`, upload approval, the runner's re-check); the owner does not see a held package. «Сверка
+      недоступна» (no baseline here, a comparison that failed or ran 60 minutes) never holds.
+    - **`factory_review_changes_check`** (READ, local; no mutation gate) `{ channelId, video (the video code; a V code recoded to an
+      S code finds the S package), changes? (a draft `reviewChanges` list, at most 200 entries -- entries are not checked by the
+      schema: a malformed one is part of the answer) }` (strict) → `{ channelId, video, manifestSha256, state, reason?, jobId?, wait?
+      { target: review_changes, id, channelId }, checkingUntil?, baseline: { videoSha256, decision: approved | returned, decidedAt } |
+      null, current: { videoSha256, sizeBytes, fileSha256? }, changesSource: draft | manifest, segments: [{ id (s1...), fromSeconds,
+      toSeconds, kinds (picture | sound | timing), removedSeconds?, insertedSeconds?, covered, coveredBy (entry indexes),
+      missingKinds }], packaging: [{ field, covered, coveredBy }], entries: [{ index, valid, problems, kind: timed | packaging | null,
+      tight, segments (ids), nothingDetected }], listProblem: not_array | null, uncovered, uncoveredSegments, uncoveredPackaging,
+      held: owner_review_changes_uncommented | owner_review_changes_checking | null }`.
+      - States: `not_required` (owner review off), `uploaded` (no package of the video waits for upload), `first_review`,
+        `same_media` (a decision stands for these mp4 bytes), `no_baseline` (the decided mp4 was never fingerprinted here),
+        `checking` (the comparison is not stored yet; the background job runs it and the call wakes it), `ready`, `unavailable` with
+        `reason` `frame_rate_differs` | `format_differs` | `empty` | `compare_failed` | `check_failed` | `check_timeout` |
+        `no_video_sha256` | `file_differs_from_manifest` (the package folder's mp4 is not the size / SHA-256 the manifest states:
+        the answer is never about other bytes -- write the manifest, then check) | `video_missing`.
+      - `held` is the package scan's hold computed from the manifest ON DISK; a draft changes only this answer's coverage, never the
+        gate (AC-RC-26). The comparison is cached by the two mp4s' SHA-256; coverage is recomputed on every call. Problems of an
+        entry: `not_object`, `areas_missing`, `area_unknown`, `packaging_mixed`, `fields_missing`, `field_unknown`,
+        `times_on_packaging`, `from_invalid`, `to_invalid`, `to_before_from`, `text_missing`, `text_too_long`, `text_control`,
+        `over_limit`; advisory on a well-formed entry (it still covers): `text_repeated` (the same text as another entry).
+      - Errors: `CHANNEL_NOT_ACTIVE` (not connected here), `review_changes_video_not_found` (404), `package_no_workspace`,
+        `package_workspace_unavailable`, `validation_failed` (a bad video code, `changes` not a list or over 200 entries, two
+        not-uploaded packages naming the video).
+      - It never decides, approves, writes the manifest or the review document, or changes the hold; no wake file carries segments.
+    - **Plan packages** (`factory_publishing_plan_get` / `_list`) gain `reviewChanges: { state: uncommented | checking | covered |
+      unavailable, reason?, segments, uncoveredSegments, packagingDifferences, uncoveredPackaging }` while the package is not uploaded
+      and in review for an mp4 change (absent otherwise); not part of the slot's fingerprint.
   - **BL-184 storyboard tools (Factory API 1.16.0, ADR 0038, `docs/roadmap/plans/STORYBOARD_PLAN.md`).** A storyboard is the keyframes of a video loop, one segment of video between each two (and the last back to the first with `loop`) and a prop table; the owner comments, asks for changes and approves in Media → Раскадровка. Synced between the computers (sync family `storyboards`).
     - **`factory_storyboard_create`** (WRITE; device mutation gate first) `{ channelId (connected, with a workspace), storyboardId? (1-40 [A-Za-z0-9_-]; default sb_<random>), planId?, title (≤ 200), loop, keyframes: [{ id, file (relative to the channel's 99 Data Exchange: "Sent to YTM/..." or "From YTM/gemini|media/<jobId>/..."; .png/.jpg/.jpeg/.webp), caption?, parentKeyframeId? }] (2-24, in order), segments: [{ id, fromKeyframeId, toKeyframeId, action (≤ 4000), durationSeconds (> 0, ≤ 600), model?, settings?, estimateUsd? }] (exactly one per neighbouring pair, plus last -> first with loop), props?: [{ id, name, kind: object | character, cells: { keyframeId: text } }] (≤ 40), notes? }` → `{ storyboard }` (version 1, a draft). Each file's sha256 and size are frozen in the version. Refusals: `validation_failed` (details.field and the id), `storyboard_file_unavailable`, `storyboard_channel_unavailable`.
     - **`factory_storyboard_update`** (WRITE) `{ channelId, storyboardId, the whole content again }` → `{ storyboard, changed, versionNumber }`: a content change (a file's bytes included) makes the next version, a draft until submitted; the same content changes nothing. An approval never carries over to a new version.
@@ -1630,7 +1685,10 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
 
 - **Transport:** as the factory endpoint, with `Authorization: Bearer ytom_pr_...` (the same checks and codes; a channel or factory token is
   401 `AGENT_TOKEN_INVALID` here, and a producer token on `/api/mcp` and `/api/mcp/factory`). Re-verified on every tool call.
-- **Producer API version:** `1.39.0` (owner TG 2761; additive: `query_market_intelligence` `videoSnapshots` rows gain `categoryId`,
+- **Producer API version:** `1.41.0` (BL-281 stage 3, ADR 0078 §6; additive: `producer_review_changes_check` below, `producer_wait`
+  target `review_changes`, plan packages' `reviewChanges`, problem codes `owner_review_changes_uncommented` / `_checking`, as Factory
+  1.58.0 / Agent 4.33.0); `1.40.0` (BL-282, PRD-REQ-0212; additive: content format on video rows and the analytics reads, see
+  «Content format» above); `1.39.0` (owner TG 2761; additive: `query_market_intelligence` `videoSnapshots` rows gain `categoryId`,
   YouTube's raw `snippet.categoryId`, `null` = not captured, as Agent API 4.31.0); `1.38.0` (owner TG 2756; additive: `producer_publishing_plan_get` / `_list` -- a slot the week template
   dates reads `approval: "approved_by_template"` instead of `needs_approval`, as Factory 1.57.0); `1.37.0` (BL-278 stage 2, ADR 0077 decision 8; additive: `producer_vidiq_tools`, `producer_vidiq_call` (permission
   `VIDIQ_RESEARCH`) and `producer_vidiq_balance`, `vidiqTools` in `producer_get_capabilities`, below); `1.36.0` (BL-280, FO-REQ-0062 B; additive: every clip of the clip review tools gains `source`, below; the
@@ -1715,9 +1773,10 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
   `_move_not_here`, `_move_youtube_unavailable`, `_move_youtube_failed`, `_move_upload_active`, `validation_failed` (`toWeekStart` / `date` / `publishAt`: `week_start_not_monday`,
   `date_invalid`, `outside_week`, `publish_at_invalid`, `date_mismatch`, `in_past` (< 30 min), `beyond_horizon` (> 52 weeks),
   `too_many_slots`).
-- **Wait tool (BL-271, ADR 0075; Producer 1.27.0):** `producer_wait { target: upload | restart, id, channelId?, timeoutSeconds? }` --
-  `factory_wait` limited to this computer's uploads (any channel, `uploadId` or the video code with `channelId`) and restart requests
-  (Q6); any other target → `invalid_request` (logged). READ; in the call log; the Producer's only call not counted as MCP activity.
+- **Wait tool (BL-271, ADR 0075; Producer 1.27.0):** `producer_wait { target: upload | restart | review_changes, id, channelId?, timeoutSeconds? }` --
+  `factory_wait` limited to this computer's uploads (any channel, `uploadId` or the video code with `channelId`), restart requests
+  (Q6) and, since 1.41.0, a package's changes check (`review_changes`, the video code with `channelId`); any other target →
+  `invalid_request` (logged). READ; in the call log; the Producer's only call not counted as MCP activity.
   Example: `producer_wait { "target": "upload", "id": "V61", "channelId": "UC…", "timeoutSeconds": 50 }`.
 - **Playlist read (owner TG 4858/4859; Producer 1.33.0):** `producer_video_playlists { channelId, videoId, refresh? }` (strict; READ) ->
   `{ channelId, videoId, playlists: [{ id, title, privacyStatus }], checkedPlaylists, truncated (over 200 playlists), readAt, cached,
@@ -1775,6 +1834,9 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
     API below.
   - `producer_vidiq_balance { refresh? }` (READ, free) → `{ balance (snapshot without the key version) | null, budget: { monthly,
     spentInPeriod, remaining, periodStartsAt, periodEndsAt }, ledger: [the Producer's 20 newest rows] }`.
+- **Changes check (BL-281 stage 3, ADR 0078 §6; Producer 1.41.0):** `producer_review_changes_check { channelId, video, changes? }`
+  (strict; READ) -- `factory_review_changes_check` (Factory section) for any channel of `producer_list_channels`, with `forChannelId`;
+  in the call log. It decides and writes nothing.
 - **Publishing fields check (BL-279, owner TG 4964; Producer 1.35.0):** `producer_video_publishing_check { channelId, videoIds? (1-200),
   captions? }` (strict; READ) → `{ channelId, settingsSaved, savedFields, conflictedFields, expected { categoryId, license, madeForKids,
   embeddable, containsSyntheticMedia, paidProductPlacement, captionsEnabled }, videos: [{ videoId, video, found: true, title, privacyStatus,
@@ -1926,7 +1988,11 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
   `GET /api/channels/[channelId]/package-reviews` → `{ channelId, required, requiredUpdatedAt, readable, packages: ok | no_workspace |
   workspace_unavailable, items: [{ manifestSha256, manifestPath, video, title, description, languages, slotId, plannedPublishDate,
   durationSeconds, thumbnailPath, state: pending | approved | returned | uploaded, decision, comment, decidedAt, decidedOn, hasVideoSha256,
-  otherProblems }], waiting }` (pending first; uploaded ones only when decided, the last 10); `PUT …/package-reviews` `{ required: boolean }`
+  otherProblems, reviewChanges }], waiting }`; `reviewChanges` (BL-281 stage 4, ADR 0078; null when the switch is off, the media has a
+  standing decision or the package is uploaded): `{ state: "first_review" }` | `{ state: "unavailable", reason, baseline, rows, packaging,
+  malformed }` | `{ state: "ready", baseline: { decision, decidedAt }, rows: [{ id, fromSeconds, toSeconds, areas, text, issueIds, mark:
+  detected | nothing_detected | uncommented | unchecked, bands }], bands: [{ fromSeconds, toSeconds, kinds, removedSeconds?,
+  insertedSeconds?, covered }], packaging: [{ field, mark, texts, detail }], malformed }` -- read from the recorded rows only (pending first; uploaded ones only when decided, the last 10); `PUT …/package-reviews` `{ required: boolean }`
   → the same view; `POST …/package-reviews/decision` `{ manifestSha256, kind: approved | returned, comment? }` (a return needs a comment) →
   `{ decision, view }`; `GET …/package-reviews/video?manifest=<sha256>` and `…/thumbnail?manifest=<sha256>` -- the package's own files
   under `04 Videos/` (real path checked), HTTP Range, to the owner's browser only (this computer, or a remote request through the
@@ -1940,7 +2006,10 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
   (`params.comment`), so it is `not_ready`. A channel without a review document scans exactly as before; a document that cannot be read
   holds every package (`owner_review_pending`). Stored in the sync family `package_reviews`; each decision carries the document's
   `seq` (the standing decision is the highest `seq`, then `at`). A queued upload the review no longer covers is cancelled by the runner
-  before any byte with `errorCode: owner_review_withdrawn`. With the switch off the list's `waiting` is 0.
+  before any byte with `errorCode: owner_review_withdrawn`. With the switch off the list's `waiting` is 0. BL-281 (ADR 0078): a
+  package in review for an mp4 change is first held by `owner_review_changes_uncommented` / `owner_review_changes_checking` until
+  every detected change has an agent entry (the Factory section's changes check); a held package is not in this list or `waiting`,
+  and its approve / return answers `package_review_changes_held`.
 - No WRITE, research or collection request, media session or job.
 
 ## API Route Handlers (selected)

@@ -73,8 +73,25 @@ export type PlanSlotPackage = {
    */
   reviewIssues?: PlanReviewIssue[];
   reviewIssueCounts?: { open: number; resolved: number; noted: number };
+  /**
+   * BL-281 stage 3 (REVIEW_CHANGES_PLAN.md §5.5, ADR 0078): the changes since the owner's last decision on this video, as counts --
+   * present only while the package is in review for an mp4 change (gate on, not uploaded, a baseline decision). `uncommented`: held,
+   * something detected or a packaging difference has no agent entry; `checking`: held while the comparison runs; `covered`: waits for
+   * the owner as before; `unavailable`: «сверка недоступна» (`reason`), shown to the owner, not held. Not part of the fingerprint.
+   */
+  reviewChanges?: PlanReviewChanges;
   /** BL-259 (owner msg 4397): the video's frame (vertical / horizontal), null or absent when not known. Not part of the fingerprint. */
   orientation?: "vertical" | "horizontal" | null;
+};
+
+/** BL-281 stage 3: a plan package's changes counts (package-reviews' summary, as plain data). */
+export type PlanReviewChanges = {
+  state: "uncommented" | "checking" | "covered" | "unavailable";
+  reason?: string;
+  segments: number;
+  uncoveredSegments: number;
+  packagingDifferences: number;
+  uncoveredPackaging: number;
 };
 
 // BL-243: a slot whose only package names a video deleted on YouTube is `failed` with `VIDEO_DELETED_ON_YOUTUBE`

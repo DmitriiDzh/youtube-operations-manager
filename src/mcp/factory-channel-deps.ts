@@ -16,6 +16,7 @@ import { createVideoProjectsServiceForProduction } from "@/lib/video-projects";
 import { listStoryboardTakes } from "@/lib/storyboard-takes";
 import { listMediaJobsForAgent } from "@/lib/media-jobs-pool";
 import { createProductionOperationWait } from "@/composition/wait-targets";
+import { createProductionReviewChangesCheck } from "@/composition/review-changes-production";
 import type { FactoryToolDeps } from "./factory-server";
 
 /**
@@ -25,7 +26,7 @@ import type { FactoryToolDeps } from "./factory-server";
  * approval, start or stop (`session-approval-inventory.test.ts`). The factory route adds the media, logical-path and channel-list
  * parts.
  */
-export type FactoryChannelDeps = Pick<FactoryToolDeps, "plans" | "gemini" | "speech" | "voices" | "live" | "channelLocalizations" | "channelBranding" | "publishingPlans" | "publishingCoverage" | "releaseFolders" | "localizationChecks" | "storyboards" | "videos" | "jobs" | "wait">;
+export type FactoryChannelDeps = Pick<FactoryToolDeps, "plans" | "gemini" | "speech" | "voices" | "live" | "channelLocalizations" | "channelBranding" | "publishingPlans" | "publishingCoverage" | "releaseFolders" | "localizationChecks" | "storyboards" | "videos" | "jobs" | "wait" | "reviewChanges">;
 
 export function createFactoryChannelDeps(): FactoryChannelDeps {
   return {
@@ -194,6 +195,10 @@ export function createFactoryChannelDeps(): FactoryChannelDeps {
     // version passes their channel as the scope.
     wait: {
       waitFor: async (input, scope) => ({ ...(await createProductionOperationWait().waitFor(input, scope)) }),
+    },
+    // BL-281 stage 3 (ADR 0078 §6): the changes check, read-only (it never decides, writes or extracts; it wakes the background job).
+    reviewChanges: {
+      check: async (input) => ({ ...(await createProductionReviewChangesCheck().check(input)) }),
     },
   };
 }
