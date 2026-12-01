@@ -12,6 +12,9 @@ import {
   getReviewChangeDiff,
   initializeDatabaseSchema,
   listMediaFingerprintRows,
+  listMediaFingerprintSourceKeys,
+  listMediaFingerprintSourcePackaging,
+  listReviewChangeDiffsForNew,
   listMediaFingerprintSources,
   listReviewChangeDiffs,
   pruneMediaFingerprintIndex,
@@ -169,5 +172,26 @@ test("lists by channel / format; pruning removes the mp4's row and comparisons, 
     await source("UC1", "6", "9", 9000);
     assert.deepEqual(await pruneMediaFingerprintIndex({ videoSha256s: [], sourcesSeenBefore: T(5000) }, database), { fingerprints: 0, diffs: 0, sources: 1 });
     assert.deepEqual((await listMediaFingerprintSources("UC1", database)).map((r) => r.manifestSha256).sort(), [SHA("2"), SHA("3"), SHA("6")]);
+  });
+});
+
+// BL-281 review (load): the hold reads the channel's snapshot keys without packaging, the packaging of only the manifests asked for,
+// and only the comparisons whose new side is one of the given mp4s (of the given format).
+test("narrow reads: snapshot keys, packaging by manifest, comparisons by their new side", async () => {
+  await withDb(async (client) => {
+    const database = drizzle(client) as unknown as AppDb;
+    const src = (channelId: string, m: string, v: string) => ({ channelId, manifestSha256: SHA(m), videoCode: "V1", videoSha256: SHA(v), sizeBytes: 1, packagingJson: `{"title":"${m}"}`, firstSeenAt: new Date(1_000), lastSeenAt: new Date(1_000) });
+    await recordMediaFingerprintSource(src("UC1", "1", "a"), database);
+    await recordMediaFingerprintSource(src("UC1", "2", "b"), database);
+    await recordMediaFingerprintSource(src("UC2", "3", "c"), database);
+    assert.deepEqual((await listMediaFingerprintSourceKeys("UC1", database)).map((k) => [k.manifestSha256, k.videoSha256]).sort(), [[SHA("1"), SHA("a")], [SHA("2"), SHA("b")]]);
+    assert.deepEqual([...(await listMediaFingerprintSourcePackaging("UC1", [SHA("2"), SHA("3")], database))], [[SHA("2"), '{"title":"2"}']]);
+    assert.deepEqual([...(await listMediaFingerprintSourcePackaging("UC1", [], database))], []);
+    const diff = (o: string, n: string, formatVersion = 1) => putReviewChangeDiff({ oldSha256: SHA(o), newSha256: SHA(n), formatVersion, resultJson: "{}", computedAt: new Date(1_000) }, database);
+    await diff("a", "b");
+    await diff("b", "c");
+    await diff("a", "b", 2);
+    assert.deepEqual((await listReviewChangeDiffsForNew(1, [SHA("b")], database)).map((d) => [d.oldSha256, d.newSha256]), [[SHA("a"), SHA("b")]]);
+    assert.deepEqual(await listReviewChangeDiffsForNew(1, [], database), []);
   });
 });

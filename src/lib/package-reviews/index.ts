@@ -4,9 +4,10 @@ import {
   deletePackageReviewDraft,
   getPackageReviewDraft,
   insertVideoEditAuditEvent,
-  listMediaFingerprintRows,
-  listMediaFingerprintSources,
-  listReviewChangeDiffs,
+  getMediaFingerprintRows,
+  listMediaFingerprintSourceKeys,
+  listMediaFingerprintSourcePackaging,
+  listReviewChangeDiffsForNew,
   prunePackageReviewDrafts,
   rawSqlClient,
   setPackageReviewDraft,
@@ -103,11 +104,37 @@ type GlobalWithObserved = typeof globalThis & { [OBSERVED_KEY]?: Map<string, num
  * is computed here. `formatVersion` / `maxAttempts`: the fingerprint format and the job's retry bound, from the caller (this module
  * imports no fingerprint code, AGENTS.md §M). Never throws: an unreadable index is null (no hold, ADR 0078 §2).
  */
-export async function readReviewChangesInputs(channelId: string, options: { formatVersion: number; maxAttempts: number; now?: number }): Promise<ReviewChangesInputs | null> {
+export async function readReviewChangesInputs(
+  channelId: string,
+  options: { formatVersion: number; maxAttempts: number; now?: number; /** BL-281 review: the hash of a package file now (cached by its stamp), by its workspace path. */ thumbnailHash?: (relativePath: string) => Promise<string | null> }
+): Promise<ReviewChangesInputs | null> {
   try {
-    const [sources, fingerprints, diffs] = await Promise.all([listMediaFingerprintSources(channelId), listMediaFingerprintRows(), listReviewChangeDiffs(options.formatVersion)]);
+    // BL-281 review (load): only what the hold can use -- the channel's snapshot keys, the comparisons whose new side is one of its
+    // mp4s, the index rows of those mp4s, and the packaging of only the manifests on either side of a stored comparison.
+    const keys = await listMediaFingerprintSourceKeys(channelId);
+    const shas = [...new Set(keys.map((k) => k.videoSha256))];
+    const diffs = await listReviewChangeDiffsForNew(options.formatVersion, shas);
+    const compared = new Set(diffs.flatMap((d) => [d.oldSha256, d.newSha256]));
+    const newSides = new Set(diffs.map((d) => d.newSha256));
+    const [fingerprints, packaging] = await Promise.all([
+      getMediaFingerprintRows([...new Set([...shas, ...compared])]),
+      listMediaFingerprintSourcePackaging(channelId, keys.filter((k) => compared.has(k.videoSha256)).map((k) => k.manifestSha256)),
+    ]);
+    const sources = keys.map((k) => ({ ...k, packagingJson: packaging.get(k.manifestSha256) ?? "null" }));
+    // BL-281 review: the CURRENT side's thumbnail is hashed now (a cover overwritten after the manifest still counts), cached by stamp.
+    const currentThumbnails = new Map<string, string | null>();
+    if (options.thumbnailHash) {
+      await Promise.all(
+        sources
+          .filter((s) => newSides.has(s.videoSha256))
+          .map(async (s) => {
+            const thumb = (JSON.parse(s.packagingJson) as { thumbnailPath?: unknown } | null)?.thumbnailPath;
+            if (typeof thumb === "string") currentThumbnails.set(s.manifestSha256, await options.thumbnailHash!(thumb).catch(() => null));
+          })
+      );
+    }
     const observed = ((globalThis as GlobalWithObserved)[OBSERVED_KEY] ??= new Map());
-    return reviewChangesInputsOf({ channelId, sources, fingerprints, diffs, observed, formatVersion: options.formatVersion, maxAttempts: options.maxAttempts, now: options.now ?? Date.now() });
+    return reviewChangesInputsOf({ channelId, sources, fingerprints, diffs, observed, currentThumbnails, formatVersion: options.formatVersion, maxAttempts: options.maxAttempts, now: options.now ?? Date.now() });
   } catch {
     return null;
   }

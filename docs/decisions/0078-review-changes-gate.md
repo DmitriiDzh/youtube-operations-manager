@@ -41,8 +41,9 @@ on the one real returned-then-fixed pair with a known answer (V31), one plausibl
    owner sees first, not a safety gate; the approval stays fail-closed (AC-PR-07).
 3. **Coverage is computed by the program, never asserted by the agent.** The manifest field `reviewChanges` (plan §4) is read
    strictly for coverage: a malformed entry covers nothing; an entry covers a detected segment only when its time range overlaps it
-   (±1 s), its areas fit the segment's kind, and the entry is tight (at most 30 s long, or at least 25 % of its range is detected
-   change), so one blanket 0:00–end comment does not count. The field is otherwise read leniently (never a package problem by itself),
+   (±1 s), its areas fit the segment's kind, and the entry is tight against it (at most the segment's length + 10 s, or at least 25 %
+   of the entry's range is detected change -- amended in the BL-281 review from "at most 30 s", so tiles of 30 s over small changes do
+   not count either), so one blanket 0:00–end comment does not count. The field is otherwise read leniently (never a package problem by itself),
    like `reviewReplies`. Agent replies to issues (`reviewReplies`) do not count as coverage: they have a moment, not a range.
    **The agent's list is the primary record** (TG 5311 answer 5): the agent adds an entry when it makes each edit; the detection is
    the cross-check. Every well-formed timed entry is a flag on the owner's timeline at its time, also where nothing was detected (❔,

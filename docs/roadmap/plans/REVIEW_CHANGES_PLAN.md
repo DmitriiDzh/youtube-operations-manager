@@ -225,8 +225,10 @@ A detected segment S is covered when at least one well-formed timed entry E sati
 - **overlap:** `[E.from − 1 s, E.to + 1 s]` intersects S (a timing point S at t needs `E.from − 1 ≤ t ≤ E.to + 1`);
 - **area fits:** picture ← `picture | on_screen_text | subtitles`; sound ← `sound`; timing ← `timing | picture | sound`; a
   picture+sound segment needs both a picture-family and a sound area (one entry or two);
-- **tight:** E is at most 30 s long, or at least 25 % of `[E.from, E.to]` is detected change (union of segments, a timing point counts
-  1 s). A 0:00–end comment on a video with 26 s of change in 927 s (2.8 %) covers nothing; the factory's real "8:00–14:30 explanations
+- **tight:** ~~E is at most 30 s long~~ (BL-281 review, the coordinator's rule 2026-12-01: 30 s tiles over small changes would pass) E is
+  at most S's length + 10 s (a timing point counts 1 s), or at least 25 % of `[E.from, E.to]` is detected change (union of segments,
+  a timing point counts 1 s). A long entry over a real large rework passes by the 25 % rule (accepted residual risk, RISK-164); the
+  check tool names a text repeated on several entries (`text_repeated`, advisory). A 0:00–end comment on a video with 26 s of change in 927 s (2.8 %) covers nothing; the factory's real "8:00–14:30 explanations
   moved to the plain background" covers its range when most of it changed.
 Every well-formed timed entry is a flag on the owner's timeline at its time with its comment (owner TG 5311 answer 4), whether or not
 the program found a change there; one with no detected segment under it carries ❔ («программа здесь изменений не нашла») and never

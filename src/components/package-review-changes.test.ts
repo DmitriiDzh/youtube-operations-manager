@@ -14,7 +14,7 @@ import { playerKeyAction } from "./visual-review-model";
 // the state line says one of: N changes all commented / сверка недоступна (reason) / first review / no changes besides the answers.
 // The list shows ✅ / ❔ rows with their time ranges (clickable), packaging rows without timecodes; texts exist in every language.
 
-const row = (id: string, fromSeconds: number, toSeconds: number, mark: "detected" | "nothing_detected" | "uncommented" | "unchecked", text: string | null = "x") => ({ id, fromSeconds, toSeconds, areas: ["picture" as const], text, issueIds: [], mark, bands: mark === "detected" ? [0] : [] });
+const row = (id: string, fromSeconds: number, toSeconds: number, mark: "detected" | "nothing_detected" | "uncommented" | "unchecked" | "malformed", text: string | null = "x") => ({ id, fromSeconds, toSeconds, areas: ["picture" as const], text, issueIds: [], mark, bands: mark === "detected" ? [0] : [] });
 const READY: PackageReviewChangesView = {
   state: "ready",
   baseline: { decision: "returned", decidedAt: "2026-11-14T10:00:00.000Z" },
@@ -123,4 +123,13 @@ test("AC-RC-29: N / P step through the changes", () => {
   assert.equal(playerKeyAction({ key: "n", code: "KeyN", shiftKey: false, metaKey: true }, page, alone), null);
   // The existing keys are unchanged.
   assert.deepEqual(playerKeyAction({ key: "ArrowRight", code: "ArrowRight", shiftKey: false }, page, alone), { kind: "seek", delta: 5 });
+});
+
+test("BL-281 review: a malformed entry renders as a row and says «запись с ошибкой»; its flag is dashed", () => {
+  const html = render({ state: "unavailable", reason: "check_failed", baseline: null, rows: [row("e0", 70, 70, "malformed", "Тише.")], packaging: [], malformed: 1 });
+  assert.match(html, /data-change="e0" data-mark="malformed"/);
+  assert.match(html, /Тише\./);
+  assert.match(html, /entry with an error/);
+  assert.equal(changeFlagTone("malformed"), "changeQuestion");
+  assert.notEqual(createTranslator("ru")("packageReviews.changes.malformedRow"), "packageReviews.changes.malformedRow");
 });

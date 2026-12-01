@@ -1,6 +1,5 @@
-import { FINGERPRINT_FORMAT_VERSION, FINGERPRINT_MAX_ATTEMPTS } from "@/lib/media-fingerprints";
-import { createPackageReviewsOwnerCore, OWNER_REVIEW_PROBLEM_CODES, readReviewChangesInputs, wellFormedReplies, type PackageReviewsOwnerSurface, type ReviewPackage, type ReviewPackagesResult } from "@/lib/package-reviews";
-import { createPackageScanCore, type PackageScanResult, type ScannedPackage } from "@/lib/publishing";
+import { createPackageReviewsOwnerCore, OWNER_REVIEW_PROBLEM_CODES, wellFormedReplies, type PackageReviewsOwnerSurface, type ReviewPackage, type ReviewPackagesResult } from "@/lib/package-reviews";
+import { createPackageScanCore, reviewChangesInputsFor, type PackageScanResult, type ScannedPackage } from "@/lib/publishing";
 import { createVideoProjectsServiceForProduction } from "@/lib/video-projects";
 import { invalidatePlanPackages } from "@/lib/publishing-plan-progress";
 import { nudgeReviewNotify } from "@/lib/review-notify";
@@ -73,7 +72,8 @@ export function packageReviewsForRoutes(): PackageReviewsOwnerSurface {
     // BL-265 (ADR 0072 §1): a media decision follows the BL-263 recode alias (V -> S) the video list knows.
     recodeAliases: (channelId) => createVideoProjectsServiceForProduction().recodeAliasesOf(channelId),
     // BL-281 (ADR 0078 §1): the hold ahead of the owner, from this computer's recorded fingerprints and comparisons.
-    reviewChanges: (channelId) => readReviewChangesInputs(channelId, { formatVersion: FINGERPRINT_FORMAT_VERSION, maxAttempts: FINGERPRINT_MAX_ATTEMPTS }),
+    // One read for every consumer (publishing's, with the current thumbnail hashed now); called only while the gate is on.
+    reviewChanges: (channelId) => reviewChangesInputsFor(channelId, { required: true }),
     afterChange(channelId) {
       memo.delete(channelId);
       invalidatePlanPackages(channelId);

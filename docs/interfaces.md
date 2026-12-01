@@ -1575,8 +1575,8 @@ A second agent role, separate from the channel agents. Technical contract only (
       - Read twice: leniently for display and the package scan (never a package problem, like `reviewReplies`); strictly for
         coverage (a malformed entry covers nothing; the check below lists it with its problems). `reviewReplies` never cover.
     - **Coverage rule (program-computed):** a detected segment is covered when each of its kinds is answered by a well-formed timed
-      entry that overlaps it within 1 s on both sides, is tight (at most 30 s long, or at least 25 % of its range is detected change;
-      a timing point counts 1 s) and has a fitting area: picture <- picture | on_screen_text | subtitles; sound <- sound; timing <-
+      entry that overlaps it within 1 s on both sides, is tight against it (the entry is at most the segment's length + 10 s, or at
+      least 25 % of the entry's range is detected change; a timing point counts 1 s) and has a fitting area: picture <- picture | on_screen_text | subtitles; sound <- sound; timing <-
       timing | picture | sound (one entry or several). When the package is in review because its mp4 changed, a packaging difference
       from the decided version (title, description, tags, thumbnail, localizations, captions -- thumbnail and captions by file hash)
       is covered by a packaging entry naming the field (`chapters` answers description). Anything uncovered holds the package.
@@ -1603,7 +1603,7 @@ A second agent role, separate from the channel agents. Technical contract only (
         gate (AC-RC-26). The comparison is cached by the two mp4s' SHA-256; coverage is recomputed on every call. Problems of an
         entry: `not_object`, `areas_missing`, `area_unknown`, `packaging_mixed`, `fields_missing`, `field_unknown`,
         `times_on_packaging`, `from_invalid`, `to_invalid`, `to_before_from`, `text_missing`, `text_too_long`, `text_control`,
-        `over_limit`.
+        `over_limit`; advisory on a well-formed entry (it still covers): `text_repeated` (the same text as another entry).
       - Errors: `CHANNEL_NOT_ACTIVE` (not connected here), `review_changes_video_not_found` (404), `package_no_workspace`,
         `package_workspace_unavailable`, `validation_failed` (a bad video code, `changes` not a list or over 200 entries, two
         not-uploaded packages naming the video).

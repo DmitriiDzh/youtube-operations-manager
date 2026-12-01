@@ -11777,6 +11777,36 @@ export async function listMediaFingerprintSources(channelId: string, database: A
   return database.select().from(mediaFingerprintSources).where(eq(mediaFingerprintSources.channelId, channelId));
 }
 
+/**
+ * BL-281 review (load): the channel's manifest snapshots without their packaging (the hold reads the packaging of only the manifests
+ * it compares, `listMediaFingerprintSourcePackaging`).
+ */
+export async function listMediaFingerprintSourceKeys(channelId: string, database: AppDb = db): Promise<Array<{ manifestSha256: string; videoSha256: string; firstSeenAt: Date }>> {
+  return database
+    .select({ manifestSha256: mediaFingerprintSources.manifestSha256, videoSha256: mediaFingerprintSources.videoSha256, firstSeenAt: mediaFingerprintSources.firstSeenAt })
+    .from(mediaFingerprintSources)
+    .where(eq(mediaFingerprintSources.channelId, channelId));
+}
+
+/** The packaging snapshots of these manifests of the channel (manifest → JSON). */
+export async function listMediaFingerprintSourcePackaging(channelId: string, manifestSha256s: readonly string[], database: AppDb = db): Promise<Map<string, string>> {
+  if (manifestSha256s.length === 0) return new Map();
+  const rows = await database
+    .select({ manifestSha256: mediaFingerprintSources.manifestSha256, packagingJson: mediaFingerprintSources.packagingJson })
+    .from(mediaFingerprintSources)
+    .where(and(eq(mediaFingerprintSources.channelId, channelId), inArray(mediaFingerprintSources.manifestSha256, [...manifestSha256s])));
+  return new Map(rows.map((r) => [r.manifestSha256, r.packagingJson]));
+}
+
+/** The stored comparisons of one format whose NEW side is one of these mp4s (the channel's). */
+export async function listReviewChangeDiffsForNew(formatVersion: number, newSha256s: readonly string[], database: AppDb = db): Promise<ReviewChangeDiffRow[]> {
+  if (newSha256s.length === 0) return [];
+  return database
+    .select()
+    .from(reviewChangeDiffs)
+    .where(and(eq(reviewChangeDiffs.formatVersion, formatVersion), inArray(reviewChangeDiffs.newSha256, [...newSha256s])));
+}
+
 /** Every stored comparison of one fingerprint format. */
 export async function listReviewChangeDiffs(formatVersion: number, database: AppDb = db): Promise<ReviewChangeDiffRow[]> {
   return database.select().from(reviewChangeDiffs).where(eq(reviewChangeDiffs.formatVersion, formatVersion));

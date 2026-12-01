@@ -1,4 +1,6 @@
 import {
+  entryOverlaps,
+  lenientReviewChangesIndexed,
   strictReviewChanges,
   type DetectedSegment,
   type PackagingDifferenceField,
@@ -16,8 +18,11 @@ import {
 // differences are their own untimed rows (TG 5311 answer 3), with the old → new value only where it is short (the title, the tags,
 // the languages); the old thumbnail file is overwritten in place, so it is only said to be replaced.
 
-/** ✅ detected and commented · ❔ commented, nothing detected · ⚠️ detected, no comment · `unchecked` -- nothing was compared. */
-export type ReviewChangeMark = "detected" | "nothing_detected" | "uncommented" | "unchecked";
+/**
+ * ✅ detected and commented · ❔ commented, nothing detected · ⚠️ detected, no comment · `unchecked` -- nothing was compared ·
+ * `malformed` -- «запись с ошибкой»: shown as the lenient read gives it (plan §4), counted for nothing.
+ */
+export type ReviewChangeMark = "detected" | "nothing_detected" | "uncommented" | "unchecked" | "malformed";
 
 export type ReviewChangeBand = {
   fromSeconds: number;
@@ -74,13 +79,17 @@ const byTime = (a: ReviewChangeRow, b: ReviewChangeRow) => a.fromSeconds - b.fro
 export function reviewChangesViewOf(s: ReviewChangesState, reviewChanges: unknown, snapshots: PackagingSnapshots = null): PackageReviewChangesView | null {
   if (s.state === "first_review") return { state: "first_review" };
   if (s.state !== "unavailable" && s.state !== "ready") return null;
+  // Display reads leniently (plan §4: a malformed field is never hidden from the owner); the marks come from the strict read, by the
+  // entry's place in the manifest's list, so coverage and display line up.
   const read = strictReviewChanges(reviewChanges);
-  const malformed = read.entries.filter((e) => e.entry === null).length;
+  const broken = new Set(read.entries.filter((e) => e.entry === null).map((e) => e.index));
+  const shown = lenientReviewChangesIndexed(reviewChanges);
+  const malformed = broken.size;
   if (s.state === "unavailable") {
-    const rows: ReviewChangeRow[] = read.entries.flatMap((e) =>
-      e.entry?.kind === "timed" ? [{ id: `e${e.index}`, fromSeconds: e.entry.fromSeconds, toSeconds: e.entry.toSeconds, areas: e.entry.areas, text: e.entry.text, issueIds: e.entry.issueIds, mark: "unchecked" as const, bands: [] }] : []
+    const rows: ReviewChangeRow[] = shown.flatMap(({ index, entry }) =>
+      entry.kind === "timed" ? [{ id: `e${index}`, fromSeconds: entry.fromSeconds, toSeconds: entry.toSeconds, areas: entry.areas, text: entry.text, issueIds: entry.issueIds, mark: broken.has(index) ? ("malformed" as const) : ("unchecked" as const), bands: [] }] : []
     );
-    const packaging = packagingRows([], read.entries, snapshots, "unchecked");
+    const packaging = packagingRows([], shown, broken, snapshots, "unchecked");
     return { state: "unavailable", reason: s.reason, baseline: s.baseline ? { decision: s.baseline.decision, decidedAt: s.baseline.decidedAt } : null, rows: rows.sort(byTime), packaging, malformed };
   }
   const c = s.coverage;
@@ -94,14 +103,19 @@ export function reviewChangesViewOf(s: ReviewChangesState, reviewChanges: unknow
   }));
   const coverageOf = new Map(c.entries.map((e) => [e.index, e]));
   const rows: ReviewChangeRow[] = [];
-  for (const e of read.entries) {
-    if (e.entry?.kind !== "timed") continue;
-    const under = coverageOf.get(e.index)?.segments ?? [];
-    rows.push({ id: `e${e.index}`, fromSeconds: e.entry.fromSeconds, toSeconds: e.entry.toSeconds, areas: e.entry.areas, text: e.entry.text, issueIds: e.entry.issueIds, mark: under.length > 0 ? "detected" : "nothing_detected", bands: under });
+  for (const { index, entry } of shown) {
+    if (entry.kind !== "timed") continue;
+    if (broken.has(index)) {
+      const under = c.segments.flatMap((x) => (entryOverlaps(entry, x) ? [x.index] : []));
+      rows.push({ id: `e${index}`, fromSeconds: entry.fromSeconds, toSeconds: entry.toSeconds, areas: entry.areas, text: entry.text, issueIds: entry.issueIds, mark: "malformed", bands: under });
+      continue;
+    }
+    const under = coverageOf.get(index)?.segments ?? [];
+    rows.push({ id: `e${index}`, fromSeconds: entry.fromSeconds, toSeconds: entry.toSeconds, areas: entry.areas, text: entry.text, issueIds: entry.issueIds, mark: under.length > 0 ? "detected" : "nothing_detected", bands: under });
   }
   // Defensive (TG 5311 answer 1 holds such a package): a detected change without a comment is shown, never dropped.
   for (const x of c.segments) if (!x.covered) rows.push({ id: `s${x.index}`, fromSeconds: x.fromSeconds, toSeconds: x.toSeconds, areas: x.kinds, text: null, issueIds: [], mark: "uncommented", bands: [x.index] });
-  const packaging = packagingRows(c.packaging, read.entries, snapshots, "nothing_detected");
+  const packaging = packagingRows(c.packaging, shown, broken, snapshots, "nothing_detected");
   return { state: "ready", baseline: { decision: s.baseline.decision, decidedAt: s.baseline.decidedAt }, rows: rows.sort(byTime), bands, packaging, malformed };
 }
 
@@ -111,12 +125,21 @@ export function reviewChangesViewOf(s: ReviewChangesState, reviewChanges: unknow
  */
 function packagingRows(
   differences: ReadonlyArray<{ field: PackagingDifferenceField; covered: boolean }>,
-  entries: ReturnType<typeof strictReviewChanges>["entries"],
+  entries: ReturnType<typeof lenientReviewChangesIndexed>,
+  broken: ReadonlySet<number>,
   snapshots: PackagingSnapshots,
   entryOnly: "nothing_detected" | "unchecked"
 ): PackagingChangeRow[] {
   const named = new Map<ReviewChangePackagingField, string[]>();
-  for (const e of entries) if (e.entry?.kind === "packaging") for (const f of e.entry.fields) named.set(f, [...(named.get(f) ?? []), e.entry.text]);
+  /** Fields named only by malformed entries: shown «запись с ошибкой». */
+  const namedValid = new Set<ReviewChangePackagingField>();
+  for (const { index, entry } of entries) {
+    if (entry.kind !== "packaging") continue;
+    for (const f of entry.fields) {
+      named.set(f, [...(named.get(f) ?? []), entry.text]);
+      if (!broken.has(index)) namedValid.add(f);
+    }
+  }
   const differing = new Set(differences.map((d) => d.field));
   const rows: PackagingChangeRow[] = differences.map((d) => {
     // A `chapters` entry answers a description difference (the coverage rule's mapping), so its text shows on that row.
@@ -125,7 +148,7 @@ function packagingRows(
   });
   for (const [field, texts] of named) {
     if (differing.has(field as PackagingDifferenceField) || (field === "chapters" && differing.has("description"))) continue;
-    rows.push({ field, mark: entryOnly, texts: [...new Set(texts)], detail: null });
+    rows.push({ field, mark: namedValid.has(field) ? entryOnly : "malformed", texts: [...new Set(texts)], detail: null });
   }
   return rows.sort((a, b) => PACKAGING_ORDER.indexOf(a.field) - PACKAGING_ORDER.indexOf(b.field));
 }

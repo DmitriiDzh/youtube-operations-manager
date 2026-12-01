@@ -154,6 +154,8 @@ export const packageReviews = {
   "packageReviews.changes.mark.nothing_detected": "The program found no change here",
   "packageReviews.changes.mark.uncommented": "The program found a change here; the agent did not comment it",
   "packageReviews.changes.mark.unchecked": "Not checked: comparison unavailable",
+  "packageReviews.changes.mark.malformed": "Entry with an error: the program does not count it",
+  "packageReviews.changes.malformedRow": "entry with an error (the agent fixes it; it covers nothing)",
   "packageReviews.changes.noComment": "No comment from the agent",
   "packageReviews.changes.area.picture": "picture",
   "packageReviews.changes.area.sound": "sound",

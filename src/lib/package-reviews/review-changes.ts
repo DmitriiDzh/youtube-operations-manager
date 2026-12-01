@@ -22,8 +22,11 @@ export const REVIEW_CHANGES_LIMITS = Object.freeze({
   maxSeconds: 24 * 3600,
   /** An entry overlaps a segment within this margin on both sides (§5.4). */
   overlapSeconds: 1,
-  /** An entry at most this long is tight; a longer one only when `tightShare` of its range is detected change. */
-  tightSeconds: 30,
+  /**
+   * BL-281 review (coordinator's rule, 2026-12-01): an entry covers a segment only when it is at most the segment's length plus this
+   * slack, or when `tightShare` of its own range is detected change -- so tiles of 30 s laid over small changes do not count.
+   */
+  tightSlackSeconds: 10,
   tightShare: 0.25,
   /** A timing point (a cut or an insert placed exactly) counts as this much detected change for the tight rule. */
   timingPointSeconds: 1,
@@ -52,11 +55,14 @@ export type ReviewChangeEntryProblem =
   | "text_missing"
   | "text_too_long"
   | "text_control"
-  | "over_limit";
+  | "over_limit"
+  /** Advisory, on a well-formed entry: the same text as another entry (it still covers what it covers). */
+  | "text_repeated";
 
 /** One entry as the strict read saw it: `entry` null -- malformed, it covers nothing (`problems` say why). */
 export type StrictChangeEntry = { index: number; entry: ReviewChangeEntry | null; problems: ReviewChangeEntryProblem[] };
 
+const normalText = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 const round1 = (n: number) => Math.round(n * 10) / 10;
 const ISSUE_ID = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -120,15 +126,20 @@ export function strictReviewChanges(value: unknown): { entries: StrictChangeEntr
  * replaced. An entry with nothing left to show is dropped.
  */
 export function lenientReviewChanges(value: unknown): ReviewChangeEntry[] {
+  return lenientReviewChangesIndexed(value).map(({ entry }) => entry);
+}
+
+/** The lenient read with each kept entry's place in the manifest's list (the strict read's index), for the owner's screen. */
+export function lenientReviewChangesIndexed(value: unknown): Array<{ index: number; entry: ReviewChangeEntry }> {
   if (!Array.isArray(value)) return [];
-  const out: ReviewChangeEntry[] = [];
-  for (const raw of value.slice(0, REVIEW_CHANGES_LIMITS.entries)) {
+  const out: Array<{ index: number; entry: ReviewChangeEntry }> = [];
+  for (const [index, raw] of value.slice(0, REVIEW_CHANGES_LIMITS.entries).entries()) {
     if (!isObject(raw) || !Array.isArray(raw.areas)) continue;
     const text = (typeof raw.text === "string" ? raw.text.trim() : "").replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, REVIEW_CHANGES_LIMITS.text);
     if (text === "") continue;
     if (raw.areas.includes("packaging")) {
       const fields = Array.isArray(raw.fields) ? raw.fields.filter((f): f is ReviewChangePackagingField => (REVIEW_CHANGE_PACKAGING_FIELDS as readonly unknown[]).includes(f)) : [];
-      if (fields.length > 0) out.push({ kind: "packaging", fields: [...new Set(fields)], text });
+      if (fields.length > 0) out.push({ index, entry: { kind: "packaging", fields: [...new Set(fields)], text } });
       continue;
     }
     const areas = raw.areas.filter((a): a is ReviewChangeTimedArea => (REVIEW_CHANGE_TIMED_AREAS as readonly unknown[]).includes(a));
@@ -137,7 +148,7 @@ export function lenientReviewChanges(value: unknown): ReviewChangeEntry[] {
     const toRead = readSeconds(raw.toSeconds);
     const to = toRead !== null && toRead >= from ? toRead : from;
     const issueIds = Array.isArray(raw.issueIds) ? [...new Set(raw.issueIds.filter((id): id is string => typeof id === "string" && ISSUE_ID.test(id)))] : [];
-    out.push({ kind: "timed", fromSeconds: from, toSeconds: to, areas: [...new Set(areas)], text, issueIds });
+    out.push({ index, entry: { kind: "timed", fromSeconds: from, toSeconds: to, areas: [...new Set(areas)], text, issueIds } });
   }
   return out;
 }
@@ -178,11 +189,34 @@ function detectedWithin(segments: readonly DetectedSegment[], from: number, to: 
   return total;
 }
 
-/** §5.4 tight: at most 30 s long, or at least 25 % of its range is detected change (so a 0:00–end comment covers nothing). */
-export function isTightEntry(entry: Pick<TimedChangeEntry, "fromSeconds" | "toSeconds">, segments: readonly DetectedSegment[]): boolean {
+/** The share rule (§5.4 (b)): at least 25 % of the entry's range is detected change (a point entry trivially passes). */
+function sharePasses(entry: Pick<TimedChangeEntry, "fromSeconds" | "toSeconds">, segments: readonly DetectedSegment[]): boolean {
   const length = entry.toSeconds - entry.fromSeconds;
-  if (length <= REVIEW_CHANGES_LIMITS.tightSeconds) return true;
+  if (length <= 0) return true;
   return detectedWithin(segments, entry.fromSeconds, entry.toSeconds) >= REVIEW_CHANGES_LIMITS.tightShare * length;
+}
+
+/** A segment's length for the length rule: a timing point counts as `timingPointSeconds`, like in the share rule. */
+const segmentLength = (s: Pick<DetectedSegment, "fromSeconds" | "toSeconds">) => Math.max(s.toSeconds - s.fromSeconds, REVIEW_CHANGES_LIMITS.timingPointSeconds);
+
+/**
+ * §5.4 tight, for one entry against one segment it overlaps (BL-281 review): (a) the entry is at most the segment's length + 10 s, or
+ * (b) at least 25 % of the entry's range is detected change. A 0:00–end comment, or 30 s tiles over 1 s changes, cover nothing; a
+ * large real rework under one long entry passes by (b) (accepted residual risk, RISK-164).
+ */
+export function entryTightFor(entry: Pick<TimedChangeEntry, "fromSeconds" | "toSeconds">, segment: Pick<DetectedSegment, "fromSeconds" | "toSeconds">, segments: readonly DetectedSegment[]): boolean {
+  if (entry.toSeconds - entry.fromSeconds <= segmentLength(segment) + REVIEW_CHANGES_LIMITS.tightSlackSeconds) return true;
+  return sharePasses(entry, segments);
+}
+
+/**
+ * An entry's own tightness for the check tool: tight against at least one segment it overlaps; with nothing under it, at most the
+ * slack long (it then covers nothing anyway -- a ❔ flag).
+ */
+export function isTightEntry(entry: Pick<TimedChangeEntry, "fromSeconds" | "toSeconds">, segments: readonly DetectedSegment[]): boolean {
+  const under = segments.filter((s) => entryOverlaps(entry, s));
+  if (under.length === 0) return entry.toSeconds - entry.fromSeconds <= REVIEW_CHANGES_LIMITS.tightSlackSeconds + REVIEW_CHANGES_LIMITS.timingPointSeconds;
+  return under.some((s) => entryTightFor(entry, s, segments));
 }
 
 /** §5.4 overlap: `[from − 1 s, to + 1 s]` meets the segment (a point segment at t: `from − 1 ≤ t ≤ to + 1`). */
@@ -231,9 +265,9 @@ export type ReviewChangesCoverage = {
  */
 export function reviewChangesCoverage(input: { segments: readonly DetectedSegment[]; reviewChanges: unknown; packagingDifferences: readonly PackagingDifferenceField[] }): ReviewChangesCoverage {
   const read = strictReviewChanges(input.reviewChanges);
-  const timed = read.entries.flatMap((e) => (e.entry?.kind === "timed" ? [{ index: e.index, entry: e.entry, tight: isTightEntry(e.entry, input.segments) }] : []));
+  const timed = read.entries.flatMap((e) => (e.entry?.kind === "timed" ? [{ index: e.index, entry: e.entry }] : []));
   const segments: SegmentCoverage[] = input.segments.map((segment, index) => {
-    const qualifying = timed.filter((t) => t.tight && entryOverlaps(t.entry, segment));
+    const qualifying = timed.filter((t) => entryOverlaps(t.entry, segment) && entryTightFor(t.entry, segment, input.segments));
     const coveredBy = new Set<number>();
     const missingKinds = segment.kinds.filter((kind) => {
       const answering = qualifying.filter((t) => t.entry.areas.some((a) => AREAS_FOR_KIND[kind].includes(a)));
@@ -242,12 +276,16 @@ export function reviewChangesCoverage(input: { segments: readonly DetectedSegmen
     });
     return { ...segment, index, covered: segment.kinds.length > 0 && missingKinds.length === 0, coveredBy: [...coveredBy].sort((a, b) => a - b), missingKinds };
   });
+  // BL-281 review: the same comment repeated on several entries (a pasted tile) is named for the agent; it changes no coverage.
+  const textCounts = new Map<string, number>();
+  for (const e of read.entries) if (e.entry) textCounts.set(normalText(e.entry.text), (textCounts.get(normalText(e.entry.text)) ?? 0) + 1);
+  const repeated = (text: string): ReviewChangeEntryProblem[] => ((textCounts.get(normalText(text)) ?? 0) > 1 ? ["text_repeated"] : []);
   const entries: EntryCoverage[] = read.entries.map((e) => {
     if (!e.entry) return { index: e.index, valid: false, problems: e.problems, kind: null, tight: null, segments: [], nothingDetected: false };
-    if (e.entry.kind === "packaging") return { index: e.index, valid: true, problems: [], kind: "packaging", tight: null, segments: [], nothingDetected: false };
+    if (e.entry.kind === "packaging") return { index: e.index, valid: true, problems: repeated(e.entry.text), kind: "packaging", tight: null, segments: [], nothingDetected: false };
     const entry = e.entry;
     const under = input.segments.flatMap((s, i) => (entryOverlaps(entry, s) ? [i] : []));
-    return { index: e.index, valid: true, problems: [], kind: "timed", tight: isTightEntry(entry, input.segments), segments: under, nothingDetected: under.length === 0 };
+    return { index: e.index, valid: true, problems: repeated(entry.text), kind: "timed", tight: isTightEntry(entry, input.segments), segments: under, nothingDetected: under.length === 0 };
   });
   const packagingEntries = read.entries.flatMap((e) => (e.entry?.kind === "packaging" ? [{ index: e.index, fields: e.entry.fields }] : []));
   const packaging = [...new Set(input.packagingDifferences)].map((field) => {
@@ -307,6 +345,11 @@ export type ReviewChangesInputs = {
   fingerprint(videoSha256: string): { state: "queued" | "running" | "ready" | "failed"; attempts: number } | null;
   /** The stored comparison of two mp4s (current format), else null. */
   diff(oldSha256: string, newSha256: string): { status: "ok"; segments: DetectedSegment[] } | { status: "unavailable"; reason: string } | null;
+  /**
+   * BL-281 review: the thumbnail's SHA-256 of this manifest's cover as it is NOW (a cover overwritten after the manifest), undefined
+   * when not known (the snapshot's is used). Only the current side reads it; the baseline keeps its first-sight snapshot.
+   */
+  currentThumbnailSha256?(manifestSha256: string): string | null | undefined;
   /** Failed extractions after which an mp4 is not tried again. */
   maxAttempts: number;
   now: number;
@@ -374,13 +417,17 @@ export function reviewChangesStateOf(state: OwnerReviewState, key: ReviewChanges
   const before = inputs.sourceOf(found.decision.manifestSha256);
   const after = key.manifestSha256 ? inputs.sourceOf(key.manifestSha256) : null;
   if (before && !after) return waitOrTimeoutFor(key, inputs, baseline);
-  const differences = before && after ? packagingDifferences(before.packaging, after.packaging) : [];
+  // A snapshot whose packaging could not be read is no difference (never a false hold).
+  const fresh = key.manifestSha256 ? inputs.currentThumbnailSha256?.(key.manifestSha256) : undefined;
+  const afterPackaging = after && isObject(after.packaging) && fresh !== undefined ? { ...after.packaging, thumbnailSha256: fresh } : after?.packaging;
+  const differences = before && after && isObject(before.packaging) && isObject(afterPackaging) ? packagingDifferences(before.packaging, afterPackaging) : [];
   return { state: "ready", baseline, coverage: reviewChangesCoverage({ segments: diff.segments, reviewChanges: key.reviewChanges, packagingDifferences: differences }) };
 }
 
 /** A manifest whose snapshot is not recorded yet: checking, bounded from when this computer first saw that manifest (or now). */
 function waitOrTimeoutFor(key: ReviewChangesKey, inputs: ReviewChangesInputs, baseline: ReviewChangesBaseline): ReviewChangesState {
-  const sinceMs = (key.manifestSha256 ? inputs.firstSeenOfManifest(key.manifestSha256) : null) ?? inputs.now;
+  // BL-281 review: never unbounded -- a key without a manifest is bounded by its mp4's first sighting (the comparison's own clock).
+  const sinceMs = (key.manifestSha256 ? inputs.firstSeenOfManifest(key.manifestSha256) : key.videoSha256 ? inputs.firstSeenOfVideo(key.videoSha256) : null) ?? inputs.now;
   const untilMs = sinceMs + REVIEW_CHANGES_LIMITS.checkingMs;
   return inputs.now < untilMs ? { state: "checking", baseline, sinceMs, untilMs } : { state: "unavailable", reason: "check_timeout", baseline };
 }

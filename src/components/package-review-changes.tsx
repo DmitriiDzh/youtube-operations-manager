@@ -19,9 +19,10 @@ const MARK_KEYS: Record<ReviewChangeMark, UiTextKey> = {
   nothing_detected: "packageReviews.changes.mark.nothing_detected",
   uncommented: "packageReviews.changes.mark.uncommented",
   unchecked: "packageReviews.changes.mark.unchecked",
+  malformed: "packageReviews.changes.mark.malformed",
 };
 /** ✅ ❔ ⚠️, and a neutral dot where nothing was compared. */
-const MARK_SYMBOLS: Record<ReviewChangeMark, string> = { detected: "✅", nothing_detected: "❔", uncommented: "⚠️", unchecked: "•" };
+const MARK_SYMBOLS: Record<ReviewChangeMark, string> = { detected: "✅", nothing_detected: "❔", uncommented: "⚠️", unchecked: "•", malformed: "✎" };
 const AREA_KEYS: Record<string, UiTextKey> = {
   picture: "packageReviews.changes.area.picture",
   sound: "packageReviews.changes.area.sound",
@@ -111,7 +112,7 @@ function ChangeRow({ row, label, active, view, issueNames, onSeek }: { row: Revi
   return (
     <li data-change={row.id} data-mark={row.mark} className={`space-y-0.5 rounded-md px-1.5 py-1 ${active ? (missing ? "bg-red-500/10 ring-1 ring-red-500/40" : "bg-teal-500/10 ring-1 ring-teal-500/40") : "hover:bg-zinc-900"}`}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-        <span role="img" aria-label={t(MARK_KEYS[row.mark])} title={t(MARK_KEYS[row.mark])} className={`w-4 shrink-0 text-center text-xs ${row.mark === "unchecked" ? "text-zinc-500" : ""}`}>
+        <span role="img" aria-label={t(MARK_KEYS[row.mark])} title={t(MARK_KEYS[row.mark])} className={`w-4 shrink-0 text-center text-xs ${row.mark === "unchecked" ? "text-zinc-500" : row.mark === "malformed" ? "text-orange-300" : ""}`}>
           {MARK_SYMBOLS[row.mark]}
         </span>
         <span className={`flex h-5 min-w-5 shrink-0 items-center justify-center rounded-sm border-l-2 px-1 text-[11px] font-semibold tabular-nums ${missing ? "border-red-400 bg-red-950 text-red-100" : row.mark === "nothing_detected" ? "border-dashed border-teal-400/70 bg-zinc-900 text-teal-200" : "border-teal-400 bg-teal-950 text-teal-100"}`}>{label}</span>
@@ -121,10 +122,11 @@ function ChangeRow({ row, label, active, view, issueNames, onSeek }: { row: Revi
         <span className="text-[11px] text-zinc-400">{row.areas.map((a) => t(AREA_KEYS[a] ?? "packageReviews.changes.area.picture")).join(" · ")}</span>
       </div>
       <p className={`break-words pl-6 text-sm ${row.text ? "text-zinc-200" : "italic text-red-200"}`}>{row.text ?? t("packageReviews.changes.noComment")}</p>
-      {(row.mark === "nothing_detected" || found || removed > 0 || inserted > 0 || answers.length > 0) && (
+      {(row.mark === "nothing_detected" || row.mark === "malformed" || found || removed > 0 || inserted > 0 || answers.length > 0) && (
         <p className="pl-6 text-[11px] text-zinc-500">
           {[
             row.mark === "nothing_detected" ? t("packageReviews.changes.mark.nothing_detected") : null,
+            row.mark === "malformed" ? t("packageReviews.changes.malformedRow") : null,
             found ? t("packageReviews.changes.found", { list: found }) : null,
             removed > 0 ? t("packageReviews.changes.removed", { seconds: formatNumber(Math.round(removed * 10) / 10) }) : null,
             inserted > 0 ? t("packageReviews.changes.inserted", { seconds: formatNumber(Math.round(inserted * 10) / 10) }) : null,

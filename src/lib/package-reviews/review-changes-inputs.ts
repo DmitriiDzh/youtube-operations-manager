@@ -41,6 +41,8 @@ export function reviewChangesInputsOf(input: {
   fingerprints: readonly FingerprintRow[];
   diffs: readonly DiffRow[];
   observed: Map<string, number>;
+  /** BL-281 review: the current thumbnail hash of manifests read now (absent: the snapshot's). */
+  currentThumbnails?: ReadonlyMap<string, string | null>;
   formatVersion: number;
   maxAttempts: number;
   now: number;
@@ -77,6 +79,7 @@ export function reviewChangesInputsOf(input: {
       if (value?.status === "ok" && Array.isArray(value.segments) && value.segments.every(isStoredSegment)) return { status: "ok", segments: value.segments as DetectedSegment[] };
       return { status: "unavailable", reason: value?.status === "unavailable" && typeof value.reason === "string" ? value.reason : "compare_failed" };
     },
+    currentThumbnailSha256: (manifestSha256) => (input.currentThumbnails?.has(manifestSha256) ? input.currentThumbnails.get(manifestSha256)! : undefined),
     maxAttempts: input.maxAttempts,
     now,
   };

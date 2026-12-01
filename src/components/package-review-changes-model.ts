@@ -53,9 +53,9 @@ export function onlyChangesStep(current: number, windows: readonly ChangeWindow[
   return next ? { kind: "jump", to: next.start } : { kind: "end" };
 }
 
-/** The flag tone of a row: a detected change (and an entry nothing could be compared for), ❔ nothing detected, ⚠️ no comment. */
+/** The flag tone of a row: a detected change (and an entry nothing could be compared for), ❔ nothing detected or an entry with an error (dashed), ⚠️ no comment. */
 export function changeFlagTone(mark: ReviewChangeMark): "change" | "changeQuestion" | "changeMissing" {
-  return mark === "nothing_detected" ? "changeQuestion" : mark === "uncommented" ? "changeMissing" : "change";
+  return mark === "nothing_detected" || mark === "malformed" ? "changeQuestion" : mark === "uncommented" ? "changeMissing" : "change";
 }
 
 /** The state line above the list (one sentence the owner reads first). Null: nothing to say. */

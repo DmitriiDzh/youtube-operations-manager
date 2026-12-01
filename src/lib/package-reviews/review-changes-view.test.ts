@@ -102,3 +102,44 @@ test("AC-RC-30: packaging differences are untimed rows with the agent's comment 
     { field: "captions", mark: "nothing_detected", texts: ["Субтитры поправлены."], detail: null },
   ]);
 });
+
+// BL-281 review: the owner's screen reads the agent's entries LENIENTLY for display (plan §4) -- a malformed entry is still a row and
+// a flag, marked «запись с ошибкой», in both states; it covers nothing (strict read). Hand-stated cases: a line break in the text (shown
+// with a space), an unknown area next to a known one (the known one kept), a missing toSeconds (a point at fromSeconds).
+const MALFORMED = [
+  { fromSeconds: 10, toSeconds: 12, areas: ["picture"], text: "Первая строка\nвторая строка" },
+  { fromSeconds: 40, toSeconds: 41, areas: ["picture", "colour"], text: "Цвет неба." },
+  { fromSeconds: 70, areas: ["sound"], text: "Тише." },
+];
+
+test("a malformed entry shows as a row «запись с ошибкой» when the comparison is unavailable", () => {
+  const view = reviewChangesViewOf({ state: "unavailable", reason: "check_failed", baseline: null }, MALFORMED);
+  if (view?.state !== "unavailable") return assert.fail("unavailable");
+  assert.deepEqual(view.rows.map((r) => [r.id, r.fromSeconds, r.toSeconds, r.areas, r.text, r.mark]), [
+    ["e0", 10, 12, ["picture"], "Первая строка вторая строка", "malformed"],
+    ["e1", 40, 41, ["picture"], "Цвет неба.", "malformed"],
+    ["e2", 70, 70, ["sound"], "Тише.", "malformed"],
+  ]);
+  assert.equal(view.malformed, 3);
+});
+
+test("a malformed entry shows as a row «запись с ошибкой» in the ready state, over its detected band, and covers nothing", () => {
+  const entries = [...MALFORMED, timed(100, 102, ["picture"], "Кружка.")];
+  const view = reviewChangesViewOf(ready([pic(10.5, 11.5), pic(100.5, 101)], entries), entries);
+  if (view?.state !== "ready") return assert.fail("ready");
+  assert.deepEqual(view.rows.map((r) => [r.id, r.mark, r.bands]), [
+    ["e0", "malformed", [0]],
+    ["s0", "uncommented", [0]],
+    ["e1", "malformed", []],
+    ["e2", "malformed", []],
+    ["e3", "detected", [1]],
+  ]);
+  assert.equal(view.bands[0].covered, false, "a malformed entry never covers");
+});
+
+test("a packaging field named only by a malformed entry is «запись с ошибкой»", () => {
+  const entries = [{ areas: ["packaging"], fields: ["title", "colour"], text: "Заголовок." }];
+  const view = reviewChangesViewOf(ready([], entries), entries);
+  if (view?.state !== "ready") return assert.fail("ready");
+  assert.deepEqual(view.packaging, [{ field: "title", mark: "malformed", texts: ["Заголовок."], detail: null }]);
+});

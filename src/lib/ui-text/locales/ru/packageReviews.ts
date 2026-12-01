@@ -149,6 +149,8 @@ export const packageReviews: Record<keyof typeof en, string> = {
   "packageReviews.changes.mark.nothing_detected": "Программа здесь изменений не нашла",
   "packageReviews.changes.mark.uncommented": "Программа нашла здесь изменение, комментария агента нет",
   "packageReviews.changes.mark.unchecked": "Не проверено: сверка недоступна",
+  "packageReviews.changes.mark.malformed": "Запись с ошибкой: программа её не учитывает",
+  "packageReviews.changes.malformedRow": "запись с ошибкой (агент её исправит; она ничего не покрывает)",
   "packageReviews.changes.noComment": "Комментария агента нет",
   "packageReviews.changes.area.picture": "картинка",
   "packageReviews.changes.area.sound": "звук",

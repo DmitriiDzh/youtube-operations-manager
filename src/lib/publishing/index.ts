@@ -73,7 +73,7 @@ import { getQuotaLedgerSyncCore } from "@/lib/quota-ledger-sync";
 import { nextYoutubeQuotaReset, startOfYoutubeQuotaDay } from "@/lib/youtube-quota";
 import { assertDeviceAvailableForMutation } from "@/lib/device-mutation-gate";
 import { detectFfmpeg, probeMedia, type FfmpegTools } from "@/lib/ffmpeg-host";
-import { cachedForFile, statFileStamp } from "@/lib/file-fingerprint";
+import { cachedForFile, cachedSha256OfFile, statFileStamp } from "@/lib/file-fingerprint";
 import { resolveGoogleCredentials } from "@/lib/google-credentials";
 import { isPathInsideOrEqual, validateOperatorDirectoryPath } from "@/lib/local-path-validation";
 import { createWriteContextCore } from "@/lib/write-context";
@@ -231,6 +231,8 @@ const scanHolder = globalThis as typeof globalThis & { [key: symbol]: unknown };
 const FFMPEG_KEY = Symbol.for("ytom.publishing.ffmpeg");
 // BL-277: new value shape (duration and frame together), so a process still holding the older maps starts fresh.
 const PROBE_CACHE_KEY = Symbol.for("ytom.publishing.probeCache.v2");
+/** BL-281 review: hashes of package thumbnails by path and stamp (the changes check reads the current cover). */
+const THUMB_HASH_KEY = Symbol.for("ytom.publishing.reviewChangesThumbHashes");
 type ProbedVideo = { durationSeconds: number | null; frame: { width: number; height: number } | null };
 const NO_FFPROBE = Symbol("no_ffprobe");
 
@@ -297,7 +299,18 @@ export async function ownerReviewGateFor(channelId: string) {
  * rows cannot be read (never a hold).
  */
 export async function reviewChangesInputsFor(channelId: string, state: { required: boolean }) {
-  return state.required ? readReviewChangesInputs(channelId, { formatVersion: FINGERPRINT_FORMAT_VERSION, maxAttempts: FINGERPRINT_MAX_ATTEMPTS }) : null;
+  if (!state.required) return null;
+  // BL-281 review: the current side's thumbnail is hashed at read time, cached by the file stamp (one store per process).
+  const hashes = (scanHolder[THUMB_HASH_KEY] ??= new Map<string, string>()) as Map<string, string>;
+  const scan = createPackageScanCore();
+  return readReviewChangesInputs(channelId, {
+    formatVersion: FINGERPRINT_FORMAT_VERSION,
+    maxAttempts: FINGERPRINT_MAX_ATTEMPTS,
+    async thumbnailHash(relativePath) {
+      const file = await scan.resolvePackageFile(channelId, relativePath);
+      return file ? cachedSha256OfFile({ store: hashes, absolutePath: file.path }) : null;
+    },
+  });
 }
 
 /** BL-265 (ADR 0072 §6): package-reviews' tried keys in the publishing module's spelling. */

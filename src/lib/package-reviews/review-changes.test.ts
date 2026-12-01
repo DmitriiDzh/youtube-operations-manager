@@ -127,8 +127,11 @@ test("AC-RC-21: a long entry over a long real change (≥ 25 % of its range) cov
   const thin = covers([pic(100, 110)], [timed(80, 140.1, ["picture"])]);
   assert.equal(thin.entries[0].tight, false);
   assert.equal(thin.uncovered, 1);
-  // Exactly 30 s is tight whatever is detected.
-  assert.equal(covers([pic(100, 101)], [timed(90, 120, ["picture"])]).uncovered, 0);
+  // Changed requirement (BL-281 review, the coordinator's rule 2026-12-01, replacing "≤ 30 s is always tight"): an entry covers a
+  // segment when it is at most the segment's length + 10 s, or 25 % of it is detected. 30 s over a 1 s change: neither.
+  assert.equal(covers([pic(100, 101)], [timed(90, 120, ["picture"])]).uncovered, 1);
+  // 11 s over a 1 s change = 1 + 10: covered.
+  assert.equal(covers([pic(100, 101)], [timed(95, 106, ["picture"])]).uncovered, 0);
   // 40 s with exactly 10 s detected = 25 %: tight.
   assert.equal(covers([pic(100, 110)], [timed(90, 130, ["picture"])]).uncovered, 0);
 });
@@ -233,7 +236,7 @@ type World = {
 const inputs = (w: World): ReviewChangesInputs => ({
   sourceOf: (m) => {
     const s = w.sources?.[m];
-    return s ? { videoSha256: s.videoSha256, packaging: s.packaging ?? packaging, firstSeenAtMs: s.firstSeenAtMs ?? NOW - 3_600_000 } : null;
+    return s ? { videoSha256: s.videoSha256, packaging: "packaging" in s ? s.packaging : packaging, firstSeenAtMs: s.firstSeenAtMs ?? NOW - 3_600_000 } : null;
   },
   firstSeenOfVideo: (v) => w.firstSeen?.[v] ?? null,
   firstSeenOfManifest: (m) => w.firstSeen?.[`m:${m}`] ?? null,
@@ -411,4 +414,68 @@ test("stage 3: the plan package's counts -- uncommented / covered with segments 
   assert.equal(reviewChangesSummaryOf({ state: "first_review" }), null);
   assert.equal(reviewChangesSummaryOf({ state: "same_media" }), null);
   assert.equal(reviewChangesSummaryOf({ state: "not_required" }), null);
+});
+
+
+// BL-281 review (the coordinator's rule, 2026-12-01): an entry covers a segment only if it overlaps it (±1 s), its area fits, and
+// EITHER it is at most the segment's length + 10 s OR at least 25 % of its own range is detected change. Hand-stated cases below.
+test("tiling: 31 tiles of 30 s over a 927 s video with five 1 s changes cover none of them", () => {
+  const segments = [pic(100, 101), pic(250, 251), pic(400, 401), pic(600, 601), pic(800, 801)];
+  const tiles = Array.from({ length: 31 }, (_, i) => timed(i * 30, Math.min(927, i * 30 + 30), ["picture"], `Правка ${i + 1}.`));
+  const c = covers(segments, tiles);
+  assert.equal(c.uncovered, 5);
+  assert.ok(c.segments.every((s) => !s.covered));
+});
+
+test("tiling on a Short: two 30 s tiles over 1 s changes are rejected; entries hugging the changes pass", () => {
+  const segments = [pic(10, 11), pic(40, 41)];
+  assert.equal(covers(segments, [timed(0, 30, ["picture"], "Первая половина."), timed(30, 60, ["picture"], "Вторая половина.")]).uncovered, 2);
+  assert.equal(covers(segments, [timed(9.5, 11.5, ["picture"], "Кружка."), timed(40, 41, ["picture"], "Тень.")]).uncovered, 0);
+});
+
+test("honest tight entries still pass: 0:34–0:52 over 0:34.2–0:52.4; 5:00–5:02 over a 1 s change; a point entry on a cut", () => {
+  assert.equal(covers([pic(34.2, 52.4)], [timed(34, 52, ["picture"], "Персонаж А.")]).uncovered, 0);
+  assert.equal(covers([pic(300.5, 301.5)], [timed(300, 302, ["picture"], "Небо.")]).uncovered, 0);
+  assert.equal(covers([cut(503, 4)], [timed(503, 503, ["timing"], "Пауза.")]).uncovered, 0);
+});
+
+test("a large real rework under one long entry passes by the 25 % rule (accepted residual risk, RISK-164)", () => {
+  assert.equal(covers([pic(485, 860)], [timed(480, 870, ["picture"], "Объяснения на простом фоне.")]).uncovered, 0);
+});
+
+test("the same text on several entries is named for the agent (text_repeated) and changes no coverage", () => {
+  const c = covers([pic(10, 11)], [timed(9.5, 11.5, ["picture"], "Поправил."), timed(200, 201, ["picture"], " поправил. "), timed(300, 301, ["sound"], "Другое.")]);
+  assert.deepEqual(c.entries.map((e) => [e.valid, e.problems]), [[true, ["text_repeated"]], [true, ["text_repeated"]], [true, []]]);
+  assert.equal(c.uncovered, 0);
+});
+
+// BL-281 review: «checking» never lasts without a bound -- a key without a manifest (no snapshot can ever be recorded for it) waits at
+// most 60 minutes from its mp4's first sighting, then «сверка недоступна» (check_timeout), never a hold.
+test("a key without a manifest is bounded by its mp4's first sighting: checking, then check_timeout", () => {
+  const state = gateState([returnedOld]);
+  const k = key({ manifestSha256: null });
+  const early = reviewChangesStateOf(state, k, inputs(compared([pic(1, 5)], { firstSeen: { [NEW]: NOW - 10 * 60_000 } })));
+  assert.deepEqual(early, { state: "checking", baseline: { manifestSha256: SHA("1"), videoSha256: OLD, decision: "returned", decidedAt: returnedOld.at }, sinceMs: NOW - 10 * 60_000, untilMs: NOW + 50 * 60_000 });
+  const late = reviewChangesStateOf(state, k, inputs(compared([pic(1, 5)], { firstSeen: { [NEW]: NOW - 61 * 60_000 } })));
+  assert.deepEqual(late, { state: "unavailable", reason: "check_timeout", baseline: { manifestSha256: SHA("1"), videoSha256: OLD, decision: "returned", decidedAt: returnedOld.at } });
+});
+
+// BL-281 review: the current side's thumbnail is the cover as it is NOW -- a cover overwritten after the manifest (same manifest, new
+// bytes) is a packaging difference; the baseline keeps its first-sight snapshot; an unknown current hash is no difference.
+test("a thumbnail overwritten after the manifest is listed; the baseline keeps its first-sight snapshot", () => {
+  const state = gateState([returnedOld]);
+  const fresh = (hash: string | null | undefined) => ({ ...inputs(compared([])), currentThumbnailSha256: (m: string) => (m === SHA("2") ? hash : undefined) });
+  const changed = reviewChangesStateOf(state, key(), fresh(SHA("u")));
+  assert.equal(changed.state, "ready");
+  assert.deepEqual(changed.state === "ready" && changed.coverage.packaging.map((p) => p.field), ["thumbnail"]);
+  const same = reviewChangesStateOf(state, key(), fresh(undefined));
+  assert.deepEqual(same.state === "ready" && same.coverage.packaging, []);
+  const unknown = reviewChangesStateOf(state, key(), fresh(null));
+  assert.deepEqual(unknown.state === "ready" && unknown.coverage.packaging, [], "an unknown hash on either side is no difference");
+});
+
+test("a snapshot whose packaging could not be read is no difference (never a false hold)", () => {
+  const w = compared([], { sources: { [SHA("1")]: { videoSha256: OLD, packaging: null }, [SHA("2")]: { videoSha256: NEW } } });
+  const s = reviewChangesStateOf(gateState([returnedOld]), key(), inputs(w));
+  assert.deepEqual(s.state === "ready" && s.coverage.packaging, []);
 });
