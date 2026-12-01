@@ -141,7 +141,12 @@ function trafficByFormat<R extends { videoId: string; trafficSourceType: number 
   for (const bucket of CONTENT_FORMAT_BUCKETS) {
     const group = groups.get(bucket)!;
     const byCode = new Map<number, R[]>();
-    for (const row of group) byCode.set(row.trafficSourceType, [...(byCode.get(row.trafficSourceType) ?? []), row]);
+    // Review (BL-282): pushed in place, like getReportingTrafficSources -- copying the group per row was quadratic (~600k rows a year on WWE).
+    for (const row of group) {
+      const codeRows = byCode.get(row.trafficSourceType);
+      if (codeRows) codeRows.push(row);
+      else byCode.set(row.trafficSourceType, [row]);
+    }
     byFormat[bucket] = {
       ...summed(group),
       totals: [...byCode.entries()]

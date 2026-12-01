@@ -16,7 +16,9 @@ const LABELS = new Map<string, "shorts" | "live" | "regular" | null>([
 ]);
 const IN = { credentialRef: { userId: "u1" }, channelId: "UC_X", startDate: "2026-10-10", endDate: "2026-10-11" };
 
-function setup(opts: { labels?: boolean | "throws" | Map<string, "shorts" | "live" | "regular" | null> } = {}) {
+type TrafficRow = { date: string; videoId: string; trafficSourceType: number; views: number; engagedViews: number; watchTimeMinutes: number };
+
+function setup(opts: { labels?: boolean | "throws" | Map<string, "shorts" | "live" | "regular" | null>; trafficRows?: TrafficRow[] } = {}) {
   const deps = {
     authResolver: { resolve: async () => ({ credentialRef: { userId: "u1" }, accessToken: "t", scopeSet: new Set<string>() }) },
     reportingApi: {} as ReachReportsDependencies["reportingApi"],
@@ -40,6 +42,7 @@ function setup(opts: { labels?: boolean | "throws" | Map<string, "shorts" | "liv
     } as unknown as ReachReportsDependencies["store"],
     trafficSourceStore: {
       async listDaily() {
+        if (opts.trafficRows) return opts.trafficRows;
         return [
           { date: "2026-10-10", videoId: "X", trafficSourceType: 5, views: 10, engagedViews: 10, watchTimeMinutes: 1 },
           { date: "2026-10-10", videoId: "R", trafficSourceType: 5, views: 7, engagedViews: 7, watchTimeMinutes: 4 },
@@ -157,4 +160,26 @@ test("review: a failed label read under a filter -> content_format_unavailable; 
   const result = await setup({ labels: "throws" }).getChannelReach(IN);
   assert.equal(result.byFormat, undefined);
   assert.equal(result.totals.impressions, 200);
+});
+
+// Review of stage 2 (should-fix 1): the per-format split runs on every Content-tab open over a year of rows (about 600k on WWE), so it
+// must stay linear. 300k rows of one Shorts video under one traffic source: the bucket holds exactly 300k views, and the split answers
+// well inside a page load (a per-row copy of the group made this take minutes).
+test("review: the traffic split by format stays linear -- 300k rows of one source sum exactly and answer within a few seconds", async () => {
+  const rows: TrafficRow[] = Array.from({ length: 300_000 }, (_, i) => ({
+    date: "2026-10-10",
+    videoId: "X",
+    trafficSourceType: 24,
+    views: 1,
+    engagedViews: 1,
+    watchTimeMinutes: i % 2,
+  }));
+  const started = Date.now();
+  const result = await setup({ trafficRows: rows }).getReportingTrafficSources(IN);
+  const elapsed = Date.now() - started;
+  assert.equal(result.byFormat!.shorts.views, 300_000);
+  assert.equal(result.byFormat!.shorts.totals.length, 1);
+  assert.equal(result.byFormat!.shorts.totals[0].views, 300_000);
+  assert.equal(result.byFormat!.regular.views, null);
+  assert.ok(elapsed < 5_000, `took ${elapsed} ms`);
 });
