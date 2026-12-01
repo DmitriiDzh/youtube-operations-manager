@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { FileStamp } from "@/lib/file-fingerprint";
-import { COMPARES_PER_TICK, createFingerprintJob, fingerprintFileName, MAX_ATTEMPTS, PRUNE_AFTER_MS, PRUNE_EVERY_MS, RETRY_AFTER_MS, type FingerprintIndexRow, type FingerprintJobDeps, type JobPackage, type StoredDiff } from "./review-changes";
+import { COMPARES_PER_TICK, createFingerprintJob, fingerprintFileName, LOCK_STALE_MS, MAX_ATTEMPTS, PRUNE_AFTER_MS, PRUNE_EVERY_MS, readLockFile, RETRY_AFTER_MS, SOURCE_TOUCH_EVERY_MS, type FingerprintIndexRow, type FingerprintJobDeps, type JobPackage, type StoredDiff } from "./review-changes";
 
 // BL-281 stage 1: the background fingerprint job against REVIEW_CHANGES_PLAN.md §2.1/§5.2 and AC-RC-16, AC-RC-31 (the "never
 // fingerprinted" half), AC-RC-36. Fake ports (channels, gate, scan, index, file stamps, hash, extraction); real files in a temp folder.
@@ -497,5 +497,90 @@ test("pruning never runs after an incomplete pass (a channel unreadable here, or
     } finally {
       await h.cleanup();
     }
+  }
+});
+
+// ---- BL-281 review fixes ----------------------------------------------------------------------------------------------------------
+
+test("an environment fault (the worker cannot run here) is stored as compare_failed at once and logged once as an error", async () => {
+  const logged: string[] = [];
+  let calls = 0;
+  const broken = comparing({ compare: async () => { calls++; throw Object.assign(new Error("missing compare-worker.mjs"), { code: "environment" }); } });
+  const h = await harness(broken.w, { extra: { ...broken.extra, log: (event) => void logged.push(event) } });
+  try {
+    h.rows.set(SHA("a"), readyRow(SHA("a")));
+    await h.job.tick();
+    assert.deepEqual(broken.diffs.get(`${SHA("a")}>${SHA("b")}`), { status: "unavailable", reason: "compare_failed" });
+    assert.equal(calls, 1);
+    await h.job.tick();
+    assert.equal(calls, 1, "stored: not compared again");
+    assert.deepEqual(logged.filter((e) => e === "review_changes.compare_environment_fault"), ["review_changes.compare_environment_fault"]);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("the lock file names the pid, the process start and when it was taken; a lock older than LOCK_STALE_MS is taken over; `locked` is logged once", async () => {
+  const logged: string[] = [];
+  const h = await harness(world(), { isAlive: () => true, extra: { processStartedAt: 1_000, log: (event) => void logged.push(event) } });
+  try {
+    // A live owner's fresh lock: skipped twice, logged once.
+    await writeFile(path.join(h.dir, ".extracting"), JSON.stringify({ pid: 777, startedAt: 5, lockedAt: NOW - 60_000 }));
+    assert.equal((await h.job.tick()).kind, "skipped");
+    assert.equal((await h.job.tick()).kind, "skipped");
+    assert.deepEqual(logged.filter((e) => e === "review_changes.fingerprint.locked"), ["review_changes.fingerprint.locked"]);
+    // The same pid alive, but the lock is older than any extraction: stale (a reused pid) -- taken over.
+    h.advance(LOCK_STALE_MS + 1);
+    await writeFile(path.join(h.dir, ".extracting"), JSON.stringify({ pid: 777, startedAt: 5, lockedAt: NOW }));
+    assert.deepEqual(await h.job.tick(), { kind: "ready", videoSha256: SHA("a") });
+    assert.deepEqual(readLockFile(JSON.stringify({ pid: 4242, startedAt: 1_000, lockedAt: NOW })), { pid: 4242, startedAt: 1_000, lockedAt: NOW });
+    assert.deepEqual(readLockFile("777"), { pid: 777, startedAt: null, lockedAt: null }, "an older build's bare pid");
+    assert.deepEqual(readLockFile("junk"), { pid: null, startedAt: null, lockedAt: null });
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("a lock written by this process carries its pid, start time and the time it was taken", async () => {
+  let seen = "";
+  const h = await harness(world(), {
+    extra: {
+      processStartedAt: 1_000,
+      extract: async ({ outPath }) => {
+        seen = await readFile(path.join(path.dirname(outPath), ".extracting"), "utf8");
+        await writeFile(outPath, "fp");
+        return { durationSeconds: 60, frameRate: 30, bytes: 2 };
+      },
+    },
+  });
+  try {
+    await h.job.tick();
+    assert.deepEqual(JSON.parse(seen), { pid: 4242, startedAt: 1_000, lockedAt: NOW });
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("a manifest snapshot is written when first seen in this process, when it changes, and otherwise at most hourly", async () => {
+  const writes: string[] = [];
+  const w = world();
+  const h = await harness(w, {
+    extra: {
+      index: { get: async () => [], put: async () => undefined, touch: async () => undefined, requeueRunning: async () => 0, recordSource: async (row) => void writes.push(row.packagingJson) },
+      extract: async ({ outPath }) => (await writeFile(outPath, "fp"), { durationSeconds: 60, frameRate: 30, bytes: 2 }),
+    },
+  });
+  try {
+    await h.job.tick();
+    await h.job.tick();
+    assert.equal(writes.length, 1, "unchanged within the hour: written once");
+    w.packages.UC1 = [pkg("V31", SHA("a"), { packaging: { title: "Title V31 (new)", tags: ["a"] } })];
+    await h.job.tick();
+    assert.equal(writes.length, 2, "the snapshot changed: written");
+    h.advance(SOURCE_TOUCH_EVERY_MS);
+    await h.job.tick();
+    assert.equal(writes.length, 3, "an hour later: its last sighting written again");
+  } finally {
+    await h.cleanup();
   }
 });

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ScannedPackage } from "@/lib/publishing";
-import { jobPackagesOf } from "./review-changes-production";
+import { jobPackagesFromScan, jobPackagesOf } from "./review-changes-production";
 
 // BL-281 stage 1 (REVIEW_CHANGES_PLAN.md §2.3, §5.2): the scan's packages as the fingerprint job takes them -- the stated mp4
 // (sha256, size), whether uploaded, and the packaging snapshot (title, description, tags, translations, thumbnail, caption hashes).
@@ -61,4 +61,28 @@ test("AC-RC-32: the wake-file writer reads nothing of the review changes", async
     if (/reviewChanges|review-changes|media-fingerprints|review_change|ReviewChanges/.test(text)) offenders.push(path.relative(root, file));
   }
   assert.deepEqual(offenders, []);
+});
+
+
+// BL-281 review: a channel with no workspace folder on this computer is an empty, fully read channel (the pruning still runs); a
+// workspace that cannot be read right now leaves the pass incomplete (null); uploaded packages are never resolved or hashed.
+test("jobPackagesFromScan: no_workspace is an empty complete channel, workspace_unavailable is incomplete", async () => {
+  const ports = { resolve: async () => assert.fail("nothing to resolve"), hash: async () => assert.fail("nothing to hash") };
+  assert.deepEqual(await jobPackagesFromScan({ status: "no_workspace" }, ports), []);
+  assert.equal(await jobPackagesFromScan({ status: "workspace_unavailable", reason: "offline" }, ports), null);
+});
+
+test("jobPackagesFromScan: an uploaded package is never resolved or hashed; a waiting one gets its path and thumbnail hash", async () => {
+  const asked: string[] = [];
+  const uploaded = scanned({ manifestSha256: "u".repeat(64), folder: "04 Videos/12 December/1130 V39", thumbnailPath: "04 Videos/12 December/1130 V39/V39.jpg", youtube: { videoId: "v", privacyStatus: "private", publishAt: null } } as Partial<ScannedPackage>);
+  const result = { status: "ok", packages: [scanned(), uploaded] } as unknown as Parameters<typeof jobPackagesFromScan>[0];
+  const out = await jobPackagesFromScan(result, {
+    resolve: async (rel) => (asked.push(rel), `/ws/${rel}`),
+    hash: async (abs) => (abs.endsWith(".jpg") ? "d".repeat(64) : assert.fail("only the thumbnail is hashed here")),
+  });
+  assert.ok(asked.every((rel) => rel.includes("1201 V40")), "nothing of the uploaded package is resolved");
+  assert.equal(out?.[0].videoPath, "/ws/04 Videos/12 December/1201 V40/V40.mp4");
+  assert.equal(out?.[0].packaging.thumbnailSha256, "d".repeat(64));
+  assert.equal(out?.[1].uploaded, true);
+  assert.equal(out?.[1].videoPath, null);
 });

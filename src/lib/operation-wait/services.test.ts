@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { WAIT_POLL_MS } from "./contracts";
 import test from "node:test";
 import { isDomainError } from "@/lib/shared-domain";
 import { clampTimeoutSeconds, createOperationWait, exitCodeFor, WaitNotFoundError, type WaitObservation, type WaitPort, type WaitTarget } from "./index";
@@ -167,4 +168,9 @@ test("exit codes (plan §3.3): 0 succeeded; 1 failed, partly_failed, cancelled, 
   for (const outcome of ["failed", "partly_failed", "cancelled", "rejected", "changes_requested", "expired"] as const) assert.equal(exitCodeFor(outcome), 1, outcome);
   for (const outcome of ["still_running", "blocked", "not_in_review", "restarting", "server_stopping"] as const) assert.equal(exitCodeFor(outcome), 2, outcome);
   assert.equal(exitCodeFor(null), 2);
+});
+
+// BL-281 review (load): a `review_changes` wait scans the channel's package folders on every read -- it reads every 30 s.
+test("the review_changes target is read every 30 s", () => {
+  assert.equal(WAIT_POLL_MS.review_changes, 30_000);
 });

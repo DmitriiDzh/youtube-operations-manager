@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import * as nodeModule from "node:module";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import type { CompareResult } from "./contracts";
@@ -8,7 +10,8 @@ import type { CompareResult } from "./contracts";
 
 export type FingerprintFilePair = { oldPath: string; newPath: string; oldSha256: string; newSha256: string };
 
-export type CompareOffThreadErrorCode = "timeout" | "aborted" | "worker_failed" | "sha_mismatch" | "unreadable";
+/** `environment`: this computer cannot run the worker at all (its sources missing, a Node without type stripping or registerHooks). */
+export type CompareOffThreadErrorCode = "timeout" | "aborted" | "worker_failed" | "sha_mismatch" | "unreadable" | "environment";
 
 export class CompareOffThreadError extends Error {
   readonly code: CompareOffThreadErrorCode;
@@ -25,10 +28,25 @@ export const COMPARE_TIMEOUT_MS = 120_000;
 /** The worker's entry in the repository the server runs from (its working folder, like the encoder helper's `src/` script). */
 export const COMPARE_WORKER_SCRIPT = path.join("src", "lib", "media-fingerprints", "compare-worker.mjs");
 
+/**
+ * BL-281 review: what keeps this computer from running the comparison worker at all, else null -- the worker's entry and the sources
+ * it loads missing from the server's working folder, or a Node without type stripping or `module.registerHooks`. Permanent for the
+ * process (the job stores `compare_failed` and logs it once, never holding a package for it).
+ */
+export function compareEnvironmentProblem(workerScript: string, runtime: { typescript: unknown; registerHooks: unknown } = { typescript: (process.features as { typescript?: unknown }).typescript, registerHooks: (nodeModule as { registerHooks?: unknown }).registerHooks }): string | null {
+  const dir = path.dirname(workerScript);
+  for (const file of [workerScript, path.join(dir, "compare-worker.ts"), path.join(dir, "compare.ts"), path.join(dir, "file-format.ts"), path.join(dir, "contracts.ts")]) if (!existsSync(file)) return `missing ${path.basename(file)}`;
+  if (!runtime.typescript) return "node_without_type_stripping";
+  if (typeof runtime.registerHooks !== "function") return "node_without_register_hooks";
+  return null;
+}
+
 export function compareFingerprintFiles(pair: FingerprintFilePair, options: { signal?: AbortSignal; timeoutMs?: number; workerScript?: string } = {}): Promise<CompareResult> {
   return new Promise((resolve, reject) => {
     if (options.signal?.aborted) return reject(new CompareOffThreadError("aborted", "aborted"));
     const script = options.workerScript ?? path.join(/* turbopackIgnore: true */ process.cwd(), COMPARE_WORKER_SCRIPT);
+    const problem = compareEnvironmentProblem(script);
+    if (problem) return reject(new CompareOffThreadError(`the comparison worker cannot run on this computer: ${problem}`, "environment"));
     // No inherited flags (the test runner's TypeScript loader included): the worker runs exactly as it does in the server.
     const worker = new Worker(script, { workerData: pair, execArgv: [] });
     let settled = false;

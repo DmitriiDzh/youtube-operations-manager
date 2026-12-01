@@ -723,6 +723,14 @@ flags the error as not sent; the mark keeps the retry count, so a failing insert
 - **Stage 3 -- plan counts.** `publishing-plan-progress`'s `mediaReviewReaderOf` reads the recorded rows once per channel
   (publishing `reviewChangesInputsFor`, the gate's own read) and gives each not-uploaded package package-reviews'
   `reviewChangesSummaryOf`; the counts are presentation only and stay out of the slot fingerprint.
+- **Review fixes (2026-12-01).** Display reads leniently with the strict index (`lenientReviewChangesIndexed`), coverage strictly;
+  the tight rule is per entry and segment (`entryTightFor`: length ≤ segment + 10 s, or ≥ 25 % detected); the current thumbnail
+  is an input read at gate time (`currentThumbnailSha256`, publishing's `reviewChangesInputsFor` hashes it by file stamp, the one
+  read every consumer shares); the gate's reads are narrowed (`listMediaFingerprintSourceKeys`, `listReviewChangeDiffsForNew`,
+  packaging by manifest); `jobPackagesFromScan` is the job's scan read (no workspace = empty and complete); the lock file carries
+  pid, start and lock time with a 4 h stale bound; `compareEnvironmentProblem` turns a computer that cannot run the worker into a
+  stored `compare_failed` (logged once). The worker's entry and sources ship with `src/` (the snapshot copies all of `src/`; the
+  server runs from its working folder).
 - **Stage 4 -- the owner's screen.** package-reviews' `view()` computes each listed package's changes state once (the same state the
   hold uses) and turns it into display data with the pure `reviewChangesViewOf` (`review-changes-view.ts`): rows keyed by the strict
   read's index (`e<n>`) so they line up with the coverage's `coveredBy`; ✅ / ❔ only where a comparison exists (`unavailable` rows

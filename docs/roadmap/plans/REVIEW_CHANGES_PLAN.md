@@ -451,7 +451,7 @@ Added in stage 1 (from the stage 0 risks, §9):
 - **Built:** one read-only core `src/composition/review-changes-check.ts` (`createReviewChangesCheck`; production wiring
   `createProductionReviewChangesCheck` in `review-changes-production.ts`) behind `factory_review_changes_check`,
   `agent_review_changes_check` (the same tool over channel-pinned deps; capability `channel_production.check_review_changes`) and
-  `producer_review_changes_check`; the wait target `review_changes` (id = the video code, `channelId` required, read every 15 s) for
+  `producer_review_changes_check`; the wait target `review_changes` (id = the video code, `channelId` required, read every ~~15~~ 30 s -- BL-281 review) for
   `factory_wait` / `agent_wait` / `producer_wait`; the plan packages' `reviewChanges` counts (`reviewChangesSummaryOf` in
   package-reviews, read once per channel by `publishing-plan-progress` through publishing's `reviewChangesInputsFor`); the error
   code `review_changes_video_not_found`; Factory 1.58.0, Agent 4.33.0, Producer 1.41.0 (renumbered after BL-282); contract in `docs/interfaces.md` (tools,

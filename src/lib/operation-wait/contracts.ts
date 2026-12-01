@@ -60,8 +60,8 @@ export const WAIT_POLL_MS: Readonly<Record<WaitTarget, number>> = Object.freeze(
   storyboard_review: 15_000,
   storyboard_render: 15_000,
   restart: 5_000,
-  // A scan of the channel's package folders and a stat of the mp4 (its hash is kept by its file stamp).
-  review_changes: 15_000,
+  // A scan of the channel's package folders and a stat of the mp4 (its hash is kept by its file stamp); every 30 s (BL-281 review, load).
+  review_changes: 30_000,
 });
 
 /** Failed reads in a row before a wait answers `target_unavailable` (one failure is retried at the next poll). */

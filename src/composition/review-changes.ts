@@ -37,6 +37,13 @@ export const RETRY_AFTER_MS = 30 * 60_000;
 export const COMPARES_PER_TICK = 5;
 export const PRUNE_EVERY_MS = 6 * 3600_000;
 export const PRUNE_AFTER_MS = 30 * 86_400_000;
+/**
+ * BL-281 review: a lock older than this is stale whatever its pid says (a reused pid): longer than any extraction runs (its time limit
+ * is 15 min + the video's length) for videos up to about 3.5 hours.
+ */
+export const LOCK_STALE_MS = 4 * 3600_000;
+/** BL-281 review (load): an unchanged manifest snapshot is written again at most this often (its `last_seen_at` for the pruning). */
+export const SOURCE_TOUCH_EVERY_MS = 3600_000;
 
 /** A package as the job needs it (from the publishing scan). */
 export type JobPackage = {
@@ -91,6 +98,8 @@ export type FingerprintJobDeps = {
   now(): number;
   /** This process's id (the lock file's owner). */
   pid?: number;
+  /** When this process started (written to the lock file with the pid, to tell a reused pid apart in a diagnosis). */
+  processStartedAt?: number;
   /** Whether a process id is alive (the lock file of a dead process is taken over). */
   isAlive?(pid: number): boolean;
   log?(event: string, context: Record<string, unknown>): void;
@@ -141,6 +150,10 @@ export function createFingerprintJob(deps: FingerprintJobDeps) {
   const log = deps.log ?? (() => undefined);
   // A comparison that crashed, timed out or could not read a file, by sha pair: tried at most MAX_ATTEMPTS times in this process.
   const compareFailures = new Map<string, number>();
+  // BL-281 review: what was written to the snapshot rows in this process (by channel and manifest): the snapshot and when.
+  const recorded = new Map<string, { snapshot: string; at: number }>();
+  let lockedLogged = false;
+  let environmentLogged = false;
   let lastPruneAt = Number.NEGATIVE_INFINITY;
 
   const needsWork = (row: FingerprintIndexRow | null, now: number): boolean => {
@@ -168,8 +181,15 @@ export function createFingerprintJob(deps: FingerprintJobDeps) {
           (p): p is Candidate["pkg"] => !p.uploaded && p.videoPath !== null && typeof p.videoSha256 === "string" && HEX64.test(p.videoSha256) && typeof p.sizeBytes === "number" && p.sizeBytes > 0
         );
         const at = new Date(now);
-        for (const p of eligible)
-          await deps.index.recordSource({ channelId, manifestSha256: p.manifestSha256, videoCode: p.video, videoSha256: p.videoSha256, sizeBytes: p.sizeBytes, packagingJson: JSON.stringify(p.packaging), firstSeenAt: at, lastSeenAt: at });
+        for (const p of eligible) {
+          // Written when new to this process, when its snapshot changed, or at most hourly (its last sighting, for the pruning).
+          const snapshot = JSON.stringify(p.packaging);
+          const key = `${channelId}\n${p.manifestSha256}`;
+          const last = recorded.get(key);
+          if (last && last.snapshot === snapshot && now - last.at < SOURCE_TOUCH_EVERY_MS) continue;
+          await deps.index.recordSource({ channelId, manifestSha256: p.manifestSha256, videoCode: p.video, videoSha256: p.videoSha256, sizeBytes: p.sizeBytes, packagingJson: snapshot, firstSeenAt: at, lastSeenAt: at });
+          recorded.set(key, { snapshot, at: now });
+        }
         const shas = [...new Set(eligible.map((p) => p.videoSha256))];
         await deps.index.touch(shas, at);
         const rows = new Map((await deps.index.get(shas)).map((r) => [r.videoSha256, r]));
@@ -237,8 +257,17 @@ export function createFingerprintJob(deps: FingerprintJobDeps) {
         // few times in this process and then left to the hold's time bound (a restart tries again).
         const failures = (compareFailures.get(key) ?? 0) + 1;
         compareFailures.set(key, failures);
-        log("review_changes.compare_failed", { oldSha256: pair.oldSha256, newSha256: pair.newSha256, code, failures });
+        if (code !== "environment") log("review_changes.compare_failed", { oldSha256: pair.oldSha256, newSha256: pair.newSha256, code, failures });
         if (code === "sha_mismatch") result = { status: "unavailable", reason: "compare_failed" };
+        // BL-281 review: this computer cannot run the comparison at all (an environment fault, permanent for the process): told once as
+        // an error, and stored as compare_failed so no package waits out the 60-minute bound in every process for it.
+        if (code === "environment") {
+          result = { status: "unavailable", reason: "compare_failed" };
+          if (!environmentLogged) {
+            environmentLogged = true;
+            log("review_changes.compare_environment_fault", { message: error instanceof Error ? error.message : String(error) });
+          }
+        }
       } finally {
         running = null;
       }
@@ -281,21 +310,33 @@ export function createFingerprintJob(deps: FingerprintJobDeps) {
     if (stale.length > 0) log("review_changes.pruned", { fingerprints: stale.length });
   }
 
-  /** The lock file `.extracting` holds the running process's id; a dead owner's lock is taken over. */
+  /**
+   * The lock file `.extracting` holds the running process's id, its start time and when it was taken (JSON; an older build's file is
+   * the bare pid). It is taken over when its owner is dead, or when it is older than `LOCK_STALE_MS` (a reused pid would otherwise keep
+   * it forever). A lock held by another live process is logged once until this process gets the lock.
+   */
   async function takeLock(): Promise<boolean> {
     const lock = path.join(deps.dir, ".extracting");
     const pid = deps.pid ?? process.pid;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const handle = await open(lock, "wx");
-        await handle.writeFile(String(pid));
+        await handle.writeFile(JSON.stringify({ pid, startedAt: deps.processStartedAt ?? Math.round(Date.now() - process.uptime() * 1000), lockedAt: deps.now() }));
         await handle.close();
+        lockedLogged = false;
         return true;
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        const owner = Number((await readFile(lock, "utf8").catch(() => "")).trim());
-        const alive = Number.isSafeInteger(owner) && owner > 0 && owner !== pid && (deps.isAlive ?? defaultIsAlive)(owner);
-        if (alive) return false;
+        const owner = readLockFile(await readFile(lock, "utf8").catch(() => ""));
+        const fresh = owner.lockedAt === null || deps.now() - owner.lockedAt < LOCK_STALE_MS;
+        const alive = owner.pid !== null && owner.pid !== pid && fresh && (deps.isAlive ?? defaultIsAlive)(owner.pid);
+        if (alive) {
+          if (!lockedLogged) {
+            lockedLogged = true;
+            log("review_changes.fingerprint.locked", { owner: owner.pid, lockedAt: owner.lockedAt });
+          }
+          return false;
+        }
         await rm(lock, { force: true });
       }
     }
@@ -432,6 +473,22 @@ export function createFingerprintJob(deps: FingerprintJobDeps) {
     },
     isRunning: () => busy,
   };
+}
+
+/** The lock file's owner: `{ pid, startedAt, lockedAt }` (JSON), or an older build's bare pid. */
+export function readLockFile(text: string): { pid: number | null; startedAt: number | null; lockedAt: number | null } {
+  const num = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v > 0 ? v : null);
+  try {
+    const value = JSON.parse(text) as unknown;
+    if (typeof value === "number") return { pid: num(value), startedAt: null, lockedAt: null };
+    if (value && typeof value === "object") {
+      const v = value as { pid?: unknown; startedAt?: unknown; lockedAt?: unknown };
+      return { pid: num(v.pid), startedAt: num(v.startedAt), lockedAt: num(v.lockedAt) };
+    }
+  } catch {
+    // not JSON
+  }
+  return { pid: null, startedAt: null, lockedAt: null };
 }
 
 function defaultIsAlive(pid: number): boolean {

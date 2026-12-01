@@ -17,7 +17,7 @@ import { compareFingerprintFiles, extractFingerprint, FINGERPRINT_FORMAT_VERSION
 import { reviewChangesBaselineOf } from "@/lib/package-reviews";
 import { invalidatePlanPackages } from "@/lib/publishing-plan-progress";
 import { getProductionAppPaths } from "@/lib/platform-paths/runtime";
-import { createPackageScanCore, ownerReviewStateFor, reviewChangesInputsFor, type ScannedPackage } from "@/lib/publishing";
+import { createPackageScanCore, ownerReviewStateFor, reviewChangesInputsFor, type PackageScanResult, type ScannedPackage } from "@/lib/publishing";
 import { createDefaultLogger } from "@/lib/shared-logger";
 import { createFingerprintJob, type FingerprintIndexRow, type JobPackage } from "./review-changes";
 import { createReviewChangesCheck, type CheckPackage, type ReviewChangesCheck } from "./review-changes-check";
@@ -57,6 +57,32 @@ export function jobPackagesOf(packages: readonly ScannedPackage[], resolve: (rel
   return out;
 }
 
+/**
+ * The job's read of one channel's packages. BL-281 review: a channel with no workspace folder on this computer is an empty, fully read
+ * channel (so the pruning still runs); a workspace that cannot be read right now is an incomplete pass (null: no pruning). Uploaded
+ * packages are never resolved or hashed (the job never takes them). The thumbnail's bytes are part of the first-sight snapshot.
+ */
+export async function jobPackagesFromScan(
+  result: PackageScanResult,
+  ports: { resolve(relativePath: string): Promise<string | null>; hash(absolutePath: string): Promise<string> }
+): Promise<JobPackage[] | null> {
+  if (result.status === "no_workspace") return [];
+  if (result.status !== "ok") return null;
+  const resolved = new Map<string, string | null>();
+  for (const p of result.packages) {
+    if (!p.pkg || p.youtube !== null) continue;
+    const relative = `${p.folder}/${p.pkg.files.video}`;
+    resolved.set(relative, await ports.resolve(relative));
+  }
+  const packages = jobPackagesOf(result.packages, (relative) => resolved.get(relative) ?? null);
+  for (const p of packages) {
+    if (p.uploaded) continue;
+    const thumb = typeof p.packaging.thumbnailPath === "string" ? await ports.resolve(p.packaging.thumbnailPath) : null;
+    p.packaging.thumbnailSha256 = thumb ? await ports.hash(thumb).catch(() => null) : null;
+  }
+  return packages;
+}
+
 function createProductionFingerprintJob(): Job {
   const logger = createDefaultLogger();
   const scan = createPackageScanCore();
@@ -70,24 +96,11 @@ function createProductionFingerprintJob(): Job {
   return createFingerprintJob({
     channels: async () => (await createChannelConnectionsCore().listConnectedChannels()).map((c) => c.channelId),
     gateOn: async (channelId) => (await ownerReviewStateFor(channelId)).required,
-    async packages(channelId) {
-      const result = await scan.scan(channelId);
-      // Not readable here (no workspace, folder missing): not a channel without packages -- the pass is then incomplete (no pruning).
-      if (result.status !== "ok") return null;
-      const resolved = new Map<string, string | null>();
-      for (const p of result.packages) {
-        if (!p.pkg) continue;
-        const relative = `${p.folder}/${p.pkg.files.video}`;
-        resolved.set(relative, (await scan.resolvePackageFile(channelId, relative))?.path ?? null);
-      }
-      // The thumbnail's bytes are part of the packaging snapshot (a changed cover with the same name).
-      const packages = jobPackagesOf(result.packages, (relative) => resolved.get(relative) ?? null);
-      for (const p of packages) {
-        const thumb = typeof p.packaging.thumbnailPath === "string" ? await scan.resolvePackageFile(channelId, p.packaging.thumbnailPath) : null;
-        p.packaging.thumbnailSha256 = thumb ? await cachedSha256OfFile({ store: hashStore, absolutePath: thumb.path }).catch(() => null) : null;
-      }
-      return packages;
-    },
+    packages: async (channelId) =>
+      jobPackagesFromScan(await scan.scan(channelId), {
+        resolve: async (relative) => (await scan.resolvePackageFile(channelId, relative))?.path ?? null,
+        hash: (absolutePath) => cachedSha256OfFile({ store: hashStore, absolutePath }),
+      }),
     index: {
       get: (shas) => getMediaFingerprintRows(shas) as Promise<FingerprintIndexRow[]>,
       put: (row) => putMediaFingerprintRow(row),

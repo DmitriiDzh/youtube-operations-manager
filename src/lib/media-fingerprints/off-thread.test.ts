@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { buildFingerprint, movingSource, type Piece } from "@/test-support/media-fingerprint-fixtures";
 import { createFingerprintWriter } from "./file-format";
-import { compareFingerprintFiles, CompareOffThreadError } from "./off-thread";
+import { COMPARE_WORKER_SCRIPT, compareEnvironmentProblem, compareFingerprintFiles, CompareOffThreadError } from "./off-thread";
 import { compareFingerprints, FINGERPRINT_FORMAT_VERSION, PICTURE_PIXELS, type Fingerprint } from "./index";
 
 // BL-281 stage 2 (REVIEW_CHANGES_PLAN.md §5.1, §10): the comparison runs in a worker thread with the reading of both files; its
@@ -50,4 +50,18 @@ test("the worker answers exactly what the pure comparison answers (a 5 s picture
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+// BL-281 review: a computer that cannot run the worker at all (its sources missing from the server's folder, a Node without type
+// stripping or registerHooks) is told apart as `environment` before any thread starts -- the job stores compare_failed for it.
+test("an environment that cannot run the worker answers `environment`, never a thread", async () => {
+  const real = path.join(process.cwd(), COMPARE_WORKER_SCRIPT);
+  assert.equal(compareEnvironmentProblem(real), null, "this repository and this Node can run it");
+  assert.equal(compareEnvironmentProblem("/nowhere/src/lib/media-fingerprints/compare-worker.mjs"), "missing compare-worker.mjs");
+  assert.equal(compareEnvironmentProblem(real, { typescript: false, registerHooks: () => undefined }), "node_without_type_stripping");
+  assert.equal(compareEnvironmentProblem(real, { typescript: "strip", registerHooks: undefined }), "node_without_register_hooks");
+  await assert.rejects(
+    compareFingerprintFiles({ oldPath: "/a", newPath: "/b", oldSha256: SHA("a"), newSha256: SHA("b") }, { workerScript: "/nowhere/compare-worker.mjs" }),
+    (e: unknown) => e instanceof CompareOffThreadError && e.code === "environment"
+  );
 });
