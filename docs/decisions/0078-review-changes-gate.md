@@ -1,6 +1,7 @@
 # 0078. Changes since the owner's last review: detected media changes must carry the agent's comment before the package reaches him
 
-Status: Proposed (BL-281; stage 1 -- fingerprints and their job -- built on the branch, the hold not yet). The requirement is the
+Status: Proposed (BL-281; stages 1–2 -- fingerprints, their job, the comparison, the coverage rule and the hold -- built on the
+branch; agent tools and the screen not yet). The requirement is the
 owner's (Telegram 2026-12-01, TG 5304/5308, relayed by the coordinator); his answers to the plan's questions (TG 5311, same day,
 `docs/roadmap/plans/REVIEW_CHANGES_PLAN.md` §8) are applied below.
 

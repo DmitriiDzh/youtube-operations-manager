@@ -1,7 +1,8 @@
 # Changes since the owner's last review (BL-281, ADR 0078 draft)
 
 Owner: Telegram 2026-12-01, TG 5304/5308 (relayed by the coordinator); the §8 questions answered in TG 5311 (same day) and applied
-below. Stage 1 (§6) is built on the branch: the ffmpeg streaming runner, `media-fingerprints` and the fingerprint job (§10). Builds on `PACKAGE_REVIEW_PLAN.md` (BL-257/BL-275: «Видео на проверку», timed comments, issues, `reviewReplies`)
+below. Stages 1–2 (§6) are built on the branch: the ffmpeg streaming runner, `media-fingerprints`, the fingerprint job (§10), and
+the comparison, coverage rule and hold (§11). Builds on `PACKAGE_REVIEW_PLAN.md` (BL-257/BL-275: «Видео на проверку», timed comments, issues, `reviewReplies`)
 and `MEDIA_GATE_PLAN.md` (BL-265: the gate covers the media only).
 
 ## 1. Requirement (owner's words, paraphrased by the coordinator)
@@ -192,8 +193,13 @@ is the cross-check that nothing was left out. The contract text in the interface
 - `review_change_diffs`: (`old_sha256`, `new_sha256`, `format_version`) PK → `result_json` (the comparison's whole result: segments,
   or unavailable with its reason), `computed_at`.
 - Fingerprint bodies are files under `<app data>/media-fingerprints/<sha256>.fp1` (gzip), not blobs: the DB is ~178 MB and five
-  full pre-migration copies are kept (`db-backup`); ≈ 17 MB per hour of video (animation; up to ~4× for camera footage) would multiply there. Pruning: a body whose
-  sha is neither the current mp4 nor the latest decided mp4 of any package of the last 90 days goes (disk hygiene, BL-237 style).
+  full pre-migration copies are kept (`db-backup`); ≈ 17 MB per hour of video (animation; up to ~4× for camera footage) would multiply there. **Pruning (decided in
+  stage 2):** an mp4 is kept while a not-uploaded package of a gated channel names it, or it is the baseline (the owner's latest
+  approval or return on the video) of such a package -- the job moves its `last_seen_at` on every pass for both -- and 30 days after
+  that; then its file, its row, every comparison naming it and its manifest snapshots last seen before the cutoff go, and a file
+  with no ready row too. Only after a pass that read every gated channel and its decisions, at most every 6 hours (disk hygiene,
+  BL-237 style). The earlier draft ("the latest decided mp4 of any package of the last 90 days") needed decision dates per package;
+  the touch rule gives the same protection with one timestamp.
 - **Bound to the bytes:** stat (BL-277 `file-fingerprint` stamp) → SHA-256 → extract → stat again; stored only if the stamp is
   unchanged and the hash is the one asked for. An overwrite during extraction discards the result.
 - Nothing goes to the synced `package_reviews` document; nothing leaves the computer.
@@ -391,3 +397,39 @@ Added in stage 1 (from the stage 0 risks, §9):
   single-threaded and finds exactly both edits; that is the event-loop block stage 2 must keep off the server's thread.
 - **Left for stage 2:** pruning old fingerprint files (needs the baseline lookup); running the comparison off the event loop (a
   worker or child process) before it is called from the job.
+
+## 11. Stage 2 (built on the branch, 2026-12-01)
+
+- **Built:** `package-reviews/review-changes.ts` (pure: strict and lenient `reviewChanges` read, coverage rule, packaging
+  differences, `reviewChangesStateOf`, `reviewChangesHoldOf`, `reviewGateWithChanges`, `reviewChangesBaselineOf`) and
+  `review-changes-inputs.ts` (the inputs from the v130 rows; `readReviewChangesInputs` in the module's index); the codes
+  `owner_review_changes_uncommented` / `owner_review_changes_checking` in `OWNER_REVIEW_PROBLEM_CODES` and composed into the scan's
+  and the runner's gate (`publishing` `ownerReviewGateFor`); the runner, the weekly template and the owner surface treat them as the
+  owner's gate (held packages hidden from the list, `waiting`, the bell and the badge; `package_review_changes_held` on approve /
+  return); `reviewChanges` passed raw on `ReleasePackage`; the job's comparison step (worker thread, `compare-worker.mjs`) and the
+  pruning (§5.2). Texts en/ru for the two problem codes and the error.
+- **AC covered by tests:** AC-RC-08..15, AC-RC-17..25, AC-RC-30, AC-RC-32 (the wake-file writer reads nothing of the changes), and
+  the scan side of AC-RC-18. AC-RC-26..29 are stages 3–4 (tools, screen); AC-RC-11's "decide route refuses" is covered at the
+  service, the route maps the code to 409.
+- **Decisions and plan changes in stage 2:**
+  - Strict read: `fromSeconds` and `toSeconds` are both required (a point repeats the time); any unknown area makes a timed entry
+    malformed (not only "unknown area only"); a `packaging` entry may not carry times or other areas; unknown `issueIds` are
+    dropped, never a reason. The lenient read keeps what can be shown (unknown areas dropped, a missing end = the start, text cut
+    at 2000, control characters replaced).
+  - Text: no control characters at all, line breaks included (as §4 says; a timed comment is one line).
+  - A legacy manifest-only decision whose recorded manifest stated the very same mp4 is `same_media` (not in review for a media
+    change, nothing held).
+  - A manifest rewritten after the comparison (typically to add the agent's entries) has no packaging snapshot until the job's next
+    pass (≤ 2 min): `checking`, bounded by 60 min from the first read that met that manifest -- never shown to the owner and then
+    hidden again.
+  - The checking clock is the earliest sighting of the mp4 on the channel (a manifest rewrite does not restart it); with no row
+    yet, the first read in this process that met it (a restart restarts that clock; still bounded).
+  - Only deterministic comparison results are stored (segments, `frame_rate_differs`, a file not of its video); a crashed or
+    timed-out comparison is retried up to 3 times in the process, then stored as `compare_failed`. A damaged stored row reads as
+    `compare_failed`.
+  - The owner may still write a packaging comment on a held package (it decides nothing); only approve and return are refused.
+  - Thumbnail and caption differences are told only by their file hashes; an unknown hash on either side is no difference.
+  - The worker runs the module's sources from `src/` of the server's working folder (as the encoder helper does): the server's
+    bundle cannot carry a worker, and the test runner's loader does not reach worker threads.
+- **Left for stage 3+:** the agent check tools and the `review_changes` wait target (they reuse `reviewChangesStateOf` with a draft
+  list), the plan package fields, the screen.
