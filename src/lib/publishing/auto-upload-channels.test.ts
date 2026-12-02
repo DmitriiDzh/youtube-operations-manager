@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
+import { rawSqlClient, upsertChannel } from "@/lib/db";
+import { autoUploadChannels } from "@/lib/publishing";
 
 // BL-283 (owner TG 2888 via the Producer, PRD-REQ-0215, 2026-12-02): «Этот тумблер должен только включать проверку видео до
 // публикации. Если в этой проверке я одобрил, то дальше ничего не должно держать для публикации». The automatic upload's
@@ -37,4 +39,18 @@ test("BL-283: no code reads or writes the old per-channel pause -- not the setti
     for (const name of [KEY, GETTER, SETTER, FIELD]) if (code.includes(name)) offenders.push(`${path.relative(SRC, file)}: ${name}`);
   }
   assert.deepEqual(offenders, []);
+});
+
+// The production wiring itself (the test database): a channel listed in the old setting -- as WWE is on the owner's Mac -- is still
+// one of the automatic upload's channels.
+test("BL-283: a channel listed in the old pause setting is still among the automatic upload's channels", async () => {
+  const channelId = "UC_bl283_paused_channel_x";
+  await upsertChannel({ channelId, title: "Paused before BL-283", thumbnailUrl: null, uploadsPlaylistId: "UU_bl283_paused_channel_x" });
+  await rawSqlClient.execute({ sql: "INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)", args: [KEY, JSON.stringify([channelId])] });
+  try {
+    const listed = await autoUploadChannels();
+    assert.deepEqual(listed.filter((c) => c.channelId === channelId), [{ channelId, userId: null }]);
+  } finally {
+    await rawSqlClient.execute({ sql: "DELETE FROM app_settings WHERE key = ?", args: [KEY] });
+  }
 });

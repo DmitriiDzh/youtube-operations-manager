@@ -29,7 +29,7 @@ const AUTO_UPLOAD_REASONS = new Set([
 ]);
 
 /** BL-283: one channel's owner review switch, as `GET /api/package-review-switches` lists it (the review screen's own switch). */
-type ReviewSwitch = { channelId: string; required: boolean; readable: boolean };
+type ReviewSwitch = { channelId: string; required: boolean | null; readable: boolean; failed?: boolean };
 
 type Settings = {
   liveWritesEnabled: boolean;
@@ -81,20 +81,31 @@ export function LiveWritesSettings() {
   const [switching, setSwitching] = useState<string | null>(null);
   const [switchError, setSwitchError] = useState<string | null>(null);
 
+  // Read again when the window regains focus or becomes visible: the same switch may have been flipped on the review screen, or on
+  // another computer (the review document is synced).
   useEffect(() => {
     let cancelled = false;
-    void (async () => {
+    const load = async () => {
       try {
         const res = await fetch("/api/package-review-switches");
         if (!res.ok) return;
         const data = (await res.json()) as { channels?: ReviewSwitch[] };
         if (!cancelled) setReviewSwitches(data.channels ?? []);
       } catch {
-        // Non-fatal: the list stays hidden; the review screen keeps its own switch.
+        // Non-fatal: the list keeps what it showed; the review screen keeps its own switch.
       }
-    })();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    const onFocus = () => void load();
+    void load();
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
 
@@ -198,14 +209,20 @@ export function LiveWritesSettings() {
                     <div key={review.channelId} className="flex items-center gap-2 text-sm text-zinc-300">
                       <ToggleSwitch
                         label={t("settingsCards.packageReview.channelToggle", { channel: title })}
-                        checked={review.required}
-                        disabled={switching !== null || !review.readable}
+                        checked={review.required === true}
+                        disabled={switching !== null || !review.readable || review.failed === true}
                         tone="violet"
                         onChange={(checked) => void setReviewRequired(review.channelId, checked)}
                       />
                       <span>{title}</span>
                       <span className="text-xs text-zinc-500">
-                        {!review.readable ? t("settingsCards.packageReview.unreadable") : review.required ? t("settingsCards.packageReview.on") : t("settingsCards.packageReview.off")}
+                        {review.failed
+                          ? t("settingsCards.packageReview.readFailed")
+                          : !review.readable
+                            ? t("settingsCards.packageReview.unreadable")
+                            : review.required
+                              ? t("settingsCards.packageReview.on")
+                              : t("settingsCards.packageReview.off")}
                       </span>
                     </div>
                   );

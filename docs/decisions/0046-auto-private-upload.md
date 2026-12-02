@@ -104,7 +104,7 @@ checks and the runner means the automatic path cannot drift from the manual one.
 
 - The per-channel pause added 2026-11-15 (owner TG 2298, `app_settings.auto_private_upload_paused_channels`, Settings «По каналам») is
   removed: the automatic upload takes every connected channel. On a channel whose owner wants to see each video first, the owner
-  package-review gate (ADR 0070) keeps a package `not_ready` until he approves its media, and then nothing else holds it (owner: «Если в
+  package-review gate (ADR 0070) keeps a package `not_ready` until he approves its media, and then no per-channel setting holds it (owner: «Если в
   этой проверке я одобрил, то дальше ничего не должно держать для публикации»). Every other check of §2/§3 and Amendment 1 is unchanged
   (ready/gate and the `reviewChanges` hold, vetoed slot, `sha256`/size, held/peer, tried once, quota, daily bucket, Live writes, the
   runner's re-checks); no «approved slot only» rule.

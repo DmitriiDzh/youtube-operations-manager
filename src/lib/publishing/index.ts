@@ -781,6 +781,16 @@ export function createUploadApprovalCore() {
   });
 }
 
+/**
+ * BL-283 (owner TG 2888, PRD-REQ-0215): the automatic upload's channels -- every channel stored here, each with its connected account.
+ * The per-channel pause of 15.11 (owner TG 2298) is gone: on a channel that wants the owner to see each video first, the package-review
+ * gate holds a package `not_ready` until he approves it (ADR 0070 §2); then only the automatic upload's usual checks remain. The old
+ * `auto_private_upload_paused_channels` row is never read.
+ */
+export async function autoUploadChannels(): Promise<Array<{ channelId: string; userId: string | null }>> {
+  return (await listStoredChannels()).map((channel) => ({ channelId: channel.channelId, userId: channel.connectedUserId }));
+}
+
 const AUTO_HASH_CACHE_KEY = Symbol.for("ytom.publishing.autoUploadHashCache");
 const AUTO_MISMATCH_LOG_KEY = Symbol.for("ytom.publishing.autoUploadMismatchLog");
 const AUTO_WAITING_KEY = Symbol.for("ytom.publishing.autoUploadWaiting");
@@ -799,12 +809,7 @@ export function createAutoPrivateUploadCore(options: { slotDecisions?: (channelI
   const loggedMismatches = (holder[AUTO_MISMATCH_LOG_KEY] ??= new Set<string>()) as Set<string>;
   return createAutoPrivateUpload({
     enabled: () => getAutoPrivateUploadEnabled(),
-    async channels() {
-      // BL-283 (owner TG 2888, PRD-REQ-0215): every connected channel. The per-channel pause of 15.11 (owner TG 2298) is gone: on a
-      // channel that wants the owner to see each video first, the package-review gate holds a package `not_ready` until he approves
-      // it (ADR 0070 §2), and then nothing else holds it. The old `auto_private_upload_paused_channels` row is never read.
-      return (await listStoredChannels()).map((channel) => ({ channelId: channel.channelId, userId: channel.connectedUserId }));
-    },
+    channels: () => autoUploadChannels(),
     scan: (channelId) => scan.scan(channelId),
     liveVideos: (channelId) => localHeldVideos(channelId),
     peerUploads: (channelId) => peerUploadsOf(channelId),

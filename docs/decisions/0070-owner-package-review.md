@@ -78,9 +78,11 @@ writes the review document (§4 unchanged).
 до публикации. Если в этой проверке я одобрил, то дальше ничего не должно держать для публикации». The review switch is the one
 per-channel control of the automatic upload: the per-channel pause of ADR 0046 (owner TG 2298, `auto_private_upload_paused_channels`) is
 gone (ADR 0046 amendment 2), so with the automatic upload's own switch on (§5) an approved package of a gated channel is taken by the
-next automatic tick (the approved slot's time, else private with no date; every other check unchanged). Settings' Live writes card shows this same
+next automatic tick (the approved slot's time, else private with no date); only the automatic upload's usual checks can still hold it. Settings' Live writes card shows this same
 switch for every connected channel («Проверка видео до публикации»), through `GET/PUT /api/package-review-switches` (same `handlers.ts`,
 same owner surface: `switchState` reads it without a package scan, `setSwitch` is the screen's own writer). §F note: unlike the screen's
-route, that route does not require the ACTIVE channel -- a Web session and a channel connected to the signed-in user are required (403
-otherwise, nothing written); the switch is not a YouTube write and holds or releases nothing beyond what the review screen's switch does.
+route, that route does not require the ACTIVE channel: ANY signed-in Web session may read and switch the gate of ANY channel connected
+on this computer, whichever Google account connected it (403 only for a channel not connected here, nothing written) -- an exception to
+ADR 0004 under the accepted single-operator tradeoff (TECHNICAL_DEBT RISK-49). The switch is not a YouTube write and holds or releases
+nothing beyond what the review screen's switch does.
 No MCP path, no schema change, no version bump.

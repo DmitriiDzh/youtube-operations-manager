@@ -531,7 +531,8 @@ flags the error as not sent; the mark keeps the retry count, so a failing insert
   is off), the Media menu badge for the active channel and a bell entry (group `packages`, `/media/packages`) for the others
   (`src/components/package-review-alerts.ts`, the storyboard-alerts pattern). BL-283 (owner TG 2888): `GET/PUT
   /api/package-review-switches` (`createPackageReviewSwitchesHandlers`, same `handlers.ts`) lists and sets the same `required` switch for
-  every channel connected to the signed-in owner (403 for any other; not limited to the active channel) through the owner surface's
+  every channel connected on this computer, for ANY signed-in Web session whichever Google account connected the channel (403 only for a
+  channel not connected here; not limited to the active channel -- ADR 0004 exception, TECHNICAL_DEBT RISK-49) through the owner surface's
   `switchState` (the gate's reading, no package scan) and `setSwitch` (the screen's own writer); Settings' Live writes card shows it per
   channel as «Проверка видео до публикации».
 - **Timed comments (owner TG 4817, PACKAGE_REVIEW_PLAN.md AC-TC-01..09):** `package-reviews/timed-comments.ts` (pure, import-free: limits,
