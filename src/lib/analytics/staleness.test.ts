@@ -4,6 +4,7 @@ import {
   computeDefaultAutoCollectionRange,
   computeNextRefreshAt,
   isAnalyticsCollectionStale,
+  mostRecentBoundary,
   isValidIanaTimezone,
   isValidLocalTimeOfDay,
 } from "./staleness";
@@ -60,7 +61,10 @@ test("isAnalyticsCollectionStale: last run exactly at the boundary -> fresh (not
   );
 });
 
-test("isAnalyticsCollectionStale: last run yesterday at 23:00 local -> stale regardless of boundary", () => {
+// Changed 2026-12-02 (BL-284 review; the owner's rule "раз в сутки... шлюзы не должны позволять повторный вызов", one collection per
+// boundary period). The old expectation here was "stale regardless of boundary": a run yesterday after the boundary counted as stale
+// after midnight, so a channel could be collected twice in one boundary period (after midnight, then after the boundary).
+test("isAnalyticsCollectionStale: last run yesterday at 23:00, now 01:00 before the 12:00 boundary -> fresh (same boundary period)", () => {
   assert.equal(
     isAnalyticsCollectionStale({
       now: new Date("2026-09-22T01:00:00Z"),
@@ -68,8 +72,42 @@ test("isAnalyticsCollectionStale: last run yesterday at 23:00 local -> stale reg
       timezone: "UTC",
       localTime: "12:00",
     }),
-    true
+    false
   );
+});
+
+test("BL-284: around midnight and the boundary (UTC) -- stale only when the last run is before the most recent boundary instant", () => {
+  const stale = (now: string, last: string) =>
+    isAnalyticsCollectionStale({ now: new Date(now), lastAutoCollectedAt: new Date(last), timezone: "UTC", localTime: "12:00" });
+  // Before today's boundary the most recent boundary is yesterday's 12:00Z.
+  assert.equal(stale("2026-09-23T01:00:00Z", "2026-09-22T13:00:00Z"), false);
+  assert.equal(stale("2026-09-23T11:59:00Z", "2026-09-22T12:00:00Z"), false, "a run exactly at yesterday's boundary belongs to it");
+  assert.equal(stale("2026-09-23T01:00:00Z", "2026-09-22T11:00:00Z"), true, "a run before yesterday's boundary");
+  // At today's boundary instant the period turns.
+  assert.equal(stale("2026-09-23T12:00:00Z", "2026-09-22T13:00:00Z"), true);
+  assert.equal(stale("2026-09-23T12:30:00Z", "2026-09-23T12:10:00Z"), false);
+  // A run two days ago is stale at any hour.
+  assert.equal(stale("2026-09-23T01:00:00Z", "2026-09-21T13:00:00Z"), true);
+});
+
+test("BL-284: mostRecentBoundary in Europe/Helsinki across both DST changes (hand-computed offsets)", () => {
+  // Autumn: DST ends 2026-10-25 04:00 EEST -> 03:00 EET. 08:00Z on 25.10 is 10:00 EET, before 12:05: the boundary is 24.10 12:05 EEST
+  // (UTC+3) = 09:05Z.
+  assert.equal(mostRecentBoundary({ now: new Date("2026-10-25T08:00:00Z"), timezone: "Europe/Helsinki", localTime: "12:05" }).toISOString(), "2026-10-24T09:05:00.000Z");
+  // 10:10Z on 25.10 is 12:10 EET: today's 12:05 EET (UTC+2) = 10:05Z.
+  assert.equal(mostRecentBoundary({ now: new Date("2026-10-25T10:10:00Z"), timezone: "Europe/Helsinki", localTime: "12:05" }).toISOString(), "2026-10-25T10:05:00.000Z");
+  // Spring: DST starts 2026-03-29 03:00 EET -> 04:00 EEST. 08:00Z on 29.03 is 11:00 EEST: the boundary is 28.03 12:05 EET = 10:05Z.
+  assert.equal(mostRecentBoundary({ now: new Date("2026-03-29T08:00:00Z"), timezone: "Europe/Helsinki", localTime: "12:05" }).toISOString(), "2026-03-28T10:05:00.000Z");
+  // And the gate with it: a run at 09:10Z on 24.10 (12:10 EEST) is fresh at 08:00Z on 25.10, one at 09:00Z (12:00 EEST) is stale.
+  const stale = (now: string, last: string) =>
+    isAnalyticsCollectionStale({ now: new Date(now), lastAutoCollectedAt: new Date(last), timezone: "Europe/Helsinki", localTime: "12:05" });
+  assert.equal(stale("2026-10-25T08:00:00Z", "2026-10-24T09:10:00Z"), false);
+  assert.equal(stale("2026-10-25T08:00:00Z", "2026-10-24T09:00:00Z"), true);
+  assert.equal(stale("2026-10-25T10:10:00Z", "2026-10-24T09:10:00Z"), true);
+});
+
+test("BL-284: computeNextRefreshAt before today's boundary is today's boundary", () => {
+  assert.equal(computeNextRefreshAt({ now: new Date("2026-09-22T08:00:00Z"), timezone: "UTC", localTime: "12:00" }).toISOString(), "2026-09-22T12:00:00.000Z");
 });
 
 test("isAnalyticsCollectionStale: lastAutoCollectedAt in the future (clock skew) -> never stale", () => {

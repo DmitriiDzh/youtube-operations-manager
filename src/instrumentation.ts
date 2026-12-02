@@ -895,25 +895,34 @@ async function startServerSession() {
   // channel's own connected user. Nothing due -> no API call; the page routes' one-run claim is shared, so the two never collect
   // side by side. Off with the reads toggles; paused during an import / migration and in recovery mode like the other loops.
   // Production servers only: a worktree `npm run dev` on the same DB must never collect with the owner's tokens.
+  // Review: nothing of it is imported or built during the start (BL-196 fast startup) -- the first timer callback loads it. The next
+  // tick is armed before this one runs, and a tick that finds the previous one still running is skipped (like the BL-245 probe); a
+  // hung pass gives its run claim back after its own deadline (server-daily-collection.ts).
   if (process.env.NODE_ENV === "production") {
-    try {
-      const { createServerDailyCollectionCore } = await import("@/composition/server-daily-collection-core");
-      const { SERVER_COLLECTION_FIRST_TICK_MS, SERVER_COLLECTION_TICK_MS } = await import("@/composition/server-daily-collection");
-      const serverCollection = createServerDailyCollectionCore();
-      const serverCollectionLoop = async () => {
-        try {
-          await assertDeviceAvailableForMutation(rawSqlClient);
-          await serverCollection.tick();
-        } catch (error) {
-          const paused = error instanceof Error && (error.name === "OperationLockError" || error.name === "RecoveryModeError");
-          if (!paused) console.warn(`[server-collection] ${error instanceof Error ? error.message : String(error)}`);
+    let serverCollection: { tick(): Promise<void> } | null = null;
+    let serverCollectionTickMs = 15 * 60_000;
+    let serverCollectionInFlight = false;
+    const serverCollectionLoop = async () => {
+      setTimeout(() => void serverCollectionLoop(), serverCollectionTickMs).unref();
+      if (serverCollectionInFlight) return;
+      serverCollectionInFlight = true;
+      try {
+        if (!serverCollection) {
+          const { createServerDailyCollectionCore } = await import("@/composition/server-daily-collection-core");
+          serverCollectionTickMs = (await import("@/composition/server-daily-collection")).SERVER_COLLECTION_TICK_MS;
+          serverCollection = createServerDailyCollectionCore();
         }
-        setTimeout(() => void serverCollectionLoop(), SERVER_COLLECTION_TICK_MS).unref();
-      };
-      setTimeout(() => void serverCollectionLoop(), SERVER_COLLECTION_FIRST_TICK_MS).unref();
-    } catch (error) {
-      console.warn(`[server-collection] not started: ${error instanceof Error ? error.message : String(error)}`);
-    }
+        await assertDeviceAvailableForMutation(rawSqlClient);
+        await serverCollection.tick();
+      } catch (error) {
+        const paused = error instanceof Error && (error.name === "OperationLockError" || error.name === "RecoveryModeError");
+        if (!paused) console.warn(`[server-collection] ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        serverCollectionInFlight = false;
+      }
+    };
+    // SERVER_COLLECTION_FIRST_TICK_MS (4 minutes), written out so the start imports nothing of the module.
+    setTimeout(() => void serverCollectionLoop(), 4 * 60_000).unref();
   }
 
   // BL-248 (ADR 0066, REVIEW_NOTIFY_PLAN.md §9): the owner's review decisions wake the Producer -- every 30 s (first 45 s after the

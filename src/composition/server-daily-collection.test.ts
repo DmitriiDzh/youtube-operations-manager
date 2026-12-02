@@ -17,21 +17,22 @@ type Fixture = {
   calls: string[];
   deps: ServerAnalyticsTickDeps;
   claim: { held: boolean };
-  state: { pastBoundary: boolean; due: boolean; readsOn: boolean; evening: { open: boolean; localDate: string | null }; importPending: boolean; now: number };
+  state: { boundary: number; due: boolean; readsOn: boolean; evening: { open: boolean; localDate: string | null }; importPending: boolean; now: number };
   memo: { doneFor: string | null };
 };
 
-function fixture(opts: { eveningOutcome?: "collected" | "quota_reserve"; failCollectFor?: string; blockCollect?: Promise<void> } = {}): Fixture {
+function fixture(opts: { eveningOutcome?: "collected" | "quota_reserve"; failCollectFor?: string; blockCollect?: Promise<void> } = {}): Fixture & { issues: string[] } {
   const calls: string[] = [];
+  const issues: string[] = [];
   const claim = { held: false };
   const memo = { doneFor: null as string | null };
-  const state = { pastBoundary: true, due: true, readsOn: true, evening: { open: false, localDate: null as string | null }, importPending: false, now: Date.UTC(2026, 11, 2, 8, 0) };
+  const state = { boundary: Date.UTC(2026, 11, 2, 9, 5), due: true, readsOn: true, evening: { open: false, localDate: null as string | null }, importPending: false, now: Date.UTC(2026, 11, 2, 8, 0) };
   const target = (input: unknown) => {
     const i = input as { channelId: string; credentialRef: { userId: string } };
     return `${i.channelId}:${i.credentialRef.userId}`;
   };
   const core = {
-    isPastDailyBoundary: async () => state.pastBoundary,
+    getCurrentDailyBoundary: async () => new Date(state.boundary),
     isAnyAutoCollectionDue: async () => {
       calls.push("dueCheck");
       return state.due;
@@ -92,12 +93,13 @@ function fixture(opts: { eveningOutcome?: "collected" | "quota_reserve"; failCol
     publishLocal: async () => void calls.push("publish"),
     eveningMemo: memo,
     isFinalEveningOutcome: (o) => o.outcome !== "skipped" || (o.reason !== "not_yet" && o.reason !== "quota_reserve"),
+    onIssue: (message) => issues.push(message),
     clock: { now: () => new Date(state.now) },
   };
-  return { calls, deps, claim, state, memo };
+  return { calls, deps, claim, state, memo, issues };
 }
 
-test("AC-SDA-01: no page, the boundary passed -- one tick collects every channel with no session, then the follow-ons, imports first, publishes after", async () => {
+test("AC-SDA-01: no page, the boundary passed -- one tick collects every channel with no session, publishes, then the follow-ons, publishes again", async () => {
   const f = fixture();
   const result = await createServerAnalyticsTick(f.deps).tick();
   assert.deepEqual(f.calls, [
@@ -105,6 +107,7 @@ test("AC-SDA-01: no page, the boundary passed -- one tick collects every channel
     "claim",
     "importPeers",
     "collect:background:null:null",
+    "publish",
     "catchUp:UC_A:uA",
     "milestones:UC_A:uA",
     "milestones:UC_B:uB",
@@ -183,11 +186,52 @@ test("AC-SDA-03: before the boundary and with no evening due -- no claim, no imp
   assert.deepEqual(f.calls, ["dueCheck"]);
 });
 
-test("AC-SDA-03: before today's daily boundary the tick does not even ask the gate, whatever it would answer", async () => {
+test("Review item 7: a new boundary period starts the daily retry pacing afresh", async () => {
   const f = fixture();
-  f.state.pastBoundary = false; // e.g. after midnight: the gate would call yesterday's run stale
-  assert.deepEqual(await createServerAnalyticsTick(f.deps).tick(), { skipped: "nothing_due" });
-  assert.deepEqual(f.calls, []);
+  const tick = createServerAnalyticsTick(f.deps);
+  await tick.tick();
+  f.state.due = true;
+  f.state.now += 60 * 60_000; // 1 h later, inside the 6 h pause
+  f.calls.length = 0;
+  assert.deepEqual(await tick.tick(), { skipped: "nothing_due" });
+  f.state.boundary += 24 * 60 * 60_000; // the next day's boundary has passed
+  await tick.tick();
+  assert.equal(f.calls.filter((c) => c.startsWith("collect:")).length, 1);
+});
+
+test("Review item 2: a pass past its deadline gives the claim back and is logged once", async () => {
+  const f = fixture({ blockCollect: new Promise<void>(() => undefined) }); // a request that never answers
+  f.deps.passDeadlineMs = 5;
+  const tick = createServerAnalyticsTick(f.deps);
+  assert.deepEqual(await tick.tick(), { skipped: "deadline_exceeded" });
+  assert.equal(f.claim.held, false, "the next tick or a page can collect again");
+  f.state.now += SERVER_DAILY_RETRY_MS;
+  f.state.due = true;
+  assert.deepEqual(await tick.tick(), { skipped: "deadline_exceeded" });
+  assert.equal(f.issues.length, 1);
+});
+
+test("Review item 5: the pass runs inside the tracked operation; one that cannot be registered leaves no claim held", async () => {
+  const f = fixture();
+  const tracked: string[] = [];
+  f.deps.trackPass = async (work) => {
+    tracked.push("start");
+    try {
+      return await work();
+    } finally {
+      tracked.push("end");
+    }
+  };
+  await createServerAnalyticsTick(f.deps).tick();
+  assert.deepEqual(tracked, ["start", "end"]);
+  assert.equal(f.calls.indexOf("release") > f.calls.indexOf("collect:background:null:null"), true);
+
+  const g = fixture();
+  g.deps.trackPass = async () => {
+    throw new Error("already running");
+  };
+  await assert.rejects(createServerAnalyticsTick(g.deps).tick(), /already running/);
+  assert.equal(g.claim.held, false);
 });
 
 test("AC-SDA-04: Analytics reads off -- nothing at all, not even the due check", async () => {
@@ -248,9 +292,11 @@ test("AC-SDA-09: a daily state that stays due re-runs the pass at most once per 
   f.calls.length = 0;
   assert.deepEqual(await tick.tick(), { skipped: "nothing_due" });
   assert.equal(f.calls.length, 0); // inside the pause not even the due check runs
-  f.state.now += 5 * 60 * 60_000;
+  const start = f.state.now - 15 * 60_000;
+  f.state.now = start + 5 * 60 * 60_000 + 59 * 60_000; // 5 h 59 min after the pass
   assert.deepEqual(await tick.tick(), { skipped: "nothing_due" });
-  f.state.now += SERVER_DAILY_RETRY_MS;
+  assert.equal(f.calls.filter((c) => c.startsWith("collect:")).length, 0);
+  f.state.now = start + 6 * 60 * 60_000; // exactly 6 h 00 min
   await tick.tick();
   assert.equal(f.calls.filter((c) => c.startsWith("collect:")).length, 1);
 });
@@ -267,10 +313,12 @@ test("AC-SDA-01: the other computer's rows still importing -- nothing collected,
   assert.equal(f.calls.includes("collect:background:null:null"), true);
 });
 
-function researchFixture(opts: { readsOn?: boolean; due?: boolean | Error; noAuth?: boolean; syncAllowed?: boolean } = {}) {
+function researchFixture(opts: { readsOn?: boolean; due?: boolean | Error; noAuth?: boolean; syncAllowed?: boolean; attempted?: number; collectError?: Error } = {}) {
   const calls: string[] = [];
   const issues: string[] = [];
+  const clock = { now: Date.UTC(2026, 11, 2, 10, 0) };
   const tick = createServerResearchTick({
+    clock: { now: () => new Date(clock.now) },
     dataApiReadsEnabled: async () => opts.readsOn ?? true,
     hasChannelsDue: async () => {
       calls.push("dueCheck");
@@ -287,11 +335,13 @@ function researchFixture(opts: { readsOn?: boolean; due?: boolean | Error; noAut
     },
     collect: async (input) => {
       calls.push(`collect:${input.credentialRef.userId}`);
-      return { attempted: 3, succeeded: 3, failed: 0, quotaLimited: 0, unitsSpent: 7 };
+      if (opts.collectError) throw opts.collectError;
+      const attempted = opts.attempted ?? 3;
+      return { attempted, succeeded: attempted, failed: 0, quotaLimited: 0, unitsSpent: attempted ? 7 : 0 };
     },
     onIssue: (message) => issues.push(message),
   });
-  return { calls, issues, tick };
+  return { calls, issues, tick, clock };
 }
 
 test("AC-SDA-07: the category backfill path runs without a page -- due check, device sync first, then the collection as the local user", async () => {
@@ -315,11 +365,40 @@ test("AC-SDA-07: device sync refusing skips the collection", async () => {
   assert.deepEqual(f.calls, ["dueCheck", "deviceSync"]);
 });
 
-test("AC-SDA-07: no Google user at all -- skipped before device sync, logged once", async () => {
+test("AC-SDA-07: no Google user at all -- skipped before device sync, logged once, then rests", async () => {
   const f = researchFixture({ noAuth: true });
   assert.deepEqual(await f.tick.tick(), { skipped: "no_google_user" });
+  assert.deepEqual(await f.tick.tick(), { skipped: "resting" });
+  f.clock.now += SERVER_DAILY_RETRY_MS;
   await f.tick.tick();
   assert.deepEqual(f.calls, ["dueCheck", "dueCheck"]);
+  assert.equal(f.issues.length, 1);
+});
+
+test("Review item 3: after a refusal by device sync, a pass that claimed nothing, or a failure, the next pass waits 6 h", async () => {
+  for (const opts of [{ syncAllowed: false }, { attempted: 0 }, { collectError: new Error("youtube 503") }]) {
+    const f = researchFixture(opts);
+    await f.tick.tick();
+    f.clock.now += SERVER_DAILY_RETRY_MS - 60_000;
+    assert.deepEqual(await f.tick.tick(), { skipped: "resting" });
+    f.clock.now += 60_000;
+    f.calls.length = 0;
+    await f.tick.tick();
+    assert.equal(f.calls[0], "dueCheck", JSON.stringify(opts));
+  }
+  // A productive pass does not rest.
+  const g = researchFixture();
+  await g.tick.tick();
+  g.calls.length = 0;
+  await g.tick.tick();
+  assert.deepEqual(g.calls, ["dueCheck", "deviceSync", "collect:uLocal"]);
+});
+
+test("Review item 3: the same research failure is logged once", async () => {
+  const f = researchFixture({ collectError: new Error("youtube 503") });
+  assert.deepEqual(await f.tick.tick(), { skipped: "failed", error: "youtube 503" });
+  f.clock.now += SERVER_DAILY_RETRY_MS;
+  await f.tick.tick();
   assert.equal(f.issues.length, 1);
 });
 
@@ -329,7 +408,7 @@ test("AC-SDA-04: Data API reads off -- the research part does nothing", async ()
   assert.deepEqual(f.calls, []);
 });
 
-test("AC-SDA-07: the research pass uses the local auth context's user, else the first stored channel's connected user, else none", async () => {
+test("AC-SDA-07: the research pass uses the first usable of: the local auth context's user, then each connected user", async () => {
   const connections = async () => [
     { channelId: "UC_N", connectedUserId: null },
     { channelId: "UC_A", connectedUserId: "uA" },
@@ -338,10 +417,21 @@ test("AC-SDA-07: the research pass uses the local auth context's user, else the 
   const noContext = async (): Promise<string> => {
     throw new Error("No active auth context. Run `auth login` first.");
   };
-  assert.deepEqual(await resolveResearchCredentialRef({ localAuthContextUserId: async () => "uLocal", listChannelConnections: connections }), { userId: "uLocal" });
-  assert.deepEqual(await resolveResearchCredentialRef({ localAuthContextUserId: noContext, listChannelConnections: connections }), { userId: "uA" });
+  const ok = async () => undefined;
+  const revoked = (bad: string[]) => async (userId: string) => {
+    if (bad.includes(userId)) throw new Error(`token of ${userId} revoked`);
+  };
+  assert.deepEqual(await resolveResearchCredentialRef({ localAuthContextUserId: async () => "uLocal", listChannelConnections: connections, canUse: ok }), { userId: "uLocal" });
+  assert.deepEqual(await resolveResearchCredentialRef({ localAuthContextUserId: noContext, listChannelConnections: connections, canUse: ok }), { userId: "uA" });
+  // The first connected user's token cannot be resolved: the next one.
+  assert.deepEqual(await resolveResearchCredentialRef({ localAuthContextUserId: noContext, listChannelConnections: connections, canUse: revoked(["uA"]) }), { userId: "uB" });
+  assert.deepEqual(await resolveResearchCredentialRef({ localAuthContextUserId: async () => "uLocal", listChannelConnections: connections, canUse: revoked(["uLocal"]) }), { userId: "uA" });
   await assert.rejects(
-    resolveResearchCredentialRef({ localAuthContextUserId: noContext, listChannelConnections: async () => [{ channelId: "UC_N", connectedUserId: null }] }),
+    resolveResearchCredentialRef({ localAuthContextUserId: noContext, listChannelConnections: connections, canUse: revoked(["uA", "uB"]) }),
+    /token of uB revoked/
+  );
+  await assert.rejects(
+    resolveResearchCredentialRef({ localAuthContextUserId: noContext, listChannelConnections: async () => [{ channelId: "UC_N", connectedUserId: null }], canUse: ok }),
     /No active auth context/
   );
 });

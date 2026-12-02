@@ -10,6 +10,7 @@ import {
   computeNextRefreshAt,
   formatZonedDateAndTime,
   isAnalyticsCollectionStale,
+  mostRecentBoundary,
   isValidLocalTimeOfDay,
   pacificDayEnd,
   zonedInstant,
@@ -558,7 +559,13 @@ export function createAnalyticsServices(deps: ServiceDependencies) {
     // that day (the Analytics API silently omits zero-activity days from its own response,
     // per `getDataQualityReport`'s own doc comment), which would otherwise misclassify a
     // perfectly good "nothing happened that day" result as "the mark is lying."
-    const { endDate: expectedFreshThroughDate } = computeDefaultAutoCollectionRange({ now, timezone, rangeDays: 0 });
+    // BL-284 review: "yesterday" as of the most recent boundary -- before today's boundary the run that boundary allowed asked for the
+    // day before yesterday (by the calendar), and must not be called a lying mark (that reopened the midnight hole).
+    const { endDate: expectedFreshThroughDate } = computeDefaultAutoCollectionRange({
+      now: mostRecentBoundary({ now, timezone, localTime }),
+      timezone,
+      rangeDays: 0,
+    });
     const runs = markedFresh ? await deps.collectionRunStore.listByChannel(input.channelId) : [];
     const genuineRunCoversExpectedDate = markedFresh
       ? runs.some(
@@ -1071,15 +1078,10 @@ export function createAnalyticsServices(deps: ServiceDependencies) {
      * happened (a dashboard left open since before its boundary) it is that daily run instead, with the daily range. The attempt
      * is recorded before the call, so it runs at most once per evening whatever comes back.
      */
-    /**
-     * BL-284: whether today's daily boundary has passed (local settings only). The server tick tries the daily collection only
-     * after it: the freshness gate counts a run on an earlier calendar day as stale, so between midnight and the boundary it would
-     * allow a collection whose day YouTube has not refreshed yet, and the boundary would then allow a second one. Only WHEN the
-     * tick asks; whether a channel is collected is still decided by `collectMetrics`.
-     */
-    async isPastDailyBoundary(): Promise<boolean> {
+    /** BL-284: the most recent daily boundary instant (local settings only) -- the server tick starts its retry pacing afresh with each. */
+    async getCurrentDailyBoundary(): Promise<Date> {
       const { localTime, timezone } = await deps.settingsStore.getAnalyticsSyncSettings();
-      return formatZonedDateAndTime(deps.clock.now(), timezone).localTime >= localTime;
+      return mostRecentBoundary({ now: deps.clock.now(), timezone, localTime });
     },
 
     async getEveningWindow(): Promise<{ open: boolean; localDate: string | null }> {

@@ -2724,7 +2724,7 @@ for (const [label, thrown, expected] of [
 
 // BL-284 (SERVER_DAILY_ANALYTICS_PLAN.md AC-SDA-01/02/03): the server tick over the REAL services and freshness gate, with a clock
 // crossing the daily boundary (12:00 UTC in this fixture): one collection per boundary, none between midnight and the boundary.
-test("AC-SDA-01/02/03: the server tick over the real gate collects once per daily boundary, and not between midnight and the boundary", async () => {
+test("AC-SDA-01/02/03: the server tick over the real gate collects once per daily boundary period, never between midnight and the boundary", async () => {
   const { createServerAnalyticsTick } = await import("@/composition/server-daily-collection");
   const { isAnyAutoCollectionDue, runAutoCollectionForChannels } = await import("./auto-collect-all");
   const { createBackgroundFailureBackoff } = await import("@/lib/channel-fanout/policy");
@@ -2747,7 +2747,7 @@ test("AC-SDA-01/02/03: the server tick over the real gate collects once per dail
   const tick = createServerAnalyticsTick({
     analyticsReadsEnabled: async () => true,
     core: {
-      isPastDailyBoundary: services.isPastDailyBoundary,
+      getCurrentDailyBoundary: services.getCurrentDailyBoundary,
       isAnyAutoCollectionDue: () => isAnyAutoCollectionDue({ listChannelConnections, isAutoCollectionCurrent: services.isAutoCollectionCurrent, backoff }),
       getEveningWindow: services.getEveningWindow,
       runAutoCollectionForChannels: (input: Parameters<typeof runAutoCollectionForChannels>[1]) =>
@@ -2790,8 +2790,8 @@ test("AC-SDA-01/02/03: the server tick over the real gate collects once per dail
   at("2026-09-23T01:00:00Z"); // after midnight, before the next boundary
   assert.equal(
     await services.isAutoCollectionCurrent({ credentialRef: { userId: "user-1" }, channelId: "UC_A" }),
-    false,
-    "the gate alone counts yesterday's run as stale after midnight -- why the tick waits for the boundary"
+    true,
+    "BL-284 review: the same boundary period -- current for every caller, the page included"
   );
   assert.deepEqual(await tick.tick(), { skipped: "nothing_due" });
   assert.equal(analyticsCalls.length, 1, "before the boundary: no API call");
@@ -2799,4 +2799,27 @@ test("AC-SDA-01/02/03: the server tick over the real gate collects once per dail
   at("2026-09-23T12:30:00Z");
   await tick.tick();
   assert.equal(analyticsCalls.length, 2, "the next boundary: collected once more");
+});
+
+// BL-284 review (the owner's rule: one collection per boundary period, for every caller): yesterday's run after the boundary keeps a
+// page load or a manual "Collect now" refused after midnight, until today's boundary.
+test("BL-284 review: before today's boundary a page load and a manual collection are refused after yesterday's collection", async () => {
+  const { services, channelAccess, analyticsCalls, setNow } = createServicesFixture({
+    videosByChannel: { UC_A: [{ videoId: "v1", channelId: "UC_A" }] },
+    analyticsResponses: { v1: [{ date: "2026-09-21", metrics: { views: 10 } }] },
+    now: new Date("2026-09-22T13:00:00Z"),
+  });
+  await channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+  await services.runAutoCollectionIfStale({ credentialRef: { userId: "user-1" }, channelId: "UC_A" });
+  assert.equal(analyticsCalls.length, 1);
+  setNow(new Date("2026-09-23T08:00:00Z")); // before the 12:00 UTC boundary
+  assert.deepEqual(await services.runAutoCollectionIfStale({ credentialRef: { userId: "user-1" }, channelId: "UC_A" }), { ranCollection: false });
+  await assert.rejects(
+    () => services.collectMetrics({ credentialRef: { userId: "user-1" }, channelId: "UC_A", startDate: "2026-09-15", endDate: "2026-09-21" }),
+    (error: unknown) => error instanceof DomainError && error.code === "analytics_data_current"
+  );
+  assert.equal(analyticsCalls.length, 1, "no API call before the boundary");
+  setNow(new Date("2026-09-23T12:00:00Z")); // at the boundary instant
+  assert.equal((await services.runAutoCollectionIfStale({ credentialRef: { userId: "user-1" }, channelId: "UC_A" })).ranCollection, true);
+  assert.equal(analyticsCalls.length, 2);
 });

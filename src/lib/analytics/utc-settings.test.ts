@@ -22,6 +22,8 @@ test("after the winter change the daily boundary is still 09:05Z (11:05 in Helsi
   // A run at 09:00Z is before the boundary -> stale; yesterday's run -> stale.
   assert.equal(stale("2026-10-26T09:30:00Z", "2026-10-26T09:00:00Z"), true);
   assert.equal(stale("2026-10-26T09:30:00Z", "2026-10-25T20:00:00Z"), true);
-  // The UTC day starts at 00:00Z (02:00 in Helsinki in winter): a run at 23:30Z on 25.10 belongs to 25.10.
-  assert.equal(stale("2026-10-26T00:30:00Z", "2026-10-25T23:30:00Z"), true);
+  // The boundary period runs 09:05Z to 09:05Z (BL-284 review, 2026-12-02: no longer the UTC calendar day): a run at 23:30Z on 25.10
+  // is after 25.10's boundary, so it is still current at 00:30Z on 26.10 and stale only from 26.10 09:05Z.
+  assert.equal(stale("2026-10-26T00:30:00Z", "2026-10-25T23:30:00Z"), false);
+  assert.equal(stale("2026-10-26T09:05:00Z", "2026-10-25T23:30:00Z"), true);
 });
