@@ -304,7 +304,8 @@ defensible method is stated plainly, not hidden: leave-one-out needs `BREAKOUT_M
 
 `RECENT_VIDEO_WINDOW_DAYS` (180, not a narrower window) is itself a considered choice, not an
 arbitrary round number: this application's only collection trigger is a dashboard page load
-(`collect-if-stale`, gated to at most once per 24h per channel, no background scheduler exists;
+(`collect-if-stale`, gated to at most once per 24h per channel; since BL-284 a server tick runs the same pass every 15 minutes
+without a page, `docs/architecture/analytics.md` §14.6;
 since BL-139 it also waits until device sync has caught up, §23) --
 a video's own day-7 age-normalized point only exists at all if a collection run happened to land
 within `ageNormalizedTolerance(7)` (`max(1, 7*0.25)` = 1.75 days) of its 7-day mark. A monthly-or-

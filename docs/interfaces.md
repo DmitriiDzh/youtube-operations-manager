@@ -341,7 +341,7 @@ against quota); `analytics data-quality` is a local read over `analytics_collect
 already-collected rows by days-since-publish (see `docs/ARCHITECTURE.md` §14.10); `analytics
 weekly-reports`/`analytics weekly-report-get` read already-generated weekly snapshot rows (see
 `docs/ARCHITECTURE.md` §14.11) -- there is no CLI/MCP command to generate one on demand, only the
-Web UI's own dashboard-mount trigger does that. Mirrors the equivalent MCP tools exactly -- see
+app's own automatic daily collection does that (the server tick, BL-284, or a dashboard load). Mirrors the equivalent MCP tools exactly -- see
 below.
 
 ---
@@ -952,8 +952,8 @@ Key MCP tools:
     trigger (`runWeeklyReportIfDue`) ever creates or replaces a snapshot.
   - All six are read-only (no local mutation, no YouTube write) — deliberately excludes
     `collectMetrics`/`runAutoCollectionIfStale`/`runWeeklyReportIfDue` (real local-persistence
-    mutations; only the Web UI's own "Collect now" button and dashboard-mount triggers can start a
-    new collection run or generate/replace a weekly report).
+    mutations; only the Web UI's own "Collect now" button and the automatic collection (the BL-284
+    server tick or a dashboard load) can start a new collection run or generate/replace a weekly report).
 - Market intelligence query tools (Phase 9 slice 4, `docs/roadmap/plans/PHASE_9_SLICE_4_PLAN.md`)
   — fulfil the two capability names `agent-operations` reserved since Phase 7
   (`PLANNED_FUTURE_CAPABILITIES`), using those exact literal names rather than an `agent_`-prefixed

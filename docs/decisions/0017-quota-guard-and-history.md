@@ -46,3 +46,10 @@ project. Nothing recorded what spent it.
 - The local ledger covers one device; Google's figure covers the whole Cloud project. The history popup shows the difference as
   "other device or not attributed". Sharing the log between devices is a separate per-device-file exchange (a replace-style
   snapshot would conflict forever, since every device writes constantly).
+
+## Amendment 2026-12-02 (BL-284, owner TG 2897)
+
+"The automatic Analytics collection and Research refresh" in Decision 4 are no longer started only by a page load: a server tick
+(`src/composition/server-daily-collection.ts`, every 15 minutes on the production server) starts the same passes when a boundary
+has passed. They go through the same quota-guarded functions, so the reserve applies to them unchanged. The reserve is asked only
+for a due collection, never on a tick that finds everything current. Calls are logged under the existing work labels.

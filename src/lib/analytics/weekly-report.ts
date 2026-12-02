@@ -29,7 +29,7 @@ import { formatZonedDateAndTime } from "./staleness";
  * (the owner's own instruction ties the trigger to their own local clock) -- the `status`
  * mechanism below (provisional -> final) is what actually protects against the resulting skew: a
  * week whose last Pacific-Time day hasn't cleared the reporting lag yet from the trigger's own
- * local perspective simply stays "provisional" until a later dashboard load re-checks it.
+ * local perspective simply stays "provisional" until a later automatic collection (a dashboard load or the BL-284 server tick) re-checks it.
  */
 
 export const WEEKLY_REPORT_FORMAT_VERSION = 1;
