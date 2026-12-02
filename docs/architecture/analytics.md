@@ -232,7 +232,9 @@ when their own read-only due checks (`countResearchChannelsDueForCollection`, `i
 **No page needed (BL-284, owner TG 2897, `docs/roadmap/plans/SERVER_DAILY_ANALYTICS_PLAN.md`).** A page load is no longer the only
 trigger. `instrumentation.ts` (production server only) ticks `src/composition/server-daily-collection.ts` every 15 minutes, first
 4 minutes after start, behind `assertDeviceAvailableForMutation` (operation lock, recovery mode). The Analytics part does nothing
-while Analytics reads are off. Otherwise it asks `isAnyAutoCollectionDue` (`auto-collect-all.ts`: `isAutoCollectionCurrent` per
+while Analytics reads are off. Otherwise, once today's daily boundary has passed (`isPastDailyBoundary`, settings only: the gate
+counts any earlier calendar day as stale, so between midnight and the boundary it would allow a second daily collection), it asks
+`isAnyAutoCollectionDue` (`auto-collect-all.ts`: `isAutoCollectionCurrent` per
 channel with its connected user; local reads only; a channel without a user or held by the backoff does not count; a failing check
 counts as due) and the evening window plus the shared `eveningDoneMemo`. With nothing due it stops there: no claim, no import, no
 API or quota-reserve call. With something due it takes the same `beginAllChannelsRun` claim as both page routes, imports the peers'
@@ -240,10 +242,12 @@ rows first and runs `runAutoCollectionForChannels({ sessionUserId: null, activeC
 channel is then a background channel with its own `connected_user_id`, the same quota-guarded functions, backoff and
 `assertActiveChannel` on that user's stored selection. The selection is a DB value, so the check needs no session and still fails
 closed per channel. After that it runs `runAnalyticsFollowOns` (`composition/analytics-follow-ons.ts`, extracted from the route,
-which now calls it too) and then the evening re-collect; it publishes this computer's rows at the end. A pass that leaves the state
-due (quota reserve, a run that marked nothing) is retried at most hourly. Background reasons are logged once per channel and reason
+which now calls it too) and then the evening re-collect; it publishes this computer's rows at the end. A daily pass that leaves the state
+due (quota reserve, a run that marked nothing) is retried at most every 6 hours (the backoff period; the follow-ons count failed
+attempts), an unsettled evening at most hourly. Background reasons are logged once per channel and reason
 (`createIssueOnceLog`). The research part runs after it, independently: Data API reads off means nothing. Otherwise it calls
-`hasChannelsDue`, then the MCP/CLI local auth context's user, then `syncFirstWithTimeout` (moved into `sync-gate.ts`), then
+`hasChannelsDue`, then takes the MCP/CLI local auth context's user or, without one, the first stored channel's connected user
+(`resolveResearchCredentialRef`; the pass reads public data only), then `syncFirstWithTimeout` (moved into `sync-gate.ts`), then
 `runCollectionIfStale`. `collectMetrics`' freshness gate remains the single choke point. A page load right after a tick is answered
 "current". Two always-on computers can each pass their boundary before the other's rows arrive; the import-first step narrows this
 window but does not close it (RISK-112).

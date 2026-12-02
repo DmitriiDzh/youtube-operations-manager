@@ -1071,6 +1071,17 @@ export function createAnalyticsServices(deps: ServiceDependencies) {
      * happened (a dashboard left open since before its boundary) it is that daily run instead, with the daily range. The attempt
      * is recorded before the call, so it runs at most once per evening whatever comes back.
      */
+    /**
+     * BL-284: whether today's daily boundary has passed (local settings only). The server tick tries the daily collection only
+     * after it: the freshness gate counts a run on an earlier calendar day as stale, so between midnight and the boundary it would
+     * allow a collection whose day YouTube has not refreshed yet, and the boundary would then allow a second one. Only WHEN the
+     * tick asks; whether a channel is collected is still decided by `collectMetrics`.
+     */
+    async isPastDailyBoundary(): Promise<boolean> {
+      const { localTime, timezone } = await deps.settingsStore.getAnalyticsSyncSettings();
+      return formatZonedDateAndTime(deps.clock.now(), timezone).localTime >= localTime;
+    },
+
     async getEveningWindow(): Promise<{ open: boolean; localDate: string | null }> {
       const evening = deps.settingsStore.getAnalyticsEveningLocalTime ? await deps.settingsStore.getAnalyticsEveningLocalTime() : "";
       if (!evening || !isValidLocalTimeOfDay(evening) || !deps.eveningAttemptStore) return { open: false, localDate: null };

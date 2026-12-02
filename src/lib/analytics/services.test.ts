@@ -2721,3 +2721,82 @@ for (const [label, thrown, expected] of [
     assert.deepEqual([result.status, result.reason, result.errorCode], ["unavailable", "query_failed", expected]);
   });
 }
+
+// BL-284 (SERVER_DAILY_ANALYTICS_PLAN.md AC-SDA-01/02/03): the server tick over the REAL services and freshness gate, with a clock
+// crossing the daily boundary (12:00 UTC in this fixture): one collection per boundary, none between midnight and the boundary.
+test("AC-SDA-01/02/03: the server tick over the real gate collects once per daily boundary, and not between midnight and the boundary", async () => {
+  const { createServerAnalyticsTick } = await import("@/composition/server-daily-collection");
+  const { isAnyAutoCollectionDue, runAutoCollectionForChannels } = await import("./auto-collect-all");
+  const { createBackgroundFailureBackoff } = await import("@/lib/channel-fanout/policy");
+  const fixture = createServicesFixture({
+    videosByChannel: { UC_A: [{ videoId: "v1", channelId: "UC_A" }] },
+    analyticsResponses: { v1: [{ date: "2026-09-21", metrics: { views: 10 } }] },
+    now: new Date("2026-09-22T13:00:00Z"),
+  });
+  const { services, channelAccess, analyticsCalls, setNow } = fixture;
+  await channelAccess.activateChannel({ userId: "user-1", channelId: "UC_A" });
+  let now = new Date("2026-09-22T13:00:00Z");
+  const at = (iso: string) => {
+    now = new Date(iso);
+    setNow(now);
+  };
+  const backoff = createBackgroundFailureBackoff({ now: () => now });
+  const listChannelConnections = async () => [{ channelId: "UC_A", connectedUserId: "user-1" }];
+  const noop = async () => ({ ranCatchUp: false });
+  let claimed = false;
+  const tick = createServerAnalyticsTick({
+    analyticsReadsEnabled: async () => true,
+    core: {
+      isPastDailyBoundary: services.isPastDailyBoundary,
+      isAnyAutoCollectionDue: () => isAnyAutoCollectionDue({ listChannelConnections, isAutoCollectionCurrent: services.isAutoCollectionCurrent, backoff }),
+      getEveningWindow: services.getEveningWindow,
+      runAutoCollectionForChannels: (input: Parameters<typeof runAutoCollectionForChannels>[1]) =>
+        runAutoCollectionForChannels(
+          {
+            listChannelConnections,
+            runAutoCollectionIfStale: services.runAutoCollectionIfStale,
+            runWeeklyReportIfDue: services.runWeeklyReportIfDue,
+            getHistoryCatchUpPlan: async () => ({ videoRanges: [], channelRange: null }),
+            backoff,
+          },
+          input
+        ),
+      runEveningCollectionForChannels: async () => ({ channels: [] }),
+      runHistoryCatchUp: noop,
+      collectDueMilestones: noop,
+      collectDueBreakdowns: noop,
+      collectDueSearchTerms: noop,
+      collectDueSuggestedSources: noop,
+    } as never,
+    beginRun: () => (claimed ? false : (claimed = true)),
+    endRun: () => {
+      claimed = false;
+    },
+    eveningMemo: { doneFor: null },
+    isFinalEveningOutcome: () => true,
+    clock: { now: () => now },
+  });
+
+  const first = await tick.tick();
+  assert.equal(analyticsCalls.length, 1, "past the boundary with no page: collected once");
+  assert.deepEqual(first.skipped === null && first.daily, [{ channelId: "UC_A", collection: "collected" }]);
+
+  at("2026-09-22T19:30:00Z"); // past the tick's retry pause: only the real gate decides
+  assert.deepEqual(await tick.tick(), { skipped: "nothing_due" });
+  assert.equal(analyticsCalls.length, 1, "the same boundary: no second collection");
+  // A page load now meets the same gate: "current".
+  assert.equal(await services.isAutoCollectionCurrent({ credentialRef: { userId: "user-1" }, channelId: "UC_A" }), true);
+
+  at("2026-09-23T01:00:00Z"); // after midnight, before the next boundary
+  assert.equal(
+    await services.isAutoCollectionCurrent({ credentialRef: { userId: "user-1" }, channelId: "UC_A" }),
+    false,
+    "the gate alone counts yesterday's run as stale after midnight -- why the tick waits for the boundary"
+  );
+  assert.deepEqual(await tick.tick(), { skipped: "nothing_due" });
+  assert.equal(analyticsCalls.length, 1, "before the boundary: no API call");
+
+  at("2026-09-23T12:30:00Z");
+  await tick.tick();
+  assert.equal(analyticsCalls.length, 2, "the next boundary: collected once more");
+});

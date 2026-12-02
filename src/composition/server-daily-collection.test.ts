@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createAutoCollectAllHandler, type AutoCollectAllDeps } from "@/app/api/analytics/auto-collect-all/route";
 import {
-  SERVER_COLLECTION_RETRY_MS,
+  SERVER_DAILY_RETRY_MS,
+  SERVER_EVENING_RETRY_MS,
   createServerAnalyticsTick,
   createServerResearchTick,
+  resolveResearchCredentialRef,
   type ServerAnalyticsTickDeps,
 } from "./server-daily-collection";
 
@@ -15,7 +17,7 @@ type Fixture = {
   calls: string[];
   deps: ServerAnalyticsTickDeps;
   claim: { held: boolean };
-  state: { due: boolean; readsOn: boolean; evening: { open: boolean; localDate: string | null }; importPending: boolean; now: number };
+  state: { pastBoundary: boolean; due: boolean; readsOn: boolean; evening: { open: boolean; localDate: string | null }; importPending: boolean; now: number };
   memo: { doneFor: string | null };
 };
 
@@ -23,12 +25,13 @@ function fixture(opts: { eveningOutcome?: "collected" | "quota_reserve"; failCol
   const calls: string[] = [];
   const claim = { held: false };
   const memo = { doneFor: null as string | null };
-  const state = { due: true, readsOn: true, evening: { open: false, localDate: null as string | null }, importPending: false, now: Date.UTC(2026, 11, 2, 8, 0) };
+  const state = { pastBoundary: true, due: true, readsOn: true, evening: { open: false, localDate: null as string | null }, importPending: false, now: Date.UTC(2026, 11, 2, 8, 0) };
   const target = (input: unknown) => {
     const i = input as { channelId: string; credentialRef: { userId: string } };
     return `${i.channelId}:${i.credentialRef.userId}`;
   };
   const core = {
+    isPastDailyBoundary: async () => state.pastBoundary,
     isAnyAutoCollectionDue: async () => {
       calls.push("dueCheck");
       return state.due;
@@ -130,7 +133,7 @@ test("AC-SDA-02: a second tick right after finds every channel current and colle
   const f = fixture();
   const tick = createServerAnalyticsTick(f.deps);
   await tick.tick();
-  f.state.now += SERVER_COLLECTION_RETRY_MS; // past the retry pacing, so only the gate decides
+  f.state.now += SERVER_DAILY_RETRY_MS; // past the retry pacing, so only the gate decides
   f.calls.length = 0;
   assert.deepEqual(await tick.tick(), { skipped: "nothing_due" });
   assert.deepEqual(f.calls, ["dueCheck"]);
@@ -180,6 +183,13 @@ test("AC-SDA-03: before the boundary and with no evening due -- no claim, no imp
   assert.deepEqual(f.calls, ["dueCheck"]);
 });
 
+test("AC-SDA-03: before today's daily boundary the tick does not even ask the gate, whatever it would answer", async () => {
+  const f = fixture();
+  f.state.pastBoundary = false; // e.g. after midnight: the gate would call yesterday's run stale
+  assert.deepEqual(await createServerAnalyticsTick(f.deps).tick(), { skipped: "nothing_due" });
+  assert.deepEqual(f.calls, []);
+});
+
 test("AC-SDA-04: Analytics reads off -- nothing at all, not even the due check", async () => {
   const f = fixture();
   f.state.readsOn = false;
@@ -207,7 +217,7 @@ test("AC-SDA-06: the evening boundary passed -- the evening re-collect runs with
   assert.deepEqual(f.calls, ["dueCheck", "claim", "importPeers", "evening:null:null", "release", "publish"]);
   assert.deepEqual(result, { skipped: null, daily: null, evening: [{ channelId: "UC_A", outcome: "collected" }] });
   assert.equal(f.memo.doneFor, "2026-12-02");
-  f.state.now += SERVER_COLLECTION_RETRY_MS;
+  f.state.now += SERVER_EVENING_RETRY_MS;
   f.calls.length = 0;
   assert.deepEqual(await tick.tick(), { skipped: "nothing_due" });
   assert.deepEqual(f.calls, ["dueCheck"]);
@@ -223,13 +233,13 @@ test("AC-SDA-06/09: an evening held by the quota reserve is not remembered and i
   f.state.now += 15 * 60_000;
   f.calls.length = 0;
   assert.deepEqual(await tick.tick(), { skipped: "nothing_due" });
-  f.state.now += SERVER_COLLECTION_RETRY_MS;
+  f.state.now += SERVER_EVENING_RETRY_MS;
   f.calls.length = 0;
   await tick.tick();
   assert.equal(f.calls.includes("evening:null:null"), true);
 });
 
-test("AC-SDA-09: a daily state that stays due re-runs the pass at most once per retry pause, not every tick", async () => {
+test("AC-SDA-09: a daily state that stays due re-runs the pass at most once per retry pause (the 6-hour backoff), not every tick", async () => {
   const f = fixture();
   const tick = createServerAnalyticsTick(f.deps);
   await tick.tick();
@@ -238,7 +248,9 @@ test("AC-SDA-09: a daily state that stays due re-runs the pass at most once per 
   f.calls.length = 0;
   assert.deepEqual(await tick.tick(), { skipped: "nothing_due" });
   assert.equal(f.calls.length, 0); // inside the pause not even the due check runs
-  f.state.now += SERVER_COLLECTION_RETRY_MS;
+  f.state.now += 5 * 60 * 60_000;
+  assert.deepEqual(await tick.tick(), { skipped: "nothing_due" });
+  f.state.now += SERVER_DAILY_RETRY_MS;
   await tick.tick();
   assert.equal(f.calls.filter((c) => c.startsWith("collect:")).length, 1);
 });
@@ -303,9 +315,9 @@ test("AC-SDA-07: device sync refusing skips the collection", async () => {
   assert.deepEqual(f.calls, ["dueCheck", "deviceSync"]);
 });
 
-test("AC-SDA-07: no local auth context -- skipped before device sync, logged once", async () => {
+test("AC-SDA-07: no Google user at all -- skipped before device sync, logged once", async () => {
   const f = researchFixture({ noAuth: true });
-  assert.deepEqual(await f.tick.tick(), { skipped: "no_local_auth_context" });
+  assert.deepEqual(await f.tick.tick(), { skipped: "no_google_user" });
   await f.tick.tick();
   assert.deepEqual(f.calls, ["dueCheck", "dueCheck"]);
   assert.equal(f.issues.length, 1);
@@ -315,4 +327,21 @@ test("AC-SDA-04: Data API reads off -- the research part does nothing", async ()
   const f = researchFixture({ readsOn: false });
   assert.deepEqual(await f.tick.tick(), { skipped: "data_api_reads_disabled" });
   assert.deepEqual(f.calls, []);
+});
+
+test("AC-SDA-07: the research pass uses the local auth context's user, else the first stored channel's connected user, else none", async () => {
+  const connections = async () => [
+    { channelId: "UC_N", connectedUserId: null },
+    { channelId: "UC_A", connectedUserId: "uA" },
+    { channelId: "UC_B", connectedUserId: "uB" },
+  ];
+  const noContext = async (): Promise<string> => {
+    throw new Error("No active auth context. Run `auth login` first.");
+  };
+  assert.deepEqual(await resolveResearchCredentialRef({ localAuthContextUserId: async () => "uLocal", listChannelConnections: connections }), { userId: "uLocal" });
+  assert.deepEqual(await resolveResearchCredentialRef({ localAuthContextUserId: noContext, listChannelConnections: connections }), { userId: "uA" });
+  await assert.rejects(
+    resolveResearchCredentialRef({ localAuthContextUserId: noContext, listChannelConnections: async () => [{ channelId: "UC_N", connectedUserId: null }] }),
+    /No active auth context/
+  );
 });

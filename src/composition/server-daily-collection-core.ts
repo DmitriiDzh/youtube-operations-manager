@@ -7,7 +7,8 @@ import { createMarketIntelligenceCore } from "@/lib/market-intelligence";
 import { createDefaultLogger } from "@/lib/shared-logger";
 import { createVideoCommentsCore } from "@/lib/video-comments";
 import { syncFirstWithTimeout } from "@/app/api/market-intelligence/collect-if-stale/sync-gate";
-import { createServerAnalyticsTick, createServerResearchTick } from "./server-daily-collection";
+import { listChannelConnections } from "@/lib/channel-fanout";
+import { createServerAnalyticsTick, createServerResearchTick, resolveResearchCredentialRef } from "./server-daily-collection";
 
 /**
  * BL-284: the production wiring of the server tick (`server-daily-collection.ts`), started by `instrumentation.ts`. The Analytics
@@ -35,11 +36,15 @@ export function createServerDailyCollectionCore() {
   const researchTick = createServerResearchTick({
     dataApiReadsEnabled: () => getDataApiReadsEnabled(),
     hasChannelsDue: () => research.hasChannelsDue(),
-    resolveCredentialRef: async () => {
-      const ref = await createCliAuthService().resolveEffectiveCredentialRef({});
-      if (!("userId" in ref)) throw new Error("the local auth context has no user");
-      return { userId: ref.userId };
-    },
+    resolveCredentialRef: () =>
+      resolveResearchCredentialRef({
+        localAuthContextUserId: async () => {
+          const ref = await createCliAuthService().resolveEffectiveCredentialRef({});
+          if (!("userId" in ref)) throw new Error("the local auth context has no user");
+          return ref.userId;
+        },
+        listChannelConnections,
+      }),
     syncFirst: () => syncFirstWithTimeout(() => getDeviceSyncRunner().syncBeforeBackgroundWrite()),
     collect: (input) => research.runCollectionIfStale(input),
     onIssue: (message) => logger.info({ event: "market_intelligence.server_collect", context: { message } }),
