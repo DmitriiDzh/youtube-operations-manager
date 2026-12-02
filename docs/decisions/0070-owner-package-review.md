@@ -41,7 +41,8 @@ video: the format differs (a finished episode, not a 5–300 s scene clip).
    automatic upload takes it (the cancelled WWE V6–V11 of 15.11).
 6. **The review screen.** Media → «Видео на проверку»: per package the player (the package's own mp4 streamed with Range, any length),
    the thumbnail, the title and description, the translation languages, the slot it names; the approve / return actions; the switch.
-7. **Rollout:** turn the gate on for WWE, see V11 pending, then the owner lifts WWE's automatic-upload pause.
+7. **Rollout:** turn the gate on for WWE, see V11 pending, then the owner lifts WWE's automatic-upload pause. (The pause stayed on and
+   held approved packages up to 4 days; BL-283 removed it -- amendment 2026-12-02 below.)
 
 ## Consequences
 
@@ -72,3 +73,14 @@ versions by the channel's document plus the video code (or its recode alias). Th
 (`yt-release-package/2` `reviewReplies`, read leniently); the owner's next decision keeps the answers he saw (`repliesSeen`) and his
 per-issue actions (`issueActions`: resolved / follow_up). Agents still only read (wake file «Issues», plan `reviewIssues`); no MCP path
 writes the review document (§4 unchanged).
+
+**Amendment (2026-12-02, owner TG 2888 via the Producer, PRD-REQ-0215, BL-283):** «Этот тумблер должен только включать проверку видео
+до публикации. Если в этой проверке я одобрил, то дальше ничего не должно держать для публикации». The review switch is the one
+per-channel control of the automatic upload: the per-channel pause of ADR 0046 (owner TG 2298, `auto_private_upload_paused_channels`) is
+gone (ADR 0046 amendment 2), so with the automatic upload's own switch on (§5) an approved package of a gated channel is taken by the
+next automatic tick (the approved slot's time, else private with no date; every other check unchanged). Settings' Live writes card shows this same
+switch for every connected channel («Проверка видео до публикации»), through `GET/PUT /api/package-review-switches` (same `handlers.ts`,
+same owner surface: `switchState` reads it without a package scan, `setSwitch` is the screen's own writer). §F note: unlike the screen's
+route, that route does not require the ACTIVE channel -- a Web session and a channel connected to the signed-in user are required (403
+otherwise, nothing written); the switch is not a YouTube write and holds or releases nothing beyond what the review screen's switch does.
+No MCP path, no schema change, no version bump.
