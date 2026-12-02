@@ -516,3 +516,22 @@ test("AC-RC-29: the owner's list says first review, «сверка недост�
   off.seed(returnedOldMp4);
   assert.equal((await off.service.view(CH)).items[0].reviewChanges, null, "the gate off: nothing to compare");
 });
+
+// BL-283 (owner TG 2888, PRD-REQ-0215): Settings shows the SAME switch as the review screen («Проверка видео до публикации»), for every
+// channel. Its read is the gate's own reading of the document (none: off; unreadable: on, not switchable), without scanning packages;
+// its write is the screen's own writer (validation, audit, the plan cache dropped) and the review screen then reads the new value.
+test("BL-283: the switch alone -- read without a package scan; set from Settings is the screen's switch", async () => {
+  const h = harness();
+  assert.deepEqual(await h.service.switchState(CH), { channelId: CH, required: false, requiredUpdatedAt: null, readable: true });
+  assert.deepEqual(h.scans, [], "no package scan for the switch alone");
+  await refusedWith(h.service.setSwitch(CH, { required: "yes" }), "validation_failed");
+  assert.deepEqual(await h.service.setSwitch(CH, { required: true }), { channelId: CH, required: true, requiredUpdatedAt: "2026-11-15T12:00:00.000Z", readable: true });
+  assert.deepEqual(h.scans, [], "nor for setting it");
+  assert.equal((await h.service.view(CH)).required, true, "the review screen reads the same switch");
+  assert.deepEqual(h.audits.map((a) => a.detail), [{ event: "package_review.switch", required: true }]);
+  assert.deepEqual(h.afterChange, [CH]);
+  await h.service.setRequired(CH, { required: false });
+  assert.equal((await h.service.switchState(CH)).required, false, "the screen's switch is the one Settings reads");
+  const unreadable = harness({ unreadable: true });
+  assert.deepEqual(await unreadable.service.switchState(CH), { channelId: CH, required: true, requiredUpdatedAt: null, readable: false });
+});

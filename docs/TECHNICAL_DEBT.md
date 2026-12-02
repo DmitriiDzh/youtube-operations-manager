@@ -851,6 +851,7 @@ Cycle 2 reviewed cycle 1's own fix commit and correctly found two real regressio
 - **Gate(s):** none blocking -- consistent with the already-accepted single-operator model this whole app is built for.
 - **Approval required from:** project owner, only if the deployment model ever changes from single local operator.
 - **Status:** OPEN — deliberate, accepted scope of the feature as designed; documented per `AGENTS.md` §F rather than left unrecorded.
+- **Same exception, BL-283 (2026-12-02, owner TG 2888, ADR 0070 amendment):** `GET/PUT /api/package-review-switches` (Settings «Проверка видео до публикации») lets ANY signed-in Web session read and switch the owner package-review gate of ANY channel connected on this computer, whichever Google account connected it (403 only for a channel not connected here). Not limited to the active channel: Settings lists every channel, as the automatic upload's per-channel pause it replaced did. Same trigger as above (the deployment model ever changing from a single local operator). Note: an exception to `docs/decisions/0004-active-channel-read-scoping.md`'s active-channel scoping.
 
 ## RISK-50 — Top-content-by-views ranking is implemented twice (client-side and server-side) — OPEN, 2026-09-23 (advisor review), updated 2026-09-26
 

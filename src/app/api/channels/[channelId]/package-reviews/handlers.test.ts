@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { DomainError } from "@/lib/shared-domain";
-import { createPackageReviewAlertsHandler, createPackageReviewRouteHandlers, type PackageReviewRouteDeps } from "./handlers";
+import { createPackageReviewAlertsHandler, createPackageReviewRouteHandlers, createPackageReviewSwitchesHandlers, type PackageReviewRouteDeps } from "./handlers";
 
 // BL-257 (PACKAGE_REVIEW_PLAN.md AC-PR-08 / AC-PR-09 / AC-PR-15; AGENTS.md §F): the owner's package-review routes need a Web session
 // (401) and the ACTIVE channel (403); the media go only to the owner's browser (403 otherwise) and honour HTTP Range (RFC 9110 §14:
@@ -26,6 +26,8 @@ function make(options: { session?: { user: { id: string } } | null; refuse?: Dom
     service: () => ({
       view: async (...args) => (calls.push(["view", ...args]), { channelId: "UC_active", required: true, requiredUpdatedAt: null, readable: true, packages: "ok", items: [], waiting: 0 }),
       setRequired: async (...args) => (calls.push(["switch", ...args]), { channelId: "UC_active", required: true, requiredUpdatedAt: null, readable: true, packages: "ok", items: [], waiting: 0 }),
+      switchState: async (channelId) => (calls.push(["switchState", channelId]), { channelId, required: true, requiredUpdatedAt: null, readable: true }),
+      setSwitch: async (channelId, input) => (calls.push(["setSwitch", channelId, input]), { channelId, required: true, requiredUpdatedAt: null, readable: true }),
       decide: async (...args) => {
         calls.push(["decide", ...args]);
         if (options.refuse) throw options.refuse;
@@ -149,4 +151,53 @@ test("package-review alerts: 401 without a session; per connected channel the wa
     ],
   });
   assert.deepEqual(asked.sort(), ["UC_broken", "UC_other", "UC_quiet", "UC_wwe"]);
+});
+
+// BL-283 (owner TG 2888, PRD-REQ-0215; AGENTS.md §F; TECHNICAL_DEBT RISK-49): `GET/PUT /api/package-review-switches` -- the review switch
+// of every channel connected on THIS computer, for Settings. What is enforced: no session -> 401, nothing read or written; a channel
+// not connected here (or no channel id) -> 403, nothing written. Not enforced, on purpose: the session's own user -- any signed-in
+// session reaches every channel connected here, whichever Google account connected it (the list is not user-filtered). A channel whose
+// document cannot be read is listed as failed, never dropped, and never hides the others.
+test("BL-283 review switches: 401 without a session; any channel connected here, for any session (403 otherwise); a failing channel listed as failed", async () => {
+  const calls: unknown[][] = [];
+  const make = (session: { user: { id: string } } | null) =>
+    createPackageReviewSwitchesHandlers({
+      getSession: async () => session,
+      // Three channels connected here by three different Google accounts; the fake never looks at who asks.
+      channelsConnectedHere: async () => ["UC_wwe", "UC_broken", "UC_jazz"],
+      service: () => ({
+        switchState: async (channelId) => {
+          calls.push(["read", channelId]);
+          if (channelId === "UC_broken") throw new Error("unreadable");
+          return { channelId, required: channelId === "UC_wwe", requiredUpdatedAt: null, readable: true };
+        },
+        setSwitch: async (channelId, input) => (calls.push(["set", channelId, input]), { channelId, required: (input as { required: boolean }).required, requiredUpdatedAt: "2026-12-02T10:00:00.000Z", readable: true }),
+      }),
+    });
+  const anonymous = make(null);
+  assert.equal((await anonymous.list()).status, 401);
+  assert.equal((await anonymous.set(req("PUT", "", {}, { channelId: "UC_wwe", required: false }))).status, 401);
+  assert.deepEqual(calls, []);
+
+  for (const user of ["owner", "another-google-account"]) {
+    const listed = await make({ user: { id: user } }).list();
+    assert.equal(listed.status, 200);
+    assert.deepEqual(await listed.json(), {
+      channels: [
+        { channelId: "UC_wwe", required: true, requiredUpdatedAt: null, readable: true },
+        { channelId: "UC_broken", required: null, requiredUpdatedAt: null, readable: false, failed: true },
+        { channelId: "UC_jazz", required: false, requiredUpdatedAt: null, readable: true },
+      ],
+    }, user);
+  }
+  calls.length = 0;
+  const owner = make({ user: { id: "owner" } });
+  for (const body of [{ channelId: "UC_unknown", required: true }, { required: true }, null]) {
+    assert.equal((await owner.set(req("PUT", "", {}, body))).status, 403, JSON.stringify(body));
+  }
+  assert.deepEqual(calls, [], "nothing written for a channel not connected here");
+  const set = await make({ user: { id: "another-google-account" } }).set(req("PUT", "", {}, { channelId: "UC_jazz", required: true }));
+  assert.equal(set.status, 200);
+  assert.deepEqual(await set.json(), { channelId: "UC_jazz", required: true, requiredUpdatedAt: "2026-12-02T10:00:00.000Z", readable: true });
+  assert.deepEqual(calls, [["set", "UC_jazz", { required: true }]]);
 });

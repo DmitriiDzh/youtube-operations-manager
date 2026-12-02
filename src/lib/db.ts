@@ -7709,25 +7709,9 @@ export async function setAutoPrivateUploadEnabled(enabled: boolean): Promise<voi
   await setAppSetting(AUTO_PRIVATE_UPLOAD_ENABLED_SETTING_KEY, enabled ? "true" : "false");
 }
 
-const AUTO_PRIVATE_UPLOAD_PAUSED_CHANNELS_SETTING_KEY = "auto_private_upload_paused_channels";
-
-/**
- * Owner TG 2298 (2026-11-15, WWE: «сначала на проверку»): the channels the automatic upload skips on this computer while its one
- * switch is on (the others keep today's flow). JSON array of channel ids; unset or unreadable = none skipped. Device-local; set only
- * by the Web UI's Settings route, like the switch itself.
- */
-export async function getAutoPrivateUploadPausedChannels(): Promise<string[]> {
-  try {
-    const parsed = JSON.parse((await getAppSetting(AUTO_PRIVATE_UPLOAD_PAUSED_CHANNELS_SETTING_KEY)) ?? "[]") as unknown;
-    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-export async function setAutoPrivateUploadPausedChannels(channelIds: readonly string[]): Promise<void> {
-  await setAppSetting(AUTO_PRIVATE_UPLOAD_PAUSED_CHANNELS_SETTING_KEY, JSON.stringify([...new Set(channelIds)]));
-}
+// BL-283 (owner TG 2888, PRD-REQ-0215; ADR 0046 amendment 2): the per-channel automatic-upload pause of 15.11 (owner TG 2298,
+// `app_settings.auto_private_upload_paused_channels`) is gone -- the owner package-review switch is the one per-channel control. The row
+// left on a computer is inert: nothing reads or writes the key (deleting it would need a migration and buys nothing).
 
 /**
  * BL-259 (owner msg 4397): each package video's frame (vertical / horizontal) as ffprobe last read it on this computer, kept per

@@ -11,6 +11,7 @@ import {
   type PackageReviewRequired,
   type PackageReviewsSnapshot,
   type PackageReviewsView,
+  type PackageReviewSwitchState,
   type ReviewPackage,
   type ReviewPackagesResult,
 } from "./contracts";
@@ -249,8 +250,8 @@ export function createPackageReviewsService(deps: PackageReviewsDeps) {
     return pkg;
   }
 
-  /** The owner's switch (Web UI only). */
-  async function setRequired(channelId: string, input: unknown): Promise<PackageReviewsView> {
+  /** The owner's switch written (Web UI only): one writer for the review screen and Settings (BL-283). */
+  async function writeSwitch(channelId: string, input: unknown): Promise<void> {
     const { required } = parseWithSchema(packageReviewSwitchInputSchema, input, "package review switch");
     await deps.assertDeviceAvailable();
     await deps.withLock(async () => {
@@ -258,7 +259,32 @@ export function createPackageReviewsService(deps: PackageReviewsDeps) {
     });
     await deps.audit({ channelId, video: "*", detail: { event: "package_review.switch", required } });
     await deps.afterChange(channelId);
+  }
+
+  /** The owner's switch (Web UI only), answered with the review screen's view. */
+  async function setRequired(channelId: string, input: unknown): Promise<PackageReviewsView> {
+    await writeSwitch(channelId, input);
     return view(channelId);
+  }
+
+  /**
+   * BL-283 (owner TG 2888): the switch alone, as Settings lists it for every channel («Проверка видео до публикации») -- the gate's own
+   * reading of the document (no document: off; unreadable: on and not switchable here), without scanning the channel's packages.
+   */
+  async function switchState(channelId: string): Promise<PackageReviewSwitchState> {
+    const snapshot = await snapshotOrUnreadable(channelId);
+    return {
+      channelId,
+      required: ownerReviewStateOf(snapshot).required,
+      requiredUpdatedAt: snapshot === "unreadable" ? null : (snapshot.required?.updatedAt ?? null),
+      readable: snapshot !== "unreadable",
+    };
+  }
+
+  /** BL-283: the same switch set from Settings, answered with the switch alone. */
+  async function setSwitch(channelId: string, input: unknown): Promise<PackageReviewSwitchState> {
+    await writeSwitch(channelId, input);
+    return switchState(channelId);
   }
 
   /**
@@ -487,13 +513,13 @@ export function createPackageReviewsService(deps: PackageReviewsDeps) {
     });
   }
 
-  return { ownerReviewState, view, waiting, setRequired, decide, mediaFile, carryDecision, draft, saveDraft };
+  return { ownerReviewState, view, waiting, setRequired, switchState, setSwitch, decide, mediaFile, carryDecision, draft, saveDraft };
 }
 
 export type PackageReviewsService = ReturnType<typeof createPackageReviewsService>;
 
 /** The owner's surface (the Web UI's package-review routes only, AC-PR-08). */
 export function packageReviewsOwnerSurface(service: PackageReviewsService) {
-  return { view: service.view, waiting: service.waiting, setRequired: service.setRequired, decide: service.decide, mediaFile: service.mediaFile, draft: service.draft, saveDraft: service.saveDraft };
+  return { view: service.view, waiting: service.waiting, setRequired: service.setRequired, switchState: service.switchState, setSwitch: service.setSwitch, decide: service.decide, mediaFile: service.mediaFile, draft: service.draft, saveDraft: service.saveDraft };
 }
 export type PackageReviewsOwnerSurface = ReturnType<typeof packageReviewsOwnerSurface>;

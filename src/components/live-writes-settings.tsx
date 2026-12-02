@@ -28,14 +28,15 @@ const AUTO_UPLOAD_REASONS = new Set([
   "channel_failed",
 ]);
 
+/** BL-283: one channel's owner review switch, as `GET /api/package-review-switches` lists it (the review screen's own switch). */
+type ReviewSwitch = { channelId: string; required: boolean | null; readable: boolean; failed?: boolean };
+
 type Settings = {
   liveWritesEnabled: boolean;
   /** BL-209 (ADR 0046): null when its read failed -- only this toggle is then hidden, never the Live writes one. */
   autoPrivateUploadEnabled?: boolean | null;
   /** BL-209 follow-up: why the automatic upload is waiting now, written by its watcher (read-only). */
   autoPrivateUploadWaiting?: Array<{ kind: "package" | "channel"; channelId: string; video?: string; reason: string }>;
-  /** Owner TG 2298: the channels the automatic upload skips. */
-  autoPrivateUploadPausedChannels?: string[];
   gatewayTraffic?: GatewayTrafficWindowView[];
   cloudQuotaStatus?: { dataApi: ServiceQuotaStatusView; tokenRefreshFailed?: boolean };
 };
@@ -74,26 +75,52 @@ export function LiveWritesSettings() {
 
   const { channels } = useChannelNames();
 
-  // Owner TG 2298: one channel's automatic upload on/off, saved at once (the list of skipped channels).
-  async function setChannelAuto(channelId: string, on: boolean) {
-    const current = settings?.autoPrivateUploadPausedChannels ?? [];
-    const next = on ? current.filter((id) => id !== channelId) : [...new Set([...current, channelId])];
-    setSaving(true);
-    setError(null);
-    try {
-      const res = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ autoPrivateUploadPausedChannels: next }) });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(errorText(t, data, t("common.errorStatus", { status: String(res.status) })));
-        return;
+  // BL-283 (owner TG 2888): per channel, the owner package-review switch -- the same one as Media → «Видео на проверку» (one store,
+  // its own route), replacing the automatic upload's per-channel pause. Read on its own: a failure hides only this list.
+  const [reviewSwitches, setReviewSwitches] = useState<ReviewSwitch[] | null>(null);
+  const [switching, setSwitching] = useState<string | null>(null);
+  const [switchError, setSwitchError] = useState<string | null>(null);
+
+  // Read again when the window regains focus or becomes visible: the same switch may have been flipped on the review screen, or on
+  // another computer (the review document is synced).
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const res = await fetch("/api/package-review-switches");
+        if (!res.ok) return;
+        const data = (await res.json()) as { channels?: ReviewSwitch[] };
+        if (!cancelled) setReviewSwitches(data.channels ?? []);
+      } catch {
+        // Non-fatal: the list keeps what it showed; the review screen keeps its own switch.
       }
-      setSettings(data);
-      setDraft((d) => (d ? { ...d, autoPrivateUploadPausedChannels: (data as Settings).autoPrivateUploadPausedChannels } : data));
-      setSavedNotice(t("common.saved"));
-    } catch (e) {
-      setError(String(e));
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    const onFocus = () => void load();
+    void load();
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+
+  async function setReviewRequired(channelId: string, required: boolean) {
+    setSwitching(channelId);
+    setSwitchError(null);
+    try {
+      const res = await fetch("/api/package-review-switches", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channelId, required }) });
+      const data = (await res.json().catch(() => ({}))) as ReviewSwitch & { error?: string; message?: string };
+      if (!res.ok) throw new Error(data.message ?? data.error ?? String(res.status));
+      setReviewSwitches((list) => (list ?? []).map((s) => (s.channelId === channelId ? { channelId, required: data.required, readable: data.readable } : s)));
+    } catch (cause) {
+      setSwitchError(t("settingsCards.packageReview.failed", { message: cause instanceof Error ? cause.message : "network" }));
     } finally {
-      setSaving(false);
+      setSwitching(null);
     }
   }
 
@@ -168,20 +195,39 @@ export function LiveWritesSettings() {
             )}
             {/* Review M2(a): two computers that both see the factory's folder must not both upload -- one switch on one computer. */}
             {typeof draft.autoPrivateUploadEnabled === "boolean" && <p className="mt-1 text-xs text-zinc-400">{t("settingsCards.autoPrivateUpload.oneComputer")}</p>}
-            {/* Owner TG 2298: per channel -- a paused channel's packages wait for the owner instead of uploading by themselves. */}
-            {settings?.autoPrivateUploadEnabled === true && channels && channels.length > 0 && (
+            {/* BL-283 (owner TG 2888): per channel -- «Проверка видео до публикации», the package-review switch itself. Shown whatever
+                the automatic upload's switch is: it also holds the Producer's add and the owner's own upload approval. */}
+            {reviewSwitches && reviewSwitches.length > 0 && (
               <div className="mt-2 space-y-1">
-                <p className="text-xs text-zinc-400">{t("settingsCards.autoPrivateUpload.perChannel")}</p>
-                {channels.map((channel) => {
-                  const on = !(settings.autoPrivateUploadPausedChannels ?? []).includes(channel.channelId);
+                <p className="flex items-center gap-1.5 text-xs text-zinc-400">
+                  {t("settingsCards.packageReview.title")}
+                  <InfoTooltip>{t("settingsCards.packageReview.info")}</InfoTooltip>
+                </p>
+                {reviewSwitches.map((review) => {
+                  const title = channels?.find((c) => c.channelId === review.channelId)?.title || review.channelId;
                   return (
-                    <label key={channel.channelId} className="flex items-center gap-2 text-sm text-zinc-300">
-                      <ToggleSwitch label={t("settingsCards.autoPrivateUpload.channelToggle", { channel: channel.title })} checked={on} disabled={saving} onChange={(checked) => void setChannelAuto(channel.channelId, checked)} />
-                      <span>{channel.title}</span>
-                      <span className="text-xs text-zinc-500">{on ? t("settingsCards.autoPrivateUpload.channelOn") : t("settingsCards.autoPrivateUpload.channelOff")}</span>
-                    </label>
+                    <div key={review.channelId} className="flex items-center gap-2 text-sm text-zinc-300">
+                      <ToggleSwitch
+                        label={t("settingsCards.packageReview.channelToggle", { channel: title })}
+                        checked={review.required === true}
+                        disabled={switching !== null || !review.readable || review.failed === true}
+                        tone="violet"
+                        onChange={(checked) => void setReviewRequired(review.channelId, checked)}
+                      />
+                      <span>{title}</span>
+                      <span className="text-xs text-zinc-500">
+                        {review.failed
+                          ? t("settingsCards.packageReview.readFailed")
+                          : !review.readable
+                            ? t("settingsCards.packageReview.unreadable")
+                            : review.required
+                              ? t("settingsCards.packageReview.on")
+                              : t("settingsCards.packageReview.off")}
+                      </span>
+                    </div>
                   );
                 })}
+                {switchError && <p className="text-xs text-red-400">{switchError}</p>}
               </div>
             )}
             {/* BL-209 follow-up: one line -- the first reason the automatic upload is waiting, and how many more. */}
