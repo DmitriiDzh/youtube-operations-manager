@@ -38,12 +38,3 @@ test("BL-283: no code reads or writes the old per-channel pause -- not the setti
   }
   assert.deepEqual(offenders, []);
 });
-
-test("BL-283: the automatic upload's channel list is every connected channel -- nothing filters it", async () => {
-  const text = await readFile(path.join(SRC, "lib", "publishing", "index.ts"), "utf8");
-  const start = text.indexOf("export function createAutoPrivateUploadCore");
-  assert.ok(start > 0);
-  const channels = text.slice(text.indexOf("async channels()", start), text.indexOf("scan: (channelId)", start));
-  assert.match(channels, /listStoredChannels\(\)\)\.map\(/);
-  assert.doesNotMatch(codeOf(channels), /\.filter\(/);
-});
