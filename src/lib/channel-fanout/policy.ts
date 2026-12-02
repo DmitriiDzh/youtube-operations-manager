@@ -14,7 +14,7 @@ export type ChannelConnection = { channelId: string; connectedUserId: string | n
  */
 export function credentialUserIdFor(
   connection: ChannelConnection,
-  context: { activeChannelId: string | null; sessionUserId: string }
+  context: { activeChannelId: string | null; sessionUserId: string | null }
 ): string | null {
   return connection.channelId === context.activeChannelId ? context.sessionUserId : connection.connectedUserId;
 }
@@ -24,6 +24,27 @@ export function errorCodeOf(error: unknown): string | undefined {
   const code = error instanceof Error ? (error as { code?: unknown }).code : undefined;
   return typeof code === "string" ? code : undefined;
 }
+
+/**
+ * BL-284: a background reason is logged once per channel and reason -- again only when the reason changes or after the channel
+ * succeeded in between (`clear`). The server tick runs every 15 minutes, so the same "no connected user" would otherwise repeat.
+ * In-process, like the backoff below.
+ */
+export function createIssueOnceLog(log: (channelId: string, message: string) => void) {
+  const last = new Map<string, string>();
+  return {
+    report(channelId: string, message: string) {
+      if (last.get(channelId) === message) return;
+      last.set(channelId, message);
+      log(channelId, message);
+    },
+    clear(channelId: string) {
+      last.delete(channelId);
+    },
+  };
+}
+
+export type IssueOnceLog = ReturnType<typeof createIssueOnceLog>;
 
 /** How long a background channel whose automatic run failed is left alone before the next try. */
 export const BACKGROUND_FAILURE_BACKOFF_HOURS = 6;

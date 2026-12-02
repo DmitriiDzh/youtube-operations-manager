@@ -11,8 +11,8 @@ import { createDefaultLogger } from "@/lib/shared-logger";
 import { createQuotaGuardCore } from "@/lib/quota-guard";
 import { quotaScoped } from "@/lib/youtube-quota";
 import { createAnalyticsServices } from "./services";
-import { runAutoCollectionForChannels, runEveningCollectionForChannels } from "./auto-collect-all";
-import { createBackgroundFailureBackoff, listChannelConnections } from "@/lib/channel-fanout";
+import { isAnyAutoCollectionDue, runAutoCollectionForChannels, runEveningCollectionForChannels } from "./auto-collect-all";
+import { createBackgroundFailureBackoff, createIssueOnceLog, listChannelConnections, type IssueOnceLog } from "@/lib/channel-fanout";
 
 function defaultAuthResolver() {
   return {
@@ -26,6 +26,13 @@ const backgroundBackoff: ReturnType<typeof createBackgroundFailureBackoff> = ((g
   Symbol.for("youtube-operations-manager.analytics-background-backoff")
 ] ??= createBackgroundFailureBackoff());
 const backgroundLogger = createDefaultLogger();
+// BL-284: a background channel's reason is logged once per reason (the server tick runs every 15 minutes), shared like the backoff.
+const issueLogs: { collect: IssueOnceLog; evening: IssueOnceLog } = ((globalThis as unknown as Record<symbol, { collect: IssueOnceLog; evening: IssueOnceLog } | undefined>)[
+  Symbol.for("youtube-operations-manager.analytics-background-issues")
+] ??= {
+  collect: createIssueOnceLog((channelId, message) => backgroundLogger.info({ event: "analytics.auto_collect_all.background", context: { channelId, message } })),
+  evening: createIssueOnceLog((channelId, message) => backgroundLogger.info({ event: "analytics.evening_collect.background", context: { channelId, message } })),
+});
 
 export function createAnalyticsCore() {
   const store = createAnalyticsStoreAdapter();
@@ -140,7 +147,8 @@ export function createAnalyticsCore() {
     // BL-142: the dashboard's automatic collection for every connected channel (auto-collect-all.ts). It is handed the
     // quota-guarded functions above, never the raw services, so background channels keep the same reserve and quota
     // attribution.
-    runAutoCollectionForChannels: (input: { sessionUserId: string; activeChannelId: string | null; which: "active" | "background" }) =>
+    // BL-284: the server tick passes `sessionUserId: null, activeChannelId: null` -- every channel with its own connected user.
+    runAutoCollectionForChannels: (input: Parameters<typeof runAutoCollectionForChannels>[1]) =>
       runAutoCollectionForChannels(
         {
           listChannelConnections,
@@ -148,20 +156,25 @@ export function createAnalyticsCore() {
           runWeeklyReportIfDue: core.runWeeklyReportIfDue,
           getHistoryCatchUpPlan: core.getHistoryCatchUpPlan,
           backoff: backgroundBackoff,
-          onBackgroundIssue: (channelId, message) => backgroundLogger.info({ event: "analytics.auto_collect_all.background", context: { channelId, message } }),
+          onBackgroundIssue: issueLogs.collect.report,
+          onBackgroundRecovered: issueLogs.collect.clear,
         },
         input
       ),
     // BL-181: the evening re-collect for every connected channel, each with its own credentials (auto-collect-all.ts).
-    runEveningCollectionForChannels: (input: { sessionUserId: string; activeChannelId: string | null }) =>
+    runEveningCollectionForChannels: (input: { sessionUserId: string | null; activeChannelId: string | null }) =>
       runEveningCollectionForChannels(
         {
           listChannelConnections,
           runEveningCollectionIfDue: core.runEveningCollectionIfDue,
-          onBackgroundIssue: (channelId, message) => backgroundLogger.info({ event: "analytics.evening_collect.background", context: { channelId, message } }),
+          onBackgroundIssue: issueLogs.evening.report,
+          onBackgroundRecovered: issueLogs.evening.clear,
         },
         input
       ),
+    // BL-284: whether the server tick has a daily collection to run (local reads only; held-back channels do not count).
+    isAnyAutoCollectionDue: () =>
+      isAnyAutoCollectionDue({ listChannelConnections, isAutoCollectionCurrent: core.isAutoCollectionCurrent, backoff: backgroundBackoff }),
   };
 }
 
@@ -182,7 +195,7 @@ export function createAnalyticsFreshnessProbeCore() {
   return { tick: quotaScoped(() => probe.tick(), { kind: "analytics_freshness_probe", id: null, label: "Analytics freshness probe" }) };
 }
 export type { AutoCollectAllResult, AutoCollectChannelOutcome, EveningChannelOutcome } from "./auto-collect-all";
-export { beginAllChannelsRun, endAllChannelsRun } from "./auto-collect-all";
+export { beginAllChannelsRun, endAllChannelsRun, eveningDoneMemo, isFinalEveningOutcome } from "./auto-collect-all";
 export { ANALYTICS_METRIC_NAMES, AUTO_COLLECTION_RANGE_DAYS, CHANNEL_BREAKDOWN_PRESETS, CHANNEL_OVERVIEW_METRIC_NAMES } from "./contracts";
 export type { ChannelBreakdownKind, ChannelBreakdownRow, GetChannelBreakdownResult } from "./contracts";
 export { buildChannelFormatOverviewView, buildChannelOverviewView, pageFormatReadPolicy } from "./overview-view";

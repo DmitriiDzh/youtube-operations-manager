@@ -889,6 +889,46 @@ async function startServerSession() {
     setTimeout(() => void freshnessProbeLoop(), msUntilNextProbe(new Date())).unref();
   }
 
+  // BL-284 (owner TG 2897, SERVER_DAILY_ANALYTICS_PLAN.md): the daily Analytics collection, the evening re-collect, the weekly report,
+  // the history catch-up with its follow-on reads, and the research pass (competitor categories included) no longer wait for a page:
+  // every 15 minutes (first 4 minutes after the start, past the BL-196 startup) a tick runs what a page load runs, with every
+  // channel's own connected user. Nothing due -> no API call; the page routes' one-run claim is shared, so the two never collect
+  // side by side. Off with the reads toggles; paused during an import / migration and in recovery mode like the other loops.
+  // Production servers only: a worktree `npm run dev` on the same DB must never collect with the owner's tokens.
+  // Review: nothing of it is imported or built during the start (BL-196 fast startup) -- the first timer callback loads it. The next
+  // tick is armed before this one runs, and a tick that finds the previous one still running is skipped (like the BL-245 probe); a
+  // hung pass gives its run claim back after its own deadline (server-daily-collection.ts).
+  if (process.env.NODE_ENV === "production") {
+    let serverCollection: { tick(): Promise<void> } | null = null;
+    let serverCollectionTickMs = 15 * 60_000;
+    let serverCollectionInFlight = false;
+    let serverCollectionLastWarning: string | null = null;
+    const serverCollectionLoop = async () => {
+      setTimeout(() => void serverCollectionLoop(), serverCollectionTickMs).unref();
+      if (serverCollectionInFlight) return;
+      serverCollectionInFlight = true;
+      try {
+        if (!serverCollection) {
+          const { createServerDailyCollectionCore } = await import("@/composition/server-daily-collection-core");
+          serverCollectionTickMs = (await import("@/composition/server-daily-collection")).SERVER_COLLECTION_TICK_MS;
+          serverCollection = createServerDailyCollectionCore();
+        }
+        await assertDeviceAvailableForMutation(rawSqlClient);
+        await serverCollection.tick();
+      } catch (error) {
+        const paused = error instanceof Error && (error.name === "OperationLockError" || error.name === "RecoveryModeError");
+        const message = error instanceof Error ? error.message : String(error);
+        // The same failure every 15 minutes (e.g. the module cannot be loaded) is logged once.
+        if (!paused && message !== serverCollectionLastWarning) console.warn(`[server-collection] ${message}`);
+        if (!paused) serverCollectionLastWarning = message;
+      } finally {
+        serverCollectionInFlight = false;
+      }
+    };
+    // SERVER_COLLECTION_FIRST_TICK_MS (4 minutes), written out so the start imports nothing of the module.
+    setTimeout(() => void serverCollectionLoop(), 4 * 60_000).unref();
+  }
+
   // BL-248 (ADR 0066, REVIEW_NOTIFY_PLAN.md §9): the owner's review decisions wake the Producer -- every 30 s (first 45 s after the
   // start) the writer puts one file per new owner decision into the Producer's Inbox, when «Будить Продюсера» is on here. An owner
   // decision on this server nudges it (2 s later). Production servers only: a worktree's `next dev` on the same database must never

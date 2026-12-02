@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createBackgroundFailureBackoff, credentialUserIdFor, errorCodeOf } from "./policy";
+import { createBackgroundFailureBackoff, createIssueOnceLog, credentialUserIdFor, errorCodeOf } from "./policy";
 
 // BL-141/BL-142 shared rules (owner, Telegram 2026-10-06, msgs 1865/1874). Expected values written by hand.
 
@@ -32,4 +32,27 @@ test("a failed background channel is held back for 6 hours; a success clears it"
   backoff.recordFailure("UC_C", "x");
   backoff.recordSuccess("UC_C");
   assert.equal(backoff.blocking("UC_C"), null);
+});
+
+test("AC-SDA-08: with no session every channel uses its own connected user, and a channel without one gets none", () => {
+  const ctx = { activeChannelId: null, sessionUserId: null };
+  assert.equal(credentialUserIdFor({ channelId: "UC_A", connectedUserId: "uA" }, ctx), "uA");
+  assert.equal(credentialUserIdFor({ channelId: "UC_B", connectedUserId: null }, ctx), null);
+});
+
+test("AC-SDA-05: a channel's reason is logged once; again only when it changes or after the channel succeeded", () => {
+  const logged: string[] = [];
+  const log = createIssueOnceLog((channelId, message) => logged.push(`${channelId}: ${message}`));
+  log.report("UC_A", "not collected: token revoked");
+  log.report("UC_A", "not collected: token revoked");
+  log.report("UC_B", "not collected: token revoked");
+  log.report("UC_A", "not collected: quota");
+  log.clear("UC_B");
+  log.report("UC_B", "not collected: token revoked");
+  assert.deepEqual(logged, [
+    "UC_A: not collected: token revoked",
+    "UC_B: not collected: token revoked",
+    "UC_A: not collected: quota",
+    "UC_B: not collected: token revoked",
+  ]);
 });

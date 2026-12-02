@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { beginAllChannelsRun, createAnalyticsCore, endAllChannelsRun } from "@/lib/analytics";
 import { createChannelAccessCore } from "@/lib/channel-access";
 import { DomainError } from "@/lib/analytics/contracts";
-import { getOperationRegistry, runTrackedOperation } from "@/lib/operation-progress";
+import { runAnalyticsFollowOns } from "@/composition/analytics-follow-ons";
 import { getVideoMetadataErrorStatus } from "@/app/api/video-metadata/error-status";
 import { getAnalyticsDataSync, importPeersFirst } from "@/lib/analytics-data-sync";
 import { createVideoCommentsCore } from "@/lib/video-comments";
@@ -60,64 +60,11 @@ export function createAutoCollectAllHandler(
   /** Everything after the active channel's part, in order (BL-196: shared by the collected and the already-current loads). */
   async function runBackgroundPart(sessionUserId: string, activeChannelId: string | null, active: Awaited<ReturnType<AutoCollectAllDeps["core"]["runAutoCollectionForChannels"]>>) {
     const background = await deps.core.runAutoCollectionForChannels({ sessionUserId, activeChannelId, which: "background" });
-    for (const { channelId, credentialRef } of [...active.catchUps, ...background.catchUps]) {
-      try {
-        await runTrackedOperation({
-          registry: getOperationRegistry(),
-          kind: "analytics-backfill",
-          channelId,
-          title: "Collecting earlier analytics history",
-          cancellable: false,
-          work: (progress) => deps.core.runHistoryCatchUp({ credentialRef, channelId }, { progress }),
-          messageFor: (done) => (done.ranCatchUp ? `${done.videosQueried} video(s) back-filled.` : "Nothing to back-fill."),
-        });
-      } catch {
-        // Already running, reads switched off, quota reserve: planned again on the next dashboard open.
-      }
-    }
-    // BL-166: each collected channel's due day-7 / day-28 milestones, after the history (both are background reads).
-    for (const { channelId, credentialRef } of [...active.milestones, ...background.milestones]) {
-      try {
-        await deps.core.collectDueMilestones({ credentialRef, channelId });
-      } catch {
-        // Reads off, quota, sign-in: nothing was counted against the milestones; the next dashboard open tries again.
-      }
-    }
-    // BL-168: then each such channel's stored traffic sources and devices (a background read too; one channel failing never
-    // stops the next one).
-    for (const { channelId, credentialRef } of [...active.milestones, ...background.milestones]) {
-      try {
-        await deps.core.collectDueBreakdowns({ credentialRef, channelId });
-      } catch {
-        // Reads off, quota, sign-in, an outage: nothing was counted; the next dashboard open tries again.
-      }
-    }
-    // BL-169: then each such channel's stored search terms (the same rules; one channel failing never stops the next one).
-    for (const { channelId, credentialRef } of [...active.milestones, ...background.milestones]) {
-      try {
-        await deps.core.collectDueSearchTerms({ credentialRef, channelId });
-      } catch {
-        // Reads off, quota, sign-in, an outage: nothing was counted; the next dashboard open tries again.
-      }
-    }
-    // BL-191: then each such channel's stored "Suggested videos" sources and the titles of the external ones (the same rules; one
-    // channel failing never stops the next one).
-    for (const { channelId, credentialRef } of [...active.milestones, ...background.milestones]) {
-      try {
-        await deps.core.collectDueSuggestedSources({ credentialRef, channelId });
-      } catch {
-        // Reads off, quota, sign-in, an outage: nothing was counted; the next dashboard open tries again.
-      }
-    }
-    // BL-171: then each such channel's own-video comments, once a Pacific day (a Data API read; one channel failing never stops
-    // the next one).
-    for (const { channelId, credentialRef } of [...active.milestones, ...background.milestones]) {
-      try {
-        await deps.collectDueComments?.({ credentialRef, channelId });
-      } catch {
-        // Reads off, quota, sign-in, an outage: the day is not marked; the next dashboard open tries again.
-      }
-    }
+    // BL-284: the follow-on steps have one owner, shared with the server tick (composition/analytics-follow-ons.ts).
+    await runAnalyticsFollowOns(
+      { core: deps.core, collectDueComments: deps.collectDueComments },
+      { catchUps: [...active.catchUps, ...background.catchUps], milestones: [...active.milestones, ...background.milestones] }
+    );
   }
 
   return async function POST() {

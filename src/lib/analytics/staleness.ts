@@ -23,6 +23,27 @@ export { formatZonedDateAndTime, isValidIanaTimezone, isValidLocalTimeOfDay, zon
  * import it. A daily time at or after it shows the evening field as invalid until the owner picks a later one. */
 export const DEFAULT_ANALYTICS_EVENING_UTC_TIME = "19:05";
 
+const shiftDate = (localDate: string, days: number) => {
+  const [year, month, day] = localDate.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+};
+
+/**
+ * BL-284 (review of the server tick): the most recent daily boundary instant at or before `now` -- today's at `localTime` when it has
+ * passed, else yesterday's. Resolved with the target day's own offset (`zonedInstant`), so a DST change between the two days is right.
+ */
+export function mostRecentBoundary(args: { now: Date; timezone: string; localTime: string }): Date {
+  const today = formatZonedDateAndTime(args.now, args.timezone);
+  const localDate = today.localTime >= args.localTime ? today.localDate : shiftDate(today.localDate, -1);
+  return zonedInstant({ localDate, localTime: args.localTime, timezone: args.timezone });
+}
+
+/**
+ * Stale only when the last run happened before the most recent boundary instant (BL-284 review, the owner's rule "раз в сутки...
+ * шлюзы не должны позволять повторный вызов": one collection per boundary period). Until 2026-12-02 a run on an earlier calendar day
+ * also counted as stale, so between midnight and the boundary a channel collected after yesterday's boundary could be collected
+ * again, and once more after today's boundary. A channel never collected is stale; a run stamped in the future (clock skew) is not.
+ */
 export function isAnalyticsCollectionStale(args: {
   now: Date;
   lastAutoCollectedAt: Date | null;
@@ -31,13 +52,7 @@ export function isAnalyticsCollectionStale(args: {
   localTime: string;
 }): boolean {
   if (args.lastAutoCollectedAt === null) return true;
-
-  const nowZoned = formatZonedDateAndTime(args.now, args.timezone);
-  const lastZoned = formatZonedDateAndTime(args.lastAutoCollectedAt, args.timezone);
-
-  if (lastZoned.localDate < nowZoned.localDate) return true; // last run was on an earlier local day
-  if (lastZoned.localDate > nowZoned.localDate) return false; // clock-skew guard -- never treat as stale
-  return lastZoned.localTime < args.localTime; // same local day -- stale only if before today's boundary
+  return args.lastAutoCollectedAt.getTime() < mostRecentBoundary(args).getTime();
 }
 
 /**
@@ -58,9 +73,10 @@ export function isAnalyticsCollectionStale(args: {
  * DST boundary (see `staleness.test.ts`'s dedicated spring-forward/fall-back tests).
  */
 export function computeNextRefreshAt(args: { now: Date; timezone: string; localTime: string }): Date {
-  const { localDate } = formatZonedDateAndTime(args.now, args.timezone);
-  const [year, month, day] = localDate.split("-").map(Number);
-  return zonedInstant({ localDate: new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10), localTime: args.localTime, timezone: args.timezone });
+  const today = formatZonedDateAndTime(args.now, args.timezone);
+  // BL-284 review: the gate now also answers "current" before today's boundary; the next refresh is then today's boundary.
+  const localDate = today.localTime < args.localTime ? today.localDate : shiftDate(today.localDate, 1);
+  return zonedInstant({ localDate, localTime: args.localTime, timezone: args.timezone });
 }
 
 /** BL-181: the instant a YouTube reporting day ends -- midnight Pacific Time after `date` (07:00Z in summer, 08:00Z in winter). */
