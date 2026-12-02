@@ -128,3 +128,55 @@ export function createPackageReviewAlertsHandler(deps: PackageReviewAlertsDeps =
     }
   };
 }
+
+export type PackageReviewSwitchesDeps = {
+  getSession: () => Promise<{ user?: { id?: string | null } } | null>;
+  connectedChannelIds: (userId: string) => Promise<string[]>;
+  service: () => Pick<PackageReviewsOwnerSurface, "switchState" | "setSwitch">;
+};
+
+const defaultSwitchesDeps = (): PackageReviewSwitchesDeps => ({
+  getSession: () => getServerSession(authOptions),
+  connectedChannelIds: async (userId) => (await createChannelConnectionsCore().listConnectedChannels(userId)).map((c) => c.channelId),
+  service: packageReviewsForRoutes,
+});
+
+/**
+ * BL-283 (owner TG 2888, PRD-REQ-0215; ADR 0070 amendment 2026-12-02): `GET/PUT /api/package-review-switches` -- the owner's review
+ * switch of every channel connected to him, for Settings («Проверка видео до публикации»). The SAME switch as the review screen's (one
+ * store, one writer: the owner surface's `setSwitch`), shown in two places. A Web session is required (401); unlike the screen's own
+ * route the channel need not be the active one, but it must be connected to this user (403 otherwise, nothing written) -- Settings
+ * lists every channel. One channel that cannot be read never hides the others. No MCP path reaches it (AC-PR-08).
+ */
+export function createPackageReviewSwitchesHandlers(deps: PackageReviewSwitchesDeps = defaultSwitchesDeps()) {
+  async function signedIn(run: (userId: string) => Promise<Response>): Promise<Response> {
+    const session = await deps.getSession();
+    const userId = session?.user?.id;
+    if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    try {
+      return await run(userId);
+    } catch (error) {
+      return errorResponse(error);
+    }
+  }
+
+  return {
+    /** GET: `{ channels: [{ channelId, required, requiredUpdatedAt, readable }] }` for every connected channel that could be read. */
+    list: () =>
+      signedIn(async (userId) => {
+        const service = deps.service();
+        const settled = await Promise.allSettled((await deps.connectedChannelIds(userId)).map((channelId) => service.switchState(channelId)));
+        return NextResponse.json({ channels: settled.flatMap((r) => (r.status === "fulfilled" ? [r.value] : [])) });
+      }),
+    /** PUT `{ channelId, required: boolean }`: the owner's switch of one connected channel; answers that channel's switch. */
+    set: (request: Request) =>
+      signedIn(async (userId) => {
+        const body = (await request.json().catch(() => null)) as { channelId?: unknown; required?: unknown } | null;
+        const channelId = typeof body?.channelId === "string" ? body.channelId : null;
+        if (!channelId || !(await deps.connectedChannelIds(userId)).includes(channelId)) {
+          return NextResponse.json({ error: "CHANNEL_NOT_CONNECTED", message: "The channel is not connected to this account" }, { status: 403 });
+        }
+        return NextResponse.json(await deps.service().setSwitch(channelId, { required: body?.required }));
+      }),
+  };
+}

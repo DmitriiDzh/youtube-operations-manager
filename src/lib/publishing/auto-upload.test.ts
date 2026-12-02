@@ -5,7 +5,8 @@ import type { StoredPublishingUpload } from "@/lib/db";
 import { createAutoPrivateUpload, type AutoUploadDeps, type AutoUploadWaiting, type SlotDecision } from "./auto-upload";
 import type { ScannedPackage } from "./package-scan";
 import { mediaKeyOf } from "./owner-review-gate";
-import { ownerReviewStateOf, triedKeysOf } from "@/lib/package-reviews/model";
+import { ownerReviewStateOf, reviewGateOf, triedKeysOf } from "@/lib/package-reviews/model";
+import type { PackageReviewsSnapshot } from "@/lib/package-reviews";
 import { packageProblems, type ReleasePackage } from "./packages";
 import { DEFAULT_PUBLISHING_SETTINGS } from "./settings";
 import { createUploadApproval, type UploadApprovalDeps } from "./upload-approval";
@@ -764,4 +765,95 @@ test("BL-279: two channels -- the never-saved one is refused and not marked trie
   savedFields = { ...savedFields, UC_never: ["categoryId"] };
   const second = await auto().tick();
   assert.deepEqual(second.queued.map((q) => [q.channelId, q.video]), [["UC_never", "V65"]]);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------
+// BL-283 (owner TG 2888 via the Producer, PRD-REQ-0215, 2026-12-02): «Этот тумблер должен только включать проверку видео до
+// публикации. Если в этой проверке я одобрил, то дальше ничего не должно держать для публикации». On a channel with the owner
+// review switch on, a package goes to the automatic upload as soon as he approves its media: the approved plan slot's time when
+// there is one, else private with no date. Not before his approval, never for a vetoed slot, never twice (a Producer row stands),
+// never with the automatic upload's own switch off. The packages pass the REAL gate rule (`package-reviews/model`, as the scan
+// applies it); that no channel is skipped by the old per-channel pause is checked in `auto-upload-channels.test.ts`.
+// Values by hand: NOW is 2026-10-21 12:00Z.
+// ---------------------------------------------------------------------------------------------------------------------------
+
+const GATED_MANIFEST = "c".repeat(64);
+const SLOT_TIME = "2026-10-30T09:00:00.000Z";
+
+/** The channel's review document: the owner's switch on, and his decisions on V70's mp4 (HASH_A, 1000 bytes) in order. */
+function reviewDoc(kinds: Array<"approved" | "returned">): PackageReviewsSnapshot {
+  const decisions = Object.fromEntries(
+    kinds.map((kind, i) => [
+      `d${i + 1}`,
+      { id: `d${i + 1}`, manifestSha256: GATED_MANIFEST, video: "V70", thumbnailSha256: null, kind, comment: kind === "returned" ? "redo the intro" : null, by: "owner" as const, device: "Mac", at: `2026-10-2${i}T10:00:00.000Z`, videoSha256: HASH_A, videoSizeBytes: 1000 },
+    ])
+  );
+  return { exists: true, required: { value: true, updatedAt: "2026-10-15T00:00:00.000Z", by: "owner", device: "Mac" }, decisions };
+}
+
+/** A package of the gated channel as the scan reports it after the owner-review gate (the module's own rule). */
+function throughGate(p: ScannedPackage, doc: PackageReviewsSnapshot): ScannedPackage {
+  const problem = reviewGateOf(ownerReviewStateOf(doc)).problemOf({ manifestSha256: p.manifestSha256, video: p.pkg!.video, videoSha256: p.pkg!.sha256 ?? null, videoSizeBytes: p.pkg!.sizeBytes });
+  return problem ? { ...p, state: "not_ready", problems: [...p.problems, problem as PackageProblem] } : p;
+}
+
+const gatedPackage = (doc: PackageReviewsSnapshot, over: Partial<ReleasePackage> = {}) => throughGate(scanned(release("V70", over), GATED_MANIFEST), doc);
+
+test("BL-283: gate on, the owner approved, no slot -> queued once, automatic, private with no date", async () => {
+  const p = gatedPackage(reviewDoc(["approved"]));
+  const h = harness({ packages: [p], files: fileOf(p) });
+  const result = await h.auto.tick();
+  assert.deepEqual(result.queued.map((q) => q.video), ["V70"]);
+  assert.deepEqual([h.state.rows.length, h.state.rows[0].automatic, h.state.rows[0].publishAt], [1, true, null]);
+});
+
+test("BL-283: gate on, the owner approved, the package's plan slot approved -> queued with that slot's time", async () => {
+  const p = gatedPackage(reviewDoc(["approved"]), { slotId: "w44-fri", schemaVersion: 2 });
+  const h = harness({ packages: [p], files: fileOf(p), slots: new Map([["w44-fri", { kind: "approved", publishAt: SLOT_TIME }]]) });
+  await h.auto.tick();
+  assert.deepEqual([h.state.rows.length, h.state.rows[0].publishAt, h.state.rows[0].slotId], [1, SLOT_TIME, "w44-fri"]);
+});
+
+test("BL-283: gate on, the owner approved, the slot still pending -> queued private with no date (no «approved slot only» rule)", async () => {
+  const p = gatedPackage(reviewDoc(["approved"]), { slotId: "w44-fri", schemaVersion: 2 });
+  const h = harness({ packages: [p], files: fileOf(p), slots: new Map([["w44-fri", { kind: "pending" }]]) });
+  await h.auto.tick();
+  assert.deepEqual([h.state.rows.length, h.state.rows[0].publishAt], [1, null]);
+});
+
+test("BL-283: gate on and not approved (no decision yet, or returned after an approval) -> not queued, not hashed", async () => {
+  for (const kinds of [[], ["returned"], ["approved", "returned"]] as Array<Array<"approved" | "returned">>) {
+    const p = gatedPackage(reviewDoc(kinds));
+    assert.equal(p.state, "not_ready", JSON.stringify(kinds));
+    const h = harness({ packages: [p], files: fileOf(p) });
+    assert.deepEqual((await h.auto.tick()).queued, [], JSON.stringify(kinds));
+    assert.deepEqual([h.state.rows.length, h.state.hashCalls.length], [0, 0], JSON.stringify(kinds));
+  }
+});
+
+test("BL-283: gate on, the owner approved, but the plan slot is vetoed -> not queued", async () => {
+  const p = gatedPackage(reviewDoc(["approved"]), { slotId: "w44-fri", schemaVersion: 2 });
+  const h = harness({ packages: [p], files: fileOf(p), slots: new Map([["w44-fri", { kind: "vetoed" }]]) });
+  const result = await h.auto.tick();
+  assert.deepEqual([h.state.rows.length, result.reasons.map((r) => r.reason)], [0, ["slot_vetoed"]]);
+});
+
+test("BL-283: an approved package the Producer already queued (or already tried) gets no second row", async () => {
+  for (const status of ["queued", "failed"] as const) {
+    const p = gatedPackage(reviewDoc(["approved"]));
+    const first = harness({ packages: [p], files: fileOf(p) });
+    await first.auto.tick();
+    // The row the Producer's add makes for this package (it freezes the mp4's sha256 too), marked producer, not automatic.
+    const h = harness({ packages: [p], files: fileOf(p) });
+    h.state.rows = first.state.rows.map((row) => ({ ...row, id: "producer-1", automatic: false, queuedBy: "producer", status }));
+    assert.deepEqual((await h.auto.tick()).queued, [], status);
+    assert.equal(h.state.rows.length, 1, status);
+  }
+});
+
+test("BL-283: the automatic upload's own switch off -> an approved package of a gated channel is not queued", async () => {
+  const p = gatedPackage(reviewDoc(["approved"]));
+  const h = harness({ packages: [p], files: fileOf(p), enabled: false });
+  assert.deepEqual((await h.auto.tick()).queued, []);
+  assert.deepEqual([h.state.rows.length, h.state.hashCalls.length], [0, 0]);
 });

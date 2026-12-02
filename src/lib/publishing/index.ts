@@ -24,7 +24,6 @@ import {
 import {
   clearPublishingG1Probe,
   getAutoPrivateUploadEnabled,
-  getAutoPrivateUploadPausedChannels,
   setAutoPrivateUploadWaiting,
   getChannelExpectedLanguages,
   getLiveWritesEnabled,
@@ -801,9 +800,10 @@ export function createAutoPrivateUploadCore(options: { slotDecisions?: (channelI
   return createAutoPrivateUpload({
     enabled: () => getAutoPrivateUploadEnabled(),
     async channels() {
-      // Owner TG 2298: a channel paused for the automatic upload is skipped (its packages wait for the owner).
-      const paused = new Set(await getAutoPrivateUploadPausedChannels());
-      return (await listStoredChannels()).filter((channel) => !paused.has(channel.channelId)).map((channel) => ({ channelId: channel.channelId, userId: channel.connectedUserId }));
+      // BL-283 (owner TG 2888, PRD-REQ-0215): every connected channel. The per-channel pause of 15.11 (owner TG 2298) is gone: on a
+      // channel that wants the owner to see each video first, the package-review gate holds a package `not_ready` until he approves
+      // it (ADR 0070 §2), and then nothing else holds it. The old `auto_private_upload_paused_channels` row is never read.
+      return (await listStoredChannels()).map((channel) => ({ channelId: channel.channelId, userId: channel.connectedUserId }));
     },
     scan: (channelId) => scan.scan(channelId),
     liveVideos: (channelId) => localHeldVideos(channelId),

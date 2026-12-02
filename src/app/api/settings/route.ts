@@ -8,10 +8,8 @@ import { createMarketIntelligenceCore } from "@/lib/market-intelligence";
 import {
   getAnalyticsReadsEnabled,
   getAutoPrivateUploadEnabled,
-  getAutoPrivateUploadPausedChannels,
   getAutoPrivateUploadWaiting,
   setAutoPrivateUploadEnabled,
-  setAutoPrivateUploadPausedChannels,
   getReportingReadsEnabled,
   getWikipediaReadsEnabled,
   getYoutubeFeedReadsEnabled,
@@ -175,7 +173,6 @@ async function getSettingsSnapshot() {
     writeLogRetentionDays: () => getWriteLogRetentionDays(),
     autoPrivateUploadEnabled: () => getAutoPrivateUploadEnabled(),
     autoPrivateUploadWaiting: () => getAutoPrivateUploadWaiting(),
-    autoPrivateUploadPausedChannels: () => getAutoPrivateUploadPausedChannels(),
   });
 }
 
@@ -344,10 +341,8 @@ export async function POST(request: Request) {
   if (typeof body.autoPrivateUploadEnabled === "boolean") {
     await setAutoPrivateUploadEnabled(body.autoPrivateUploadEnabled);
   }
-  // Owner TG 2298: the channels the automatic upload skips (array of channel ids), the same only setter.
-  if (Array.isArray(body.autoPrivateUploadPausedChannels) && body.autoPrivateUploadPausedChannels.every((v: unknown) => typeof v === "string" && /^UC[A-Za-z0-9_-]{22}$/.test(v))) {
-    await setAutoPrivateUploadPausedChannels(body.autoPrivateUploadPausedChannels as string[]);
-  }
+  // BL-283: `autoPrivateUploadPausedChannels` (owner TG 2298) is no longer accepted -- the per-channel control is the package-review
+  // switch (`/api/package-review-switches`); a body still carrying it changes nothing.
   if (typeof body.mcpConnectionEnabled === "boolean") {
     await setMcpConnectionEnabled(body.mcpConnectionEnabled);
   }
