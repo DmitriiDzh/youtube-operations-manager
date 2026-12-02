@@ -76,7 +76,13 @@ export function endAllChannelsRun(): void {
  */
 export async function runAutoCollectionForChannels(
   deps: AutoCollectAllDeps,
-  input: { sessionUserId: string | null; activeChannelId: string | null; which: "active" | "background" }
+  input: {
+    sessionUserId: string | null;
+    activeChannelId: string | null;
+    which: "active" | "background";
+    /** BL-284 review: asked before each channel; true = stop here (a server pass abandoned at its deadline). */
+    shouldStop?: () => boolean;
+  }
 ): Promise<AutoCollectAllResult> {
   const connections = await deps.listChannelConnections();
   const background = input.which === "background";
@@ -91,6 +97,7 @@ export async function runAutoCollectionForChannels(
   const milestones: AutoCollectAllResult["milestones"] = [];
 
   for (const connection of targets) {
+    if (input.shouldStop?.()) break;
     const { channelId } = connection;
     const userId = credentialUserIdFor(connection, { activeChannelId: input.activeChannelId, sessionUserId: input.sessionUserId });
     if (!userId) {

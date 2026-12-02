@@ -7,18 +7,16 @@ import { getAnalyticsReadsEnabled, getDataApiReadsEnabled } from "@/lib/db";
 import { getDeviceSyncRunner } from "@/lib/device-sync";
 import { resolveGoogleCredentials } from "@/lib/google-credentials";
 import { createMarketIntelligenceCore } from "@/lib/market-intelligence";
-import { getOperationRegistry, runTrackedOperation } from "@/lib/operation-progress";
+import { getOperationRegistry } from "@/lib/operation-progress";
 import { createDefaultLogger } from "@/lib/shared-logger";
 import { createVideoCommentsCore } from "@/lib/video-comments";
 import { syncFirstWithTimeout } from "@/app/api/market-intelligence/collect-if-stale/sync-gate";
-import { SERVER_PASS_DEADLINE_MS, createServerAnalyticsTick, createServerResearchTick, resolveResearchCredentialRef } from "./server-daily-collection";
+import { SERVER_PASS_DEADLINE_MS, createPassTracker, createServerAnalyticsTick, createServerResearchTick, resolveResearchCredentialRef } from "./server-daily-collection";
 
 /** The pass's registered operation: not a channel of its own (every channel runs in it), so no channel's progress overlay lists it. */
 // The existing kind, so the activity indicator labels it "Analytics collection"; the channel id keeps it apart from a per-channel run.
 const PASS_OPERATION_KIND = "analytics-collect";
 const PASS_OPERATION_CHANNEL = "all-channels";
-/** Under the registry's 3-minute heartbeat timeout, so a long pass is never swept as dead. */
-const PASS_HEARTBEAT_MS = 60_000;
 
 /**
  * BL-284: the production wiring of the server tick (`server-daily-collection.ts`), started by `instrumentation.ts`. The Analytics
@@ -44,23 +42,12 @@ export function createServerDailyCollectionCore() {
     publishLocal: () => getAnalyticsDataSync().publishLocal(),
     eveningMemo: eveningDoneMemo,
     isFinalEveningOutcome,
-    trackPass: (work) =>
-      runTrackedOperation({
-        registry: getOperationRegistry(),
-        kind: PASS_OPERATION_KIND,
-        channelId: PASS_OPERATION_CHANNEL,
-        title: "Daily analytics collection",
-        cancellable: false,
-        work: async (progress) => {
-          const heartbeat = setInterval(() => progress.stage("collecting"), PASS_HEARTBEAT_MS);
-          heartbeat.unref();
-          try {
-            return await work();
-          } finally {
-            clearInterval(heartbeat);
-          }
-        },
-      }),
+    trackPass: createPassTracker({
+      registry: getOperationRegistry,
+      kind: PASS_OPERATION_KIND,
+      channelId: PASS_OPERATION_CHANNEL,
+      title: "Daily analytics collection",
+    }),
     onIssue: (message) => logger.info({ event: "analytics.server_collect", context: { message } }),
     clock: { now: () => new Date() },
   });

@@ -1,5 +1,6 @@
 import type { AnalyticsCore, AutoCollectChannelOutcome, EveningChannelOutcome } from "@/lib/analytics";
 import { collectAfterDeviceSync } from "@/app/api/market-intelligence/collect-if-stale/sync-gate";
+import { runTrackedOperation, type OperationRegistry } from "@/lib/operation-progress";
 import { runAnalyticsFollowOns, type AnalyticsFollowOnDeps } from "./analytics-follow-ons";
 
 /**
@@ -46,8 +47,12 @@ export type ServerAnalyticsTickDeps = {
   publishLocal?(): Promise<unknown>;
   eveningMemo: { doneFor: string | null };
   isFinalEveningOutcome(outcome: EveningChannelOutcome): boolean;
-  /** Runs the pass as a registered operation (restart-when-idle waits for it); absent in tests = run directly. */
-  trackPass?<T>(work: () => Promise<T>): Promise<T>;
+  /**
+   * Runs the pass as a registered operation (restart-when-idle waits for it); absent = run directly. `abandoned` fires when the pass
+   * is given up at its deadline: the returned promise must then settle at once with the operation closed (`createPassTracker`),
+   * even though the stuck work may not.
+   */
+  trackPass?<T>(work: () => Promise<T>, abandoned: AbortSignal): Promise<T>;
   /** Default `SERVER_PASS_DEADLINE_MS`; injectable for tests. */
   passDeadlineMs?: number;
   onIssue?(message: string): void;
@@ -86,6 +91,10 @@ export function createServerAnalyticsTick(deps: ServerAnalyticsTickDeps) {
         deps.endRun();
       };
       const publish = () => deps.publishLocal?.().catch(() => undefined);
+      // Set at the deadline. A stuck pass that resumes after its claim was given away stops at the next channel boundary, so it never
+      // races a newer pass through the gate (both could otherwise pass the gate for a channel before either marks it).
+      const abandon = new AbortController();
+      const shouldStop = () => abandon.signal.aborted;
 
       const pass = async (): Promise<ServerAnalyticsTickResult> => {
         let ran = false;
@@ -97,13 +106,13 @@ export function createServerAnalyticsTick(deps: ServerAnalyticsTickDeps) {
           if (dailyDue) {
             lastDailyPassAt = now;
             boundaryOfLastPass = boundary;
-            const result = await deps.core.runAutoCollectionForChannels({ sessionUserId: null, activeChannelId: null, which: "background" });
+            const result = await deps.core.runAutoCollectionForChannels({ sessionUserId: null, activeChannelId: null, which: "background", shouldStop });
             daily = result.channels;
             // Two computers: the collected rows go out before the long follow-ons, so the other computer's import sees them sooner.
             if (result.channels.some((c) => c.collection === "collected")) await publish();
-            await runAnalyticsFollowOns({ core: deps.core, collectDueComments: deps.collectDueComments }, result);
+            if (!shouldStop()) await runAnalyticsFollowOns({ core: deps.core, collectDueComments: deps.collectDueComments }, { ...result, shouldStop });
           }
-          if (eveningDue) {
+          if (eveningDue && !shouldStop()) {
             lastEveningPassAt = now;
             evening = (await deps.core.runEveningCollectionForChannels({ sessionUserId: null, activeChannelId: null })).channels;
             if (evening.every(deps.isFinalEveningOutcome)) deps.eveningMemo.doneFor = eveningDate;
@@ -115,7 +124,7 @@ export function createServerAnalyticsTick(deps: ServerAnalyticsTickDeps) {
         }
       };
 
-      const work = deps.trackPass ? deps.trackPass(pass) : pass();
+      const work = deps.trackPass ? deps.trackPass(pass, abandon.signal) : pass();
       let timer: ReturnType<typeof setTimeout> | undefined;
       const expired = new Promise<"expired">((resolve) => {
         timer = setTimeout(() => resolve("expired"), deps.passDeadlineMs ?? SERVER_PASS_DEADLINE_MS);
@@ -130,9 +139,14 @@ export function createServerAnalyticsTick(deps: ServerAnalyticsTickDeps) {
           deadlineLogged = false;
           return winner;
         }
-        // A hung request: give the claim back so the next tick (or a page) can collect; the stuck pass may still end later.
+        // A hung request: give the claim back so the next tick (or a page) can collect, end the registered operation, and let the
+        // stuck pass stop at its next channel boundary if it ever resumes.
+        abandon.abort();
         release();
-        work.catch(() => undefined);
+        // A tracked pass settles as soon as it is abandoned (its operation is closed then); wait for that, so the operation is no
+        // longer active when this tick returns. An untracked stuck pass is left behind.
+        if (deps.trackPass) await work.catch(() => undefined);
+        else work.catch(() => undefined);
         if (!deadlineLogged) deps.onIssue?.("the collection pass exceeded its deadline; the run claim was released");
         deadlineLogged = true;
         return { skipped: "deadline_exceeded" };
@@ -141,6 +155,44 @@ export function createServerAnalyticsTick(deps: ServerAnalyticsTickDeps) {
       }
     },
   };
+}
+
+/** Under the operation registry's 3-minute heartbeat timeout, so a long pass is never swept as dead. */
+export const PASS_HEARTBEAT_MS = 60_000;
+
+/**
+ * BL-284 review: the `trackPass` of production -- the pass as a registered, non-cancellable operation with a heartbeat. When the pass
+ * is abandoned at its deadline, the heartbeat stops and the operation ends at once with an error (the stuck work is left behind), so
+ * the registry does not report it active for good: restart-when-idle can restart and the next tick can register a pass again.
+ */
+export function createPassTracker(args: { registry: () => OperationRegistry; kind: string; channelId: string; title: string }) {
+  return <T>(work: () => Promise<T>, abandoned: AbortSignal): Promise<T> =>
+    runTrackedOperation({
+      registry: args.registry(),
+      kind: args.kind,
+      channelId: args.channelId,
+      title: args.title,
+      cancellable: false,
+      work: async (progress) => {
+        const heartbeat = setInterval(() => progress.stage("collecting"), PASS_HEARTBEAT_MS);
+        (heartbeat as { unref?: () => void }).unref?.();
+        let stop: () => void = () => undefined;
+        const abandonedNow = new Promise<never>((_, reject) => {
+          stop = () => {
+            clearInterval(heartbeat);
+            reject(new Error("the pass was abandoned at its deadline"));
+          };
+        });
+        if (abandoned.aborted) stop();
+        else abandoned.addEventListener("abort", stop, { once: true });
+        try {
+          return await Promise.race([work(), abandonedNow]);
+        } finally {
+          clearInterval(heartbeat);
+          abandoned.removeEventListener("abort", stop);
+        }
+      },
+    });
 }
 
 /**

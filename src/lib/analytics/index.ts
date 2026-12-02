@@ -148,7 +148,7 @@ export function createAnalyticsCore() {
     // quota-guarded functions above, never the raw services, so background channels keep the same reserve and quota
     // attribution.
     // BL-284: the server tick passes `sessionUserId: null, activeChannelId: null` -- every channel with its own connected user.
-    runAutoCollectionForChannels: (input: { sessionUserId: string | null; activeChannelId: string | null; which: "active" | "background" }) =>
+    runAutoCollectionForChannels: (input: Parameters<typeof runAutoCollectionForChannels>[1]) =>
       runAutoCollectionForChannels(
         {
           listChannelConnections,

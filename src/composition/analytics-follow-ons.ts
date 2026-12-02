@@ -19,9 +19,15 @@ export type AnalyticsFollowOnDeps = {
  */
 export async function runAnalyticsFollowOns(
   deps: AnalyticsFollowOnDeps,
-  input: { catchUps: readonly ChannelWithCredentials[]; milestones: readonly ChannelWithCredentials[] }
+  input: {
+    catchUps: readonly ChannelWithCredentials[];
+    milestones: readonly ChannelWithCredentials[];
+    /** BL-284 review: asked before each step for each channel; true = stop (a server pass abandoned at its deadline). */
+    shouldStop?: () => boolean;
+  }
 ): Promise<void> {
   for (const { channelId, credentialRef } of input.catchUps) {
+    if (input.shouldStop?.()) return;
     try {
       await runTrackedOperation({
         registry: getOperationRegistry(),
@@ -45,6 +51,7 @@ export async function runAnalyticsFollowOns(
   ];
   for (const step of steps) {
     for (const target of input.milestones) {
+      if (input.shouldStop?.()) return;
       try {
         await step({ channelId: target.channelId, credentialRef: target.credentialRef });
       } catch {

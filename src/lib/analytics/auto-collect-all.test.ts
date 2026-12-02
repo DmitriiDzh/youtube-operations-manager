@@ -268,3 +268,23 @@ test("AC-SDA-03/05: the due check reads only the gate; channels without a user o
   assert.equal(await due({ UC_A: true, UC_B: false }), false);
   assert.deepEqual(asked, ["UC_A:uA-stored"]);
 });
+
+test("BL-284 re-review: shouldStop is asked before each channel -- an abandoned pass stops at the next channel boundary", async () => {
+  const { deps, calls } = fixture({
+    connections: [
+      { channelId: "UC_A", connectedUserId: "uA" },
+      { channelId: "UC_B", connectedUserId: "uB" },
+    ],
+    activeByUser: { uA: "UC_A", uB: "UC_B" },
+  });
+  let stop = false;
+  const realCollect = deps.runAutoCollectionIfStale;
+  deps.runAutoCollectionIfStale = async (input) => {
+    const result = await realCollect(input);
+    stop = true; // the deadline passed while UC_A was being collected
+    return result;
+  };
+  const result = await runAutoCollectionForChannels(deps, { sessionUserId: null, activeChannelId: null, which: "background", shouldStop: () => stop });
+  assert.deepEqual(result.channels, [{ channelId: "UC_A", collection: "collected" }]);
+  assert.equal(calls.some((c) => c[1] === "UC_B"), false);
+});

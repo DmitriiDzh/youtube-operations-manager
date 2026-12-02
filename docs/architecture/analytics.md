@@ -244,7 +244,10 @@ selection (a DB value, so no session is needed and the check still fails closed 
 then `runAnalyticsFollowOns` (`composition/analytics-follow-ons.ts`, extracted from the route, which now calls it too), the evening
 re-collect, and a final publish. The pass is a registered, non-cancellable operation (`analytics-collect` on the pseudo-channel
 `all-channels`, heartbeat every minute), so restart-when-idle and the idle stop wait for it. A pass has a 2-hour deadline: then the claim
-is released and the expiry is logged once (googleapis requests have no timeout of their own here). A daily pass that leaves the state
+is released, the registered operation ends at once with an error (its heartbeat stopped, `createPassTracker`), the expiry is logged
+once, and the stuck pass, should it resume, stops at its next channel boundary (`shouldStop` in `runAutoCollectionForChannels` and
+`runAnalyticsFollowOns`, and before the evening step), so it never races a newer pass through the gate (googleapis requests have no
+timeout of their own here). A daily pass that leaves the state
 due (quota reserve, a run that marked nothing) is retried at most every 6 hours within one boundary period (the follow-ons count failed
 attempts), an unsettled evening at most hourly. Background reasons are logged once per channel and reason (`createIssueOnceLog`).
 

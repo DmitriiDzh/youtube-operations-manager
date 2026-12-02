@@ -902,6 +902,7 @@ async function startServerSession() {
     let serverCollection: { tick(): Promise<void> } | null = null;
     let serverCollectionTickMs = 15 * 60_000;
     let serverCollectionInFlight = false;
+    let serverCollectionLastWarning: string | null = null;
     const serverCollectionLoop = async () => {
       setTimeout(() => void serverCollectionLoop(), serverCollectionTickMs).unref();
       if (serverCollectionInFlight) return;
@@ -916,7 +917,10 @@ async function startServerSession() {
         await serverCollection.tick();
       } catch (error) {
         const paused = error instanceof Error && (error.name === "OperationLockError" || error.name === "RecoveryModeError");
-        if (!paused) console.warn(`[server-collection] ${error instanceof Error ? error.message : String(error)}`);
+        const message = error instanceof Error ? error.message : String(error);
+        // The same failure every 15 minutes (e.g. the module cannot be loaded) is logged once.
+        if (!paused && message !== serverCollectionLastWarning) console.warn(`[server-collection] ${message}`);
+        if (!paused) serverCollectionLastWarning = message;
       } finally {
         serverCollectionInFlight = false;
       }

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createAutoCollectAllHandler, type AutoCollectAllDeps } from "@/app/api/analytics/auto-collect-all/route";
+import { createOperationRegistry } from "@/lib/operation-progress";
 import {
   SERVER_DAILY_RETRY_MS,
   SERVER_EVENING_RETRY_MS,
+  createPassTracker,
   createServerAnalyticsTick,
   createServerResearchTick,
   resolveResearchCredentialRef,
@@ -21,9 +23,10 @@ type Fixture = {
   memo: { doneFor: string | null };
 };
 
-function fixture(opts: { eveningOutcome?: "collected" | "quota_reserve"; failCollectFor?: string; blockCollect?: Promise<void> } = {}): Fixture & { issues: string[] } {
+function fixture(opts: { eveningOutcome?: "collected" | "quota_reserve"; failCollectFor?: string; blockCollect?: Promise<void> } = {}): Fixture & { issues: string[]; stopHooks: Array<() => boolean> } {
   const calls: string[] = [];
   const issues: string[] = [];
+  const stopHooks: Array<() => boolean> = [];
   const claim = { held: false };
   const memo = { doneFor: null as string | null };
   const state = { boundary: Date.UTC(2026, 11, 2, 9, 5), due: true, readsOn: true, evening: { open: false, localDate: null as string | null }, importPending: false, now: Date.UTC(2026, 11, 2, 8, 0) };
@@ -38,8 +41,9 @@ function fixture(opts: { eveningOutcome?: "collected" | "quota_reserve"; failCol
       return state.due;
     },
     getEveningWindow: async () => state.evening,
-    runAutoCollectionForChannels: async (input: { sessionUserId: string | null; activeChannelId: string | null; which: string }) => {
+    runAutoCollectionForChannels: async (input: { sessionUserId: string | null; activeChannelId: string | null; which: string; shouldStop?: () => boolean }) => {
       calls.push(`collect:${input.which}:${input.sessionUserId}:${input.activeChannelId}`);
+      stopHooks.push(input.shouldStop ?? (() => false));
       if (opts.blockCollect) await opts.blockCollect;
       // As the real run: every channel with its own user; one failing never stops the next.
       const ok = ["UC_A", "UC_B"].filter((c) => c !== opts.failCollectFor);
@@ -96,7 +100,7 @@ function fixture(opts: { eveningOutcome?: "collected" | "quota_reserve"; failCol
     onIssue: (message) => issues.push(message),
     clock: { now: () => new Date(state.now) },
   };
-  return { calls, deps, claim, state, memo, issues };
+  return { calls, deps, claim, state, memo, issues, stopHooks };
 }
 
 test("AC-SDA-01: no page, the boundary passed -- one tick collects every channel with no session, publishes, then the follow-ons, publishes again", async () => {
@@ -434,4 +438,41 @@ test("AC-SDA-07: the research pass uses the first usable of: the local auth cont
     resolveResearchCredentialRef({ localAuthContextUserId: noContext, listChannelConnections: async () => [{ channelId: "UC_N", connectedUserId: null }], canUse: ok }),
     /No active auth context/
   );
+});
+
+test("Re-review item 1: with the REAL tracked operation, a pass abandoned at its deadline ends its operation; the next tick registers again", async () => {
+  let clock = Date.UTC(2026, 11, 2, 10, 0);
+  const registry = createOperationRegistry({ now: () => clock });
+  const f = fixture({ blockCollect: new Promise<void>(() => undefined) }); // the first pass never settles
+  f.deps.passDeadlineMs = 5;
+  f.deps.trackPass = createPassTracker({ registry: () => registry, kind: "analytics-collect", channelId: "all-channels", title: "Daily analytics collection" });
+  const tick = createServerAnalyticsTick(f.deps);
+  assert.deepEqual(await tick.tick(), { skipped: "deadline_exceeded" });
+  assert.equal(registry.hasActive(), false, "the operation ended at the deadline, not left alive by its heartbeat");
+  assert.equal(registry.list({}).at(0)?.status, "failed");
+  clock += 4 * 60_000; // past the registry's 3-minute sweep: still nothing active (no heartbeat revived it)
+  assert.equal(registry.hasActive(), false);
+
+  // The next pass registers and runs (no OperationAlreadyRunningError).
+  const g = fixture();
+  g.deps.trackPass = f.deps.trackPass;
+  g.claim.held = f.claim.held;
+  const result = await createServerAnalyticsTick(g.deps).tick();
+  assert.equal(result.skipped, null);
+  assert.equal(registry.hasActive(), false);
+  assert.equal(registry.list({}).filter((op) => op.status === "success").length, 1);
+});
+
+test("Re-review item 2: an abandoned pass that resumes stops at the next channel boundary -- no follow-ons, no evening", async () => {
+  let resume: () => void = () => undefined;
+  const f = fixture({ blockCollect: new Promise<void>((resolve) => (resume = resolve)) });
+  f.deps.passDeadlineMs = 5;
+  f.state.evening = { open: true, localDate: "2026-12-02" };
+  const tick = createServerAnalyticsTick(f.deps);
+  assert.deepEqual(await tick.tick(), { skipped: "deadline_exceeded" });
+  assert.equal(f.stopHooks[0](), true, "the collection loop is told to stop before its next channel");
+  resume();
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(f.calls.some((c) => /^(catchUp|milestones|breakdowns|searchTerms|suggested|comments|evening):/.test(c)), false);
 });
