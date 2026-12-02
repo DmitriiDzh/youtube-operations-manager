@@ -25,3 +25,19 @@ export async function collectAfterDeviceSync<T>(deps: {
   if (!verdict.allowed) return { skipped: true, reason: verdict.reason };
   return deps.collect();
 }
+
+/** An import holds the lock for about a second; a sync that takes longer than this is treated as "not caught up yet" -- the next
+ * run tries again. */
+export const SYNC_FIRST_TIMEOUT_MS = 60_000;
+
+/** `syncFirst` bounded by `timeoutMs` (BL-284: shared by the route and the server tick). */
+export function syncFirstWithTimeout(
+  sync: () => Promise<{ allowed: true } | { allowed: false; reason: string }>,
+  timeoutMs: number = SYNC_FIRST_TIMEOUT_MS
+): Promise<{ allowed: true } | { allowed: false; reason: string }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<{ allowed: false; reason: string }>((resolve) => {
+    timer = setTimeout(() => resolve({ allowed: false, reason: "device sync is still running" }), timeoutMs);
+  });
+  return Promise.race([sync(), timeout]).finally(() => clearTimeout(timer));
+}

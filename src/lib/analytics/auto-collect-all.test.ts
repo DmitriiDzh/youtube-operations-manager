@@ -2,7 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { DomainError } from "@/lib/shared-domain";
 import { createBackgroundFailureBackoff } from "@/lib/channel-fanout/policy";
-import { beginAllChannelsRun, endAllChannelsRun, runAutoCollectionForChannels, type AutoCollectAllDeps } from "./auto-collect-all";
+import {
+  beginAllChannelsRun,
+  endAllChannelsRun,
+  isAnyAutoCollectionDue,
+  isFinalEveningOutcome,
+  runAutoCollectionForChannels,
+  runEveningCollectionForChannels,
+  type AutoCollectAllDeps,
+} from "./auto-collect-all";
 
 // BL-142 (owner, Telegram 2026-10-06, msgs 1867/1868/1874): on dashboard load, the automatic Analytics collection runs
 // for EVERY connected channel. The active channel (session token) is collected first; every other channel with its own
@@ -155,4 +163,108 @@ test("BL-142: only one all-channels run at a time", () => {
   endAllChannelsRun();
   assert.equal(beginAllChannelsRun(), true);
   endAllChannelsRun();
+});
+
+// BL-284 (owner TG 2897, SERVER_DAILY_ANALYTICS_PLAN.md): the server tick has no session.
+
+test("AC-SDA-08: no session -- every channel is collected with its own connected user; one without a user is skipped, never borrowed", async () => {
+  const { deps, calls, issues } = fixture({
+    connections: [
+      { channelId: "UC_A", connectedUserId: "uA" },
+      { channelId: "UC_N", connectedUserId: null },
+      { channelId: "UC_B", connectedUserId: "uB" },
+    ],
+    activeByUser: { uA: "UC_A", uB: "UC_B" },
+  });
+  const result = await runAutoCollectionForChannels(deps, { sessionUserId: null, activeChannelId: null, which: "background" });
+  assert.deepEqual(
+    calls.filter((c) => c[0] === "collect"),
+    [
+      ["collect", "UC_A", "uA"],
+      ["collect", "UC_B", "uB"],
+    ]
+  );
+  assert.deepEqual(result.channels, [
+    { channelId: "UC_A", collection: "collected" },
+    { channelId: "UC_N", collection: "skipped_no_user" },
+    { channelId: "UC_B", collection: "collected" },
+  ]);
+  assert.equal(issues.length, 1);
+  assert.match(issues[0], /^UC_N: /);
+});
+
+test("AC-SDA-08: no session -- a user who selected another channel fails closed for this one only, with backoff", async () => {
+  const { deps, calls } = fixture({
+    connections: [
+      { channelId: "UC_A", connectedUserId: "uA" },
+      { channelId: "UC_B", connectedUserId: "uB" },
+    ],
+    activeByUser: { uA: "UC_OTHER", uB: "UC_B" },
+  });
+  const result = await runAutoCollectionForChannels(deps, { sessionUserId: null, activeChannelId: null, which: "background" });
+  assert.equal(result.channels[0].collection, "failed");
+  assert.equal((result.channels[0] as { code?: string }).code, "CHANNEL_NOT_ACTIVE");
+  assert.deepEqual(result.channels[1], { channelId: "UC_B", collection: "collected" });
+  assert.ok(deps.backoff.blocking("UC_A"));
+  assert.equal(deps.backoff.blocking("UC_B"), null);
+  // Only the failing channel's own user was ever used for it.
+  assert.deepEqual(calls.filter((c) => c[1] === "UC_A").map((c) => c[2]), ["uA", "uA"]);
+});
+
+test("AC-SDA-05: a background channel collected again lets its reason be logged again (recovered hook)", async () => {
+  const recovered: string[] = [];
+  const { deps } = fixture({ connections: TWO, activeByUser: { "uA-stored": "UC_A", uB: "UC_B" }, current: ["UC_B"] });
+  deps.onBackgroundRecovered = (channelId) => recovered.push(channelId);
+  await runAutoCollectionForChannels(deps, { sessionUserId: null, activeChannelId: null, which: "background" });
+  assert.deepEqual(recovered, ["UC_A", "UC_B"]);
+});
+
+test("AC-SDA-06: no session -- the evening re-collect asks every channel with its own user, and only those with one", async () => {
+  const asked: string[] = [];
+  const { channels } = await runEveningCollectionForChannels(
+    {
+      listChannelConnections: async () => [
+        { channelId: "UC_A", connectedUserId: "uA" },
+        { channelId: "UC_N", connectedUserId: null },
+      ],
+      runEveningCollectionIfDue: async (input) => {
+        const i = input as { credentialRef: { userId: string }; channelId: string };
+        asked.push(`${i.channelId}:${i.credentialRef.userId}`);
+        return { ranCollection: true, result: {} } as never;
+      },
+    },
+    { sessionUserId: null, activeChannelId: null }
+  );
+  assert.deepEqual(asked, ["UC_A:uA"]);
+  assert.deepEqual(channels, [
+    { channelId: "UC_A", outcome: "collected" },
+    { channelId: "UC_N", outcome: "skipped", reason: "no_connected_user" },
+  ]);
+  assert.equal(channels.every(isFinalEveningOutcome), true);
+  assert.equal(isFinalEveningOutcome({ channelId: "UC_A", outcome: "skipped", reason: "quota_reserve" }), false);
+});
+
+test("AC-SDA-03/05: the due check reads only the gate; channels without a user or held back do not count; a failing check counts", async () => {
+  const backoff = createBackgroundFailureBackoff();
+  const asked: string[] = [];
+  const due = (current: Record<string, boolean | Error>, connections = TWO) =>
+    isAnyAutoCollectionDue({
+      listChannelConnections: async () => [...connections, { channelId: "UC_N", connectedUserId: null }],
+      isAutoCollectionCurrent: async (input) => {
+        const i = input as { credentialRef: { userId: string }; channelId: string };
+        asked.push(`${i.channelId}:${i.credentialRef.userId}`);
+        const answer = current[i.channelId];
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
+      backoff,
+    });
+  assert.equal(await due({ UC_A: true, UC_B: true }), false);
+  assert.deepEqual(asked, ["UC_A:uA-stored", "UC_B:uB"]);
+  assert.equal(await due({ UC_A: true, UC_B: false }), true);
+  assert.equal(await due({ UC_A: true, UC_B: new Error("db") }), true);
+  backoff.recordFailure("UC_B", "token revoked");
+  asked.length = 0;
+  assert.equal(await due({ UC_A: true, UC_B: false }), false);
+  assert.deepEqual(asked, ["UC_A:uA-stored"]);
 });

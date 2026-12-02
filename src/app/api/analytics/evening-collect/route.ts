@@ -1,7 +1,7 @@
 import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
-import { beginAllChannelsRun, createAnalyticsCore, endAllChannelsRun, type EveningChannelOutcome } from "@/lib/analytics";
+import { beginAllChannelsRun, createAnalyticsCore, endAllChannelsRun, eveningDoneMemo, isFinalEveningOutcome } from "@/lib/analytics";
 import { createChannelAccessCore } from "@/lib/channel-access";
 import { getAnalyticsDataSync, importPeersFirst } from "@/lib/analytics-data-sync";
 
@@ -15,18 +15,9 @@ export type EveningCollectDeps = {
   /** BL-151: the other computer's collection first, so a channel it already re-collected this evening is not collected twice. */
   importPeers?: () => Promise<{ imported: number; pending: boolean }>;
   publishLocal?: () => Promise<unknown>;
-  /** In-process memory of the local date whose evening is done for every channel; injectable for tests. */
+  /** In-process memory of the local date whose evening is done for every channel (shared with the BL-284 server tick); injectable for tests. */
   memo: { doneFor: string | null };
 };
-
-/** An outcome after which nothing more can happen for the channel this evening. */
-function isFinal(outcome: EveningChannelOutcome): boolean {
-  return outcome.outcome !== "skipped" || (outcome.reason !== "not_yet" && outcome.reason !== "quota_reserve");
-}
-
-const processMemo: { doneFor: string | null } = ((globalThis as unknown as Record<symbol, { doneFor: string | null } | undefined>)[
-  Symbol.for("youtube-operations-manager.analytics-evening-done")
-] ??= { doneFor: null });
 
 // BL-181 (FO-REQ-0020 §2.3; plan REPORTING_BASIC_PLAN.md §2 item 7): the dashboard calls this every 5 minutes while it is visible.
 // Before the evening boundary, or once every channel's evening is settled, it answers at once from local settings -- no lock, no
@@ -41,7 +32,7 @@ export function createEveningCollectHandler(
     endRun: endAllChannelsRun,
     importPeers: importPeersFirst,
     publishLocal: () => getAnalyticsDataSync().publishLocal(),
-    memo: processMemo,
+    memo: eveningDoneMemo,
   }
 ) {
   return async function POST() {
@@ -59,7 +50,7 @@ export function createEveningCollectHandler(
         const activeChannelId = await deps.getActiveChannelId(sessionUserId);
         const { channels } = await deps.core.runEveningCollectionForChannels({ sessionUserId, activeChannelId });
         if (channels.some((c) => c.outcome === "collected")) void deps.publishLocal?.().catch(() => undefined);
-        if (channels.every(isFinal)) deps.memo.doneFor = window.localDate;
+        if (channels.every(isFinalEveningOutcome)) deps.memo.doneFor = window.localDate;
         return NextResponse.json({ due: true, channels: channels.filter((c) => activeChannelId !== null && c.channelId === activeChannelId) });
       } finally {
         deps.endRun();

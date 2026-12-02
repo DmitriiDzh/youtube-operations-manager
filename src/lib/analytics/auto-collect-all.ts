@@ -3,7 +3,8 @@ import type { AutoCollectResult, EveningCollectResult } from "./contracts";
 
 /**
  * BL-142 (owner, Telegram 2026-10-06, msgs 1867/1868/1874): the dashboard's automatic Analytics collection for EVERY
- * connected channel, not only the active one -- the same shape as BL-141's Reach sync, with the shared rules from
+ * connected channel, not only the active one (BL-284: also run by the server tick with no session, see
+ * `composition/server-daily-collection.ts`) -- the same shape as BL-141's Reach sync, with the shared rules from
  * `channel-fanout` (which credentials, error codes, background backoff).
  *
  * - The session's active channel uses the session's credentials and is collected first, while the dashboard waits, as
@@ -32,6 +33,8 @@ export type AutoCollectAllDeps = {
   getHistoryCatchUpPlan(input: unknown): Promise<{ videoRanges: readonly unknown[]; channelRange: unknown | null }>;
   backoff: BackgroundFailureBackoff;
   onBackgroundIssue?(channelId: string, message: string): void;
+  /** BL-284: a background channel was collected (or found current) -- its logged reason may be logged again next time. */
+  onBackgroundRecovered?(channelId: string): void;
 };
 
 export type AutoCollectChannelOutcome =
@@ -67,10 +70,13 @@ export function endAllChannelsRun(): void {
 /**
  * Collects either the session's active channel (`which: "active"`) or every other connected channel (`"background"`),
  * one after another. `activeChannelId` is resolved once by the caller and used for both parts.
+ *
+ * BL-284: the server tick has no session -- `sessionUserId: null, activeChannelId: null, which: "background"`: every channel is
+ * a background channel with its own connected user, and a channel without one is skipped (never another user's token).
  */
 export async function runAutoCollectionForChannels(
   deps: AutoCollectAllDeps,
-  input: { sessionUserId: string; activeChannelId: string | null; which: "active" | "background" }
+  input: { sessionUserId: string | null; activeChannelId: string | null; which: "active" | "background" }
 ): Promise<AutoCollectAllResult> {
   const connections = await deps.listChannelConnections();
   const background = input.which === "background";
@@ -103,7 +109,10 @@ export async function runAutoCollectionForChannels(
     try {
       const result = await deps.runAutoCollectionIfStale({ credentialRef, channelId });
       channels.push({ channelId, collection: result.ranCollection ? "collected" : "current" });
-      if (background) deps.backoff.recordSuccess(channelId);
+      if (background) {
+        deps.backoff.recordSuccess(channelId);
+        deps.onBackgroundRecovered?.(channelId);
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const code = errorCodeOf(error);
@@ -150,8 +159,9 @@ export async function runEveningCollectionForChannels(
     listChannelConnections(): Promise<ChannelConnection[]>;
     runEveningCollectionIfDue(input: unknown): Promise<EveningCollectResult>;
     onBackgroundIssue?(channelId: string, message: string): void;
+    onBackgroundRecovered?(channelId: string): void;
   },
-  input: { sessionUserId: string; activeChannelId: string | null }
+  input: { sessionUserId: string | null; activeChannelId: string | null }
 ): Promise<{ channels: EveningChannelOutcome[] }> {
   const connections = await deps.listChannelConnections();
   const ordered = [
@@ -169,6 +179,7 @@ export async function runEveningCollectionForChannels(
     try {
       const result = await deps.runEveningCollectionIfDue({ credentialRef: { userId }, channelId });
       channels.push(result.ranCollection ? { channelId, outcome: "collected" } : { channelId, outcome: "skipped", reason: result.reason });
+      if (channelId !== input.activeChannelId) deps.onBackgroundRecovered?.(channelId);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const code = errorCodeOf(error);
@@ -177,4 +188,35 @@ export async function runEveningCollectionForChannels(
     }
   }
   return { channels };
+}
+
+/** BL-181: an evening outcome after which nothing more can happen for the channel this evening. */
+export function isFinalEveningOutcome(outcome: EveningChannelOutcome): boolean {
+  return outcome.outcome !== "skipped" || (outcome.reason !== "not_yet" && outcome.reason !== "quota_reserve");
+}
+
+/**
+ * BL-181/BL-284: the local date whose evening is done for every channel, in-process and shared (on `globalThis`) by the page's
+ * evening route and the server tick, so neither asks again that evening once the other settled it.
+ */
+export const eveningDoneMemo: { doneFor: string | null } = ((globalThis as unknown as Record<symbol, { doneFor: string | null } | undefined>)[
+  Symbol.for("youtube-operations-manager.analytics-evening-done")
+] ??= { doneFor: null });
+
+/**
+ * BL-284: whether the server tick has a daily collection to run -- local reads only (the freshness gate through
+ * `isAutoCollectionCurrent`, no API call, no quota-reserve call). A channel without a connected user, or held back by the background
+ * backoff, does not count; a channel whose check fails counts as due, so the collection itself meets (and records) the failure.
+ */
+export async function isAnyAutoCollectionDue(deps: {
+  listChannelConnections(): Promise<ChannelConnection[]>;
+  isAutoCollectionCurrent(input: unknown): Promise<boolean>;
+  backoff: Pick<BackgroundFailureBackoff, "blocking">;
+}): Promise<boolean> {
+  for (const { channelId, connectedUserId } of await deps.listChannelConnections()) {
+    if (!connectedUserId || deps.backoff.blocking(channelId)) continue;
+    const current = await deps.isAutoCollectionCurrent({ credentialRef: { userId: connectedUserId }, channelId }).catch(() => false);
+    if (!current) return true;
+  }
+  return false;
 }
