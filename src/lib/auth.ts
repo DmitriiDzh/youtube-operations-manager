@@ -554,7 +554,12 @@ export const authOptions: NextAuthOptions = {
     async jwt({ token, user }) {
       // BL-287 stage 3 (ADR 0079 §3.3): every sign-in -- a channel switch, a new Google sign-in, the phone's password -- closes an open
       // draft channel, so a real channel chosen now is what the app shows (and an old draft never comes back on switching back).
-      if (user) await clearOpenDraftChannels();
+      // Review fix 8: a database error here is logged and never fails the sign-in (the draft then simply stays open until the next one).
+      if (user) {
+        await clearOpenDraftChannels().catch((error: unknown) => {
+          console.error(`[auth] could not close the open draft channel on sign-in: ${error instanceof Error ? error.message : String(error)}`);
+        });
+      }
       // BL-251: a phone session carries its flag and epoch; the proxy checks them on every remote request.
       const u = user as { remote?: unknown; remoteEpoch?: unknown } | undefined;
       if (u && u.remote === true) {
