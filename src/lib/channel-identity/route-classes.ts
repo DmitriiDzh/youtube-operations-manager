@@ -145,3 +145,74 @@ export function draftChannelRouteDecision(pathname: string): DraftRouteDecision 
   if (entry?.class === "draft" && DRAFT_OPEN_CHANNEL_ROUTES.has(folder)) return { refuse: false };
   return { refuse: true, status: 409, code: "CHANNEL_NOT_BOUND", channelId };
 }
+
+// ---------------------------------------------------------------------------
+// BL-287 stage 3 (ADR 0079 §3.3, DRAFT_CHANNEL_PLAN.md AC-DC-22): what the Web API refuses while the owner has a draft channel OPEN.
+// The Web session is still a real Google user, so any route that reads or writes YouTube with the session's credentials -- or shows
+// the real channel's YouTube data -- would show (or change) the real channel under the draft. `src/proxy.ts` refuses these with 409
+// `CHANNEL_NOT_BOUND` while a draft is open; `route-classes.test.ts` pins every route file that builds YouTube credentials to either
+// this refusal or an explicit allowance with its reason.
+// ---------------------------------------------------------------------------
+
+/** Top-level folders refused whole while a draft is open. */
+export const OPEN_DRAFT_REFUSED_TOP_LEVEL: ReadonlySet<string> = new Set([
+  "youtube", // the session's own channel: channel info, videos, playlists
+  "video-metadata", // Video Details read / apply with the session's credentials
+  "decision-engine", // hypotheses over the real channel's stored analytics, experiments executed through Change Sets
+]);
+
+/** Single routes refused while a draft is open (`*` = one path segment). */
+export const OPEN_DRAFT_REFUSED_ROUTES: readonly string[] = Object.freeze([
+  "/api/channels", // the session channel's list / sync (plain `channels` routes)
+  "/api/channels/sync",
+  "/api/analytics/auto-collect-all", // the dashboard's collection: the session's active channel with the session's credentials
+  "/api/analytics/evening-collect",
+  "/api/reach/sync-all",
+  "/api/publishing/refresh-stale",
+  // Research collection with the session's credentials (public data of other channels). AC-DC-22 as written: refused while a draft
+  // is open; the research tab's local reads stay available (plan §6, stage 5 decides whether collection should run under a draft).
+  "/api/market-intelligence/music-chart",
+  "/api/market-intelligence/discover",
+  "/api/market-intelligence/collect-if-stale",
+  "/api/market-intelligence/channels/*/fetch-public-snapshot",
+  "/api/market-intelligence/research-requests/*/approve",
+  "/api/market-intelligence/collection-requests/*/approve",
+]);
+
+/**
+ * Route files that build YouTube credentials and stay allowed while a draft is open, each with why it cannot show or change the real
+ * channel under the draft. Keys are route paths with `*` for a dynamic segment.
+ */
+export const OPEN_DRAFT_ALLOWED_CREDENTIAL_ROUTES: Readonly<Record<string, string>> = Object.freeze({});
+
+function matchesRoutePattern(pattern: string, parts: readonly string[]): boolean {
+  const patternParts = pattern.split("/");
+  if (patternParts.length !== parts.length) return false;
+  return patternParts.every((p, i) => p === "*" || p === parts[i]);
+}
+
+/**
+ * True when `src/proxy.ts` must refuse this path while the session's user has a draft open. `/api/channels/<id>/<folder>/…` with a
+ * real (non-draft) id is refused unless the folder is a `draft` folder (production data, scoped by `assertActiveChannel`); a draft
+ * id there is decided by `draftChannelRouteDecision` instead. An undecodable path is refused.
+ */
+export function openDraftRouteRefused(pathname: string): boolean {
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(pathname);
+  } catch {
+    return true;
+  }
+  const parts = decoded.replace(/\/+$/, "").split("/");
+  if (parts[1] !== "api") return false;
+  const top = parts[2] ?? "";
+  if (OPEN_DRAFT_REFUSED_TOP_LEVEL.has(top)) return true;
+  if (OPEN_DRAFT_REFUSED_ROUTES.some((pattern) => matchesRoutePattern(pattern, parts))) return true;
+  if (top === "channels" && parts.length >= 4 && parts[3] !== "sync") {
+    if (parts[3].trim().toLowerCase().startsWith(DRAFT_CHANNEL_ID_PREFIX)) return false;
+    const folder = parts[4] ?? "";
+    const entry = Object.prototype.hasOwnProperty.call(API_CHANNEL_ROUTE_CLASSES, folder) ? API_CHANNEL_ROUTE_CLASSES[folder] : undefined;
+    return entry?.class !== "draft";
+  }
+  return false;
+}

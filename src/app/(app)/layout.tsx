@@ -12,6 +12,7 @@ import { OperationLockControl } from "@/components/operation-lock-control";
 import { AppChannelProvider, type ChannelInfo } from "@/components/app-channel";
 import { rememberablePath, sectionHref } from "@/components/section-tabs";
 import { LoadingOverlay } from "@/components/loading-overlay";
+import Link from "next/link";
 import { useT } from "@/components/ui-text-provider";
 import { planReloginPrompt } from "@/lib/channel-connections/relogin-prompt";
 import { ConflictCenter, useConflictCenter } from "@/components/conflict-center";
@@ -34,7 +35,7 @@ import {
   type StartupStepKey,
   type StepStatus,
 } from "@/components/startup-progress";
-import { activateStoredChannel, CHANNEL_SWITCH_EVENT, type ChannelSwitchEventDetail } from "@/components/use-connected-channels";
+import { activateStoredChannel, CHANNEL_SWITCH_EVENT, closeDraftChannel, DRAFT_VIEW_EVENT, type ChannelSwitchEventDetail } from "@/components/use-connected-channels";
 import type { PlanChannelWork } from "@/lib/generation-plans/contracts";
 import {
   AnalyticsIcon,
@@ -103,6 +104,10 @@ const LANGUAGE_ALERTS_POLL_MS = 60_000;
 // the server nothing and reads once at once when shown again.
 
 type Tab = (typeof NAV_ITEMS)[number]["value"];
+
+// BL-287 stage 3 (ADR 0079 §3.3, AC-DC-22): with a draft channel open, the sections that work only with a YouTube channel are not
+// shown (and opened by URL, they say «не привязан» instead of their content); the server refuses their YouTube routes anyway.
+const YOUTUBE_ONLY_TABS: ReadonlySet<Tab> = new Set<Tab>(["home", "content", "analytics", "languages", "batches", "decisions"]);
 
 /** BL-196: the tab's last live channel answer, shown in the header until this load's own answer arrives (display only). */
 const HEADER_CHANNEL_KEY = "ytom.headerChannel";
@@ -176,6 +181,22 @@ export default function AppLayout({ children }: { children: ReactNode }) {
 
   const fetchChannel = useCallback(async () => {
     try {
+      // BL-287 stage 3 (AC-DC-22): the open draft first -- with one open, the real channel is not read at all (channel-info would
+      // read it with this session's Google credentials and the server refuses it while a draft is open).
+      const draftRes = await fetch("/api/draft-channels/open");
+      const openDraft = draftRes.ok ? ((await draftRes.json()) as { openDraft: { draftId: string; title: string } | null }).openDraft : null;
+      if (openDraft) {
+        setChannelSettled(true);
+        setChannelUnavailable(false);
+        setChannel({ id: openDraft.draftId, title: openDraft.title, draft: true });
+        try {
+          sessionStorage.setItem(HEADER_CHANNEL_KEY, JSON.stringify({ title: openDraft.title }));
+        } catch {
+          // Only a convenience for the next reload's header.
+        }
+        setStartup((prev) => ({ ...prev, channel: { state: "done", detail: { text: openDraft.title } }, analytics: skipForDraft(prev.analytics), research: skipForDraft(prev.research), reach: skipForDraft(prev.reach) }));
+        return;
+      }
       const res = await fetch("/api/youtube/channel-info");
       setChannelSettled(true);
       if (!res.ok) {
@@ -217,6 +238,16 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     }
   }, [session, fetchChannel]);
 
+  // BL-287 stage 3: a draft opened or closed (Settings → Каналы, the switcher, the header) -- read the active channel again.
+  useEffect(() => {
+    function onDraftView() {
+      void fetchChannel();
+    }
+    window.addEventListener(DRAFT_VIEW_EVENT, onDraftView);
+    return () => window.removeEventListener(DRAFT_VIEW_EVENT, onDraftView);
+  }, [fetchChannel]);
+  const draftOpen = channel?.draft === true;
+
   // Phase 8 (BL-059, docs/roadmap/plans/PHASE_8_PLAN.md §10 items 3-5): "при входе в дашборд"
   // (on entering the dashboard) -- a mount-once check, not a repeating interval like the Merge
   // tab's polls above (this is a once-a-day rule, not a continuous one). The server itself
@@ -225,7 +256,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   // times `channel` updates (e.g. after a re-sync), via the ref guard.
   const autoCollectTriggeredRef = useRef(false);
   useEffect(() => {
-    if (!channel?.id || autoCollectTriggeredRef.current) return;
+    if (!channel?.id || channel.draft || autoCollectTriggeredRef.current) return;
     autoCollectTriggeredRef.current = true;
     // BL-142 (owner, Telegram 2026-10-06): one call collects EVERY connected channel (each with its own token; the
     // active one with this session's), and per channel runs the weekly report right after its collection, so a Monday
@@ -281,7 +312,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   // channel), so on a fresh sign-in or right after switching, the active channel is already the one being synced.
   const reachSyncTriggeredRef = useRef(false);
   useEffect(() => {
-    if (!channel?.id || reachSyncTriggeredRef.current) return;
+    if (!channel?.id || channel.draft || reachSyncTriggeredRef.current) return;
     reachSyncTriggeredRef.current = true;
     queueMicrotask(() => setStep("reach", { state: "running", detail: null }));
     fetch("/api/reach/sync-all", {
@@ -300,13 +331,13 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   // re-collects each channel whose newest day the Analytics API has not returned yet -- once per evening. Not part of the startup
   // steps: nothing waits on it. No server timer: a closed dashboard does not re-collect (the next day's run does).
   useEffect(() => {
-    if (!channel?.id) return;
+    if (!channel?.id || draftOpen) return;
     const timer = setInterval(() => {
       if (document.visibilityState !== "visible") return;
       fetch("/api/analytics/evening-collect", { method: "POST" }).catch(() => undefined);
     }, 5 * 60_000);
     return () => clearInterval(timer);
-  }, [channel?.id]);
+  }, [channel?.id, draftOpen]);
 
   // BL-157 (AC-BL-05): a bell entry switches to its channel, waits until the switch has landed, then opens its place.
   const [openAfterSwitch, setOpenAfterSwitch] = useState<{ channelId: string; href: string } | null>(null);
@@ -563,7 +594,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
 
   // With agent requests waiting, Research leads to plain `/research`, where its first-open rule opens Inbox (AC-R1-2),
   // as every visit did before BL-149 (re-review).
-  const navItemsWithBadges = NAV_ITEMS.map(({ labelKey, ...item }) => ({ ...item, label: t(labelKey), href: item.value === "research" && researchPending > 0 ? item.href : sectionHref(item.href, lastPathBySection) })).map((item) =>
+  const navItemsWithBadges = NAV_ITEMS.filter((item) => !draftOpen || !YOUTUBE_ONLY_TABS.has(item.value)).map(({ labelKey, ...item }) => ({ ...item, label: t(labelKey), href: item.value === "research" && researchPending > 0 ? item.href : sectionHref(item.href, lastPathBySection) })).map((item) =>
     item.value === "merge" ? { ...item, badge: conflictCount } : item.value === "research" ? { ...item, badge: researchPending } : item.value === "media" ? { ...item, badge: plansWaiting + storyboardsWaiting + packagesWaiting, badgeTitle: mediaBadgeTitle(t, plansWaiting, plansWaitingRejected, storyboardsWaiting, packagesWaiting) } : item.value === "languages" ? { ...item, ...languagesBadge(t, languageAlerts.find((a) => a.channelId === languageAlertsActiveId)) } : item.value === "content" ? { ...item, ...contentBadge(t, publishingAlerts.find((a) => a.channelId === publishingAlertsActiveId)) } : item
   );
 
@@ -583,9 +614,10 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     <AppShell
       navItems={navItemsWithBadges}
       activeTab={tab}
-      phonePrimary={["home", "content", "media", "analytics"]}
+      phonePrimary={draftOpen ? ["media", "servers", "research"] : ["home", "content", "media", "analytics"]}
       onReviewDeviceSyncDivergence={() => router.push("/merge")}
       channel={channel ?? (channelSettled ? null : cachedHeaderChannel)}
+      onCloseDraft={draftOpen ? async () => (await closeDraftChannel()).ok : undefined}
       activeChannelId={summaryActiveChannelId}
       channelWork={channelWork}
       languageEntries={otherChannelLanguageEntries(t, languageAlerts, languageAlertsActiveId)}
@@ -625,7 +657,27 @@ export default function AppLayout({ children }: { children: ReactNode }) {
       )}
       {/* Visible on every page, only while a migration/import holds (or left behind) the device lock. */}
       <OperationLockControl quiet />
-      <AppChannelProvider value={{ channel, channelUnavailable, setResearchPending }}>{children}</AppChannelProvider>
+      <AppChannelProvider value={{ channel, channelUnavailable, setResearchPending }}>
+        {draftOpen && tab !== null && YOUTUBE_ONLY_TABS.has(tab) ? <DraftNotBound title={channel?.title ?? ""} /> : children}
+      </AppChannelProvider>
     </AppShell>
   );
+}
+
+/** BL-287 stage 3 (AC-DC-22): a YouTube-only section opened by URL while a draft channel is open. */
+function DraftNotBound({ title }: { title: string }) {
+  const t = useT();
+  return (
+    <div className="mx-auto mt-10 max-w-xl rounded-xl border border-amber-500/40 bg-amber-500/5 p-6" role="status">
+      <h2 className="text-base font-semibold text-amber-200">{t("shell.draft.notBoundTitle")}</h2>
+      <p className="mt-2 text-sm text-zinc-300">{t("shell.draft.notBoundBody", { title })}</p>
+      <Link href="/media" className="mt-4 inline-block rounded-md border border-border px-3 py-1.5 text-sm text-zinc-200 hover:border-accent">
+        {t("shell.draft.toMedia")}
+      </Link>
+    </div>
+  );
+}
+
+function skipForDraft(status: StepStatus): StepStatus {
+  return status.state === "waiting" || status.state === "running" ? { state: "skipped", detail: { key: "startup.detail.draftChannel" } } : status;
 }

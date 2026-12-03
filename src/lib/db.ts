@@ -14,6 +14,7 @@ import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, ne, n
 import type { AttemptOutcome, AttemptPhase, LedgerStatus } from "@/lib/batches/ledger-state";
 import { getProductionAppPaths, isRunningUnderTestRunner, resolveLegacyDbPath } from "@/lib/platform-paths";
 import { copyDatabaseConsistently, createMigrationBackups, isMissingTableError } from "@/lib/db-backup";
+import type { SqlExecutor } from "@/lib/db-backup";
 import {
   assertSupportedSchemaVersion,
   readSchemaVersion,
@@ -179,6 +180,10 @@ export const users = sqliteTable("users", {
   tokenExpiry: integer("token_expiry"),
   oauthScope: text("oauth_scope"),
   selectedChannelId: text("selected_channel_id"),
+  // Additive, SCHEMA_MIGRATIONS version 133 (BL-287 stage 3, ADR 0079 §3.3 amending ADR 0004): the draft channel the owner opened
+  // in the Web UI on this computer -- an overlay over `selected_channel_id` (`channel-access`: `open_draft_id ?? selected`), never
+  // written by any `mine` path; NULL = no draft open. Device-local, like the whole row.
+  openDraftId: text("open_draft_id"),
   // Additive, SCHEMA_MIGRATIONS version 41 (BL-115): when Google last ISSUED this identity's refresh token
   // (a sign-in / device-flow exchange that returned one; never a mere access-token refresh). NULL = unknown
   // (every row from before v41). While the OAuth app is in Testing status Google expires a refresh token 7
@@ -326,10 +331,10 @@ export const changes = sqliteTable("changes", {
 // increments on every save so a generation can record which version produced it
 // (docs/acceptance/PHASE_6_ACCEPTANCE.md AC-PROFILE-*). Never stores credentials/secrets
 // (AGENTS.md §F) -- every column here is free-text editorial guidance only.
+// BL-287 stage 3 (ADR 0079 §3.4, SCHEMA_MIGRATIONS version 133): no foreign key to `channels(id)` any more -- a draft channel (never
+// a `channels` row) has an editorial profile too. The rebuild kept every row unchanged.
 export const channelEditorialProfiles = sqliteTable("channel_editorial_profiles", {
-  channelId: text("channel_id")
-    .primaryKey()
-    .references(() => channels.id),
+  channelId: text("channel_id").primaryKey(),
   version: integer("version").notNull().default(1),
   targetAudience: text("target_audience"),
   toneNotes: text("tone_notes"),
@@ -6610,7 +6615,62 @@ export const SCHEMA_MIGRATIONS: SchemaMigration[] = [
       )`);
     },
   },
+  {
+    version: 133,
+    description:
+      "users.open_draft_id + channel_editorial_profiles without the FK to channels(id) -- BL-287 stage 3 (ADR 0079 §3.3/§3.4, DRAFT_CHANNEL_PLAN.md AC-DC-27/42). The column is additive; the editorial profile table is rebuilt (non-additive, covered by ADR 0079 under ADR 0001's rule) in one transaction that keeps every row unchanged (count and content compared before the old table is dropped; the boot path took the pre-migration backup)",
+    apply: async (client) => {
+      try {
+        await client.execute("ALTER TABLE users ADD COLUMN open_draft_id TEXT");
+      } catch (error) {
+        if (!isDuplicateColumnError(error)) throw error;
+      }
+      await rebuildEditorialProfilesWithoutChannelForeignKey(client);
+    },
+  },
 ];
+
+const EDITORIAL_PROFILE_COLUMNS = "channel_id, version, target_audience, tone_notes, terminology_notes, title_constraints, description_constraints, updated_at";
+
+/**
+ * BL-287 stage 3 (SCHEMA_MIGRATIONS version 133, AC-DC-42): rebuilds `channel_editorial_profiles` without `REFERENCES channels(id)`,
+ * so a draft channel (never a `channels` row) can hold its profile. Runs only while the stored table still declares a foreign key
+ * (a fresh database is created without one, and a second run finds nothing to do). One transaction: copy into a new table, compare
+ * row count and every row's content (all columns, ordered by the key), and only then drop the old table and rename the copy -- a
+ * mismatch or a crash rolls everything back and leaves the old table as it was. No other table references this one. Exported for
+ * its test.
+ */
+export async function rebuildEditorialProfilesWithoutChannelForeignKey(client: SqlExecutor): Promise<"rebuilt" | "not_needed"> {
+  const rowsOf = async (query: string) => ((await client.execute(query)) as { rows: ArrayLike<unknown>[] }).rows;
+  const found = await rowsOf("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'channel_editorial_profiles'");
+  const sql = found[0]?.[0];
+  if (typeof sql !== "string" || !/references/i.test(sql)) return "not_needed";
+  const content = async (table: string) => JSON.stringify((await rowsOf(`SELECT ${EDITORIAL_PROFILE_COLUMNS} FROM ${table} ORDER BY channel_id`)).map((row) => Array.from(row)));
+  await client.execute("BEGIN IMMEDIATE");
+  try {
+    await client.execute(`CREATE TABLE channel_editorial_profiles_bl287 (
+      channel_id TEXT PRIMARY KEY,
+      version INTEGER NOT NULL DEFAULT 1,
+      target_audience TEXT,
+      tone_notes TEXT,
+      terminology_notes TEXT,
+      title_constraints TEXT,
+      description_constraints TEXT,
+      updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+    )`);
+    await client.execute(`INSERT INTO channel_editorial_profiles_bl287 (${EDITORIAL_PROFILE_COLUMNS}) SELECT ${EDITORIAL_PROFILE_COLUMNS} FROM channel_editorial_profiles`);
+    const before = await content("channel_editorial_profiles");
+    const after = await content("channel_editorial_profiles_bl287");
+    if (before !== after) throw new Error("channel_editorial_profiles rebuild: the copied rows differ from the original rows; nothing was changed.");
+    await client.execute("DROP TABLE channel_editorial_profiles");
+    await client.execute("ALTER TABLE channel_editorial_profiles_bl287 RENAME TO channel_editorial_profiles");
+    await client.execute("COMMIT");
+    return "rebuilt";
+  } catch (error) {
+    await client.execute("ROLLBACK").catch(() => undefined);
+    throw error;
+  }
+}
 
 /**
  * Phase 14 ⟷ Factory Operator merge (2026-10-05): both branches had used SCHEMA_MIGRATIONS versions 50/51. A real
@@ -6762,7 +6822,7 @@ export async function initializeDatabaseSchema(
     CREATE INDEX IF NOT EXISTS changes_change_set_id_idx ON changes(change_set_id);
     CREATE INDEX IF NOT EXISTS changes_video_id_idx ON changes(video_id);
     CREATE TABLE IF NOT EXISTS channel_editorial_profiles (
-      channel_id TEXT PRIMARY KEY REFERENCES channels(id),
+      channel_id TEXT PRIMARY KEY,
       version INTEGER NOT NULL DEFAULT 1,
       target_audience TEXT,
       tone_notes TEXT,
@@ -7371,6 +7431,40 @@ export async function getSelectedChannelId(userId: string): Promise<string | nul
     .where(eq(users.id, userId));
 
   return row?.selectedChannelId ?? null;
+}
+
+/**
+ * BL-287 stage 3 (ADR 0079 §3.3, amends ADR 0004): the draft channel open in this user's Web UI, or null. Read through the
+ * registry: a draft that is no longer active here (deleted or bound, possibly by the other computer) is never the open draft, even if
+ * the column still names it. Never in a channel-bound agent process (an agent's scope is its bound channel only).
+ */
+export async function getOpenDraftChannel(userId: string): Promise<{ draftId: string; title: string } | null> {
+  if (getAgentSession()) return null;
+  const [row] = await db
+    .select({ draftId: draftChannels.id, title: draftChannels.title })
+    .from(users)
+    .innerJoin(draftChannels, eq(draftChannels.id, users.openDraftId))
+    .where(and(eq(users.id, userId), isNull(draftChannels.deletedAt), isNull(draftChannels.boundChannelId)));
+  return row ?? null;
+}
+
+/**
+ * BL-287 stage 3: opens a draft for this user (the caller has checked it is active) or closes it (null). One overlay per computer:
+ * opening clears every other user's open draft, so a later switch to another stored identity never brings an old draft back. A
+ * silent no-op in an agent process, like `setSelectedChannelId`.
+ */
+export async function setOpenDraftChannel(userId: string, draftId: string | null): Promise<void> {
+  if (getAgentSession()) return;
+  await db.transaction(async (tx) => {
+    await tx.update(users).set({ openDraftId: null }).where(isNotNull(users.openDraftId));
+    if (draftId !== null) await tx.update(users).set({ openDraftId: draftId }).where(eq(users.id, userId));
+  });
+}
+
+/** BL-287 stage 3: closes the open draft for every user here -- every sign-in and channel switch does this (a real channel wins). */
+export async function clearOpenDraftChannels(): Promise<void> {
+  if (getAgentSession()) return;
+  await db.update(users).set({ openDraftId: null }).where(isNotNull(users.openDraftId));
 }
 
 export async function setSelectedChannelId(userId: string, channelId: string): Promise<void> {

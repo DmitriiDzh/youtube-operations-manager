@@ -4,7 +4,7 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import { getToken } from "next-auth/jwt";
 import { google } from "googleapis";
 import { createHash, randomBytes } from "node:crypto";
-import { upsertUserOAuthOnSignIn } from "./db";
+import { clearOpenDraftChannels, upsertUserOAuthOnSignIn } from "./db";
 // `channel-connections/index.ts` imports `revokeGoogleToken` from this very file, so importing it
 // statically here would create a module-init circular dependency -- loaded lazily instead, inside
 // the Credentials provider's `authorize()` below, via a dynamic `import()`.
@@ -552,6 +552,9 @@ export const authOptions: NextAuthOptions = {
       return session;
     },
     async jwt({ token, user }) {
+      // BL-287 stage 3 (ADR 0079 §3.3): every sign-in -- a channel switch, a new Google sign-in, the phone's password -- closes an open
+      // draft channel, so a real channel chosen now is what the app shows (and an old draft never comes back on switching back).
+      if (user) await clearOpenDraftChannels();
       // BL-251: a phone session carries its flag and epoch; the proxy checks them on every remote request.
       const u = user as { remote?: unknown; remoteEpoch?: unknown } | undefined;
       if (u && u.remote === true) {

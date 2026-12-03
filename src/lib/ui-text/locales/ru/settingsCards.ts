@@ -218,6 +218,8 @@ export const settingsCards: Record<keyof typeof en, string> = {
   "settingsCards.draftChannels.createdOn": "Создан {date}",
   "settingsCards.draftChannels.loadFailed": "Не удалось загрузить черновые каналы.",
   "settingsCards.draftChannels.createFailed": "Не удалось создать черновой канал.",
+  "settingsCards.draftChannels.open": "Открыть",
+  "settingsCards.draftChannels.opened": "Открыт сейчас",
   "settingsCards.draftChannels.renameFailed": "Не удалось переименовать черновой канал.",
   "settingsCards.channels.disconnectTitle": "Отключить «{channel}»?",
   "settingsCards.channels.disconnectBody": "Сохранённый доступ к Google для этого канала будет отозван. Чтобы подключить его снова, придётся заново войти через Google.",

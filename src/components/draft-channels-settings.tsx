@@ -9,14 +9,16 @@ import { FeatureErrorBoundary } from "./feature-error-boundary";
 import { InfoTooltip } from "./info-tooltip";
 import { LoadingIndicator } from "./operation-progress";
 import { useT } from "./ui-text-provider";
+import { useAppChannel } from "./app-channel";
+import { openDraftChannel } from "./use-connected-channels";
 
-type DraftChannelView = { draftId: string; title: string; createdAt: string; createdOn: string | null };
+type DraftChannelView = { draftId: string; title: string; createdAt: string; createdOn: string | null; state?: string };
 
 /**
  * BL-287 (ADR 0079, DRAFT_CHANNEL_PLAN.md stage 1): Settings → Каналы, the owner's draft channels -- list, create, rename. A draft is
  * a channel idea with no YouTube channel; it is marked «черновик» everywhere it is shown. Stage 2: each draft row has the same
- * workspace folder and agent key fields as a channel row (each in its own error boundary). Opening a draft, binding and deleting come
- * in later stages.
+ * workspace folder and agent key fields as a channel row (each in its own error boundary). Stage 3: «Открыть» opens the draft as the
+ * app's active channel (ADR 0079 §3.3); binding and deleting come in later stages.
  */
 export function DraftChannelsSettings() {
   const t = useT();
@@ -26,6 +28,19 @@ export function DraftChannelsSettings() {
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<{ draftId: string; title: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  const { channel } = useAppChannel();
+  const [opening, setOpening] = useState<string | null>(null);
+
+  async function handleOpen(draftId: string) {
+    setOpening(draftId);
+    setError(null);
+    try {
+      const { ok } = await openDraftChannel(draftId);
+      if (!ok) setError(t("shell.draft.openFailed"));
+    } finally {
+      setOpening(null);
+    }
+  }
 
   const load = useCallback(async () => {
     try {
@@ -132,9 +147,20 @@ export function DraftChannelsSettings() {
                       </p>
                       <p className="truncate text-xs text-zinc-500">{t("settingsCards.draftChannels.createdOn", { date: formatDisplayDateTime(d.createdAt) })}</p>
                     </div>
-                    <button onClick={() => setEditing({ draftId: d.draftId, title: d.title })} className="shrink-0 rounded-md border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800">
-                      {t("settingsCards.draftChannels.rename")}
-                    </button>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {channel?.draft && channel.id === d.draftId ? (
+                        <span className="text-xs font-medium text-emerald-400">{t("settingsCards.draftChannels.opened")}</span>
+                      ) : (
+                        (d.state === undefined || d.state === "active") && (
+                          <button onClick={() => void handleOpen(d.draftId)} disabled={opening !== null} className="rounded-md border border-amber-600/60 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-zinc-800 disabled:opacity-50">
+                            {t("settingsCards.draftChannels.open")}
+                          </button>
+                        )
+                      )}
+                      <button onClick={() => setEditing({ draftId: d.draftId, title: d.title })} className="rounded-md border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800">
+                        {t("settingsCards.draftChannels.rename")}
+                      </button>
+                    </div>
                   </>
                 )}
               </div>

@@ -217,6 +217,8 @@ export const settingsCards = {
   "settingsCards.draftChannels.createdOn": "Created {date}",
   "settingsCards.draftChannels.loadFailed": "Could not load the draft channels.",
   "settingsCards.draftChannels.createFailed": "Could not create the draft channel.",
+  "settingsCards.draftChannels.open": "Open",
+  "settingsCards.draftChannels.opened": "Open now",
   "settingsCards.draftChannels.renameFailed": "Could not rename the draft channel.",
   "settingsCards.channels.disconnectTitle": "Disconnect \"{channel}\"?",
   "settingsCards.channels.disconnectBody": "This revokes its stored Google access. You'll need to sign in again with Google to reconnect it.",

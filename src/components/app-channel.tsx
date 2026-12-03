@@ -10,6 +10,8 @@ export type ChannelInfo = {
   thumbnail?: string;
   videoCount?: string;
   subscriberCount?: string;
+  /** BL-287 stage 3 (ADR 0079 §3.3): the owner opened a draft channel -- no YouTube channel behind it, nothing YouTube for it. */
+  draft?: true;
 };
 
 export type AppChannelState = {

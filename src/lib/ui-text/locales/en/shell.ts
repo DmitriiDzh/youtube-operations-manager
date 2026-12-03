@@ -119,6 +119,18 @@ export const shell = {
   "channelSwitcher.active": "Active",
   "channelSwitcher.activating": "Activating…",
   "channelSwitcher.connectNew": "+ Connect a new channel",
+  // BL-287 stage 3 (ADR 0079 §3.3): the owner's draft channel view.
+  "channelSwitcher.drafts": "Draft channels",
+  "channelSwitcher.openDraft": "Open",
+  "shell.draft.badge": "draft",
+  "shell.draft.badgeHint": "A draft channel: no YouTube channel is linked to it yet. Nothing is read from or written to YouTube for it.",
+  "shell.draft.close": "Close draft",
+  "shell.draft.closeFailed": "Could not close the draft channel.",
+  "shell.draft.openFailed": "Could not open the draft channel.",
+  "shell.draft.notBoundTitle": "Not linked to YouTube",
+  "shell.draft.notBoundBody": "«{title}» is a draft channel: it is not linked to a YouTube channel yet, so this section (it works only with YouTube) is not available for it.",
+  "shell.draft.toMedia": "Go to Media",
+  "startup.detail.draftChannel": "draft channel — no YouTube channel linked",
 
   "relogin.title": "Sign in with Google again",
   "relogin.titleExpiring": "A Google sign-in is about to expire",

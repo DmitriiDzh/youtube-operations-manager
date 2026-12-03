@@ -5,7 +5,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { NextRequest } from "next/server";
 import { proxy } from "@/proxy";
-import { API_CHANNEL_ROUTE_CLASSES, API_TOP_LEVEL_ROUTE_CLASSES, DRAFT_OPEN_CHANNEL_ROUTES, draftChannelRouteDecision } from "./route-classes";
+import { API_CHANNEL_ROUTE_CLASSES, API_TOP_LEVEL_ROUTE_CLASSES, DRAFT_OPEN_CHANNEL_ROUTES, draftChannelRouteDecision, OPEN_DRAFT_ALLOWED_CREDENTIAL_ROUTES, openDraftRouteRefused } from "./route-classes";
 
 // BL-287 (DRAFT_CHANNEL_PLAN.md §3.2, AC-DC-11..21 at the HTTP layer, AC-DC-22's route half, AC-DC-40). Expected outcomes by
 // hand from the plan: a draft id never reaches a YouTube route; in stage 1 no draft folder is open yet; an unclassified folder is
@@ -113,4 +113,67 @@ test("AC-DC-22 (route half): a route that builds YouTube credentials from the We
     if (!ok) offenders.push(path.relative(REPO, file));
   }
   assert.deepEqual(offenders, []);
+});
+
+// BL-287 stage 3 (AC-DC-22, AC-DC-40): with a draft open in the Web UI, every route that builds YouTube credentials (the session's,
+// or a fan-out's that starts from the session) is refused by `src/proxy.ts`, or allowed with a written reason. A new such route that
+// is neither fails here.
+test("AC-DC-22 / AC-DC-40: every route file that builds YouTube credentials is refused while a draft is open (or allowed with a reason)", async () => {
+  const credential = /credentialRef|getAuthenticatedYoutube|sessionUserId/;
+  const offenders: string[] = [];
+  let checked = 0;
+  for (const file of await routeFiles(API)) {
+    if (!credential.test(await readFile(file, "utf8"))) continue;
+    checked++;
+    const rel = path.relative(API, path.dirname(file)).split(path.sep).map((p) => (p.startsWith("[") ? "x" : p));
+    const pathname = `/api/${rel.join("/")}`;
+    const pattern = `/api/${rel.map((p) => (p === "x" ? "*" : p)).join("/")}`;
+    if (!openDraftRouteRefused(pathname) && !Object.prototype.hasOwnProperty.call(OPEN_DRAFT_ALLOWED_CREDENTIAL_ROUTES, pattern)) offenders.push(path.relative(REPO, file));
+  }
+  assert.ok(checked >= 45, `found only ${checked} credential route files`);
+  assert.deepEqual(offenders, []);
+});
+
+test("AC-DC-22: the refusal while a draft is open covers reads and writes of the session's channel; local and production routes stay open", () => {
+  for (const pathname of [
+    "/api/youtube/channel-info",
+    "/api/youtube/videos",
+    "/api/youtube/add-to-playlist",
+    "/api/youtube/languages",
+    "/api/video-metadata/apply",
+    "/api/video-metadata/preview",
+    "/api/channels",
+    "/api/channels/sync",
+    `/api/channels/${REAL}/videos`,
+    `/api/channels/${REAL}/videos/v1/details/apply`,
+    `/api/channels/${REAL}/analytics`,
+    `/api/channels/${REAL}/publishing/uploads`,
+    `/api/channels/${REAL}/not-a-real-folder`,
+    "/api/analytics/auto-collect-all",
+    "/api/reach/sync-all",
+    "/api/publishing/refresh-stale",
+    "/api/market-intelligence/discover",
+    "/api/market-intelligence/channels/UCx/fetch-public-snapshot",
+    "/api/decision-engine/hypotheses",
+    "/api/%79outube/channel-info",
+    "/api/youtube/channel-info/",
+  ]) {
+    assert.equal(openDraftRouteRefused(pathname), true, pathname);
+  }
+  for (const pathname of [
+    "/api/draft-channels/open",
+    "/api/draft-channels",
+    "/api/channel-connections",
+    "/api/agent-tokens",
+    "/api/market-intelligence/overview",
+    "/api/market-intelligence/watchlist-table",
+    `/api/channels/${REAL}/storyboards`,
+    `/api/channels/${DRAFT}/storyboards`,
+    "/api/settings",
+    "/api/generation-plans/summary",
+    "/api/live-streams/notices",
+    "/media",
+  ]) {
+    assert.equal(openDraftRouteRefused(pathname), false, pathname);
+  }
 });

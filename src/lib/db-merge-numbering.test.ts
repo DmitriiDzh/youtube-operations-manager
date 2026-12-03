@@ -78,7 +78,8 @@ test("merge numbering: the current schema is 90 with both branches' tables", asy
   // v130: BL-282 videos.content_format* + channel_format_metrics_daily + channel_format_coverage (a new additive migration, not a renumbering).
   // v131: BL-281 media_fingerprints + media_fingerprint_sources + review_change_diffs (ADR 0078: renumbered from v130 at the merge after BL-282's v130).
   // v132: BL-287 draft_channels (ADR 0079; the number may need renumbering at the merge if a parallel branch also took 132).
-  assert.equal(SCHEMA_CURRENT_VERSION, 132);
+  // v133: BL-287 stage 3 users.open_draft_id + channel_editorial_profiles rebuilt without its FK (ADR 0079 §4–§5).
+  assert.equal(SCHEMA_CURRENT_VERSION, 133);
   await withDb(async (client) => {
     await initializeDatabaseSchema(client);
     const t = await tables(client);
