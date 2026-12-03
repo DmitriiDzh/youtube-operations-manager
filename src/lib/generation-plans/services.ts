@@ -59,6 +59,7 @@ import {
   type PlanMediaKind,
 } from "./contracts";
 import { createHash } from "node:crypto";
+import { assertBoundChannel } from "@/lib/channel-identity";
 import type { GenerationPlansReport, SharedClaim, SharedGroupNote, SharedPickAction, SharedPlan, SharedRecheck, SharedVerdict } from "@/lib/sync-gateway";
 import { applyPickAction, coveredRefs, pickFlagsOf, pickStateOf, settledRefs, withdrawPickOnReject, withSentPicks, type PickEvent, type PickOutcome } from "./picks";
 import { checkAnswers, duplicateFieldIds, effectiveFields, keepFittingAnswers, normalizeForm, normalizeGenre } from "./review-forms";
@@ -1527,6 +1528,10 @@ export function createGenerationPlanServices(deps: PlanServiceDependencies) {
         const row = await requireActive(parsed.planId);
         const from = row.channelId;
         const to = parsed.channelId;
+        // BL-287 review fix 1 (ADR 0079 §3): a plan never moves between a draft channel and any other channel, either way -- the
+        // draft's work becomes a YouTube channel's only through the bind (stage 7). Checked before anything else, checkOnly included.
+        assertBoundChannel(from);
+        assertBoundChannel(to);
         if (to === from) throw planInvalid(`Plan ${row.id} is already on channel ${to}`, { planId: row.id, channelId: to });
         await requireConnected(to);
         const workspace = deps.files ? await deps.files.workspaceOf(to) : null;

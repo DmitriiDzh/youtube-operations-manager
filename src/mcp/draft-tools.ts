@@ -24,7 +24,8 @@ const STORYBOARD_TOOLS = ["create", "update", "get", "list", "submit", "reply", 
 
 /**
  * BL-287 stage 4 (DRAFT_CHANNEL_PLAN.md §7.5): the generation-plan tools of the Factory (each has a worker copy `agent_plan_*`). Not
- * `factory_plan_move` (it moves a plan to another channel; closed for drafts both ways).
+ * `factory_plan_move` (it moves a plan to another channel; closed for drafts both ways: this gate sees only the destination
+ * `channelId`, so a draft SOURCE plan -- named only by its planId -- is refused by `generation-plans.movePlan` itself, review fix 1).
  */
 const PLAN_TOOLS = ["create", "import", "update", "close", "get", "list", "todo", "report", "run_stage", "rerun", "clone_group", "request_recheck", "withdraw_recheck"] as const;
 

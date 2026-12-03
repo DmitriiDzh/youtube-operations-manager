@@ -198,7 +198,9 @@ test("Factory: the closed tools still answer CHANNEL_NOT_BOUND for the active dr
   for (const name of ["factory_publishing_coverage", "factory_release_recode", "factory_release_folder_rename", "factory_media_test_runtime", "factory_channel_save_branding", "factory_live_map_sources"]) {
     assert.equal(errorCode(await tools[name].handler({ channelId: DRAFT })), "CHANNEL_NOT_BOUND", name);
   }
-  assert.equal(errorCode(await tools.factory_plan_move.handler({ planId: "p1", toChannelId: DRAFT })), "CHANNEL_NOT_BOUND");
+  // The tool's real input shape is { planId, channelId (the destination) } (strict). The destination side is refused here by the gate;
+  // a draft SOURCE plan (only a planId names it) is refused by the plans core itself (generation-plans/services.test.ts, BL-287 fix 1).
+  assert.equal(errorCode(await tools.factory_plan_move.handler({ planId: "p1", channelId: DRAFT })), "CHANNEL_NOT_BOUND");
   assert.deepEqual(reached, []);
 });
 
