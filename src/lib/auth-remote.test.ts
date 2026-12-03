@@ -161,7 +161,7 @@ test("AC-RG-09 end to end through next-auth's own handler: the Google consent UR
   const exchanges: unknown[][] = [];
   const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
   const idToken = `${b64({ alg: "RS256" })}.${b64({ sub: "google-sub-285", email: "owner@example.com", name: "Owner", picture: "https://x/p.png" })}.sig`;
-  const exchange = mock.method((issuer as unknown as { Client: { prototype: { callback: unknown } } }).Client.prototype, "callback",
+  const exchange = mock.method((issuer as unknown as { Client: { prototype: { callback: (...a: unknown[]) => Promise<unknown> } } }).Client.prototype, "callback",
     async (...args: unknown[]) => {
       exchanges.push(args);
       return new TokenSet({ access_token: "access-285", refresh_token: "refresh-285", id_token: idToken, token_type: "Bearer", expires_at: 4102444800, scope: "openid email" });
