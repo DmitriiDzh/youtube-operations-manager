@@ -152,7 +152,7 @@ stage 1 built).
   already takes a draft through the rule above; the worker copies keep their channel pin (another draft or a real channel:
   `CHANNEL_NOT_ACTIVE`).
 
-## BL-287 — draft channels, stage 4 (ADR 0079, Proposed)
+### Stage 4 — the remaining production surfaces, ticks and the Inbox root (plan §7.5)
 
 - **One rule, every production port.** The "connected here" port of each production module (clip-reviews, generation-plans,
   gemini-media, elevenlabs-speech, video-projects, video-costs, publishing-plans, the media-jobs relay, the media-generation routes, the
