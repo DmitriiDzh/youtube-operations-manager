@@ -44,6 +44,9 @@ export type DomainErrorCode =
   | "WRITE_CHANNEL_MISMATCH"
   | "WRITE_CHANNEL_UNRESOLVED"
   | "CHANNEL_NOT_ACTIVE"
+  // BL-287 (ADR 0079): a draft channel id where a YouTube channel is needed; a draft id the registry does not know.
+  | "CHANNEL_NOT_BOUND"
+  | "DRAFT_CHANNEL_NOT_FOUND"
   | "change_not_approvable"
   | "batch_invalid_selection"
   | "batch_not_found"

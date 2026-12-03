@@ -6,6 +6,7 @@ import { OperationLockError } from "@/lib/operation-lock";
 import { RecoveryModeError } from "@/lib/device-mutation-gate";
 import { recordActivity } from "@/lib/idle-shutdown";
 import { isRemoteRequest, remoteHttpsOrigin } from "@/lib/loopback-guard";
+import { draftChannelRouteDecision } from "@/lib/channel-identity";
 
 // Next.js 16 renamed `middleware.ts` to `proxy.ts` (functionally identical) --
 // node_modules/next/dist/docs/01-app/03-api-reference/03-file-conventions/proxy.md. Proxy
@@ -191,6 +192,17 @@ export async function proxy(request: NextRequest) {
   // Every `/api/*` request counts as real use of this server process, regardless of method or which specific route -- see
   // idle-shutdown.ts's own doc comment for why this single choke point is sufficient (no separate heartbeat needed).
   recordActivity();
+  // BL-287 (ADR 0079 §3): a draft channel has no YouTube channel -- a draft id in `/api/channels/<id>/…` is refused here, for every
+  // method, unless its folder is a draft folder already open (none in stage 1). Before any route code runs; no network, no database.
+  const draftRoute = draftChannelRouteDecision(pathname);
+  if (draftRoute.refuse) {
+    return NextResponse.json(
+      draftRoute.code === "CHANNEL_NOT_BOUND"
+        ? { error: draftRoute.code, message: "This is a draft channel with no YouTube channel yet: this action is not available for it.", details: { channelId: draftRoute.channelId } }
+        : { error: draftRoute.code, message: "The channel id in the path cannot be read." },
+      { status: draftRoute.status }
+    );
+  }
   if (!MUTATING_METHODS.has(request.method)) return NextResponse.next();
   if (pathname === "/api/mcp" || pathname.startsWith("/api/mcp/")) {
     return NextResponse.next();

@@ -61,6 +61,9 @@ test("resolveAppPaths: Windows resolves under APPDATA", () => {
   assert.equal(result.imageReviewsDocDir, path.join(result.appDataDir, "image-reviews-doc"));
   assert.equal(result.imageReviewsSyncFallbackDir, path.join(result.appDataDir, "image-reviews-sync-local"));
   assert.equal(result.imageReviewsDiscardedBackupsDir, path.join(result.appDataDir, "image-reviews-discarded-backups"));
+  assert.equal(result.draftChannelsDocDir, path.join(result.appDataDir, "draft-channels-doc"));
+  assert.equal(result.draftChannelsSyncFallbackDir, path.join(result.appDataDir, "draft-channels-sync-local"));
+  assert.equal(result.draftChannelsDiscardedBackupsDir, path.join(result.appDataDir, "draft-channels-discarded-backups"));
   assert.equal(result.liveStreamsShareDir, path.join(result.appDataDir, "live-streams-share"));
   assert.equal(result.liveStreamsSyncFallbackDir, path.join(result.appDataDir, "live-streams-sync-local"));
   assert.equal(result.aiConnectionsCatalogDiscardedBackupsDir, path.join(result.appDataDir, "ai-connections-catalog-discarded-backups"));

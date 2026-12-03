@@ -2218,6 +2218,24 @@ export const mediaFingerprintSources = sqliteTable(
   (table) => [primaryKey({ columns: [table.channelId, table.manifestSha256] }), index("media_fingerprint_sources_video_sha_idx").on(table.videoSha256)]
 );
 
+/**
+ * SCHEMA_MIGRATIONS version 132 (BL-287, ADR 0079 §2): this computer's copy of the draft channel registry. The truth is the
+ * `draft_channels` sync family's Automerge document; this table is a one-way projection rebuilt from the whole document after every
+ * change, merge and adopt (`replaceDraftChannelRows`). Drafts are never rows of `channels`. Device-local, never transferred.
+ */
+export const draftChannels = sqliteTable("draft_channels", {
+  id: text("id").primaryKey(),
+  title: text("title").notNull(),
+  createdAt: text("created_at").notNull(),
+  createdVia: text("created_via").notNull(),
+  createdOn: text("created_on"),
+  researchTopicId: text("research_topic_id"),
+  titleUpdatedAt: text("title_updated_at"),
+  deletedAt: text("deleted_at"),
+  boundChannelId: text("bound_channel_id"),
+  boundAt: text("bound_at"),
+});
+
 /** SCHEMA_MIGRATIONS version 131 (BL-281): a computed comparison of two fingerprints (same format), cached by the sha pair. Device-local. */
 export const reviewChangeDiffs = sqliteTable(
   "review_change_diffs",
@@ -6572,6 +6590,25 @@ export const SCHEMA_MIGRATIONS: SchemaMigration[] = [
       )`);
     },
   },
+  {
+    version: 132,
+    description:
+      "draft_channels -- BL-287 stage 1 (ADR 0079 §2, DRAFT_CHANNEL_PLAN.md §3.1): this computer's projection of the draft channel registry (the truth is the draft_channels sync family's Automerge document). Additive (one new table), device-local",
+    apply: async (client) => {
+      await client.execute(`CREATE TABLE IF NOT EXISTS draft_channels (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        created_via TEXT NOT NULL,
+        created_on TEXT,
+        research_topic_id TEXT,
+        title_updated_at TEXT,
+        deleted_at TEXT,
+        bound_channel_id TEXT,
+        bound_at TEXT
+      )`);
+    },
+  },
 ];
 
 /**
@@ -9295,9 +9332,10 @@ export async function getGatewayTrafficLast24h(
   }));
 }
 
-export type SyncFamily = "change_drafts" | "editorial_profile" | "ai_connections" | "media_sessions" | "generation_plans" | "media_settings" | "agent_tokens" | "live_streams" | "channel_language_settings" | "channel_publishing_settings" | "publishing_uploads" | "storyboards" | "media_jobs" | "gemini_spend" | "gemini_settings" | "video_reservations" | "video_costs" | "live_analytics" | "publishing_plans" | "elevenlabs_spend" | "elevenlabs_settings" | "clip_reviews" | "package_reviews" | "image_reviews";
+export type SyncFamily = "change_drafts" | "editorial_profile" | "ai_connections" | "media_sessions" | "generation_plans" | "media_settings" | "agent_tokens" | "live_streams" | "channel_language_settings" | "channel_publishing_settings" | "publishing_uploads" | "storyboards" | "media_jobs" | "gemini_spend" | "gemini_settings" | "video_reservations" | "video_costs" | "live_analytics" | "publishing_plans" | "elevenlabs_spend" | "elevenlabs_settings" | "clip_reviews" | "package_reviews" | "image_reviews" | "draft_channels";
 
-const SYNC_FAMILIES: readonly SyncFamily[] = ["change_drafts", "editorial_profile", "ai_connections", "media_sessions", "generation_plans", "media_settings", "agent_tokens", "live_streams", "channel_language_settings", "channel_publishing_settings", "publishing_uploads", "storyboards", "media_jobs", "gemini_spend", "gemini_settings", "video_reservations", "video_costs", "live_analytics", "publishing_plans", "elevenlabs_spend", "elevenlabs_settings", "clip_reviews", "package_reviews", "image_reviews"];
+/** Every sync family this build knows (BL-287: exported for the draft-channel inventory test). */
+export const SYNC_FAMILIES: readonly SyncFamily[] = ["change_drafts", "editorial_profile", "ai_connections", "media_sessions", "generation_plans", "media_settings", "agent_tokens", "live_streams", "channel_language_settings", "channel_publishing_settings", "publishing_uploads", "storyboards", "media_jobs", "gemini_spend", "gemini_settings", "video_reservations", "video_costs", "live_analytics", "publishing_plans", "elevenlabs_spend", "elevenlabs_settings", "clip_reviews", "package_reviews", "image_reviews", "draft_channels"];
 
 export type SyncFamilyStatusRow = {
   family: SyncFamily;
@@ -11719,6 +11757,21 @@ export async function requeueRunningMediaFingerprints(at: Date, database: AppDb 
 }
 
 /** Records that a manifest stated this mp4 (first sight keeps its packaging snapshot; a later sight only moves last_seen_at). */
+export type DraftChannelRow = typeof draftChannels.$inferSelect;
+
+/** BL-287: rebuilds this computer's `draft_channels` projection from the whole registry document, in one transaction. */
+export async function replaceDraftChannelRows(rows: readonly DraftChannelRow[], database: AppDb = db): Promise<void> {
+  await database.transaction(async (tx) => {
+    await tx.delete(draftChannels);
+    if (rows.length > 0) await tx.insert(draftChannels).values(rows.map((row) => ({ ...row })));
+  });
+}
+
+/** BL-287: every draft in this computer's projection, oldest first. */
+export async function listDraftChannelRows(database: AppDb = db): Promise<DraftChannelRow[]> {
+  return database.select().from(draftChannels).orderBy(asc(draftChannels.createdAt), asc(draftChannels.id));
+}
+
 export async function recordMediaFingerprintSource(row: MediaFingerprintSourceRow, database: AppDb = db): Promise<void> {
   await database
     .insert(mediaFingerprintSources)

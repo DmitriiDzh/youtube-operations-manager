@@ -270,6 +270,7 @@ export const YOUTUBE_DATA_CLASSIFICATION: Readonly<Record<string, YoutubeDataCla
   media_fingerprints: notApiData("our own mp4 files' fingerprint index: SHA-256, sizes, state; no YouTube data (BL-281, ADR 0078)"),
   media_fingerprint_sources: notApiData("our own release manifests' hashes, video codes and stated packaging; no YouTube values (BL-281, ADR 0078)"),
   review_change_diffs: notApiData("comparisons of our own mp4 fingerprints by SHA-256 pair; no YouTube data (BL-281, ADR 0078)"),
+  draft_channels: notApiData("the owner's draft channel ideas (title, dates, local links); no YouTube data -- a draft has no YouTube channel (BL-287, ADR 0079)"),
   rules: notApiData("retired, inert"),
 });
 

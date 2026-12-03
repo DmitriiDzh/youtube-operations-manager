@@ -138,6 +138,10 @@ export type AppPaths = {
   imageReviewsDocDir: string;
   imageReviewsSyncFallbackDir: string;
   imageReviewsDiscardedBackupsDir: string;
+  /** BL-287 (ADR 0079): the draft channel registry document, its sync fallback folder and discarded backups. */
+  draftChannelsDocDir: string;
+  draftChannelsSyncFallbackDir: string;
+  draftChannelsDiscardedBackupsDir: string;
   /** BL-257 (ADR 0070): the per-channel owner reviews of final release packages (sync-gateway `package-reviews`). */
   packageReviewsDocDir: string;
   packageReviewsSyncFallbackDir: string;

@@ -197,6 +197,10 @@ export { createPackageReviewsSyncRunnerForProduction } from "./package-reviews-s
 export { createImageReviewsCoreForProduction, createImageReviewsCore, emptyDocument as emptyImageReviewsDocument, IMAGE_REVIEW_APPROVED_KINDS, IMAGE_REVIEW_OWNER_KINDS } from "./image-reviews";
 export type { ImageReviewDecision, ImageReviewDecisionKind, ImageReviewImage, ImageReviewsCore, ImageReviewsDocument, ImageReviewsSnapshot } from "./image-reviews";
 export { createImageReviewsSyncRunnerForProduction } from "./image-reviews-sync";
+// BL-287 (ADR 0079): the draft channel registry (one global document) and its sync cycle.
+export { createDraftChannelsRegistryCoreForProduction, createDraftChannelsRegistryCore, emptyDocument as emptyDraftChannelsDocument, genesisDocument as draftChannelsGenesisDocument, projectDraftChannels } from "./draft-channels";
+export type { DraftChannelRecord, DraftChannelsDocument, DraftChannelsRegistryCore, DraftChannelsSnapshot } from "./draft-channels";
+export { createDraftChannelsSyncRunnerForProduction } from "./draft-channels-sync";
 
 // BL-194 (ADR 0040): the video numbers each computer reserved, as a per-device report (the list and its conflicts: video-projects).
 export {
