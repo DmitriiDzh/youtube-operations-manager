@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createProductionReviewChangesCheck } from "@/composition/review-changes-production";
 import { createProductionOperationWait } from "@/composition/wait-targets";
+import { createProducerSessionDeps } from "@/lib/producer-mcp-endpoint/session-deps";
 import { runInAgentSession } from "@/lib/agent-session";
 import { getGatewayTrafficLast24h, replaceDraftChannelRows } from "@/lib/db";
 import { createFactoryMcpServer, type FactoryToolDeps } from "./factory-server";
@@ -168,5 +170,34 @@ test("the wait targets for a draft read only this computer's rows: an upload or 
   };
   assert.equal(await codeOf({ target: "upload", id: "V1", channelId: DRAFT }), "not_found");
   assert.equal(await codeOf({ target: "storyboard_review", id: "sb-none", channelId: DRAFT }), "not_found");
+  assert.equal(await codeOf({ target: "storyboard_render", id: "r-none", storyboardId: "sb-none", channelId: DRAFT }), "not_found");
+  // A translation request lives in the change_drafts document (YouTube-only): read only, never created for a draft.
+  assert.equal(await codeOf({ target: "translation_request", id: "tr-none", channelId: DRAFT }), "not_found");
+  // The changes check accepted the draft and answered about its missing folder (package_no_workspace), which the wait reports as
+  // target_unavailable -- as for a YouTube channel without a folder here.
+  assert.equal(await codeOf({ target: "review_changes", id: "V1", channelId: DRAFT }), "target_unavailable");
   assert.equal(JSON.stringify(await getGatewayTrafficLast24h()), before);
+});
+
+// -- The Producer endpoint's real session wiring (no pre-check of its own in front of the module) ---------------------------------
+
+test("Producer session deps: an active draft reaches the image-review and changes-check modules; a deleted draft is refused there", async () => {
+  await seedDrafts();
+  const deps = createProducerSessionDeps({ tokenId: "producer-token", reverify: async () => {}, noteRecorded: () => {} }, { reviewChanges: createProductionReviewChangesCheck });
+  const codeOf = async (run: () => Promise<unknown>) => {
+    try {
+      await run();
+      return "resolved";
+    } catch (error) {
+      return (error as { code?: string }).code ?? String(error);
+    }
+  };
+  // The active draft has no folder on this computer: each module answers about the folder, i.e. it accepted the draft.
+  assert.equal(await codeOf(() => deps.imageReviews.submit({ channelId: DRAFT, sceneId: "E01", imagePath: "03 Images/E01.png" })), "image_review_workspace_unavailable");
+  assert.deepEqual(await deps.imageReviews.list({ channelId: DRAFT }), { images: [], pending: 0 });
+  assert.equal(await codeOf(() => deps.reviewChanges!.check({ channelId: DRAFT, video: "V1" })), "package_no_workspace");
+  for (const gone of [GONE_DRAFT, "ytmdraft-NotInTheRegistryAtAll_x"]) {
+    assert.equal(await codeOf(() => deps.imageReviews.submit({ channelId: gone, sceneId: "E01", imagePath: "03 Images/E01.png" })), "CHANNEL_NOT_ACTIVE", gone);
+    assert.equal(await codeOf(() => deps.reviewChanges!.check({ channelId: gone, video: "V1" })), "CHANNEL_NOT_ACTIVE", gone);
+  }
 });

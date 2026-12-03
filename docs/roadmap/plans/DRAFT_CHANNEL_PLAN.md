@@ -574,12 +574,13 @@ AC-DC-22; **3b** = the three reviews on a draft and the agent tools that feed th
   draft's route answered `CHANNEL_NOT_ACTIVE`; `clip-reviews` for the draft 409 `CHANNEL_NOT_BOUND`.
 - **AC results (3b).** AC-DC-28 met (`draft-channels/package-review.production.test.ts`: timed comments, return, approval, the gate
   follows; one sync cycle of the family's channel list carries the decisions to a second store; the REVIEW-DECISION notice and its
-  ledger key name the draft id); AC-DC-29 met (`reviews.production.test.ts`: image and storyboard submit -> owner list -> decision on
-  the draft only, negatives for another / deleted / unknown draft; the two families enumerate drafts; the per-channel runner is the
-  same as for packages); AC-DC-41 holds (Y writers unchanged; the reclassified audit table above); AC-DC-54 met (`reviews.production`:
+  ledger key name the draft id; the review-changes hold for a draft's second mp4 is wired -- the fingerprint job and the check list active drafts -- but not exercised by a test, and no Inbox file was written in the runtime check: the writer's root comes from the connected channels' folders, which the test HOME had none of); AC-DC-29 met (`reviews.production.test.ts`: image and storyboard submit -> owner list -> decision on
+  the draft only, negatives for another / deleted / unknown draft; the two families' draft enumeration is pinned by a source test, the
+  two-store runner test is for packages only); the Media badge counts packages and storyboards (stills have no alert route, as for a
+  channel); AC-DC-41 holds (Y writers unchanged; the reclassified audit table above); AC-DC-54 met (`reviews.production`:
   no document -> gate on, switch refused, a draft package is `owner_review_pending`; `packages-draft.test.ts` for the checks). Tool
-  negatives: `src/mcp/draft-channels-reviews.test.ts` (exact open lists, no connected-user lookup, worker channel pin, wait targets
-  local, gateway counters unchanged) plus `draft-channels.test.ts` over every closed tool.
+  negatives: `src/mcp/draft-channels-reviews.test.ts` (exact open lists, no connected-user lookup, worker channel pin, the five wait
+  targets local, the Producer endpoint's real session wiring, gateway counters unchanged) plus `draft-channels.test.ts` over every closed tool.
 - **Still missing before the feature is worth merging for Respawn:** stage 4 (clip reviews, generation plans / music, Gemini /
   ElevenLabs / media jobs, voices, video numbers, costs) -- without it the factory cannot render or number a draft's videos through YTM;
   the editorial profile editor; delete (6) and bind (7).
