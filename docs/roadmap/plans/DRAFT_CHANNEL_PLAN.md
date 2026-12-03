@@ -1,6 +1,6 @@
 # Draft channels («черновой канал») — plan (BL-287)
 
-Status: **PROPOSED; stages 1–2 and 3a built on branch `feature/bl-287-draft-channel` (§7.1–§7.3), not merged.** ADR 0079 (Proposed).
+Status: **PROPOSED; stages 1–2, 3a and 3b built on branch `feature/bl-287-draft-channel` (§7.1–§7.4), not merged.** ADR 0079 (Proposed).
 Backlog BL-287.
 Acceptance criteria: §8 (AC-DC-01..54), written from the requirement before any code (`AGENTS.md` §L).
 
@@ -532,6 +532,57 @@ AC-DC-22; **3b** = the three reviews on a draft and the agent tools that feed th
   AC-DC-28/29/41/54 belong to 3b.
 - **Not in 3a:** opening the draft-class routes and the per-channel families for drafts, the three reviews, the agent tools for them
   (3b); no API version change (agent contracts unchanged).
+
+### 7.4 Stage 3b as built (2026-12-03, branch `feature/bl-287-draft-channel`)
+
+- **Routes.** `DRAFT_OPEN_CHANNEL_ROUTES` = `package-reviews`, `image-reviews`, `storyboards`, `storyboard-settings`, `editorial-profile`;
+  a test pins that every route file in them checks `assertActiveChannel` (the open draft) itself. Another draft's id or a deleted one
+  answers `CHANNEL_NOT_ACTIVE` from the route; every other draft folder still answers 409 `CHANNEL_NOT_BOUND` in the proxy.
+- **One rule.** `draft-channels/active.ts`: `isChannelAvailableHere(channelId, isConnected)` (a draft-looking id: active in this
+  computer's registry, nothing else asked) and `withActiveDraftIds(ids)`. Injected into image-reviews and storyboards (`isChannelConnected`),
+  the review-changes check (`channelConnected`) and the fingerprint job (`channels`), the Inbox writer (`reviewNotifyChannels`), and
+  the sync families **`package_reviews`, `image_reviews`, `storyboards`, `editorial_profile`** (the three the reviews store in plus
+  the editorial profile). `clip_reviews` and `publishing_plans` (§5.2 D) wait for stage 4; the three Y per-channel families never list
+  a draft (test). The package-review and storyboard alert routes ask the open draft too (`channel-identity.withOpenDraft`).
+- **Package checks (the 3a spike's fix).** `publishing.channelExpectationsFor` (the scan's `channel` port, now exported) answers
+  `{ defaultLanguage: null, defaultAudioLanguage: null, captionsEnabled: false, draft: true }` for a draft without reading the language
+  baseline or the publishing settings; `packages.ts` skips exactly `no_channel_baseline`, `language_differs`, `audio_language_differs`
+  and the captions reason `channel_disabled` for `draft: true`. Every other check, `other_channel` included, is unchanged.
+- **Owner review always on (AC-DC-54).** `package-reviews` `gateOf` forces `required` for a draft id on every reader (scan gate,
+  changes check, fingerprint job, the owner's screen); `setRequired` refuses for a draft (`package_review_required_for_draft`, 409);
+  the view's new `requiredLocked` shows the switch on and locked with its own text (en + ru).
+- **Agent tools** (`src/mcp/draft-tools.ts`). Producer: `producer_image_review_submit` / `_list` / `_get` / `_withdraw`,
+  `producer_review_changes_check`, `producer_wait`. Factory: `factory_storyboard_create` / `_update` / `_get` / `_list` / `_submit` /
+  `_reply` / `_attach_render`, `factory_review_changes_check`, `factory_wait`. Channel worker: the `agent_*` copies of those. A release
+  package has no tool of its own (the factory writes the manifest into the draft's folder); its status reaches the Producer as
+  REVIEW-DECISION notices and through the changes check. The wait tool is open because the changes check and the storyboard flow
+  point to it; each of its targets reads only this computer's rows (a draft has no upload: `not_found`). Kept closed: the calendar
+  (`agent_get_publishing_calendar`, YouTube copy + uploads) and every upload, queue, metadata, thumbnail, captions, playlist and paid tool.
+- **Versions.** Unchanged (Agent 4.34.0, Producer 1.42.0, Factory 1.59.0): no tool's shape changed, only which ids it accepts, and
+  those versions are not released yet (same branch); the version comments and `interfaces.md` say what 3b opens. Schema unchanged (133).
+- **Plan corrections.** (1) `video_edit_audit_events` is classified `draft` (history) instead of Y: package-reviews and image-reviews
+  audit the owner's decisions there under the channel id, a draft's too (AC-DC-41 holds for the true Y tables; inventory 17 draft / 50 Y).
+  (2) §3.1's "one helper in `channel-identity`" is in `draft-channels/active.ts` (it needs the registry; `channel-identity` stays a pure
+  leaf); `channel-identity` holds only the pure `withOpenDraft`. (3) The editorial profile **syncs** for a draft, but no surface edits it:
+  its editor route is `channels/<id>/ai-localization/profile` (a YouTube folder, with AI generation next to it) and agents read it only
+  inside `agent_get_channel_context` (synced YouTube data) -- left closed; a later stage decides. (4) Linking a storyboard to a video
+  number works for videos already in the draft's folder; new numbers (`factory_video_create`) are stage 4.
+- **Runtime check (dev server on port 3917, a test HOME, a temporary `05 Respawn` folder with an 8 s test video, deleted after):** the
+  draft «Respawn» created and opened through the API; «Видео на проверку» lists V1 waiting, the player streams it, the switch shows on
+  and locked with the draft text; «Кадры» shows the submitted still waiting; the Media badge counts 2 (package + storyboard). An approval
+  and an image return through the routes succeeded; turning the switch off answered 409 `package_review_required_for_draft`; another
+  draft's route answered `CHANNEL_NOT_ACTIVE`; `clip-reviews` for the draft 409 `CHANNEL_NOT_BOUND`.
+- **AC results (3b).** AC-DC-28 met (`draft-channels/package-review.production.test.ts`: timed comments, return, approval, the gate
+  follows; one sync cycle of the family's channel list carries the decisions to a second store; the REVIEW-DECISION notice and its
+  ledger key name the draft id); AC-DC-29 met (`reviews.production.test.ts`: image and storyboard submit -> owner list -> decision on
+  the draft only, negatives for another / deleted / unknown draft; the two families enumerate drafts; the per-channel runner is the
+  same as for packages); AC-DC-41 holds (Y writers unchanged; the reclassified audit table above); AC-DC-54 met (`reviews.production`:
+  no document -> gate on, switch refused, a draft package is `owner_review_pending`; `packages-draft.test.ts` for the checks). Tool
+  negatives: `src/mcp/draft-channels-reviews.test.ts` (exact open lists, no connected-user lookup, worker channel pin, wait targets
+  local, gateway counters unchanged) plus `draft-channels.test.ts` over every closed tool.
+- **Still missing before the feature is worth merging for Respawn:** stage 4 (clip reviews, generation plans / music, Gemini /
+  ElevenLabs / media jobs, voices, video numbers, costs) -- without it the factory cannot render or number a draft's videos through YTM;
+  the editorial profile editor; delete (6) and bind (7).
 
 ## 8. Acceptance criteria (AC-DC)
 

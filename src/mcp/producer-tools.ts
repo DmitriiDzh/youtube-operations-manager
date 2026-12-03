@@ -119,8 +119,9 @@
 // reviewChanges (counts); the calendar and plan problem codes owner_review_changes_uncommented / owner_review_changes_checking. Additive.
 // 1.42.0 (BL-287 stage 2, ADR 0079 §9, DRAFT_CHANNEL_PLAN.md §3.7): draft channels -- producer_list_channels entries gain bound (true
 // for a YouTube channel); the owner's active draft channels follow with bound: false. A draft id is accepted only by
-// agent_get_channel_workspace (run under the draft's agent user, which never has credentials); every other tool answers
-// CHANNEL_NOT_BOUND before it runs; an unknown, deleted or bound draft id is CHANNEL_NOT_ACTIVE on that tool. Additive.
+// agent_get_channel_workspace (run under the draft's agent user, which never has credentials) and, since stage 3b (same unreleased
+// version), producer_image_review_*, producer_review_changes_check and producer_wait; every other tool answers CHANNEL_NOT_BOUND
+// before it runs; an unknown, deleted or bound draft id is CHANNEL_NOT_ACTIVE on those tools. Additive.
 export const PRODUCER_API_VERSION = "1.42.0";
 
 /** The channel agent's READ tools the Producer gets; each call names its channel and runs in that channel's agent scope. */

@@ -261,8 +261,9 @@ import { isReportVCode, isStrictSCode, VIDEO_CODE_PATTERN } from "@/lib/shared-v
 // gain reviewChanges (counts); yt-release-package/2 documents reviewChanges; problem codes owner_review_changes_uncommented /
 // owner_review_changes_checking. Additive. (BL-282 on its own branch takes no Factory bump.)
 // BL-287 stage 2 (ADR 0079 §9, DRAFT_CHANNEL_PLAN.md §3.7): 1.59.0 -- factory_list_channels entries gain bound (true for a YouTube
-// channel); the owner's active draft channels follow with bound: false and their workspace. No factory tool accepts a draft id yet:
-// a draft in any …channelId argument answers CHANNEL_NOT_BOUND before the tool runs. Additive.
+// channel); the owner's active draft channels follow with bound: false and their workspace. Stage 3b (same unreleased version): the
+// storyboard tools, factory_review_changes_check and factory_wait accept an active draft id; every other tool answers a draft in any
+// …channelId argument with CHANNEL_NOT_BOUND before it runs. Additive.
 export const FACTORY_API_VERSION = "1.59.0";
 
 /** The complete, explicit allowlist of tools. A new name must be added here deliberately, with its test. */
@@ -903,7 +904,8 @@ export function createFactoryMcpServer(deps: FactoryToolDeps, options: FactorySe
         // tell the role its (perfectly good) token was revoked (same rule as the endpoint's own 503).
         return errorResult(isDomainError(error) && error.code === "AGENT_TOKEN_INVALID" ? error : new Error("token verification unavailable"));
       }
-      // BL-287 stage 2 (ADR 0079 §3): a draft id in any `…channelId` argument reaches only a tool open for drafts (none yet) --
+      // BL-287 stage 2 (ADR 0079 §3): a draft id in any `…channelId` argument reaches only a tool open for drafts (stage 3b: storyboards,
+      // the changes check, the wait tool) --
       // CHANNEL_NOT_BOUND before the handler. A channel worker's copy of a factory tool is gated by its own endpoint (src/mcp/server.ts).
       try {
         assertDraftToolOpen(name, DRAFT_OPEN_FACTORY_TOOLS, args);
@@ -972,7 +974,7 @@ export function createFactoryMcpServer(deps: FactoryToolDeps, options: FactorySe
     "factory_list_channels",
     {
       description:
-        "List the channels connected to this app: { channelId, title, workspace, bound } where workspace is this computer's production-workspace folder path for the channel or { configured:false }. Contains no credentials, account identities, videos or analytics. Read-only. Since 1.59.0 (BL-287) every entry has `bound`: true for a YouTube channel; the owner's active draft channels follow with `bound: false` -- a channel idea with no YouTube channel yet, id `ytmdraft-` + 22 characters. No factory tool accepts a draft id yet (each answers CHANNEL_NOT_BOUND); nothing is ever read from or written to YouTube for a draft.",
+        "List the channels connected to this app: { channelId, title, workspace, bound } where workspace is this computer's production-workspace folder path for the channel or { configured:false }. Contains no credentials, account identities, videos or analytics. Read-only. Since 1.59.0 (BL-287) every entry has `bound`: true for a YouTube channel; the owner's active draft channels follow with `bound: false` -- a channel idea with no YouTube channel yet, id `ytmdraft-` + 22 characters. Only the storyboard tools, factory_review_changes_check and factory_wait accept an active draft id (the owner reviews its storyboards and release packages; its package review is always on); every other tool answers CHANNEL_NOT_BOUND for it, and nothing is ever read from or written to YouTube for a draft.",
       inputSchema: emptyInput,
     },
     async () =>

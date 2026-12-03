@@ -64,6 +64,12 @@ a live connected Google identity. A draft has none of these.
 8. **Production modules' "connected here" ports** (storyboards, image and clip reviews, Gemini, ElevenLabs, publishing
    plans, video numbers, costs, market assignments, workspaces) accept an active draft through one `channel-identity`
    helper. On a draft the owner package review is always required.
+   **As built (stage 3b):** the helper is `draft-channels.isChannelAvailableHere` (it needs the registry, so it lives in
+   `draft-channels/active.ts`, injected as each module's port; `channel-identity` stays a pure leaf). Opened in 3b: image reviews,
+   storyboards, the owner package review (the review-changes check and fingerprint job included); the rest in stage 4. A draft's
+   package is checked without the two YouTube channel settings it cannot have -- language baseline and captions switch (the scan is
+   told `draft: true`, nothing is faked); every other check is unchanged. The always-on review is enforced in package-reviews' one
+   gate function and the switch refuses for a draft.
 9. **Agent interface, additive** (next minor of each at merge time; at `e7672dc9`: Factory 1.59.0, Producer 1.42.0, Agent
    4.34.0) — `listChannels` gains `bound`; production
    tools accept a draft id; YouTube tools answer `CHANNEL_NOT_BOUND`; a tombstoned id answers `CHANNEL_REBOUND`.

@@ -2216,7 +2216,7 @@ Both are operator-only and require a NextAuth session. The mutating methods are 
   a Google token. An unknown, malformed, deleted or bound draft is `DRAFT_CHANNEL_NOT_FOUND` (404). `DELETE /api/agent-tokens` revokes as
   for a channel. A draft token verifies only while its draft is active on the computer verifying it.
 
-#### Draft channels for agents (BL-287 stage 2; Agent API 4.34.0, Producer API 1.42.0, Factory API 1.59.0; additive)
+#### Draft channels for agents (BL-287 stages 2 and 3b; Agent API 4.34.0, Producer API 1.42.0, Factory API 1.59.0; additive)
 
 - A draft channel is a channel idea with no YouTube channel (`ytmdraft-` + 22 base64url characters, never `UC…`). Nothing is ever read
   from or written to YouTube for it.
@@ -2228,10 +2228,23 @@ Both are operator-only and require a NextAuth session. The mutating methods are 
   other tool answers `CHANNEL_NOT_BOUND` (`details: { channelId }`) before it runs: no credential, no YouTube call, nothing written. A
   tool whose input schema demands a `UC…` id answers the input validation error instead (also before it runs). Open today:
   - channel worker (draft token): `agent_get_capabilities`, `agent_get_channel_workspace`, `channel_list`, `agent_list_logical_paths`,
-    `agent_get_logical_path`;
-  - Producer: `agent_get_channel_workspace` for an active draft (an unknown, deleted or bound draft id: `CHANNEL_NOT_ACTIVE`);
-  - Factory: none (`factory_list_channels` takes no channel).
-  Later stages open the production tools for drafts (package / image review and storyboards, then the rest) and say so in their version.
+    `agent_get_logical_path`; since stage 3b also `agent_storyboard_create` / `_update` / `_get` / `_list` / `_submit` / `_reply` /
+    `_attach_render`, `agent_review_changes_check`, `agent_wait` (own draft only: another draft or a real channel is `CHANNEL_NOT_ACTIVE`);
+  - Producer: `agent_get_channel_workspace` for an active draft (an unknown, deleted or bound draft id: `CHANNEL_NOT_ACTIVE`); since stage
+    3b also `producer_image_review_submit` / `_list` / `_get` / `_withdraw`, `producer_review_changes_check`, `producer_wait`;
+  - Factory: since stage 3b `factory_storyboard_create` / `_update` / `_get` / `_list` / `_submit` / `_reply` / `_attach_render`,
+    `factory_review_changes_check`, `factory_wait` (`factory_list_channels` takes no channel).
+  Stage 4 opens the remaining production tools (clip reviews, plans and music, Gemini / ElevenLabs / media jobs, voices, video numbers,
+  costs, the weekly plan as a draft). The input and output shapes of every tool are unchanged; only which channel ids they accept.
+- **Reviews on a draft (stage 3b).** An open tool takes an **active** draft of this computer (an unknown, deleted or bound draft id: the
+  module's own "not connected here" answer -- `CHANNEL_NOT_ACTIVE` for image review, `storyboard_channel_unavailable` for storyboards).
+  A draft's release package is the same manifest in its workspace (`04 Videos/<MM Month>/<MMDD Vn>/Vn_release.json`, `channelId` = the
+  draft id; another id is `other_channel`). On a draft: the owner's package review is **always on** (a package with no other problem
+  is `owner_review_pending` until he approves its video; `owner_review_returned` after a return); the package checks that need a
+  YouTube channel's settings do not apply (`no_channel_baseline`, `language_differs`, `audio_language_differs`, and the captions
+  reason `channel_disabled`) -- every other check is unchanged. The owner's decisions (package, image, storyboard) reach the Producer's
+  Inbox as the usual `REVIEW-DECISION-…` files naming the draft id, on either computer (the review documents of active drafts sync like
+  a channel's). Nothing is uploaded for a draft: the upload, queue, publishing and calendar tools stay closed.
 - **Credentials.** A draft session runs under `ytmdraft-user:<draft id>`; every credential lookup for it fails, so even a tool opened by
   mistake could not reach YouTube. A draft token cannot act for another draft or a real channel (`CHANNEL_NOT_ACTIVE`).
 

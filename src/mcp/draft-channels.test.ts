@@ -11,8 +11,8 @@ import { PRODUCER_CHANNEL_TOOLS, PRODUCER_DRAFT_CHANNEL_TOOLS, PRODUCER_ONLY_TOO
 import { createMcpServer, type ProducerSession } from "./server";
 
 // BL-287 stage 2 (DRAFT_CHANNEL_PLAN.md §3.2 / §3.7 / §8 AC-DC-07, 08, 21, 23, 24, 26; ADR 0079 §3, §9). Expected answers written by hand
-// from the plan, negatives first: a draft id reaches only the tools open for drafts (today: its workspace folder and instance-level
-// reads); every other tool -- every YouTube read or write above all -- answers CHANNEL_NOT_BOUND before its handler runs (no
+// from the plan, negatives first: a draft id reaches only the tools open for drafts (stage 2: its workspace folder and instance-level
+// reads; stage 3b's review tools: draft-channels-reviews.test.ts); every other tool -- every YouTube read or write above all -- answers CHANNEL_NOT_BOUND before its handler runs (no
 // credential, no YouTube call, nothing written); the draft's agent user never has Google credentials even if a check were bypassed;
 // the channel lists mark every entry `bound`, real channels unchanged otherwise.
 

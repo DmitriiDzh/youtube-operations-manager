@@ -3434,7 +3434,7 @@ export function createMcpServer(
     "producer_list_channels",
     {
       description:
-        "Every channel connected on this computer (Settings → Channels), with its title and the production-workspace folder set for it on this computer (null when none is set). These are the channels the other Producer tools accept as `channelId`. A local read, no YouTube call. Since 1.42.0 (BL-287) every entry has `bound`: true for a YouTube channel; the owner's active draft channels follow with `bound: false` -- a channel idea with no YouTube channel yet, id `ytmdraft-` + 22 characters. A draft id is accepted only by the tools open for drafts (today agent_get_channel_workspace); every other tool answers CHANNEL_NOT_BOUND for it, and nothing is ever read from or written to YouTube for a draft.",
+        "Every channel connected on this computer (Settings → Channels), with its title and the production-workspace folder set for it on this computer (null when none is set). These are the channels the other Producer tools accept as `channelId`. A local read, no YouTube call. Since 1.42.0 (BL-287) every entry has `bound`: true for a YouTube channel; the owner's active draft channels follow with `bound: false` -- a channel idea with no YouTube channel yet, id `ytmdraft-` + 22 characters. A draft id is accepted only by the tools open for drafts (agent_get_channel_workspace, producer_image_review_*, producer_review_changes_check, producer_wait -- the owner reviews a draft's stills and release packages, and its package review is always on); every other tool answers CHANNEL_NOT_BOUND for it, and nothing is ever read from or written to YouTube for a draft.",
       inputSchema: z.object({}).strict(),
     },
     async () =>

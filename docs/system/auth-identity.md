@@ -29,7 +29,7 @@
 - **Read/Write:** сам guardrail не пишет в YouTube; используется исключительно перед write-вызовами.
 - **Важные ограничения безопасности:** несовпадение → `WRITE_CHANNEL_MISMATCH`; невозможность определить активный канал → `WRITE_CHANNEL_UNRESOLVED`; отсутствие `expectedChannelId` → `WRITE_CHANNEL_REQUIRED`. **`channel-sync` (Phase 2) этот guardrail не использует — синхронизация read-only и не нуждается в проверке канала записи** (см. `docs/ARCHITECTURE.md` §4.3).
 
-### 2.9bx Черновые каналы (BL-287, ADR 0079 Proposed, `docs/roadmap/plans/DRAFT_CHANNEL_PLAN.md`) — **этапы 1–3a IMPLEMENTED на ветке `feature/bl-287-draft-channel`**
+### 2.9bx Черновые каналы (BL-287, ADR 0079 Proposed, `docs/roadmap/plans/DRAFT_CHANNEL_PLAN.md`) — **этапы 1–3b IMPLEMENTED на ветке `feature/bl-287-draft-channel`**
 
 - **Что:** идея канала до создания канала на YouTube; id `ytmdraft-<22 base64url>`, никогда не `UC…`.
 - **Файлы:** `src/lib/channel-identity/` (`isDraftChannelId`, `assertBoundChannel` → `CHANNEL_NOT_BOUND`, `route-classes.ts`,
@@ -54,8 +54,18 @@
   `channels/<UC…>/<папка YouTube>`, `video-metadata`, `decision-engine`, сбор «Исследований»). Шапка: пометка «черновик» и «Закрыть
   черновик»; разделы только для YouTube скрыты и по адресу говорят «Не привязан к YouTube»; `channel-info` для черновика не вызывается.
   Переключатель каналов показывает черновики. `channel_editorial_profiles` без внешнего ключа (v133).
-- **Ещё нет:** проверки владельца (видео, кадры, раскадровки) и инструменты агентов для них на черновике (этап 3b), прочее производство
-  (4), удаление (6), привязка (7).
+- **Этап 3b (проверки владельца на черновике):** proxy открывает черновику папки `package-reviews`, `image-reviews`, `storyboards`,
+  `storyboard-settings`, `editorial-profile` (`DRAFT_OPEN_CHANNEL_ROUTES`; каждый маршрут сам проверяет `assertActiveChannel`). Одно правило
+  «доступен здесь» — `draft-channels.isChannelAvailableHere` (черновой id — только активный черновик реестра): порты image-reviews,
+  storyboards, проверки изменений пакета; `withActiveDraftIds` — семейства `package_reviews`, `image_reviews`, `storyboards`,
+  `editorial_profile`, задача отпечатков, писатель Inbox (`reviewNotifyChannels`); значки «ждут» спрашивают открытый черновик
+  (`channel-identity.withOpenDraft`). Проверка пакетов: `publishing.channelExpectationsFor` говорит `draft: true` — не применяются
+  `no_channel_baseline`, `language_differs`, `audio_language_differs`, причина субтитров `channel_disabled`; проверка владельцем на
+  черновике всегда включена (`package-reviews` `gateOf`, переключатель заблокирован, `package_review_required_for_draft`). MCP: открыты
+  `producer_image_review_*`, `producer_review_changes_check`, `producer_wait`, `factory_storyboard_*`, `factory_review_changes_check`,
+  `factory_wait` и копии `agent_*` у работника.
+- **Ещё нет:** редактор редакционного профиля черновика (маршрут `ai-localization/profile` — папка YouTube), прочее производство (4),
+  удаление (6), привязка (7).
 
 ### 2.15 Configuration / local state — **IMPLEMENTED**
 

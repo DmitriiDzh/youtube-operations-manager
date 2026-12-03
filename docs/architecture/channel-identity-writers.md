@@ -136,3 +136,18 @@ stage 1 built).
   the overlay in NextAuth's `jwt` callback, so a channel switch never needs a separate "close" call.
 - **Editorial profile without the FK.** Rebuilt in one transaction (copy, compare every row, drop, rename); the Drizzle definition and
   the baseline `CREATE` no longer declare the reference.
+
+### Stage 3b — the owner's reviews on a draft (plan §7.4)
+
+- **One rule for "connected here".** `draft-channels.isChannelAvailableHere(channelId, isConnected)`: a draft-looking id is decided by
+  this computer's registry alone (active only), anything else by the caller's own connected-channel check. Injected as the existing
+  port of each module that opens (image-reviews, storyboards, the review-changes check and fingerprint job); the modules themselves
+  import nothing new. `withActiveDraftIds` gives the channel lists (four sync families, the Inbox writer).
+- **Draft package checks are explicit, not faked.** The scan's channel port says `draft: true`; `packages.ts` skips exactly the checks
+  that need a YouTube channel's settings (language baseline, captions switch). Nothing is written to `channels` or to the language /
+  publishing settings documents for a draft.
+- **The gate is always on in one place.** `package-reviews` `gateOf` forces `required` for a draft id on every reader (scan port,
+  changes check, fingerprint job, the owner's screen); the switch refuses to store anything for a draft.
+- **MCP opening follows the module.** Each tool opened in `src/mcp/draft-tools.ts` reaches only a local module (no Google client) that
+  already takes a draft through the rule above; the worker copies keep their channel pin (another draft or a real channel:
+  `CHANNEL_NOT_ACTIVE`).

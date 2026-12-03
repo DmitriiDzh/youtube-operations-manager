@@ -2571,7 +2571,7 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
 - **Re-evaluate / trigger:** when the quota history shows the same channel collected by two computers within one boundary period, or when a second computer runs the server around the clock; options then: a per-channel claim in the shared folder, or one designated collecting computer.
 - **Gate(s):** none. **Status:** open.
 
-## RISK-166 — Draft channels: a second channel identity and a two-computer re-key at bind — OPEN (stages 1–3a built on the branch, bind not built), 2026-12-03
+## RISK-166 — Draft channels: a second channel identity and a two-computer re-key at bind — OPEN (stages 1–3b built on the branch, bind not built), 2026-12-03
 
 - **Affected components (planned):** `src/lib/channel-identity/`, `draft_channels` registry and sync family,
   `channel-access` (`open_draft_id` overlay), `write-context.assertWriteChannel`, every session-credential route, the six
@@ -2609,6 +2609,16 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
   the draft view -- no YouTube call, nothing the UI asks for; (2) the overlay is per computer and shared by the Mac browser and the
   phone (same server); a phone's password sign-in closes it; (3) research collection with the session's credentials is refused while a
   draft is open (AC-DC-22 as written; stage 5 decides whether it should run).
+- **Stage 3b (built on the branch, 2026-12-03):** the owner's reviews open for a draft -- five `draft` route folders in the proxy, the
+  image-reviews / storyboards / review-changes ports through `draft-channels.isChannelAvailableHere` (registry only for a draft id),
+  four sync families and the Inbox writer through `withActiveDraftIds`, and on MCP `producer_image_review_*`,
+  `producer_review_changes_check`, `producer_wait`, `factory_storyboard_*`, `factory_review_changes_check`, `factory_wait` and the
+  worker copies. Each opening comes with its module's negative tests (`src/lib/draft-channels/reviews.production.test.ts`,
+  `package-review.production.test.ts`, `src/mcp/draft-channels-reviews.test.ts`: another draft, a deleted or unknown draft and a real
+  channel are refused; the gateway counters stay unchanged). **Residual:** (1) `video_edit_audit_events` now holds draft-keyed audit
+  rows (the owner's review decisions): reclassified `draft` (history, kept under the old id at bind); (2) the scan's orientation memo
+  (`app_settings` key) holds the draft id like any channel's -- the bind spike must list it; (3) the Inbox root is still derived from
+  the connected channels' folders only (a computer with drafts and no connected channel writes no Inbox file).
 - **Gate(s):** none for YouTube writes (a draft never writes; bind writes nothing to YouTube). **Re-evaluate:** at each
   stage's review; when a new channel-scoped table, family or review surface lands (it must be classified); before the
   first real bind.
