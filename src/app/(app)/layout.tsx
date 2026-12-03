@@ -107,7 +107,9 @@ type Tab = (typeof NAV_ITEMS)[number]["value"];
 
 // BL-287 stage 3 (ADR 0079 §3.3, AC-DC-22): with a draft channel open, the sections that work only with a YouTube channel are not
 // shown (and opened by URL, they say «не привязан» instead of their content); the server refuses their YouTube routes anyway.
-const YOUTUBE_ONLY_TABS: ReadonlySet<Tab> = new Set<Tab>(["home", "content", "analytics", "languages", "batches", "decisions"]);
+// Stage 4 (DRAFT_CHANNEL_PLAN.md §7.5; owner TG 5373): Content is shown for a draft with «План» only (its weekly plan and week template,
+// no YouTube dates) -- the Content layout itself hides «Видео» and «Трансляции» for a draft.
+const YOUTUBE_ONLY_TABS: ReadonlySet<Tab> = new Set<Tab>(["home", "analytics", "languages", "batches", "decisions"]);
 
 /** BL-196: the tab's last live channel answer, shown in the header until this load's own answer arrives (display only). */
 const HEADER_CHANNEL_KEY = "ytom.headerChannel";

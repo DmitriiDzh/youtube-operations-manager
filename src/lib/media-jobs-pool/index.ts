@@ -26,6 +26,7 @@ import { createExchangeFs, resolveExchangeFile } from "@/lib/workspace-exchange"
 import { POOL_JOB_OUTPUT_SUBDIRS, type PoolMediaKind, type PoolView } from "./contracts";
 import { agentJobsList, buildMediaJobsReport, mergePool, reportHostName, toSharedGeminiJob, toSharedRunpodJob, type AgentJobsFilter, type AgentJobsList, type LocalRunpodJob } from "./services";
 import type { GeminiJobView } from "@/lib/gemini-media";
+import { isChannelAvailableHere } from "@/lib/draft-channels/active";
 
 // BL-188 (SHARED_MEDIA_JOBS_PLAN.md): the shared list wired to the real modules. It reads both feature modules and the
 // sync-gateway family; neither feature module knows it exists (AGENTS.md §M). If one module cannot be read, the other one's jobs
@@ -97,8 +98,9 @@ export async function publishMediaJobsShare(now: Date = new Date(), options: { f
 const TERMINAL_RUNPOD = new Set(["done", "failed", "cancelled"]);
 const TERMINAL_GEMINI = new Set(["done", "failed"]);
 
+/** BL-287 stage 4 (ADR 0079 §3): a connected channel or an active draft of this computer (a relayed job runs every local gate). */
 async function isConnectedChannel(channelId: string): Promise<boolean> {
-  return (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === channelId);
+  return isChannelAvailableHere(channelId, async (id) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === id));
 }
 
 /**

@@ -1,3 +1,4 @@
+import { assertBoundChannel } from "@/lib/channel-identity";
 import { createPlanMoveYoutubeCore } from "@/lib/publishing";
 import { createPublishingPlansProducerCore, type PlanMoveYoutubePort } from "@/lib/publishing-plans";
 import { publishingPlanProgress } from "@/lib/publishing-plan-progress";
@@ -9,9 +10,17 @@ import { planSlotDecisions } from "./publishing-plan-slots";
  */
 export function publishingPlanMoveYoutube(): PlanMoveYoutubePort {
   const core = createPlanMoveYoutubeCore({ slotDecisions: planSlotDecisions });
+  // BL-287 stage 4 (ADR 0079 §3.2; owner TG 5373 «план без дат на YouTube»): a draft's plan never reaches YouTube -- CHANNEL_NOT_BOUND
+  // before the precheck reads anything and before the write (the write gateway's guard would refuse it too; this answers first).
   return {
-    precheck: (channelId, videoId) => core.precheck(channelId, videoId),
-    write: (channelId, videoId, slotId, at, by) => core.write(channelId, videoId, slotId, at, by),
+    precheck: async (channelId, videoId) => {
+      assertBoundChannel(channelId);
+      return core.precheck(channelId, videoId);
+    },
+    write: async (channelId, videoId, slotId, at, by) => {
+      assertBoundChannel(channelId);
+      return core.write(channelId, videoId, slotId, at, by);
+    },
     uploadActive: (channelId, slotId, video) => core.uploadActive(channelId, slotId, video),
   };
 }

@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { createChannelConnectionsCore } from "@/lib/channel-connections";
 import { createMediaGenerationCore, DomainError, isDomainError, type MediaGenerationCore } from "@/lib/media-generation";
 import { getVideoMetadataErrorStatus } from "@/app/api/video-metadata/error-status";
+import { isChannelAvailableHere } from "@/lib/draft-channels/active";
 
 // Phase 14 (docs/roadmap/plans/PHASE_14_PLAN.md) -- operator-only routes for Settings → Media.
 // Every handler: session required (401), thin translation to the one core, DomainError -> status
@@ -26,9 +27,9 @@ export function defaultMediaRouteDeps(): MediaRouteDeps {
     get core() {
       return createMediaGenerationCore();
     },
+    // BL-287 stage 4 (ADR 0079 §3): a connected channel or an active draft of this computer; every session and job gate is unchanged.
     async isConnectedChannel(channelId) {
-      const channels = await createChannelConnectionsCore().listConnectedChannels();
-      return channels.some((c) => c.channelId === channelId);
+      return isChannelAvailableHere(channelId, async (id) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === id));
     },
   };
 }

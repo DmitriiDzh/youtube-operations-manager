@@ -677,6 +677,7 @@ export const content: Record<keyof typeof en, string> = {
   "weekPlan.tile.scheduled": "Запланировано на YouTube",
   "weekPlan.tile.firstRelease": "Первый выход",
   "weekPlan.none": "—",
+  "weekPlan.draftNote": "Черновой канал: план и шаблон недели хранятся только здесь. На YouTube ничего не датируется и не загружается, пока черновик не привязан к каналу.",
   "weekPlan.slotDay": "{weekday} {day}",
   "weekPlan.firstReleaseValue": "{weekday} {day}, {time}",
   "weekPlan.ownerTime": "({time})",

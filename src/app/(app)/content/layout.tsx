@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter, useSelectedLayoutSegment } from "next/navigation";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useAppChannel } from "@/components/app-channel";
 import { ContentManager } from "@/components/content-manager";
 import { FeatureErrorBoundary } from "@/components/feature-error-boundary";
@@ -24,8 +24,12 @@ export default function ContentLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
   const t = useT();
   const segment = useSelectedLayoutSegment();
+  // BL-287 stage 4 (DRAFT_CHANNEL_PLAN.md §7.5; owner TG 5373 «шаблон недели и план без дат на YouTube»): a draft channel has only
+  // «План» here -- its weekly plan and week template (local documents; nothing is dated on YouTube for a draft). «Видео», «Трансляции»,
+  // the uploads / packages lines and the tab badges read YouTube and are not shown or read for a draft.
+  const draft = channel?.draft === true;
   // BL-221 (CONTENT_UX_PLAN.md stage E): what each tab is waiting for, on the tab itself.
-  const badges = useContentTabBadges(channel?.id ?? null);
+  const badges = useContentTabBadges(draft ? null : (channel?.id ?? null));
   // BL-266: «План»'s queue line and package scan feed its slot cards (one read each).
   // Each kept with its channel: another channel's rows (the same video numbers) never reach this channel's cards.
   const channelId = channel?.id ?? null;
@@ -41,11 +45,17 @@ export default function ContentLayout({ children }: { children: ReactNode }) {
   const onPackages = useCallback((rows: PlanPackageRow[]) => setPackageRows({ channelId, rows }), [channelId]);
   const onPackagingChanged = useCallback(() => setPackagesKey((k) => k + 1), []);
   const tab = CONTENT_TABS.find((item) => item.value === segment)?.value ?? null;
+  const tabs = draft ? CONTENT_TABS.filter((item) => item.value === "week-plan") : CONTENT_TABS;
+  const draftElsewhere = draft && tab !== null && tab !== "week-plan";
+  useEffect(() => {
+    if (draftElsewhere) router.replace("/content/week-plan");
+  }, [draftElsewhere, router]);
   if (!tab) return <>{children}</>;
+  if (draftElsewhere) return null;
   return (
     <>
       <div className="ytom-tabrow mb-4 inline-flex gap-1 rounded-lg bg-zinc-950 p-1" role="tablist">
-        {CONTENT_TABS.map((item) => (
+        {tabs.map((item) => (
           <button
             key={item.value}
             type="button"
@@ -79,20 +89,28 @@ export default function ContentLayout({ children }: { children: ReactNode }) {
         ))}
       </div>
       <div key={channel?.id ?? "no-channel"}>
-        <div className={tab === "videos" ? undefined : "hidden"}>
-          <FeatureErrorBoundary label={t("nav.content")}>
-            <p className="mb-4 text-sm text-zinc-400">{t("page.content.intro")}</p>
-            <ContentManager />
-          </FeatureErrorBoundary>
-        </div>
+        {!draft && (
+          <div className={tab === "videos" ? undefined : "hidden"}>
+            <FeatureErrorBoundary label={t("nav.content")}>
+              <p className="mb-4 text-sm text-zinc-400">{t("page.content.intro")}</p>
+              <ContentManager />
+            </FeatureErrorBoundary>
+          </div>
+        )}
         {/* BL-225 (ADR 0051, AGENTS.md §M): the weekly plan in its own boundary -- Content works without it. */}
         <div className={tab === "week-plan" ? undefined : "hidden"}>
           {/* BL-266 (AGENTS.md §M): the former «Ролики и релизы» lines in their own boundary -- the plan works without them. */}
-          <div className="mb-4">
-            <FeatureErrorBoundary label={t("planExtras.packages.close")}>
-              <PlanExtras channelId={channel?.id ?? null} visible={tab === "week-plan"} projects={badges.projects} onProjects={badges.acceptProjects} onUploads={onUploads} onPackages={onPackages} packagesRefreshKey={packagesKey} />
-            </FeatureErrorBoundary>
-          </div>
+          {draft ? (
+            <p className="mb-4 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-sm text-amber-200" role="note">
+              {t("weekPlan.draftNote")}
+            </p>
+          ) : (
+            <div className="mb-4">
+              <FeatureErrorBoundary label={t("planExtras.packages.close")}>
+                <PlanExtras channelId={channel?.id ?? null} visible={tab === "week-plan"} projects={badges.projects} onProjects={badges.acceptProjects} onUploads={onUploads} onPackages={onPackages} packagesRefreshKey={packagesKey} />
+              </FeatureErrorBoundary>
+            </div>
+          )}
           <FeatureErrorBoundary label={t("tabs.content.weekPlan")}>
             <WeeklyPlanPanel channelId={channel?.id ?? null} visible={tab === "week-plan"} uploads={uploadsByVideo} packages={packagesBySha} onPackagingChanged={onPackagingChanged} />
           </FeatureErrorBoundary>
@@ -104,11 +122,13 @@ export default function ContentLayout({ children }: { children: ReactNode }) {
             </FeatureErrorBoundary>
           </div>
         </div>
-        <div className={tab === "streams" ? undefined : "hidden"}>
-          <FeatureErrorBoundary label={t("tabs.content.streams")}>
-            <LiveStreamPanel channelId={channel?.id ?? null} visible={tab === "streams"} />
-          </FeatureErrorBoundary>
-        </div>
+        {!draft && (
+          <div className={tab === "streams" ? undefined : "hidden"}>
+            <FeatureErrorBoundary label={t("tabs.content.streams")}>
+              <LiveStreamPanel channelId={channel?.id ?? null} visible={tab === "streams"} />
+            </FeatureErrorBoundary>
+          </div>
+        )}
       </div>
       {children}
     </>

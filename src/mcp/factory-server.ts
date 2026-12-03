@@ -13,7 +13,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { DomainError, isDomainError } from "@/lib/shared-domain";
 import { looksLikeDraftChannelId } from "@/lib/channel-identity";
-import { assertDraftToolOpen, DRAFT_OPEN_FACTORY_TOOLS } from "./draft-tools";
+import { assertDraftToolOpen, assertOpenToolDraftActive, DRAFT_OPEN_FACTORY_TOOLS } from "./draft-tools";
 import { isReportVCode, isStrictSCode, VIDEO_CODE_PATTERN } from "@/lib/shared-video-code";
 
 /**
@@ -909,6 +909,8 @@ export function createFactoryMcpServer(deps: FactoryToolDeps, options: FactorySe
       // CHANNEL_NOT_BOUND before the handler. A channel worker's copy of a factory tool is gated by its own endpoint (src/mcp/server.ts).
       try {
         assertDraftToolOpen(name, DRAFT_OPEN_FACTORY_TOOLS, args);
+        // BL-287 stage 4 (RISK-166): an open tool runs only for a draft active here (CHANNEL_NOT_ACTIVE otherwise).
+        await assertOpenToolDraftActive(args);
       } catch (error) {
         await deps.recordOutcome("blocked");
         return errorResult(error, name);

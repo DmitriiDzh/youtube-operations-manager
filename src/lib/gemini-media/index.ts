@@ -20,6 +20,7 @@ import { createGeminiMediaServices, namedInputs, type GeminiMediaDeps } from "./
 import { changedSharedLimits, createGeminiSettingsSync, type GeminiSharedValue } from "./settings-sync";
 import { createGeminiSpendSharePublisher } from "./spend-share";
 import { createGeminiWorker } from "./worker";
+import { isChannelAvailableHere } from "@/lib/draft-channels/active";
 
 // ---------------------------------------------------------------------------
 // BL-174 (docs/roadmap/plans/GEMINI_MEDIA_PLAN.md): the Gemini media module's public surface. ONE core per process, kept on
@@ -97,7 +98,8 @@ function buildDeps(): GeminiMediaDeps {
         }
       })(),
     }),
-    isChannelConnected: async (channelId) => (await createChannelConnectionsCore().listConnectedChannels()).some((channel) => channel.channelId === channelId),
+    // BL-287 stage 4 (ADR 0079 §3): a connected channel or an active draft of this computer (every paid-job gate is unchanged).
+    isChannelConnected: (channelId) => isChannelAvailableHere(channelId, async (id) => (await createChannelConnectionsCore().listConnectedChannels()).some((channel) => channel.channelId === id)),
     isGatewayEnabled: () => isMediaGatewayEnabled(),
     clock: { now: () => new Date() },
     generateId: () => randomUUID(),

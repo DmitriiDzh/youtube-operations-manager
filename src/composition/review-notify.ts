@@ -637,10 +637,17 @@ async function readDocument<T>(dir: string, channelId: string, read: () => Promi
   return value;
 }
 
-async function workspaceRoot(): Promise<string | null> {
-  const entries = await createChannelWorkspacesCore().listWorkspaces();
-  return workspaceRootOf(entries.map((e) => e.path).filter((p): p is string => typeof p === "string" && p.length > 0));
+/**
+ * The workspace root (the one parent of the channels' folders) the Producer's folder and Inbox live in. BL-287 stage 4 (ADR 0079 §3,
+ * DRAFT_CHANNEL_PLAN.md §7.5): the active drafts' folders count too, so a computer with only a draft (no connected channel yet) still
+ * finds the Inbox -- e.g. `05 Respawn` next to `00 YT Producer` in the same YouTube root.
+ */
+export async function reviewNotifyWorkspaceRoot(): Promise<string | null> {
+  const workspaces = createChannelWorkspacesCore();
+  const [channels, drafts] = await Promise.all([workspaces.listWorkspaces(), workspaces.listDraftWorkspaces()]);
+  return workspaceRootOf([...channels, ...drafts].map((e) => e.path).filter((p): p is string => typeof p === "string" && p.length > 0));
 }
+const workspaceRoot = reviewNotifyWorkspaceRoot;
 
 /** Review N2: one channel's broken document is reported and never stops the other channels. */
 async function perChannel<T>(read: (channel: Channel) => Promise<T[]>): Promise<{ items: T[]; errors: string[] }> {

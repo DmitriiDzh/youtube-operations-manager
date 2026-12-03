@@ -52,12 +52,28 @@ export const API_CHANNEL_ROUTE_CLASSES: Readonly<Record<string, ApiChannelRouteC
 });
 
 /**
- * The `draft` folders already open for a draft (empty in stages 1-3a). Stage 3b (DRAFT_CHANNEL_PLAN.md §7.4) opens the owner package
+ * The `draft` folders already open for a draft (empty in stages 1-3a; every `draft` folder from stage 4). Stage 3b (DRAFT_CHANNEL_PLAN.md §7.4) opens the owner package
  * review, image review, storyboards (with their setting) and the editorial profile's conflict routes: their modules accept an active
  * draft as "connected here" and every route in them checks `assertActiveChannel` (the open draft). A draft id still has to be the
  * owner's open draft: another draft or a deleted one answers `CHANNEL_NOT_ACTIVE` from the route.
  */
-export const DRAFT_OPEN_CHANNEL_ROUTES: ReadonlySet<string> = new Set<string>(["editorial-profile", "image-reviews", "package-reviews", "storyboard-settings", "storyboards"]);
+export const DRAFT_OPEN_CHANNEL_ROUTES: ReadonlySet<string> = new Set<string>([
+  "editorial-profile",
+  "image-reviews",
+  "package-reviews",
+  "storyboard-settings",
+  "storyboards",
+  // Stage 4 (DRAFT_CHANNEL_PLAN.md §7.5): the remaining production surfaces. Their modules accept an active draft as "connected here"
+  // (or find its files only while it is active: `channel-workspaces.getWorkspace`); a plan move's YouTube side refuses a draft
+  // (`composition/publishing-plan-moves.ts`), so a draft's week template and plan stay without YouTube dates (owner TG 5373).
+  "clip-reviews",
+  "music-library",
+  "publishing-plans",
+  "video-costs",
+  "video-projects",
+  "voices",
+  "weekly-build",
+]);
 
 /**
  * A top-level folder under `src/app/api/`:

@@ -6,6 +6,7 @@ import { nudgeReviewNotify } from "@/lib/review-notify";
 import { createPublishingPlansCoreForProduction } from "@/lib/sync-gateway";
 import type { PublishingPlansPorts } from "./contracts";
 import { agentSurface, createPublishingPlansService, ownerSurface, uploadSurface, type PublishingPlansAgentSurface, type PublishingPlansOwnerSurface, type PublishingPlansService, type PublishingPlansUploadSurface } from "./services";
+import { isChannelAvailableHere } from "@/lib/draft-channels/active";
 
 // BL-225 (ADR 0051): the publishing-plans module of THIS server process. The write lock is one per process (keyed on globalThis: the
 // MCP routes and the Web routes are compiled separately), so it covers the agents' saves and the owner's decisions together. The
@@ -27,7 +28,8 @@ function service(progress?: PublishingPlansPorts["progress"], moveYoutube?: Publ
   const lock = (holder[LOCK_KEY] ??= { queue: Promise.resolve() });
   return createPublishingPlansService({
     store: createPublishingPlansCoreForProduction(),
-    isChannelConnected: async (channelId) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === channelId),
+    // BL-287 stage 4 (ADR 0079 §3; owner TG 5373 «шаблон недели и план без дат на YouTube»): a connected channel or an active draft.
+    isChannelConnected: (channelId) => isChannelAvailableHere(channelId, async (id) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === id)),
     deviceLabel: async () => hostLabel(),
     now: () => new Date(),
     randomId: () => randomUUID().replace(/-/g, "").slice(0, 16),

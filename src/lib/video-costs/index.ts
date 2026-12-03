@@ -12,6 +12,7 @@ import { createVideoCostsBackfill, type BackfillDeps, type VideoCostsBackfill } 
 import { readOwnRunRows } from "./adapters/store";
 import type { VideoStateInfo } from "./contracts";
 import { createVideoCostsService, type VideoCostsService } from "./services";
+import { isChannelAvailableHere } from "@/lib/draft-channels/active";
 
 // BL-194 stage 3 (ADR 0041): the video-costs module of THIS server process (one per process, on globalThis: the routes, the Factory
 // route and the scheduler are compiled separately).
@@ -37,7 +38,8 @@ export function createVideoCostsServiceForProduction(): VideoCostsService {
       peers: () => share.listPeerReports(),
       publishReport: (report) => share.publishLocalReport(report),
       ownDevice: async () => ({ deviceId: (await bootstrap.ensureExists()).deviceId, hostName: hostLabel() }),
-      isChannelConnected: async (channelId) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === channelId),
+      // BL-287 stage 4 (ADR 0079 §3): a connected channel or an active draft of this computer.
+      isChannelConnected: (channelId) => isChannelAvailableHere(channelId, async (id) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === id)),
       // The picks and renders, read from the synced storyboards document (never through the storyboards feature module).
       storyboards: async (channelId) => (await createStoryboardsCoreForProduction().read(channelId)).map((s) => ({ id: s.id, picks: s.picks, renders: s.renders })),
       videoStates: async (channelId) => {
@@ -70,7 +72,8 @@ async function workspacePath(channelId: string): Promise<string> {
 export function createVideoCostsBackfillForProduction(extra: Pick<BackfillDeps, "setStoryboardVideo"> = {}): VideoCostsBackfill {
   const files = createBackfillFiles(workspacePath);
   return createVideoCostsBackfill({
-    isChannelConnected: async (channelId) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === channelId),
+    // BL-287 stage 4 (ADR 0079 §3): a connected channel or an active draft of this computer.
+    isChannelConnected: (channelId) => isChannelAvailableHere(channelId, async (id) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === id)),
     storyboards: async (channelId) =>
       (await createStoryboardsCoreForProduction().read(channelId)).map((s) => {
         const numbers = Object.keys(s.versions).map(Number).filter(Number.isFinite);

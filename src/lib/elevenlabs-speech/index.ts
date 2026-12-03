@@ -19,6 +19,7 @@ import { createElevenlabsStore } from "./adapters/store";
 import { DomainError } from "./contracts";
 import { createElevenlabsSpeechServices, type ElevenlabsSpeechDeps } from "./services";
 import { createElevenlabsWorker } from "./worker";
+import { isChannelAvailableHere } from "@/lib/draft-channels/active";
 
 // ---------------------------------------------------------------------------
 // BL-236 (FO-REQ-0050, ADR 0057): the ElevenLabs speech module's public surface. ONE core per process on `globalThis` (the MCP
@@ -93,7 +94,8 @@ function buildDeps(): ElevenlabsSpeechDeps {
         }
       })(),
     }),
-    isChannelConnected: async (channelId) => (await createChannelConnectionsCore().listConnectedChannels()).some((channel) => channel.channelId === channelId),
+    // BL-287 stage 4 (ADR 0079 §3): a connected channel or an active draft of this computer (every paid-job gate is unchanged).
+    isChannelConnected: (channelId) => isChannelAvailableHere(channelId, async (id) => (await createChannelConnectionsCore().listConnectedChannels()).some((channel) => channel.channelId === id)),
     isGatewayEnabled: () => isMediaGatewayEnabled(),
     voices: { resolve: (input) => createVoiceResolverForProduction().resolve(input) },
     videoLink: { resolve: (input) => createVideoProjectsServiceForProduction().resolveJobVideo(input) },

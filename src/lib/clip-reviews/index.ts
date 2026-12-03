@@ -12,6 +12,7 @@ import { createAttachmentFiles, createAttachmentStaging } from "./adapters/attac
 import { createClipSourceImageLookup } from "./adapters/source-image";
 import { hashClipFile, probeClipDurationSeconds, resolveClipFile } from "./adapters/files";
 import { createClipReviewsService, ownerSurface, producerSurface, type ClipReviewsOwnerSurface, type ClipReviewsProducerSurface, type ClipReviewsService } from "./services";
+import { isChannelAvailableHere } from "@/lib/draft-channels/active";
 
 // BL-241 (ADR 0061): the clip-reviews module of THIS server process. The write lock is one per process (keyed on globalThis: the MCP
 // routes and the Web routes are compiled separately), so it covers the Producer's submits and the owner's decisions together.
@@ -31,7 +32,8 @@ function service(): ClipReviewsService {
   const lock = (holder[LOCK_KEY] ??= { queue: Promise.resolve() });
   return createClipReviewsService({
     store: createClipReviewsCoreForProduction(),
-    isChannelConnected: async (channelId) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === channelId),
+    // BL-287 stage 4 (ADR 0079 §3): a connected channel or an active draft of this computer.
+    isChannelConnected: (channelId) => isChannelAvailableHere(channelId, async (id) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === id)),
     async workspace(channelId) {
       const workspace = await createChannelWorkspacesCore().getWorkspace({ channelId });
       return workspace.configured ? workspace.path : null;

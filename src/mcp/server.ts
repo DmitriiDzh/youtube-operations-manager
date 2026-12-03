@@ -12,7 +12,7 @@ import { getStoredVideo, insertWorkerActionLogEntry, listWorkerActionLogEntries,
 import { describeWorkerWrite, describeWriteOutcome, serializeWorkerDetail } from "./worker-actions";
 import { draftAgentUserId, isDraftChannelId, looksLikeDraftChannelId } from "@/lib/channel-identity";
 import { getActiveDraftChannel } from "@/lib/draft-channels/active";
-import { assertDraftToolOpen, DRAFT_OPEN_AGENT_TOOLS, DRAFT_OPEN_PRODUCER_CHANNEL_TOOLS, DRAFT_OPEN_PRODUCER_ONLY_TOOLS } from "./draft-tools";
+import { assertDraftToolOpen, assertOpenToolDraftActive, DRAFT_OPEN_AGENT_TOOLS, DRAFT_OPEN_PRODUCER_CHANNEL_TOOLS, DRAFT_OPEN_PRODUCER_ONLY_TOOLS } from "./draft-tools";
 import { createWorkerPrivacyCore, setPrivacyInputSchema } from "@/lib/worker-privacy";
 import { createRestartWhenIdleCore } from "@/lib/restart-when-idle";
 import { createFactoryChannelDeps } from "./factory-channel-deps";
@@ -3302,6 +3302,8 @@ export function createMcpServer(
           await session.reverify();
           // BL-287 stage 2: a draft id reaches only a Producer tool open for drafts (none yet); the rest answer CHANNEL_NOT_BOUND first.
           assertDraftToolOpen(name, DRAFT_OPEN_PRODUCER_ONLY_TOOLS, args);
+          // BL-287 stage 4 (RISK-166): an open tool runs only for a draft active here (CHANNEL_NOT_ACTIVE otherwise).
+          await assertOpenToolDraftActive(args, async (channelId) => (await session.isActiveDraft?.(channelId)) === true);
         } catch (error) {
           await recordGatewayCallOutcome("mcp_tool_calls", "blocked");
           result = toolErrorResult(error);

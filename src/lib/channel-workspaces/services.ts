@@ -1,4 +1,5 @@
 import path from "node:path";
+import { looksLikeDraftChannelId } from "@/lib/channel-identity";
 import { isPathInsideOrEqual, type WorkspacePathValidationResult } from "@/lib/local-path-validation/services";
 import { DomainError } from "./contracts";
 import type { ChannelWorkspaceListEntry, ChannelWorkspaceResult } from "./contracts";
@@ -89,6 +90,11 @@ export function createChannelWorkspacesServices(deps: ServiceDependencies) {
      */
     async getWorkspace(input: unknown): Promise<ChannelWorkspaceResult> {
       const { channelId } = parseWithSchema(getChannelWorkspaceInputSchema, input, "get channel workspace input");
+      // BL-287 stage 4 (ADR 0079 §3, DRAFT_CHANNEL_PLAN.md §7.5): a draft's folder exists for this app only while the draft is active
+      // here. A deleted, bound or unknown draft id (any draft-looking id, malformed included) answers "not configured" even when its
+      // row is still stored, so every module that finds a channel's files through this read (voices, music library, weekly build,
+      // Gemini / ElevenLabs / GPU outputs, video numbers) refuses it -- before anything is written or paid.
+      if (looksLikeDraftChannelId(channelId) && !(await listActiveDraftIds()).includes(channelId)) return { configured: false };
       const deviceId = await deps.readDeviceId();
       const path = deviceId ? await deps.store.get(deviceId, channelId) : null;
       return path ? { configured: true, path } : { configured: false };
