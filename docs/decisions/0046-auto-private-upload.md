@@ -114,3 +114,5 @@ checks and the runner means the automatic path cannot drift from the manual one.
   by the Settings card (no agent or Producer contract), so no API version changes.
 - Settings shows, in place of the per-channel automatic-upload switches, the review switch per channel («Проверка видео до публикации»,
   ADR 0070 amendment 2026-12-02). Unlike the pause, that switch is synced (the review document), not per computer.
+  *Note 2026-12-03 (BL-286, owner TG 5359):* that Settings list is removed again; the review switch is shown only on the channel's
+  «Видео на проверку» screen. Nothing else in this amendment changes.

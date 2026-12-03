@@ -86,3 +86,6 @@ on this computer, whichever Google account connected it (403 only for a channel 
 ADR 0004 under the accepted single-operator tradeoff (TECHNICAL_DEBT RISK-49). The switch is not a YouTube write and holds or releases
 nothing beyond what the review screen's switch does.
 No MCP path, no schema change, no version bump.
+*Note 2026-12-03 (BL-286, owner TG 5359 «убрать из настроек»):* the Settings list is removed, together with
+`/api/package-review-switches` and `switchState`/`setSwitch` (they served only it), so the §F exception above no longer exists. The
+switch is set only on the review screen (its active-channel route, §4); the stored value, the gate and the automatic upload are unchanged.
