@@ -10,7 +10,6 @@ import { InfoTooltip } from "./info-tooltip";
 import { SettingsSectionRow } from "./settings-section-row";
 import { ToggleSwitch } from "./toggle-switch";
 import { useT } from "./ui-text-provider";
-import { useChannelNames } from "./use-channel-names";
 import type { UiTextKey } from "@/lib/ui-text";
 
 /** The reasons with their own text; any other refusal code reads as "refused" (the code in brackets). */
@@ -27,9 +26,6 @@ const AUTO_UPLOAD_REASONS = new Set([
   "workspace_unavailable",
   "channel_failed",
 ]);
-
-/** BL-283: one channel's owner review switch, as `GET /api/package-review-switches` lists it (the review screen's own switch). */
-type ReviewSwitch = { channelId: string; required: boolean | null; readable: boolean; failed?: boolean };
 
 type Settings = {
   liveWritesEnabled: boolean;
@@ -72,57 +68,6 @@ export function LiveWritesSettings() {
   useEffect(() => {
     fetchSettings();
   }, [fetchSettings]);
-
-  const { channels } = useChannelNames();
-
-  // BL-283 (owner TG 2888): per channel, the owner package-review switch -- the same one as Media → «Видео на проверку» (one store,
-  // its own route), replacing the automatic upload's per-channel pause. Read on its own: a failure hides only this list.
-  const [reviewSwitches, setReviewSwitches] = useState<ReviewSwitch[] | null>(null);
-  const [switching, setSwitching] = useState<string | null>(null);
-  const [switchError, setSwitchError] = useState<string | null>(null);
-
-  // Read again when the window regains focus or becomes visible: the same switch may have been flipped on the review screen, or on
-  // another computer (the review document is synced).
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const res = await fetch("/api/package-review-switches");
-        if (!res.ok) return;
-        const data = (await res.json()) as { channels?: ReviewSwitch[] };
-        if (!cancelled) setReviewSwitches(data.channels ?? []);
-      } catch {
-        // Non-fatal: the list keeps what it showed; the review screen keeps its own switch.
-      }
-    };
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void load();
-    };
-    const onFocus = () => void load();
-    void load();
-    window.addEventListener("focus", onFocus);
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      cancelled = true;
-      window.removeEventListener("focus", onFocus);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, []);
-
-  async function setReviewRequired(channelId: string, required: boolean) {
-    setSwitching(channelId);
-    setSwitchError(null);
-    try {
-      const res = await fetch("/api/package-review-switches", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channelId, required }) });
-      const data = (await res.json().catch(() => ({}))) as ReviewSwitch & { error?: string; message?: string };
-      if (!res.ok) throw new Error(data.message ?? data.error ?? String(res.status));
-      setReviewSwitches((list) => (list ?? []).map((s) => (s.channelId === channelId ? { channelId, required: data.required, readable: data.readable } : s)));
-    } catch (cause) {
-      setSwitchError(t("settingsCards.packageReview.failed", { message: cause instanceof Error ? cause.message : "network" }));
-    } finally {
-      setSwitching(null);
-    }
-  }
 
   async function save(next: Settings) {
     setSaving(true);
@@ -195,41 +140,8 @@ export function LiveWritesSettings() {
             )}
             {/* Review M2(a): two computers that both see the factory's folder must not both upload -- one switch on one computer. */}
             {typeof draft.autoPrivateUploadEnabled === "boolean" && <p className="mt-1 text-xs text-zinc-400">{t("settingsCards.autoPrivateUpload.oneComputer")}</p>}
-            {/* BL-283 (owner TG 2888): per channel -- «Проверка видео до публикации», the package-review switch itself. Shown whatever
-                the automatic upload's switch is: it also holds the Producer's add and the owner's own upload approval. */}
-            {reviewSwitches && reviewSwitches.length > 0 && (
-              <div className="mt-2 space-y-1">
-                <p className="flex items-center gap-1.5 text-xs text-zinc-400">
-                  {t("settingsCards.packageReview.title")}
-                  <InfoTooltip>{t("settingsCards.packageReview.info")}</InfoTooltip>
-                </p>
-                {reviewSwitches.map((review) => {
-                  const title = channels?.find((c) => c.channelId === review.channelId)?.title || review.channelId;
-                  return (
-                    <div key={review.channelId} className="flex items-center gap-2 text-sm text-zinc-300">
-                      <ToggleSwitch
-                        label={t("settingsCards.packageReview.channelToggle", { channel: title })}
-                        checked={review.required === true}
-                        disabled={switching !== null || !review.readable || review.failed === true}
-                        tone="violet"
-                        onChange={(checked) => void setReviewRequired(review.channelId, checked)}
-                      />
-                      <span>{title}</span>
-                      <span className="text-xs text-zinc-500">
-                        {review.failed
-                          ? t("settingsCards.packageReview.readFailed")
-                          : !review.readable
-                            ? t("settingsCards.packageReview.unreadable")
-                            : review.required
-                              ? t("settingsCards.packageReview.on")
-                              : t("settingsCards.packageReview.off")}
-                      </span>
-                    </div>
-                  );
-                })}
-                {switchError && <p className="text-xs text-red-400">{switchError}</p>}
-              </div>
-            )}
+            {/* BL-286 (owner TG 5359): the per-channel owner review switch (BL-283) is NOT listed here any more -- it lives only on the
+                channel's Media → «Видео на проверку» screen. */}
             {/* BL-209 follow-up: one line -- the first reason the automatic upload is waiting, and how many more. */}
             {settings?.autoPrivateUploadEnabled === true && (settings.autoPrivateUploadWaiting ?? []).length > 0 && (() => {
               const list = settings.autoPrivateUploadWaiting ?? [];

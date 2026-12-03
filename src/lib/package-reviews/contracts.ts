@@ -109,9 +109,6 @@ export type PackageReviewsView = {
   waiting: number;
 };
 
-/** BL-283: the owner's review switch of one channel alone (Settings), the same fields as the view's. */
-export type PackageReviewSwitchState = Pick<PackageReviewsView, "channelId" | "required" | "requiredUpdatedAt" | "readable">;
-
 /** A package of the channel as the composition layer hands it over (from the publishing scan). Paths are relative to the workspace. */
 export type ReviewPackage = {
   manifestSha256: string;
