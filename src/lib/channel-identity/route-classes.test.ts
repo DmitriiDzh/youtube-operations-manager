@@ -119,7 +119,9 @@ test("AC-DC-22 (route half): a route that builds YouTube credentials from the We
 // or a fan-out's that starts from the session) is refused by `src/proxy.ts`, or allowed with a written reason. A new such route that
 // is neither fails here.
 test("AC-DC-22 / AC-DC-40: every route file that builds YouTube credentials is refused while a draft is open (or allowed with a reason)", async () => {
-  const credential = /credentialRef|getAuthenticatedYoutube|sessionUserId/;
+  // The three spellings that build credentials, plus any route importing a credential or Google module directly (a session id passed
+  // positionally into a credential function lives behind one of these imports).
+  const credential = /credentialRef|getAuthenticatedYoutube|sessionUserId|getConnectionHealth|from\s+["'](@\/lib\/youtube-read-gateway|@\/lib\/google-credentials|@\/lib\/cli-auth|googleapis)["']/;
   const offenders: string[] = [];
   let checked = 0;
   for (const file of await routeFiles(API)) {
@@ -132,6 +134,8 @@ test("AC-DC-22 / AC-DC-40: every route file that builds YouTube credentials is r
   }
   assert.ok(checked >= 45, `found only ${checked} credential route files`);
   assert.deepEqual(offenders, []);
+  // Every allowance names a route that exists and is not refused anyway (no stale entries).
+  for (const pattern of Object.keys(OPEN_DRAFT_ALLOWED_CREDENTIAL_ROUTES)) assert.equal(openDraftRouteRefused(pattern.replace(/\*/g, "x")), false, pattern);
 });
 
 test("AC-DC-22: the refusal while a draft is open covers reads and writes of the session's channel; local and production routes stay open", () => {

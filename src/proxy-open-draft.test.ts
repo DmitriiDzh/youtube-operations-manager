@@ -7,6 +7,8 @@ import { clearOpenDraftChannels, getOpenDraftChannel, rawSqlClient, replaceDraft
 import { withAgentSessionForTests } from "@/lib/agent-session";
 import { createChannelAccessCore } from "@/lib/channel-access";
 import { authOptions } from "@/lib/auth";
+import { runAutoCollectionForChannels } from "@/lib/analytics/auto-collect-all";
+import { createBackgroundFailureBackoff } from "@/lib/channel-fanout";
 
 // BL-287 stage 3 (DRAFT_CHANNEL_PLAN.md §3.3, AC-DC-22 / AC-DC-27 / AC-DC-30), on this test process's own isolated database (the test
 // runner redirects app data to a temporary folder). Expected by hand from the plan: with a draft open for the signed-in user, every
@@ -160,4 +162,35 @@ test("AC-DC-27: any sign-in (a channel switch is one) closes the open draft", as
   await jwt({ token: { sub: OWNER }, account: null } as unknown as Parameters<typeof jwt>[0]);
   assert.deepEqual(await getOpenDraftChannel(OWNER), { draftId: DRAFT, title: "Respawn" });
   await clearOpenDraftChannels();
+});
+
+test("with a draft open on the connected user of a real channel, a server tick pass still collects that channel and nothing runs under the draft id", async () => {
+  await setup();
+  await rawSqlClient.execute({ sql: "UPDATE users SET selected_channel_id = ? WHERE id = ?", args: [REAL, OWNER] });
+  await setOpenDraftChannel(OWNER, DRAFT);
+  try {
+    const access = createChannelAccessCore();
+    const collected: Array<[string, string]> = [];
+    const result = await runAutoCollectionForChannels(
+      {
+        listChannelConnections: async () => [{ channelId: REAL, connectedUserId: OWNER }],
+        // The collection core asserts the channel with its credential user first, exactly as `analytics.collectMetrics` does.
+        runAutoCollectionIfStale: async (input) => {
+          const { credentialRef, channelId } = input as { credentialRef: { userId: string }; channelId: string };
+          await access.assertActiveChannel({ userId: credentialRef.userId, channelId });
+          collected.push([credentialRef.userId, channelId]);
+          return { ranCollection: true } as Awaited<ReturnType<Parameters<typeof runAutoCollectionForChannels>[0]["runAutoCollectionIfStale"]>>;
+        },
+        runWeeklyReportIfDue: async () => undefined,
+        getHistoryCatchUpPlan: async () => ({ videoRanges: [], channelRange: null }),
+        backoff: createBackgroundFailureBackoff(),
+      },
+      // The server tick: no session, no active channel -- every connected channel is background, with its own connected user.
+      { sessionUserId: null, activeChannelId: null, which: "background" }
+    );
+    assert.deepEqual(result.channels, [{ channelId: REAL, collection: "collected" }]);
+    assert.deepEqual(collected, [[OWNER, REAL]]);
+  } finally {
+    await clearOpenDraftChannels();
+  }
 });

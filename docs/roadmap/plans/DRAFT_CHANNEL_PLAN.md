@@ -494,7 +494,9 @@ AC-DC-22; **3b** = the three reviews on a draft and the agent tools that feed th
   (`analytics/auto-collect-all`, `analytics/evening-collect`, `reach/sync-all`, `publishing/refresh-stale`); the six research routes that
   collect with the session's credentials. The stage-1 regex missed indirect forms (`credentialRef: { userId }`, `sessionUserId`,
   `getAuthenticatedYoutube(userId)`): the new inventory test matches all three (50 files) and requires each to be refused (or allowed
-  with a reason: none). `channel-connections` and `agent-tokens` stay open (the switcher, Settings and draft keys need them; their
+  with a reason: `channel-connections/health`, which probes each channel's own refresh token at Google's token endpoint). The pattern
+  also matches any route importing the read gateway, `google-credentials`, `cli-auth` or `googleapis`; a sweep of the remaining routes
+  that pass a session user id positionally found only local reads. `channel-connections` and `agent-tokens` stay open (the switcher, Settings and draft keys need them; their
   credential use is per named channel, not the session's).
 - **Web UI.** The layout reads the open draft before anything else and then never calls `/api/youtube/channel-info`; the header shows the
   draft's title with the «черновик» mark and «Закрыть черновик»; Главная, Контент, Аналитика, Языки, Пакеты and Решения are hidden and,
@@ -510,10 +512,22 @@ AC-DC-22; **3b** = the three reviews on a draft and the agent tools that feed th
   with captions also gets `captions_invalid` / `channel_disabled` (no publishing settings document); and the owner review gate is "no
   document: no gate" (`ownerReviewGateFor`), against AC-DC-54. To fix in 3b: the scan's channel port says "draft" so the language and
   captions-switch checks do not apply to a draft (never a faked baseline), and the gate is always on for a draft.
+- **Decisions for the coordinator / owner (deviations from the plan's text):** (1) `assertActiveChannel` still accepts the stored
+  selection under a draft (above); a hand-made request for a real channel's local production route is answered under the draft view;
+  (2) Главная and Решения are hidden too and `decision-engine` is refused (the plan listed Content, Languages, Analytics, Reach,
+  comments, publishing, live, cross-posting): both show the real channel's YouTube numbers; (3) research collection with the session's
+  credentials is refused while a draft is open -- conflicts with stage 5, which must decide; (4) every sign-in closes the draft,
+  including the phone's password sign-in (the overlay is per computer, shared by the Mac browser and the phone).
+- **Runtime check (dev server on a test HOME, seeded rows, a signed cookie; screenshots outside the repo):** the header shows
+  «Respawn» with «черновик», «Сменить канал», «Закрыть черновик»; the sidebar is Медиа / Серверы / Исследования / Настройки / Слияние;
+  `/content` shows «Не привязан к YouTube»; the layout made no `channel-info` call; `curl` of `channel-info` and
+  `channels/<UC…>/videos` with the cookie answered 409 `CHANNEL_NOT_BOUND`. Until 3b the Media panels answer the draft with
+  `CHANNEL_NOT_BOUND` (their routes are not open yet).
 - **AC results (3a):** AC-DC-22 met for the routes and the layout (`src/proxy-open-draft.test.ts` with a signed session on a test
   database: 28 session routes, reads and writes, answer 409 with a draft open and pass without; `route-classes.test.ts` inventory;
   `draft-view.inventory.test.ts` for the layout); AC-DC-27 met (`channel-access/services.test.ts`, `proxy-open-draft.test.ts`: overlay,
-  `mine` write-back meanwhile ignored, close, sign-in clears, agent process unaffected); AC-DC-30 met (`open-draft.test.ts`,
+  `mine` write-back meanwhile ignored, close, sign-in clears, agent process unaffected, a server-tick pass still collects the real
+  channel of the same user); AC-DC-30 met (`open-draft.test.ts`,
   `open/handlers.test.ts`); AC-DC-31 met for the new strings (en + ru, `ui-text` tests); AC-DC-42 met (`db-draft-channel-view.test.ts`).
   AC-DC-28/29/41/54 belong to 3b.
 - **Not in 3a:** opening the draft-class routes and the per-channel families for drafts, the three reviews, the agent tools for them

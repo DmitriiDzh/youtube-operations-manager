@@ -2600,7 +2600,8 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
 - **Stage 3a (built on the branch, 2026-12-03):** the overlay `users.open_draft_id` (schema 133) and the wrong-channel-read guard.
   `src/proxy.ts` refuses, for the signed-in user with a draft open, every route classified by `channel-identity.openDraftRouteRefused`
   (409 `CHANNEL_NOT_BOUND`, reads and writes); `route-classes.test.ts` pins every route file that builds YouTube credentials
-  (`credentialRef` / `getAuthenticatedYoutube` / `sessionUserId`, 50 files) to that refusal, and `src/proxy-open-draft.test.ts` checks
+  (`credentialRef` / `getAuthenticatedYoutube` / `sessionUserId`, or an import of the read gateway, `google-credentials`, `cli-auth`,
+  `googleapis`) to that refusal or a written allowance (only `channel-connections/health`), and `src/proxy-open-draft.test.ts` checks
   it with a signed session cookie on a test database. The layout reads the open draft before it would read the real channel and never
   calls channel-info then. `channel_editorial_profiles` rebuilt without its FK (rows compared, one transaction). **Residual:**
   (1) `assertActiveChannel` still accepts the stored selection while a draft is open (needed for that user's real-channel background

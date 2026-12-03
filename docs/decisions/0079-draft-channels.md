@@ -40,7 +40,7 @@ a live connected Google identity. A draft has none of these.
 4. **Owner's draft view — amends ADR 0004.** The active channel becomes `users.open_draft_id ?? users.selected_channel_id`.
    The overlay is set only by the owner's explicit «Открыть черновик» and cleared by any channel switch; the existing
    `mine` write-backs to `selected_channel_id` are unchanged. While a draft is open the layout does not call
-   `/api/youtube/channel-info`, YouTube tabs are not shown, and session-credential routes refuse. RISK-02 (fixed by ADR 0004) keeps its guarantee: exactly one scope is active at a time and only its data is shown.
+   `/api/youtube/channel-info`, YouTube tabs are not shown, and session-credential routes refuse. RISK-02 (fixed by ADR 0004) keeps its guarantee for what is shown: exactly one scope is shown at a time, and the real channel's data is not shown under a draft (see "as built" below for what the read check still accepts).
    **As built (stage 3a):** `getActiveChannelId` (what the Web UI shows, list filtering) is the open draft; `assertActiveChannel` accepts
    the open draft **and still the stored selection**, because the owner's Google user is usually also the connected user of a real
    channel whose own background work (server ticks, per-channel fan-outs) asserts with that user -- an open draft must not stop it. The

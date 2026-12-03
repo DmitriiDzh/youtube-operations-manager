@@ -127,3 +127,15 @@ test("negative: a rebuild that fails part-way rolls back and leaves the old tabl
     assert.deepEqual(await allRows(client), before);
   });
 });
+
+test("negative: a stored table with a column the copy does not know is refused before anything changes (no silent data loss)", async () => {
+  await withDb(async (client) => {
+    await makeSchema132(client);
+    await client.execute("ALTER TABLE channel_editorial_profiles ADD COLUMN extra_notes TEXT");
+    await client.execute("UPDATE channel_editorial_profiles SET extra_notes = 'keep me'");
+    const before = await allRows(client);
+    await assert.rejects(rebuildEditorialProfilesWithoutChannelForeignKey(client), /unexpected columns/);
+    assert.match(await tableSql(client), /references channels/i);
+    assert.deepEqual(await allRows(client), before);
+  });
+});

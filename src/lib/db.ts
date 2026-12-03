@@ -6645,6 +6645,12 @@ export async function rebuildEditorialProfilesWithoutChannelForeignKey(client: S
   const found = await rowsOf("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'channel_editorial_profiles'");
   const sql = found[0]?.[0];
   if (typeof sql !== "string" || !/references/i.test(sql)) return "not_needed";
+  // The copy names its columns: a stored table with any other column set would lose data silently, so it is refused before anything.
+  const columns = (await rowsOf("PRAGMA table_info(channel_editorial_profiles)")).map((row) => String(row[1])).sort();
+  const expected = EDITORIAL_PROFILE_COLUMNS.split(", ").sort();
+  if (JSON.stringify(columns) !== JSON.stringify(expected)) {
+    throw new Error(`channel_editorial_profiles rebuild: unexpected columns (${columns.join(", ")}); nothing was changed.`);
+  }
   const content = async (table: string) => JSON.stringify((await rowsOf(`SELECT ${EDITORIAL_PROFILE_COLUMNS} FROM ${table} ORDER BY channel_id`)).map((row) => Array.from(row)));
   await client.execute("BEGIN IMMEDIATE");
   try {

@@ -183,7 +183,13 @@ export const OPEN_DRAFT_REFUSED_ROUTES: readonly string[] = Object.freeze([
  * Route files that build YouTube credentials and stay allowed while a draft is open, each with why it cannot show or change the real
  * channel under the draft. Keys are route paths with `*` for a dynamic segment.
  */
-export const OPEN_DRAFT_ALLOWED_CREDENTIAL_ROUTES: Readonly<Record<string, string>> = Object.freeze({});
+export const OPEN_DRAFT_ALLOWED_CREDENTIAL_ROUTES: Readonly<Record<string, string>> = Object.freeze({
+  "/api/channel-connections/health":
+    "probes each connected channel's own refresh token at Google's token endpoint (no YouTube read, never the session's credentials " +
+    "for another channel); the session id only marks which row is active. The re-login prompt must keep working while a draft is open.",
+});
+// Not credential routes, so not listed: `/api/channel-connections` (the stored channels for the switcher -- needed to leave a draft)
+// and `/api/agent-tokens` (issuing a real channel's key reads that channel's own connected identity; a draft's key needs no Google).
 
 function matchesRoutePattern(pattern: string, parts: readonly string[]): boolean {
   const patternParts = pattern.split("/");
