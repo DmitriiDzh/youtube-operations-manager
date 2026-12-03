@@ -72,6 +72,7 @@ export const errors = {
   "errors.wikipedia_unavailable": "The Wikipedia statistics service is not available.",
   "errors.reporting_reads_disabled": "Reading YouTube Reporting API reports is turned off in Settings.",
   "errors.reporting_report_malformed": "YouTube returned an unexpected report.",
+  "errors.reporting_job_not_found": "The YouTube report subscription no longer exists; it is created again on the next sync.",
   "errors.reporting_download_rejected": "The report download address was not accepted.",
   "errors.analytics_reads_disabled": "Reading from the YouTube Analytics API is turned off in Settings.",
   "errors.analytics_data_current": "Analytics data is already up to date for today.",

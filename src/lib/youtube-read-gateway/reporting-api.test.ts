@@ -180,6 +180,18 @@ test("listJobReports passes jobId/createdAfter, paginates, and drops reports mis
   assert.equal((calls.reportsList[0] as { createdAfter?: string }).createdAfter, "2026-10-01T00:00:00Z");
 });
 
+// BL-288: a caller that reuses a stored job id must be able to tell "the job is gone" (Google answers 404) from any other failure.
+test("listJobReports: a 404 for the job is reporting_job_not_found; any other error is passed through unchanged", async () => {
+  const failing = (error: unknown) =>
+    ({ api: { jobs: { reports: { list: async () => Promise.reject(error) } } }, auth: { request: async () => ({ data: "" }) } }) as unknown as ReportingClient;
+  await assert.rejects(
+    () => listJobReports(failing({ response: { status: 404, data: {} } }), { jobId: "job-gone" }),
+    (error: unknown) => error instanceof DomainError && error.code === "reporting_job_not_found"
+  );
+  const serverError = Object.assign(new Error("backend error"), { response: { status: 500, data: {} } });
+  await assert.rejects(() => listJobReports(failing(serverError), { jobId: "job-1" }), (error: unknown) => error === serverError);
+});
+
 // The bearer token must only ever go to Google's own Reporting host: the URL comes from an API response.
 test("assertTrustedReportDownloadUrl accepts only https on youtubereporting.googleapis.com", () => {
   assertTrustedReportDownloadUrl("https://youtubereporting.googleapis.com/v1/media/CHANNEL/x?alt=media");

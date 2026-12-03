@@ -35,12 +35,14 @@ const OPERATION_TEXT: Record<string, UiTextKey> = {
   "channel-sync": "activity.op.channelSync",
   "analytics-collect": "activity.op.analyticsCollect",
   "analytics-backfill": "activity.op.analyticsBackfill",
+  "reach-sync": "activity.op.reachSync",
   "ai-generation": "activity.op.aiGeneration",
 };
 
 const OPERATION_HREF: Record<string, string> = {
   "analytics-collect": "/analytics",
   "analytics-backfill": "/analytics",
+  "reach-sync": "/analytics",
   "ai-generation": "/languages",
 };
 

@@ -37,13 +37,21 @@ function rowKeyParts(row: Record<string, string>, line: number, expectedChannelI
   return { date, videoId: (row.video_id ?? "").trim() };
 }
 
-/** An empty cell carries no value (the channel-level row has only the subscriber counts); anything else must be a number >= 0. */
-function metricValue(row: Record<string, string>, column: string, line: number, label: string): number | null {
+/**
+ * BL-288: the columns whose day value is a NET change and may be negative. A viewer can take back a like or dislike and a comment
+ * can be deleted on a later day; YouTube then reports that day's change as e.g. `likes = -1` (seen in real `channel_basic_a3`
+ * files of all three channels, 2026-12). Such a value is real data and is summed as it is. Every other metric counts events that
+ * cannot be undone (views, watch time, shares, the separate gained/lost and added/removed counters) and must stay >= 0.
+ */
+export const BASIC_NET_CHANGE_COLUMNS: ReadonlySet<string> = new Set([BASIC_COLUMNS.likes, BASIC_COLUMNS.dislikes, BASIC_COLUMNS.comments]);
+
+/** An empty cell carries no value (the channel-level row has only the subscriber counts); anything else must be a number >= 0, or any finite number in a net-change column. */
+function metricValue(row: Record<string, string>, column: string, line: number, label: string, mayBeNegative = false): number | null {
   if (!(column in row)) return null;
   const raw = row[column].trim();
   if (raw === "") return null;
   const value = Number(raw);
-  if (!Number.isFinite(value) || value < 0) throw malformed(`${label} report row ${line} has an invalid ${column} value "${raw}".`);
+  if (!Number.isFinite(value) || (value < 0 && !mayBeNegative)) throw malformed(`${label} report row ${line} has an invalid ${column} value "${raw}".`);
   return value;
 }
 
@@ -65,7 +73,7 @@ const BASIC_METRICS = Object.keys(BASIC_COLUMNS).filter(
  * Maps a parsed `channel_basic_a3` file to one row per video and day: every metric summed over the file's rows (country,
  * subscribed status, live or on demand), anonymised rows (`ZZ`, an empty `video_id`) included. Never averages: the average view
  * duration is derived from the sums when it is read. Fails the whole file on a missing required column, another channel's row, an
- * unreadable date or a value that is not a number >= 0.
+ * unreadable date or a value that is not a number >= 0 (a net-change column -- likes, dislikes, comments -- may be negative).
  */
 export function mapBasicRows(parsed: ParsedReportingCsv, expectedChannelId: string): BasicDailyRow[] {
   assertColumns(parsed, BASIC_REQUIRED_COLUMNS, "Basic");
@@ -79,7 +87,10 @@ export function mapBasicRows(parsed: ParsedReportingCsv, expectedChannelId: stri
       group = { date, videoId, ...(Object.fromEntries(BASIC_METRICS.map((metric) => [metric, null])) as Record<BasicMetricName, null>) };
       groups.set(key, group);
     }
-    for (const metric of BASIC_METRICS) addInto(group, metric, metricValue(row, BASIC_COLUMNS[metric], line, "Basic"));
+    for (const metric of BASIC_METRICS) {
+      const column = BASIC_COLUMNS[metric];
+      addInto(group, metric, metricValue(row, column, line, "Basic", BASIC_NET_CHANGE_COLUMNS.has(column)));
+    }
   });
   return [...groups.values()].sort((a, b) => a.date.localeCompare(b.date) || a.videoId.localeCompare(b.videoId));
 }

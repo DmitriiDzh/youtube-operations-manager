@@ -15,6 +15,8 @@ const REACH = "channel_reach_basic_a1";
 const BASIC = "channel_basic_a3";
 const TRAFFIC = "channel_traffic_source_a3";
 const SYNC = { credentialRef: { userId: "u1" }, channelId: "UC_X" };
+// BL-288: the types of one channel sync side by side, so their attempt rows arrive in any order; compared in Reach, basic, traffic order.
+const inTypeOrder = <T extends { reportTypeId: string }>(rows: T[]) => [...rows].sort((a, b) => [REACH, BASIC, TRAFFIC].indexOf(a.reportTypeId) - [REACH, BASIC, TRAFFIC].indexOf(b.reportTypeId));
 const CREDS = { credentialRef: { userId: "u1" }, accessToken: "tok", scopeSet: new Set<string>() };
 
 function file(id: string, jobId: string, day: string, createTime: string): ReportingReport {
@@ -28,7 +30,9 @@ function file(id: string, jobId: string, day: string, createTime: string): Repor
   };
 }
 
-function setup(opts: { failEnsureFor?: string[]; failResolve?: boolean; importFails?: string[]; checkedAt?: Record<string, string> } = {}) {
+// BL-288: a sync reuses a stored job id and only looks the job up (`ensureJob`) when none is stored. The sync tests below observe each
+// type's job lookup, so no job is stored unless a test gives a type's check time (`checkedAt`) or asks for stored jobs (the status).
+function setup(opts: { failEnsureFor?: string[]; failResolve?: boolean; importFails?: string[]; checkedAt?: Record<string, string>; storedJobs?: boolean } = {}) {
   const calls = {
     ensureJob: [] as Array<{ reportTypeId: string; name: string }>,
     attempts: [] as Array<{ reportTypeId: string; outcome: string; error: string | null; filesImported: number }>,
@@ -64,6 +68,7 @@ function setup(opts: { failEnsureFor?: string[]; failResolve?: boolean; importFa
       async upsertJob() {},
       async getJob(_channelId, reportTypeId) {
         const checked = opts.checkedAt?.[reportTypeId];
+        if (!checked && !opts.storedJobs) return null;
         return { jobId: `job-${reportTypeId}`, jobCreatedAt: "2026-10-01T21:05:54Z", lastCheckedAt: checked ? new Date(checked) : null };
       },
       async listSeenReportIds() {
@@ -148,7 +153,7 @@ test("one sync call keeps Reach's result and also syncs the basic and traffic-so
     ]
   );
   assert.deepEqual(
-    calls.attempts.map((a) => [a.reportTypeId, a.outcome]),
+    inTypeOrder(calls.attempts).map((a) => [a.reportTypeId, a.outcome]),
     [
       [REACH, "ok"],
       [BASIC, "ok"],
@@ -167,7 +172,7 @@ test("a failing basic type is recorded as its own failure; Reach and the traffic
   assert.match(basic?.error ?? "", /jobs\.create refused/);
   assert.equal(result.otherReports?.find((r) => r.reportTypeId === TRAFFIC)?.outcome, "ok");
   assert.deepEqual(
-    calls.attempts.map((a) => [a.reportTypeId, a.outcome]),
+    inTypeOrder(calls.attempts).map((a) => [a.reportTypeId, a.outcome]),
     [
       [REACH, "ok"],
       [BASIC, "failed"],
@@ -182,7 +187,8 @@ test("a file that cannot be imported makes its type 'partial' and is retried lat
   if (result.skipped) throw new Error("unexpected skip");
   const traffic = result.otherReports?.find((r) => r.reportTypeId === TRAFFIC);
   assert.equal(traffic?.outcome, "partial");
-  assert.deepEqual(traffic?.failures, [{ reportId: "t1", error: "cannot import t1" }]);
+  // BL-288: the failure carries its parse count (an import error is not a parse failure: 0), createTime and the parser version.
+  assert.deepEqual(traffic?.failures, [{ reportId: "t1", error: "cannot import t1", attempts: 0, createTime: "2026-10-11T07:00:00Z", parseVersion: 2 }]);
   assert.deepEqual(calls.otherImports, [{ reportTypeId: BASIC, reportId: "b1" }]);
 });
 
@@ -194,11 +200,11 @@ test("Reach failing still lets the other types sync, then the call fails with Re
     { reportTypeId: TRAFFIC, reportId: "t1" },
   ]);
   assert.deepEqual(
-    calls.attempts.map((a) => [a.reportTypeId, a.outcome]),
+    inTypeOrder(calls.attempts).map((a) => [a.reportTypeId, a.outcome]),
     [
+      [REACH, "failed"],
       [BASIC, "ok"],
       [TRAFFIC, "ok"],
-      [REACH, "failed"],
     ]
   );
 });
@@ -208,7 +214,7 @@ test("credentials that cannot be resolved: every type records the failure, nothi
   await assert.rejects(services.syncReachReports(SYNC), /missing required OAuth scopes/);
   assert.equal(calls.ensureJob.length, 0);
   assert.deepEqual(
-    calls.attempts.map((a) => [a.reportTypeId, a.outcome]),
+    inTypeOrder(calls.attempts).map((a) => [a.reportTypeId, a.outcome]),
     [
       [REACH, "failed"],
       [BASIC, "failed"],
@@ -218,7 +224,7 @@ test("credentials that cannot be resolved: every type records the failure, nothi
 });
 
 test("the status read lists each other type with its imported count, file lags and first file per day after the job existed", async () => {
-  const { services } = setup();
+  const { services } = setup({ storedJobs: true });
   const status = await services.getReachStatus(SYNC);
   const basic = status.otherReports?.find((r) => r.reportTypeId === BASIC);
   assert.equal(basic?.importedFiles, 2);
@@ -297,7 +303,7 @@ test("automatic sync: only the other types due and the credentials fail -- Reach
     [BASIC, "failed"],
     [TRAFFIC, "failed"],
   ]);
-  assert.deepEqual(calls.attempts.map((a) => [a.reportTypeId, a.outcome]), [
+  assert.deepEqual(inTypeOrder(calls.attempts).map((a) => [a.reportTypeId, a.outcome]), [
     [BASIC, "failed"],
     [TRAFFIC, "failed"],
   ]);

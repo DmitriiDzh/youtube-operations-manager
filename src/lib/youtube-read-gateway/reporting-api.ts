@@ -159,10 +159,16 @@ export async function ensureReportingJob(
   return { job: created, created: true };
 }
 
+function isNotFound(error: unknown): boolean {
+  const response = typeof error === "object" && error !== null ? (error as { response?: { status?: unknown } }).response : undefined;
+  return response?.status === 404;
+}
+
 /**
  * Lists the report files Google has generated for a job. `createdAfter` (RFC 3339) narrows to files
  * generated after a point in time -- the incremental-download cursor. Newest-first ordering is not
- * assumed; callers dedupe by (period, createTime) themselves.
+ * assumed; callers dedupe by (period, createTime) themselves. A job that no longer exists (HTTP 404) is
+ * `reporting_job_not_found`.
  */
 export async function listJobReports(
   client: ReportingClient,
@@ -173,7 +179,14 @@ export async function listJobReports(
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const res = await callYoutubeApi(() =>
       client.api.jobs.reports.list({ jobId: args.jobId, createdAfter: args.createdAfter, pageToken })
-    );
+    ).catch((error: unknown) => {
+      // BL-288: a caller that reuses a stored job id (instead of `jobs.list` on every sync) must learn that the job is gone
+      // (deleted on Google's side, another app's credentials) to fall back to `ensureReportingJob`. Every other error unchanged.
+      if (isNotFound(error)) {
+        throw new DomainError({ code: "reporting_job_not_found", message: `The Reporting API job ${args.jobId} no longer exists.` });
+      }
+      throw error;
+    });
     for (const report of res.data.reports ?? []) {
       if (!report.id || !report.downloadUrl || !report.startTime || !report.endTime || !report.createTime) continue;
       found.push({

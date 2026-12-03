@@ -21,11 +21,11 @@ import { contentBadge, otherChannelPublishingEntries, type PublishingAlertChanne
 import { activeStoryboardsWaiting, mediaBadgeTitle, otherChannelStoryboardEntries, type StoryboardAlertChannel } from "@/components/storyboard-alerts";
 import { activePackagesWaiting, otherChannelPackageEntries, type PackageReviewAlertChannel } from "@/components/package-review-alerts";
 import {
+  BACKGROUND_TASKS,
   INITIAL_STARTUP,
   STARTUP_STEPS,
   analyticsOutcome,
   channelUnavailable as startupWithoutChannel,
-  reachOutcome,
   researchOutcome,
   SERVER_BOOT_META,
   STARTUP_SHOWN_FOR_KEY,
@@ -196,7 +196,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         } catch {
           // Only a convenience for the next reload's header.
         }
-        setStartup((prev) => ({ ...prev, channel: { state: "done", detail: { text: openDraft.title } }, analytics: skipForDraft(prev.analytics), research: skipForDraft(prev.research), reach: skipForDraft(prev.reach) }));
+        setStartup((prev) => ({ ...prev, channel: { state: "done", detail: { text: openDraft.title } }, analytics: skipForDraft(prev.analytics), research: skipForDraft(prev.research) }));
         return;
       }
       const res = await fetch("/api/youtube/channel-info");
@@ -305,28 +305,9 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   const userId = session?.user?.id;
   const activeChannelId = channel?.id ?? null;
 
-  // BL-114 (docs/decisions/0014-youtube-reporting-api-gateway-child.md) -- the Reporting API's Reach report
-  // (impressions/CTR). Its own independent fire-and-forget call, deliberately NOT chained to the Analytics
-  // auto-collection (AGENTS.md §M: one module failing or being switched off must not affect another). BL-141 (owner,
-  // Telegram 2026-10-06): once per dashboard load it checks EVERY connected channel, each with its own token, not only
-  // the active one. The server decides whether anything runs: `onlyIfDue` makes it a no-op for a channel checked
-  // within the last 6 hours. It waits for `channel` (GET /api/youtube/channel-info records the session's active
-  // channel), so on a fresh sign-in or right after switching, the active channel is already the one being synced.
-  const reachSyncTriggeredRef = useRef(false);
-  useEffect(() => {
-    if (!channel?.id || channel.draft || reachSyncTriggeredRef.current) return;
-    reachSyncTriggeredRef.current = true;
-    queueMicrotask(() => setStep("reach", { state: "running", detail: null }));
-    fetch("/api/reach/sync-all", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ onlyIfDue: true }),
-    }).then(
-      async (res) => setStep("reach", reachOutcome(res.ok, await res.json().catch(() => null))),
-      // Non-fatal -- the next dashboard load simply tries again.
-      () => setStep("reach", reachOutcome(false))
-    );
-  }, [channel, setStep]);
+  // BL-288 (owner TG 5391/5394): the Reporting API reports (Reach and the others) are no longer synced from here. The server syncs
+  // every connected channel once a day on its own (`src/composition/server-reach-sync.ts`), so the page neither starts nor waits
+  // for it; the loading window lists it under BACKGROUND_TASKS.
 
   // BL-181 (FO-REQ-0020 §2.3): the evening re-collect. While the dashboard is open and visible it asks every 5 minutes; the server
   // answers at once (local settings only) before the evening boundary and once every channel's evening is settled, and otherwise
@@ -640,6 +621,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
         <LoadingOverlay
           title={t("startup.title")}
           steps={STARTUP_STEPS.map((step) => ({ key: step.key, label: t(step.labelKey), status: startup[step.key] }))}
+          background={{ title: t("startup.background.title"), items: BACKGROUND_TASKS.map((task) => ({ key: task.key, label: t(task.labelKey) })) }}
           onDismiss={() => setStartupDismissed(true)}
         />
       )}

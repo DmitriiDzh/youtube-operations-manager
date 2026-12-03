@@ -105,7 +105,32 @@ export type ReachRow = {
   ctr: number | null;
 };
 
-export type SyncReachFailure = { reportId: string; error: string };
+/**
+ * One file that could not be imported. BL-288: the optional fields are carried from attempt to attempt in the stored attempt row, so
+ * a file that keeps failing to PARSE is not downloaded again and again: `attempts` counts its parse failures (a download or network
+ * error does not count), and from `MAX_FILE_PARSE_ATTEMPTS` on the automatic sync stops downloading it (`givenUp`) until the parser
+ * changes (`parseVersion` older than `REPORT_PARSE_VERSION`) or the operator starts a sync by hand. A later successful parse removes
+ * the entry. Older rows carry only `reportId` and `error`.
+ */
+export type SyncReachFailure = {
+  reportId: string;
+  error: string;
+  attempts?: number;
+  /** Google's `createTime` of the file, so the `createdAfter` cursor never skips a file that is still retried. */
+  createTime?: string;
+  parseVersion?: number;
+  givenUp?: boolean;
+};
+
+/** BL-288: the automatic sync stops downloading a file after this many failed parses. */
+export const MAX_FILE_PARSE_ATTEMPTS = 3;
+/**
+ * BL-288: the version of the report parsers (`reach-csv.ts`, `basic-csv.ts`). Bumped whenever a parser starts accepting files it
+ * refused before (2 = negative likes / dislikes / comments), so files given up under an older version are tried again.
+ */
+export const REPORT_PARSE_VERSION = 2;
+/** BL-288: a given-up file older than this (by its `createTime`) is no longer carried; Google keeps report files for far less. */
+export const GIVEN_UP_FILE_MAX_AGE_DAYS = 120;
 
 export type SyncReachReportsResult = {
   skipped: false;
@@ -117,8 +142,10 @@ export type SyncReachReportsResult = {
   /** A file whose period already had a same-or-newer file: recorded, data untouched. */
   filesSuperseded: number;
   rowsImported: number;
-  /** Files that could not be downloaded/parsed; not recorded, so the next sync retries them. */
+  /** Files that could not be downloaded/parsed; not recorded, so the next sync retries them (BL-288: up to the parse limit). */
   failures: SyncReachFailure[];
+  /** BL-288: files not downloaded because they failed to parse `MAX_FILE_PARSE_ATTEMPTS` times (also listed in `failures`). */
+  filesGivenUp?: number;
   /** BL-181: the other report types synced in the same call (absent when none is configured). */
   otherReports?: OtherReportSyncResult[];
 };
@@ -146,7 +173,7 @@ export type SyncReachReportsSkipped =
   /** BL-141: an automatic sync of the same channel is already running in this process. */
   | { skipped: true; reason: "in_progress" };
 
-/** The automatic (dashboard-mount) sync calls Google at most this often per channel. */
+/** `syncReachReports({ onlyIfDue: true })` (the per-channel API option) calls Google at most this often per channel. BL-288: the server's daily job uses `schedule.ts` instead. */
 export const MIN_SYNC_INTERVAL_HOURS = 6;
 
 /**
@@ -254,7 +281,7 @@ export type GetReachStatusResult = {
   /** No file imported yet AND the 48h window has passed: not normal, worth the owner's attention. */
   firstFileOverdue: boolean;
   lastAttempt: ReachSyncAttemptView | null;
-  /** Earliest time the automatic (dashboard) sync will call Google again; `null` if it never ran. */
+  /** BL-288: when the server's daily job next looks at Reach (06:00 UTC, the 18:00 UTC retry, or now when a slot is unserved). Typed nullable for old readers; always set. */
   nextAutoCheckAt: string | null;
   importedFiles: number;
   files: ReachFileView[];

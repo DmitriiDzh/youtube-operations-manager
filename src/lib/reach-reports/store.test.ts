@@ -18,6 +18,8 @@ import {
   SHARED_REPORTING_REPORT_TYPE_ID,
   type BasicReportImport,
   getReportingJob,
+  getNewestReportingDays,
+  getNewestReportingFileCreateTime,
   getReportingSyncAttempt,
   listReportingReportFiles,
   recordReportingSyncAttempt,
@@ -281,6 +283,42 @@ test("listReportingReportFiles returns this channel's files newest period first,
     assert.equal(all[0].rowCount, 1);
     assert.equal(all[0].status, "imported");
     assert.deepEqual((await listReportingReportFiles("UC_X", TYPE, 2, db)).map((f) => f.reportId), ["r3", "r2"]);
+  });
+});
+
+// BL-288: the sync's `createdAfter` cursor is the newest createTime in the ledger (compared as instants, not as text), and the 18:00
+// retry compares the newest report day stored before the 06:00 slot with the newest overall. Expected values by hand.
+test("BL-288: the newest seen createTime and the newest report days, per channel and type", async () => {
+  await withDb(async (db) => {
+    assert.equal(await getNewestReportingFileCreateTime("UC_X", TYPE, db), null);
+    assert.deepEqual(await getNewestReportingDays("UC_X", TYPE, new Date(), db), { before: null, overall: null });
+    // ".500Z" is half a second after "03:00:00Z"; r1 has the newest day but an older createTime.
+    const files = [
+      ["r1", "26", "2026-09-27T09:30:00Z"],
+      ["r2", "25", "2026-09-28T03:00:00.500Z"],
+      ["r3", "24", "2026-09-28T03:00:00Z"],
+    ] as const;
+    for (const [id, day, createTime] of files) {
+      await importReachReport(
+        report({
+          reportId: id,
+          createTime,
+          startTime: `2026-09-${day}T07:00:00Z`,
+          endTime: `2026-09-${String(Number(day) + 1)}T07:00:00Z`,
+          rows: [{ date: `2026-09-${day}`, videoId: "vidA", impressions: 1, ctr: null }],
+        }),
+        db
+      );
+    }
+    await importReachReport(
+      report({ channelId: "UC_OTHER", reportId: "o", createTime: "2026-10-30T00:00:00Z", startTime: "2026-10-29T07:00:00Z", endTime: "2026-10-30T07:00:00Z", rows: [] }),
+      db
+    );
+    assert.equal(await getNewestReportingFileCreateTime("UC_X", TYPE, db), "2026-09-28T03:00:00.500Z");
+    assert.equal(await getNewestReportingFileCreateTime("UC_X", "channel_basic_a3", db), null);
+    const hour = 3_600_000;
+    assert.deepEqual(await getNewestReportingDays("UC_X", TYPE, new Date(Date.now() + hour), db), { before: "2026-09-26", overall: "2026-09-26" }, "all stored before the split");
+    assert.deepEqual(await getNewestReportingDays("UC_X", TYPE, new Date(Date.now() - hour), db), { before: null, overall: "2026-09-26" }, "all stored after the split");
   });
 });
 

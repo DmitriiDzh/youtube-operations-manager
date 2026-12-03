@@ -43,11 +43,16 @@ function createFixture(opts: {
   connections?: Array<{ channelId: string; connectedUserId: string | null }>;
   activeChannelByUser?: Record<string, string>;
   ensureJobErrorForUser?: Record<string, Error>;
+  /** BL-288: the ledger's newest createTime (the cursor), the newest report days, and a listing error per job id. */
+  newestSeenCreateTime?: string | null;
+  newestReportDays?: { before: string | null; overall: string | null };
+  listReportsErrorForJob?: Record<string, Error>;
 } = {}) {
   const calls = {
     resolve: 0,
     ensureJob: 0,
     listReports: 0,
+    listReportsArgs: [] as Array<{ jobId: string; createdAfter?: string }>,
     downloaded: [] as string[],
     imports: [] as Array<{ reportId: string; rows: ReachRow[] }>,
     upsertJob: [] as unknown[],
@@ -74,8 +79,10 @@ function createFixture(opts: {
         const job = opts.existingJob ?? { id: "job-1", reportTypeId: TYPE, name: "YTOM reach basic", createTime: "2026-10-01T21:05:54Z", expireTime: null };
         return { job, created: !opts.existingJob };
       },
-      async listReports() {
+      async listReports({ jobId, createdAfter }) {
         calls.listReports += 1;
+        calls.listReportsArgs.push({ jobId, ...(createdAfter ? { createdAfter } : {}) });
+        if (opts.listReportsErrorForJob?.[jobId]) throw opts.listReportsErrorForJob[jobId];
         return opts.reports ?? [];
       },
       async downloadAndParse({ downloadUrl }) {
@@ -118,6 +125,8 @@ function createFixture(opts: {
         return opts.storedFiles ?? [];
       },
       listChannelConnections: async () => opts.connections ?? [],
+      ...(opts.newestSeenCreateTime !== undefined ? { newestSeenCreateTime: async () => opts.newestSeenCreateTime ?? null } : {}),
+      ...(opts.newestReportDays ? { newestReportDays: async () => opts.newestReportDays! } : {}),
     },
     channelAccess: {
       async getActiveChannelId(userId: string | null | undefined) {
@@ -317,7 +326,9 @@ test("syncReachReports with onlyIfDue: runs when the last check was exactly 6 ho
     const { services, calls } = createFixture({ now: new Date("2026-10-03T12:00:00Z"), storedJob });
     const result = await services.syncReachReports({ ...SYNC, onlyIfDue: true });
     assert.equal(result.skipped, false);
-    assert.equal(calls.ensureJob, 1);
+    // BL-288: a stored job id is reused (its files listed directly); only without one is the job looked up / created.
+    assert.equal(calls.listReports, 1);
+    assert.equal(calls.ensureJob, storedJob ? 0 : 1);
   }
 });
 
@@ -328,7 +339,7 @@ test("a manual sync (no onlyIfDue) always runs, even right after a check", async
   });
   const result = await services.syncReachReports(SYNC);
   assert.equal(result.skipped, false);
-  assert.equal(calls.ensureJob, 1);
+  assert.equal(calls.listReports, 1); // BL-288: the stored job is reused, no jobs.list
 });
 
 // ---- sync-attempt recording and status (BL-114 follow-up: the owner asked for the job/files status in Analytics) ----
@@ -350,7 +361,7 @@ test("syncReachReports records an 'ok' attempt with the counts, and a 'partial' 
   await partial.services.syncReachReports(SYNC);
   assert.equal(partial.calls.attempts.length, 1);
   assert.equal(partial.calls.attempts[0].outcome, "partial");
-  assert.deepEqual(partial.calls.attempts[0].failures, [{ reportId: "b", error: "HTTP 503" }]);
+  assert.deepEqual(partial.calls.attempts[0].failures, [{ reportId: "b", error: "HTTP 503", attempts: 0, createTime: "2026-10-04T03:00:00Z", parseVersion: 2 }]);
   assert.equal(partial.calls.attempts[0].filesImported, 1);
 });
 
@@ -422,7 +433,7 @@ test("getReachStatus with no job: everything null/empty, never overdue", async (
     firstFileExpectedBy: null,
     firstFileOverdue: false,
     lastAttempt: null,
-    nextAutoCheckAt: null,
+    nextAutoCheckAt: "2026-10-03T12:00:00.000Z", // BL-288: never synced -> due now (the server's next tick)
     importedFiles: 0,
     files: [],
     firstFileLag: [],
@@ -439,7 +450,7 @@ test("getReachStatus: job created 2026-10-01T21:05:54Z expects the first file by
   assert.deepEqual(after.job, { jobId: "job-1", createdAt: "2026-10-01T21:05:54Z" });
 });
 
-test("getReachStatus: once a file is imported it is never 'overdue'; next auto check = last attempt + 6h; files and attempt are passed through", async () => {
+test("getReachStatus: once a file is imported it is never 'overdue'; next update from the schedule; files and attempt are passed through", async () => {
   const { services } = createFixture({
     storedJob: { jobId: "job-1", jobCreatedAt: "2026-10-01T21:05:54Z", lastCheckedAt: new Date("2026-10-03T10:00:00Z") },
     storedAttempt: {
@@ -458,7 +469,8 @@ test("getReachStatus: once a file is imported it is never 'overdue'; next auto c
   });
   const status = await services.getReachStatus(SYNC);
   assert.equal(status.firstFileOverdue, false);
-  assert.equal(status.nextAutoCheckAt, "2026-10-03T18:00:00.000Z");
+  // BL-288: last attempt 2026-10-03, now 2026-10-09 -> the 06:00 slot of 10-08 is unserved: due now.
+  assert.equal(status.nextAutoCheckAt, "2026-10-09T00:00:00.000Z");
   assert.equal(status.importedFiles, 1);
   assert.deepEqual(status.lastAttempt, {
     at: "2026-10-03T12:00:00.000Z",
@@ -601,134 +613,6 @@ test("getChannelReach groupBy video_day is capped at 5000 rows and says so; an u
 });
 
 
-// BL-141 (owner, Telegram 2026-10-06, msgs 1864/1865): on dashboard load, check the Reach reports of EVERY connected
-// channel, not only the active one. The session's active channel uses the session's token (as before); every other
-// channel uses its own Google user's token through the same syncReachReports and its active-channel check. One channel
-// failing never stops the others (AGENTS.md §M). Expected outcomes below are written by hand from that requirement.
-const userIds = (calls: Fixture["calls"]) =>
-  calls.resolveArgs.map((a) => (a as { credentialRef: { userId: string } }).credentialRef.userId).sort();
-
-test("syncAllReachReports: the active channel uses the session's token, every other channel its own user's", async () => {
-  const { services, calls } = createFixture({
-    connections: [
-      { channelId: "UC_A", connectedUserId: "uA-stored" },
-      { channelId: "UC_B", connectedUserId: "uB" },
-    ],
-    activeChannelByUser: { uS: "UC_A", "uA-stored": "UC_A", uB: "UC_B" },
-  });
-  const result = await services.syncAllReachReports({ onlyIfDue: false, sessionUserId: "uS" });
-  assert.deepEqual(result.channels, [
-    { channelId: "UC_A", outcome: "synced", filesImported: 0 },
-    { channelId: "UC_B", outcome: "synced", filesImported: 0 },
-  ]);
-  assert.deepEqual(userIds(calls), ["uB", "uS"]);
-});
-
-test("syncAllReachReports: the active channel is synced even with no stored connected user", async () => {
-  const { services, calls } = createFixture({
-    connections: [{ channelId: "UC_A", connectedUserId: null }],
-    activeChannelByUser: { uS: "UC_A" },
-  });
-  const result = await services.syncAllReachReports({ onlyIfDue: false, sessionUserId: "uS" });
-  assert.deepEqual(result.channels, [{ channelId: "UC_A", outcome: "synced", filesImported: 0 }]);
-  assert.deepEqual(userIds(calls), ["uS"]);
-});
-
-test("syncAllReachReports: a background channel with no connected user is skipped, with the reason recorded", async () => {
-  const { services, calls } = createFixture({
-    connections: [
-      { channelId: "UC_GONE", connectedUserId: null },
-      { channelId: "UC_A", connectedUserId: "uA" },
-    ],
-    activeChannelByUser: { uS: "UC_A", uA: "UC_A" },
-  });
-  const result = await services.syncAllReachReports({ onlyIfDue: false, sessionUserId: "uS" });
-  assert.deepEqual(result.channels[0], { channelId: "UC_GONE", outcome: "skipped", reason: "no_connected_user" });
-  assert.deepEqual(userIds(calls), ["uS"]);
-  const gone = calls.attempts.find((a) => a.channelId === "UC_GONE");
-  assert.equal(gone?.outcome, "failed");
-  assert.match(gone?.error ?? "", /no Google account is connected/);
-});
-
-test("syncAllReachReports: a channel whose user now has another channel active fails closed, says why, and the rest sync", async () => {
-  const { services, calls } = createFixture({
-    connections: [
-      { channelId: "UC_A", connectedUserId: "uA" },
-      { channelId: "UC_B", connectedUserId: "uB" },
-    ],
-    // uA switched to some other channel: uA's token is no longer UC_A's, so UC_A must not be synced with it.
-    activeChannelByUser: { uA: "UC_OTHER", uB: "UC_B" },
-  });
-  const result = await services.syncAllReachReports({ onlyIfDue: false, sessionUserId: "uB" });
-  assert.equal(result.channels[0].outcome, "failed");
-  assert.equal((result.channels[0] as { code?: string }).code, "CHANNEL_NOT_ACTIVE");
-  assert.deepEqual(result.channels[1], { channelId: "UC_B", outcome: "synced", filesImported: 0 });
-  assert.deepEqual(userIds(calls), ["uB"]);
-  const a = calls.attempts.find((x) => x.channelId === "UC_A");
-  assert.equal(a?.outcome, "failed");
-  assert.match(a?.error ?? "", /another channel selected/);
-});
-
-test("syncAllReachReports: a Google error on one channel keeps its message and does not stop the next", async () => {
-  const { services, calls } = createFixture({
-    connections: [
-      { channelId: "UC_A", connectedUserId: "uA" },
-      { channelId: "UC_B", connectedUserId: "uB" },
-    ],
-    activeChannelByUser: { uA: "UC_A", uB: "UC_B" },
-    ensureJobErrorForUser: { uA: new Error("insufficient scope") },
-  });
-  const result = await services.syncAllReachReports({ onlyIfDue: false, sessionUserId: "uB" });
-  assert.deepEqual(result.channels[0], { channelId: "UC_A", outcome: "failed", error: "insufficient scope" });
-  assert.equal(result.channels[1].outcome, "synced");
-  assert.deepEqual(calls.attempts.map((a) => [a.channelId, a.outcome]).sort(), [
-    ["UC_A", "failed"],
-    ["UC_B", "ok"],
-  ]);
-});
-
-test("syncAllReachReports passes onlyIfDue through: a channel checked an hour ago is skipped without a Google call", async () => {
-  const { services, calls } = createFixture({
-    connections: [{ channelId: "UC_A", connectedUserId: "uA" }],
-    activeChannelByUser: { uS: "UC_A" },
-    storedJob: { jobId: "job-1", jobCreatedAt: null, lastCheckedAt: new Date("2026-10-03T11:00:00Z") },
-    now: new Date("2026-10-03T12:00:00Z"),
-  });
-  const result = await services.syncAllReachReports({ onlyIfDue: true, sessionUserId: "uS" });
-  assert.deepEqual(result.channels, [{ channelId: "UC_A", outcome: "skipped", reason: "checked_recently" }]);
-  assert.equal(calls.resolve, 0);
-});
-
-test("syncAllReachReports: a failed attempt an hour ago throttles a background channel but not the active one", async () => {
-  const failedAnHourAgo = {
-    attemptedAt: new Date("2026-10-03T11:00:00Z"),
-    outcome: "failed" as const,
-    error: "token revoked",
-    filesListed: 0,
-    filesImported: 0,
-    failures: [],
-  };
-  const background = createFixture({
-    connections: [{ channelId: "UC_B", connectedUserId: "uB" }],
-    activeChannelByUser: { uS: "UC_A", uB: "UC_B" },
-    storedAttempt: failedAnHourAgo,
-    now: new Date("2026-10-03T12:00:00Z"),
-  });
-  assert.deepEqual((await background.services.syncAllReachReports({ onlyIfDue: true, sessionUserId: "uS" })).channels, [
-    { channelId: "UC_B", outcome: "skipped", reason: "checked_recently" },
-  ]);
-  assert.equal(background.calls.resolve, 0);
-
-  const active = createFixture({
-    connections: [{ channelId: "UC_A", connectedUserId: "uA" }],
-    activeChannelByUser: { uS: "UC_A" },
-    storedAttempt: failedAnHourAgo,
-    now: new Date("2026-10-03T12:00:00Z"),
-  });
-  assert.equal((await active.services.syncAllReachReports({ onlyIfDue: true, sessionUserId: "uS" })).channels[0].outcome, "synced");
-  assert.equal(active.calls.resolve, 1);
-});
-
 test("two automatic syncs of the same channel at once: the second is skipped as in progress, Google is called once", async () => {
   const { services, calls } = createFixture({ activeChannelId: "UC_X" });
   const [first, second] = await Promise.all([
@@ -742,55 +626,262 @@ test("two automatic syncs of the same channel at once: the second is skipped as 
   assert.equal((await services.syncReachReports({ ...SYNC, onlyIfDue: true })).skipped, false);
 });
 
-// BL-196 AC-FS-05 (FAST_STARTUP_PLAN.md §2 D): `isAnyReachSyncDue` gives the `onlyIfDue` answer for every connected channel without
-// syncing -- expected from the rule: checked within 6 h = not due; a recent FAILED attempt throttles a background channel but never the
-// active one; no call to credentials, jobs or reports.
-test("AC-FS-05: isAnyReachSyncDue follows the onlyIfDue rule per channel and calls nothing", async () => {
-  const connections = [
-    { channelId: "UC_A", connectedUserId: "uA" },
-    { channelId: "UC_B", connectedUserId: "uB" },
-  ];
-  const activeChannelByUser = { uS: "UC_A", uA: "UC_A", uB: "UC_B" };
-  const base = { error: null, filesListed: 1, filesImported: 1, failures: [] };
-  const now = new Date("2026-10-03T12:00:00Z");
+// BL-288 (owner TG 5391/5394): the Reporting sync of every connected channel is the server's once-a-day job. Expected outcomes are
+// written by hand from the requirement: a channel's type is due when its last attempt is older than the latest 06:00 UTC slot (the
+// catch-up included), once more at 18:00 UTC when no new report day came; drafts are skipped; each channel uses its own connected
+// user, through the same active-channel check; one channel failing never stops the others.
+const userIds = (calls: Fixture["calls"]) =>
+  calls.resolveArgs.map((a) => (a as { credentialRef: { userId: string } }).credentialRef.userId).sort();
+const attemptAt = (iso: string, outcome: "ok" | "partial" | "failed" = "ok", failures: Array<Record<string, unknown>> = []) => ({
+  attemptedAt: new Date(iso),
+  outcome,
+  error: outcome === "failed" ? "x" : null,
+  filesListed: 1,
+  filesImported: 1,
+  failures: failures as Array<{ reportId: string; error: string }>,
+});
+const DRAFT = "ytmdraft-AAAAAAAAAAAAAAAAAAAAAA";
 
-  const checked = createFixture({ connections, activeChannelByUser, now, storedAttempt: { ...base, attemptedAt: new Date("2026-10-03T08:00:00Z"), outcome: "ok" } });
-  assert.equal(await checked.services.isAnyReachSyncDue({ sessionUserId: "uS" }), false, "every channel checked 4 h ago");
-  assert.equal(checked.calls.resolve + checked.calls.ensureJob + checked.calls.listReports, 0);
-  assert.equal(checked.calls.attempts.length, 0, "nothing recorded");
-
-  const old = createFixture({ connections, activeChannelByUser, now, storedAttempt: { ...base, attemptedAt: new Date("2026-10-03T06:00:00Z"), outcome: "ok" } });
-  assert.equal(await old.services.isAnyReachSyncDue({ sessionUserId: "uS" }), true, "6 h passed");
-
-  const failed = createFixture({ connections, activeChannelByUser, now, storedAttempt: { ...base, attemptedAt: new Date("2026-10-03T11:00:00Z"), outcome: "failed", error: "x" } });
-  assert.equal(await failed.services.isAnyReachSyncDue({ sessionUserId: "uS" }), true, "the active channel's failed attempt an hour ago no longer holds it (BL-197: 1 h)");
-  const failedRecently = createFixture({ connections, activeChannelByUser, now, storedAttempt: { ...base, attemptedAt: new Date("2026-10-03T11:30:00Z"), outcome: "failed", error: "x" } });
-  assert.equal(await failedRecently.services.isAnyReachSyncDue({ sessionUserId: "uS" }), false, "a failed attempt 30 min ago holds every channel (BL-197)");
-
-  const failedBackgroundOnly = createFixture({
-    connections: [{ channelId: "UC_B", connectedUserId: "uB" }],
-    activeChannelByUser,
-    now,
-    storedAttempt: { ...base, attemptedAt: new Date("2026-10-03T11:00:00Z"), outcome: "failed", error: "x" },
+test("BL-288: the scheduled sync skips a draft channel before anything is recorded or any credential is used", async () => {
+  const { services, calls } = createFixture({
+    connections: [
+      { channelId: DRAFT, connectedUserId: "uD" },
+      { channelId: "UC_A", connectedUserId: "uA" },
+    ],
+    activeChannelByUser: { uA: "UC_A", uD: DRAFT },
+    now: new Date("2026-10-03T06:01:00Z"),
   });
-  assert.equal(await failedBackgroundOnly.services.isAnyReachSyncDue({ sessionUserId: "uS" }), false, "a background channel's failed attempt throttles it");
+  const result = await services.syncScheduledReachReports();
+  assert.deepEqual(result.channels, [
+    { channelId: DRAFT, outcome: "skipped", reason: "draft" },
+    { channelId: "UC_A", outcome: "synced", types: ["channel_reach_basic_a1"], filesImported: 0 },
+  ]);
+  assert.deepEqual(userIds(calls), ["uA"]);
+  assert.equal(calls.attempts.some((a) => a.channelId === DRAFT), false);
+  assert.equal(await createFixture({ connections: [{ channelId: DRAFT, connectedUserId: "uD" }] }).services.isAnyScheduledSyncDue(), false);
 });
 
-// BL-197 (owner, Telegram 2026-10-18, msgs 2988/2989): after a failed attempt the status names the end of the 1-hour hold, not "on the
-// next dashboard open"; when a 6-hour hold from an earlier check ends later, that one is named.
-test("getReachStatus: a failed attempt at 12:00 shows the next automatic check at 13:00; a check at 10:00 (until 16:00) wins over it", async () => {
-  const failedAt = { attemptedAt: new Date("2026-10-03T12:00:00Z"), outcome: "failed" as const, error: "token revoked", filesListed: 0, filesImported: 0, failures: [] };
-  const onlyFailure = await createFixture({ storedAttempt: failedAt, now: new Date("2026-10-03T12:10:00Z") }).services.getReachStatus(SYNC);
-  assert.equal(onlyFailure.nextAutoCheckAt, "2026-10-03T13:00:00.000Z");
+test("BL-288: a channel served since the 06:00 slot is not due -- no credential, no Google call; one checked before it is", async () => {
+  const served = createFixture({
+    connections: [{ channelId: "UC_A", connectedUserId: "uA" }],
+    activeChannelByUser: { uA: "UC_A" },
+    storedAttempt: attemptAt("2026-10-03T06:02:00Z"),
+    newestReportDays: { before: "2026-09-30", overall: "2026-10-01" },
+    now: new Date("2026-10-03T12:00:00Z"),
+  });
+  assert.equal(await served.services.isAnyScheduledSyncDue(), false);
+  assert.deepEqual((await served.services.syncScheduledReachReports()).channels, [{ channelId: "UC_A", outcome: "skipped", reason: "not_due" }]);
+  assert.equal(served.calls.resolve + served.calls.listReports + served.calls.ensureJob, 0);
+  assert.equal(served.calls.attempts.length, 0);
 
-  const withCheck = await createFixture({
-    storedJob: { jobId: "job-1", jobCreatedAt: "2026-10-01T21:05:54Z", lastCheckedAt: new Date("2026-10-03T10:00:00Z") },
-    storedAttempt: failedAt,
-    now: new Date("2026-10-03T12:10:00Z"),
-  }).services.getReachStatus(SYNC);
-  assert.equal(withCheck.nextAutoCheckAt, "2026-10-03T16:00:00.000Z");
+  // The server was down at 06:00: the last attempt is from yesterday's retry, so the first tick at 20:00 catches up.
+  const missed = createFixture({
+    connections: [{ channelId: "UC_A", connectedUserId: "uA" }],
+    activeChannelByUser: { uA: "UC_A" },
+    storedAttempt: attemptAt("2026-10-02T18:00:30Z"),
+    now: new Date("2026-10-03T20:00:00Z"),
+  });
+  assert.equal(await missed.services.isAnyScheduledSyncDue(), true);
+  assert.equal((await missed.services.syncScheduledReachReports()).channels[0].outcome, "synced");
+  assert.deepEqual(userIds(missed.calls), ["uA"]);
+});
 
-  // Review of BL-197: once the hold is over (3 h later) it is not named; with no check it is "on the next open" (null) again.
-  const holdOver = await createFixture({ storedAttempt: failedAt, now: new Date("2026-10-03T15:00:00Z") }).services.getReachStatus(SYNC);
-  assert.equal(holdOver.nextAutoCheckAt, null);
+test("BL-288: the 18:00 retry runs only when the morning run brought no new report day", async () => {
+  const base = {
+    connections: [{ channelId: "UC_A", connectedUserId: "uA" }],
+    activeChannelByUser: { uA: "UC_A" },
+    storedAttempt: attemptAt("2026-10-03T06:01:00Z"),
+    now: new Date("2026-10-03T18:01:00Z"),
+  };
+  const noNewDay = createFixture({ ...base, newestReportDays: { before: "2026-10-01", overall: "2026-10-01" } });
+  assert.equal((await noNewDay.services.syncScheduledReachReports()).channels[0].outcome, "synced");
+  const newDay = createFixture({ ...base, newestReportDays: { before: "2026-10-01", overall: "2026-10-02" } });
+  assert.deepEqual((await newDay.services.syncScheduledReachReports()).channels, [{ channelId: "UC_A", outcome: "skipped", reason: "not_due" }]);
+  // Before 18:00 the retry is not due yet, whatever the days say.
+  const early = createFixture({ ...base, now: new Date("2026-10-03T17:59:00Z"), newestReportDays: { before: "2026-10-01", overall: "2026-10-01" } });
+  assert.equal(await early.services.isAnyScheduledSyncDue(), false);
+});
+
+test("BL-288: a channel with no connected user, or whose user selected another channel, is recorded as not synced; the rest sync", async () => {
+  const { services, calls } = createFixture({
+    connections: [
+      { channelId: "UC_GONE", connectedUserId: null },
+      { channelId: "UC_A", connectedUserId: "uA" },
+      { channelId: "UC_B", connectedUserId: "uB" },
+    ],
+    // uA switched to some other channel: uA's token is no longer UC_A's.
+    activeChannelByUser: { uA: "UC_OTHER", uB: "UC_B" },
+    now: new Date("2026-10-03T06:01:00Z"),
+  });
+  const result = await services.syncScheduledReachReports();
+  assert.deepEqual(result.channels[0], { channelId: "UC_GONE", outcome: "skipped", reason: "no_connected_user" });
+  assert.equal(result.channels[1].outcome, "failed");
+  assert.equal((result.channels[1] as { code?: string }).code, "CHANNEL_NOT_ACTIVE");
+  assert.equal(result.channels[2].outcome, "synced");
+  assert.deepEqual(userIds(calls), ["uB"]);
+  assert.match(calls.attempts.find((a) => a.channelId === "UC_GONE")?.error ?? "", /no Google account is connected/);
+  assert.match(calls.attempts.find((a) => a.channelId === "UC_A")?.error ?? "", /another channel selected/);
+});
+
+test("BL-288: the stored job is reused (no jobs.list) and, after a clean sync, only files newer than the newest seen are listed", async () => {
+  const { services, calls } = createFixture({
+    storedJob: { jobId: "job-1", jobCreatedAt: "2026-10-01T21:05:54Z" },
+    storedAttempt: attemptAt("2026-10-02T06:01:00Z", "ok"),
+    newestSeenCreateTime: "2026-10-02T09:15:00Z",
+  });
+  await services.syncReachReports(SYNC);
+  assert.equal(calls.ensureJob, 0);
+  assert.deepEqual(calls.listReportsArgs, [{ jobId: "job-1", createdAfter: "2026-10-02T09:15:00Z" }]);
+  // `lastCheckedAt` is still bumped (the status and the other computer read it).
+  assert.equal(calls.upsertJob.length, 1);
+});
+
+test("BL-288: no cursor while a failed file is still to be retried, after a stopped sync, or with no stored job", async () => {
+  const retriable = createFixture({
+    storedJob: { jobId: "job-1", jobCreatedAt: null },
+    storedAttempt: attemptAt("2026-10-02T06:01:00Z", "partial", [{ reportId: "r-old", error: "bad", attempts: 1, createTime: "2026-09-20T00:00:00Z", parseVersion: 2 }]),
+    newestSeenCreateTime: "2026-10-02T09:15:00Z",
+  });
+  await retriable.services.syncReachReports(SYNC);
+  assert.deepEqual(retriable.calls.listReportsArgs, [{ jobId: "job-1" }]);
+
+  // A failure row from before BL-288 (no parse count, no createTime): listed in full so the file is found again.
+  const legacy = createFixture({
+    storedJob: { jobId: "job-1", jobCreatedAt: null },
+    storedAttempt: attemptAt("2026-10-02T06:01:00Z", "partial", [{ reportId: "r-old", error: 'invalid likes value "-1"' }]),
+    newestSeenCreateTime: "2026-10-02T09:15:00Z",
+  });
+  await legacy.services.syncReachReports(SYNC);
+  assert.deepEqual(legacy.calls.listReportsArgs, [{ jobId: "job-1" }]);
+
+  const stopped = createFixture({ storedJob: { jobId: "job-1", jobCreatedAt: null }, storedAttempt: attemptAt("2026-10-02T06:01:00Z", "failed"), newestSeenCreateTime: "2026-10-02T09:15:00Z" });
+  await stopped.services.syncReachReports(SYNC);
+  assert.deepEqual(stopped.calls.listReportsArgs, [{ jobId: "job-1" }]);
+
+  // A "partial" row from the other computer carries no file list (BL-151 shares only the outcome): its failed files are unknown here.
+  const peerPartial = createFixture({ storedJob: { jobId: "job-1", jobCreatedAt: null }, storedAttempt: attemptAt("2026-10-02T06:01:00Z", "partial"), newestSeenCreateTime: "2026-10-02T09:15:00Z" });
+  await peerPartial.services.syncReachReports(SYNC);
+  assert.deepEqual(peerPartial.calls.listReportsArgs, [{ jobId: "job-1" }]);
+
+  const noJob = createFixture({ newestSeenCreateTime: "2026-10-02T09:15:00Z" });
+  await noJob.services.syncReachReports(SYNC);
+  assert.equal(noJob.calls.ensureJob, 1);
+  assert.deepEqual(noJob.calls.listReportsArgs, [{ jobId: "job-1" }]);
+});
+
+test("BL-288: a stored job that Google no longer has falls back to jobs.list / create and a full listing", async () => {
+  const { services, calls } = createFixture({
+    storedJob: { jobId: "job-gone", jobCreatedAt: null },
+    storedAttempt: attemptAt("2026-10-02T06:01:00Z", "ok"),
+    newestSeenCreateTime: "2026-10-02T09:15:00Z",
+    listReportsErrorForJob: { "job-gone": new DomainError({ code: "reporting_job_not_found", message: "gone" }) },
+  });
+  const result = await services.syncReachReports(SYNC);
+  assert.equal(result.skipped, false);
+  assert.equal(calls.ensureJob, 1);
+  assert.deepEqual(calls.listReportsArgs, [{ jobId: "job-gone", createdAfter: "2026-10-02T09:15:00Z" }, { jobId: "job-1" }]);
+  assert.equal((calls.upsertJob[0] as { jobId: string }).jobId, "job-1");
+});
+
+test("BL-288: another listing error of a stored job is not mistaken for a gone job (no create)", async () => {
+  const { services, calls } = createFixture({
+    storedJob: { jobId: "job-1", jobCreatedAt: null },
+    listReportsErrorForJob: { "job-1": new Error("network down") },
+  });
+  await assert.rejects(() => services.syncReachReports(SYNC), /network down/);
+  assert.equal(calls.ensureJob, 0);
+});
+
+// BL-288: a file that keeps failing to PARSE is downloaded at most MAX_FILE_PARSE_ATTEMPTS (3) times by the automatic sync; a download
+// error does not count; a sync by hand tries again; a later successful parse clears it.
+test("BL-288: a file failing to parse is counted, given up after 3 attempts, and no longer downloaded automatically", async () => {
+  const malformed = new DomainError({ code: "reporting_report_malformed", message: "bad row" });
+  const reports = [reportFile("r1", "2026-10-02T09:00:00Z", "2026-10-01")];
+  const auto = { ...SYNC, onlyIfDue: true };
+  const dueNow = new Date("2026-10-03T12:00:00Z");
+
+  // Attempt 1: no history.
+  const first = createFixture({ reports, files: { r1: malformed }, now: dueNow });
+  await first.services.syncReachReports(auto);
+  const after1 = first.calls.attempts.at(-1)!.failures;
+  assert.equal(after1.length, 1);
+  assert.equal(after1[0].attempts, 1);
+  assert.equal(after1[0].givenUp, undefined);
+
+  // Attempt 3 (two counted before): downloaded once more, then marked given up.
+  const third = createFixture({
+    reports,
+    files: { r1: malformed },
+    now: dueNow,
+    storedAttempt: attemptAt("2026-10-02T00:00:00Z", "partial", [{ reportId: "r1", error: "bad row", attempts: 2, createTime: "2026-10-02T09:00:00Z", parseVersion: 2 }]),
+  });
+  await third.services.syncReachReports(auto);
+  assert.equal(third.calls.downloaded.length, 1);
+  const after3 = third.calls.attempts.at(-1)!.failures;
+  assert.equal(after3[0].attempts, 3);
+  assert.equal(after3[0].givenUp, true);
+
+  // Attempt 4: not downloaded; still reported (the status shows it), and the sync is still "partial".
+  const fourth = createFixture({
+    reports,
+    files: { r1: malformed },
+    now: dueNow,
+    storedAttempt: attemptAt("2026-10-02T00:00:00Z", "partial", after3 as Array<Record<string, unknown>>),
+  });
+  const result4 = await fourth.services.syncReachReports(auto);
+  assert.equal(fourth.calls.downloaded.length, 0);
+  assert.equal(result4.skipped === false && result4.filesGivenUp, 1);
+  assert.equal(fourth.calls.attempts.at(-1)!.outcome, "partial");
+  assert.equal(fourth.calls.attempts.at(-1)!.failures[0].reportId, "r1");
+});
+
+test("BL-288: a download error does not count toward the limit; a sync by hand and a newer parser retry a given-up file; success clears it", async () => {
+  const reports = [reportFile("r1", "2026-10-02T09:00:00Z", "2026-10-01")];
+  const givenUp = [{ reportId: "r1", error: "bad row", attempts: 3, createTime: "2026-10-02T09:00:00Z", parseVersion: 2, givenUp: true }];
+  const now = new Date("2026-10-03T12:00:00Z");
+
+  const network = createFixture({
+    reports,
+    files: { r1: new Error("socket hang up") },
+    now,
+    storedAttempt: attemptAt("2026-10-02T00:00:00Z", "partial", [{ reportId: "r1", error: "bad row", attempts: 2, createTime: "2026-10-02T09:00:00Z", parseVersion: 2 }]),
+  });
+  await network.services.syncReachReports({ ...SYNC, onlyIfDue: true });
+  assert.equal(network.calls.attempts.at(-1)!.failures[0].attempts, 2);
+
+  // By hand (no onlyIfDue): downloaded again; this time it parses, so the failure is gone.
+  const manual = createFixture({ reports, files: { r1: csvFor("UC_X", ["2026-10-01,{c},vidA,10,0.1"]) }, now, storedAttempt: attemptAt("2026-10-02T00:00:00Z", "partial", givenUp) });
+  await manual.services.syncReachReports(SYNC);
+  assert.equal(manual.calls.downloaded.length, 1);
+  assert.deepEqual(manual.calls.attempts.at(-1)!.failures, []);
+  assert.equal(manual.calls.attempts.at(-1)!.outcome, "ok");
+
+  // Given up under an older parser version: the automatic sync tries it again.
+  const olderParser = createFixture({
+    reports,
+    files: { r1: csvFor("UC_X", ["2026-10-01,{c},vidA,10,0.1"]) },
+    now,
+    storedAttempt: attemptAt("2026-10-02T00:00:00Z", "partial", [{ ...givenUp[0], parseVersion: 1 }]),
+  });
+  await olderParser.services.syncReachReports({ ...SYNC, onlyIfDue: true });
+  assert.equal(olderParser.calls.downloaded.length, 1);
+});
+
+test("BL-288: a stopped sync keeps the previous attempt's per-file counts", async () => {
+  const counted = [{ reportId: "r1", error: "bad row", attempts: 3, createTime: "2026-10-02T09:00:00Z", parseVersion: 2, givenUp: true }];
+  const { services, calls } = createFixture({ ensureJobError: new Error("toggle off"), storedAttempt: attemptAt("2026-10-02T00:00:00Z", "partial", counted) });
+  await assert.rejects(() => services.syncReachReports(SYNC));
+  assert.equal(calls.attempts.at(-1)!.outcome, "failed");
+  assert.deepEqual(calls.attempts.at(-1)!.failures, counted);
+});
+
+// BL-288: the status names when the server's daily job next looks at Reach.
+test("getReachStatus: the next update follows the server schedule (06:00 UTC, the 18:00 retry, or now when a slot is unserved)", async () => {
+  const morning = attemptAt("2026-10-03T06:01:00Z");
+  const noNewDay = await createFixture({ storedAttempt: morning, newestReportDays: { before: "2026-10-01", overall: "2026-10-01" }, now: new Date("2026-10-03T10:00:00Z") }).services.getReachStatus(SYNC);
+  assert.equal(noNewDay.nextAutoCheckAt, "2026-10-03T18:00:00.000Z");
+  const newDay = await createFixture({ storedAttempt: morning, newestReportDays: { before: "2026-10-01", overall: "2026-10-02" }, now: new Date("2026-10-03T10:00:00Z") }).services.getReachStatus(SYNC);
+  assert.equal(newDay.nextAutoCheckAt, "2026-10-04T06:00:00.000Z");
+  const unserved = await createFixture({ storedAttempt: attemptAt("2026-10-02T06:01:00Z"), now: new Date("2026-10-03T10:00:00Z") }).services.getReachStatus(SYNC);
+  assert.equal(unserved.nextAutoCheckAt, "2026-10-03T10:00:00.000Z");
 });

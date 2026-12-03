@@ -20,8 +20,8 @@ export function createReachReportsApiAdapter(): ReachReportsDependencies["report
     async ensureJob({ credentials, reportTypeId, name }) {
       return ensureReportingJob(await createAuthorizedClient(credentials), { reportTypeId, name });
     },
-    async listReports({ credentials, jobId }) {
-      return listJobReports(await createAuthorizedClient(credentials), { jobId });
+    async listReports({ credentials, jobId, createdAfter }) {
+      return listJobReports(await createAuthorizedClient(credentials), { jobId, ...(createdAfter ? { createdAfter } : {}) });
     },
     async downloadAndParse({ credentials, downloadUrl }) {
       const client = await createAuthorizedClient(credentials);

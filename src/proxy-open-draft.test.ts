@@ -83,7 +83,6 @@ const REFUSED: Array<[string, "GET" | "POST"]> = [
   [`/api/channels/${REAL}/clip-reviews`, "POST"],
   ["/api/analytics/auto-collect-all", "POST"],
   ["/api/analytics/evening-collect", "POST"],
-  ["/api/reach/sync-all", "POST"],
   ["/api/publishing/refresh-stale", "POST"],
   ["/api/market-intelligence/discover", "POST"],
   ["/api/market-intelligence/music-chart", "GET"],

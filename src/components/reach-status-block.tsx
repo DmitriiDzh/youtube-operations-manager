@@ -12,7 +12,8 @@ export type ReachStatusData = {
     error: string | null;
     filesListed: number;
     filesImported: number;
-    failures: Array<{ reportId: string; error: string }>;
+    /** BL-288: `givenUp` -- failed to parse 3 times; the daily sync no longer downloads it. */
+    failures: Array<{ reportId: string; error: string; givenUp?: boolean }>;
   } | null;
   nextAutoCheckAt: string | null;
   importedFiles: number;
@@ -121,6 +122,7 @@ export function ReachStatusBlock({ status }: { status: ReachStatusData }) {
             {lastAttempt.failures.map((f) => (
               <li key={f.reportId} className="break-words text-amber-400">
                 <span className="font-mono">{f.reportId}</span> &mdash; {f.error}
+                {f.givenUp && <span className="text-zinc-500"> ({t("reach.status.givenUp")})</span>}
               </li>
             ))}
           </ul>

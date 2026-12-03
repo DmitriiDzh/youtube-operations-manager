@@ -223,6 +223,13 @@ export function ReachPanel({ channelId, periodDays, view }: { channelId: string;
         </button>
       </div>
 
+      {/* BL-288: the server updates these reports once a day by itself -- one quiet line says when, so nobody waits for a load. */}
+      {status && (
+        <p className="-mt-2 mb-3 text-xs text-zinc-500" title={t("reach.freshness.hint")}>
+          {status.lastAttempt ? t("reach.freshness.updated", { date: formatDisplayDateTime(status.lastAttempt.at) }) : t("reach.freshness.never")}
+          {status.nextAutoCheckAt && <> · {t("reach.freshness.next", { date: formatDisplayDateTime(status.nextAutoCheckAt) })}</>}
+        </p>
+      )}
       {error && <p className="mb-2 text-sm text-red-400">{error}</p>}
       {notice && <p className="mb-2 text-xs text-emerald-400">{notice}</p>}
 

@@ -8676,6 +8676,49 @@ export type StoredReportingFile = {
   importedAt: Date;
 };
 
+/**
+ * BL-288: the newest Google `createTime` among the files already in the ledger of one channel and report type (imported or
+ * superseded), compared as instants (Google's RFC 3339 strings may differ in their fraction digits); null when none. The sync's
+ * `createdAfter` cursor.
+ */
+export async function getNewestReportingFileCreateTime(channelId: string, reportTypeId: string, database: AppDb = db): Promise<string | null> {
+  const rows = await database
+    .select({ createTime: reportingReportFiles.createTime })
+    .from(reportingReportFiles)
+    .where(and(eq(reportingReportFiles.channelId, channelId), eq(reportingReportFiles.reportTypeId, reportTypeId)));
+  let newest: { iso: string; ms: number } | null = null;
+  for (const { createTime } of rows) {
+    const ms = Date.parse(createTime);
+    if (!Number.isNaN(ms) && (newest === null || ms > newest.ms)) newest = { iso: createTime, ms };
+  }
+  return newest?.iso ?? null;
+}
+
+/**
+ * BL-288: the newest report day (the UTC date of a file's `startTime`, i.e. its Pacific reporting day) of one channel and report
+ * type: among the files that were in the ledger before `splitAt`, and among all of them. The 18:00 retry runs when the second is not
+ * newer than the first.
+ */
+export async function getNewestReportingDays(
+  channelId: string,
+  reportTypeId: string,
+  splitAt: Date,
+  database: AppDb = db
+): Promise<{ before: string | null; overall: string | null }> {
+  const rows = await database
+    .select({ startTime: reportingReportFiles.startTime, importedAt: reportingReportFiles.importedAt })
+    .from(reportingReportFiles)
+    .where(and(eq(reportingReportFiles.channelId, channelId), eq(reportingReportFiles.reportTypeId, reportTypeId)));
+  let before: string | null = null;
+  let overall: string | null = null;
+  for (const row of rows) {
+    const day = row.startTime.slice(0, 10);
+    if (overall === null || day > overall) overall = day;
+    if (row.importedAt.getTime() < splitAt.getTime() && (before === null || day > before)) before = day;
+  }
+  return { before, overall };
+}
+
 /** Newest period first; `limit` bounds the payload (Google keeps ~60 daily files). */
 export async function listReportingReportFiles(
   channelId: string,

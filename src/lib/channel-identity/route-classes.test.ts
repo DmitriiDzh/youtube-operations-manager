@@ -186,7 +186,6 @@ test("AC-DC-22: the refusal while a draft is open covers reads and writes of the
     `/api/channels/${REAL}`,
     `/api/channels/%55C${REAL.slice(2)}/storyboards`,
     "/api/analytics/auto-collect-all",
-    "/api/reach/sync-all",
     "/api/publishing/refresh-stale",
     "/api/market-intelligence/discover",
     "/api/market-intelligence/channels/UCx/fetch-public-snapshot",

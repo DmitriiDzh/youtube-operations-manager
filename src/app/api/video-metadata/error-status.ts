@@ -54,6 +54,7 @@ const DOMAIN_ERROR_STATUS = {
   wikipedia_unavailable: 502,
   reporting_reads_disabled: 503,
   reporting_report_malformed: 502,
+  reporting_job_not_found: 502,
   reporting_download_rejected: 502,
   analytics_data_current: 409,
   content_format_unavailable: 409,

@@ -20,7 +20,21 @@ const TONE: Record<StepStatus["state"], string> = {
   failed: "text-amber-400",
 };
 
-export function LoadingOverlay({ title, steps, onDismiss }: { title: string; steps: ReadonlyArray<{ key: string; label: string; status: StepStatus }>; onDismiss: () => void }) {
+/**
+ * BL-288: `background` -- work the server does on its own schedule (e.g. the daily Reach reports). Shown under the steps as a quiet,
+ * non-blocking note, so it is clear nothing waits for it; it never keeps the window open.
+ */
+export function LoadingOverlay({
+  title,
+  steps,
+  background,
+  onDismiss,
+}: {
+  title: string;
+  steps: ReadonlyArray<{ key: string; label: string; status: StepStatus }>;
+  background?: { title: string; items: ReadonlyArray<{ key: string; label: string }> };
+  onDismiss: () => void;
+}) {
   const t = useT();
   const [canDismiss, setCanDismiss] = useState(false);
   useEffect(() => {
@@ -47,6 +61,21 @@ export function LoadingOverlay({ title, steps, onDismiss }: { title: string; ste
             </li>
           ))}
         </ul>
+        {background && background.items.length > 0 && (
+          <div className="mt-4 border-t border-zinc-800 pt-3">
+            <div className="text-xs text-zinc-500">{background.title}</div>
+            <ul className="mt-1.5 space-y-1">
+              {background.items.map((item) => (
+                <li key={item.key} className="flex items-start gap-2 text-xs text-zinc-400">
+                  <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center text-zinc-500" aria-hidden>
+                    ↻
+                  </span>
+                  <span>{item.label}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {canDismiss && (
           <button type="button" onClick={onDismiss} className="mt-4 text-xs text-zinc-400 underline hover:text-zinc-200">
             {t("startup.continueInBackground")}
