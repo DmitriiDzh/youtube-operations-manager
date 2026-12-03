@@ -9,7 +9,8 @@ import { getDraftChannelRow, listDraftChannelRows, type DraftChannelRow } from "
 export type ActiveDraftChannel = { draftId: string; title: string };
 
 function isActiveRow(row: DraftChannelRow | null): row is DraftChannelRow {
-  return row !== null && row.deletedAt === null && row.boundChannelId === null;
+  // Review fix 7: a malformed id in the table (an older projection, a hand edit) is never an active draft.
+  return row !== null && isDraftChannelId(row.id) && row.deletedAt === null && row.boundChannelId === null;
 }
 
 /** One active draft (well-formed id, in this computer's registry, neither deleted nor bound), or null. */
