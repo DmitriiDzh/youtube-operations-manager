@@ -262,8 +262,11 @@ import { isReportVCode, isStrictSCode, VIDEO_CODE_PATTERN } from "@/lib/shared-v
 // owner_review_changes_checking. Additive. (BL-282 on its own branch takes no Factory bump.)
 // BL-287 stage 2 (ADR 0079 §9, DRAFT_CHANNEL_PLAN.md §3.7): 1.59.0 -- factory_list_channels entries gain bound (true for a YouTube
 // channel); the owner's active draft channels follow with bound: false and their workspace. Stage 3b (same unreleased version): the
-// storyboard tools, factory_review_changes_check and factory_wait accept an active draft id; every other tool answers a draft in any
-// …channelId argument with CHANNEL_NOT_BOUND before it runs. Additive.
+// storyboard tools, factory_review_changes_check and factory_wait accept an active draft id. Stage 4 (same unreleased version): also
+// factory_plan_* (not plan_move), factory_gemini_*, factory_speech_*, factory_music/sfx_create_job, factory_voice_*, factory_media
+// session and job tools, factory_jobs_list, factory_video_create/list/get_cost, factory_publishing_plan_get/list/save and
+// factory_publishing_template_get (every paid gate unchanged); an open tool naming a deleted or unknown draft answers CHANNEL_NOT_ACTIVE.
+// Every other tool answers a draft in any …channelId argument with CHANNEL_NOT_BOUND before it runs. Additive.
 export const FACTORY_API_VERSION = "1.59.0";
 
 /** The complete, explicit allowlist of tools. A new name must be added here deliberately, with its test. */

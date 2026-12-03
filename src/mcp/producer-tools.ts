@@ -120,7 +120,9 @@
 // 1.42.0 (BL-287 stage 2, ADR 0079 §9, DRAFT_CHANNEL_PLAN.md §3.7): draft channels -- producer_list_channels entries gain bound (true
 // for a YouTube channel); the owner's active draft channels follow with bound: false. A draft id is accepted only by
 // agent_get_channel_workspace (run under the draft's agent user, which never has credentials) and, since stage 3b (same unreleased
-// version), producer_image_review_*, producer_review_changes_check and producer_wait; every other tool answers CHANNEL_NOT_BOUND
+// version), producer_image_review_*, producer_review_changes_check and producer_wait, since stage 4 producer_clip_review_*,
+// producer_publishing_plan_get / _list, producer_week_template_get / _propose and agent_list/get_generation_plan(s); every other tool
+// (producer_publishing_plan_move_slot included) answers CHANNEL_NOT_BOUND
 // before it runs; an unknown, deleted or bound draft id is CHANNEL_NOT_ACTIVE on those tools. Additive.
 export const PRODUCER_API_VERSION = "1.42.0";
 

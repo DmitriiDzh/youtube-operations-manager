@@ -29,7 +29,7 @@
 - **Read/Write:** сам guardrail не пишет в YouTube; используется исключительно перед write-вызовами.
 - **Важные ограничения безопасности:** несовпадение → `WRITE_CHANNEL_MISMATCH`; невозможность определить активный канал → `WRITE_CHANNEL_UNRESOLVED`; отсутствие `expectedChannelId` → `WRITE_CHANNEL_REQUIRED`. **`channel-sync` (Phase 2) этот guardrail не использует — синхронизация read-only и не нуждается в проверке канала записи** (см. `docs/ARCHITECTURE.md` §4.3).
 
-### 2.9bx Черновые каналы (BL-287, ADR 0079 Proposed, `docs/roadmap/plans/DRAFT_CHANNEL_PLAN.md`) — **этапы 1–3b IMPLEMENTED на ветке `feature/bl-287-draft-channel`**
+### 2.9bx Черновые каналы (BL-287, ADR 0079 Proposed, `docs/roadmap/plans/DRAFT_CHANNEL_PLAN.md`) — **этапы 1–4 IMPLEMENTED на ветке `feature/bl-287-draft-channel`**
 
 - **Что:** идея канала до создания канала на YouTube; id `ytmdraft-<22 base64url>`, никогда не `UC…`.
 - **Файлы:** `src/lib/channel-identity/` (`isDraftChannelId`, `assertBoundChannel` → `CHANNEL_NOT_BOUND`, `route-classes.ts`,
@@ -64,8 +64,17 @@
   черновике всегда включена (`package-reviews` `gateOf`, переключатель заблокирован, `package_review_required_for_draft`). MCP: открыты
   `producer_image_review_*`, `producer_review_changes_check`, `producer_wait`, `factory_storyboard_*`, `factory_review_changes_check`,
   `factory_wait` и копии `agent_*` у работника.
-- **Ещё нет:** редактор редакционного профиля черновика (маршрут `ai-localization/profile` — папка YouTube), прочее производство (4),
-  удаление (6), привязка (7).
+- **Этап 4 (производство):** через то же `isChannelAvailableHere` — порты clip-reviews, generation-plans, gemini-media,
+  elevenlabs-speech, video-projects, video-costs, publishing-plans, ретранслятор media-jobs, маршруты media-generation и запуск GPU-сессии
+  фабрики; `channel-workspaces.getWorkspace` для неактивного чернового id отвечает «не настроено» (голоса, музыкальная библиотека,
+  сборка недели, выходы заданий); семейства `clip_reviews`, `publishing_plans` перечисляют черновики; открыты все draft-папки маршрутов;
+  YouTube-сторона переноса слота (`composition/publishing-plan-moves.ts`) отвечает `CHANNEL_NOT_BOUND`. MCP: инструменты планов, Gemini,
+  речи, голосов, GPU-сессий и заданий, номеров и затрат видео, плана и шаблона недели (Фабрика, копии работника, Продюсер), открытый
+  инструмент с удалённым/неизвестным черновиком — `CHANNEL_NOT_ACTIVE` (`draft-tools.assertOpenToolDraftActive`). Тики автозагрузки,
+  plan-schedule и трансляций явно пропускают черновой id; корень Inbox считается и по папкам активных черновиков
+  (`reviewNotifyWorkspaceRoot`). Web UI: «Контент» для черновика — только «План».
+- **Ещё нет:** редактор редакционного профиля черновика (маршрут `ai-localization/profile` — папка YouTube рядом с ИИ-переводом; до
+  привязки его никто не читает), исследование и «оценка ниши» (5), удаление (6), привязка (7).
 
 ### 2.15 Configuration / local state — **IMPLEMENTED**
 

@@ -2571,7 +2571,7 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
 - **Re-evaluate / trigger:** when the quota history shows the same channel collected by two computers within one boundary period, or when a second computer runs the server around the clock; options then: a per-channel claim in the shared folder, or one designated collecting computer.
 - **Gate(s):** none. **Status:** open.
 
-## RISK-166 — Draft channels: a second channel identity and a two-computer re-key at bind — OPEN (stages 1–3b built on the branch, bind not built), 2026-12-03
+## RISK-166 — Draft channels: a second channel identity and a two-computer re-key at bind — OPEN (stages 1–4 built on the branch, bind not built), 2026-12-03
 
 - **Affected components (planned):** `src/lib/channel-identity/`, `draft_channels` registry and sync family,
   `channel-access` (`open_draft_id` overlay), `write-context.assertWriteChannel`, every session-credential route, the six
@@ -2618,7 +2618,25 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
   channel are refused; the gateway counters stay unchanged). **Residual:** (1) `video_edit_audit_events` now holds draft-keyed audit
   rows (the owner's review decisions): reclassified `draft` (history, kept under the old id at bind); (2) the scan's orientation memo
   (`app_settings` key) holds the draft id like any channel's -- the bind spike must list it; (3) the Inbox root is still derived from
-  the connected channels' folders only (a computer with drafts and no connected channel writes no Inbox file).
+  the connected channels' folders only (a computer with drafts and no connected channel writes no Inbox file) -- fixed in stage 4.
+- **Stage 4 (built on the branch, 2026-12-03):** the remaining production surfaces open for a draft -- the "connected here" ports of
+  clip-reviews, generation-plans, gemini-media, elevenlabs-speech, video-projects, video-costs, publishing-plans, the media-jobs relay,
+  the media-generation routes and the factory's GPU session start, all through `isChannelAvailableHere`; `channel-workspaces.getWorkspace`
+  answers "not configured" for any draft id that is not active (voices, music library, weekly build and job outputs find a channel's
+  files only through it); the `clip_reviews` and `publishing_plans` families enumerate drafts; every `draft` route folder is open; on MCP
+  the plan, Gemini, speech, voice, GPU session / job, video number / cost and weekly plan tools (Factory, worker copies, Producer), each
+  answering `CHANNEL_NOT_ACTIVE` for a deleted or unknown draft before it runs. Paid paths keep every gate (a refused draft never reaches
+  a provider: tested for the paid voice design). A plan move's YouTube side refuses a draft before any read. The auto-upload tick, the
+  plan-schedule pass and the live-streams tick skip a draft id explicitly; analytics / reach / evening / BL-284 collection, auto-upload,
+  cross-posting and vidIQ are blind to drafts by their enumerators or argument rules (tested). The Inbox root counts the active drafts'
+  folders. Tests: `src/lib/draft-channels/production-surfaces.test.ts`, `ticks.production.test.ts`, `inbox.production.test.ts`,
+  `src/mcp/draft-channels-production.test.ts`. **Residual:** (1) the editorial profile still has no editor for a draft (its editor is
+  in the YouTube-only `ai-localization` folder, next to AI translation; nothing a draft produces reads it before bind); (2) the media,
+  Gemini and ElevenLabs body-channel routes still accept the stored real channel as well as the open draft (`assertActiveChannel` as in
+  stage 3a, residual 1) -- the Media panels send the active (draft) id; (3) the global D families (`generation_plans`, `media_jobs`,
+  `media_sessions`, `video_reservations`, `video_costs`) carry draft entries with no extra filter -- the bind stage must re-key them
+  (plan §5.2); no two-store test for `clip_reviews` / `video_reservations` with a draft (the per-channel runner is the one tested for
+  packages in 3b).
 - **Gate(s):** none for YouTube writes (a draft never writes; bind writes nothing to YouTube). **Re-evaluate:** at each
   stage's review; when a new channel-scoped table, family or review surface lands (it must be classified); before the
   first real bind.

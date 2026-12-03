@@ -2216,7 +2216,7 @@ Both are operator-only and require a NextAuth session. The mutating methods are 
   a Google token. An unknown, malformed, deleted or bound draft is `DRAFT_CHANNEL_NOT_FOUND` (404). `DELETE /api/agent-tokens` revokes as
   for a channel. A draft token verifies only while its draft is active on the computer verifying it.
 
-#### Draft channels for agents (BL-287 stages 2 and 3b; Agent API 4.34.0, Producer API 1.42.0, Factory API 1.59.0; additive)
+#### Draft channels for agents (BL-287 stages 2, 3b and 4; Agent API 4.34.0, Producer API 1.42.0, Factory API 1.59.0; additive)
 
 - A draft channel is a channel idea with no YouTube channel (`ytmdraft-` + 22 base64url characters, never `UC…`). Nothing is ever read
   from or written to YouTube for it.
@@ -2234,8 +2234,31 @@ Both are operator-only and require a NextAuth session. The mutating methods are 
     3b also `producer_image_review_submit` / `_list` / `_get` / `_withdraw`, `producer_review_changes_check`, `producer_wait`;
   - Factory: since stage 3b `factory_storyboard_create` / `_update` / `_get` / `_list` / `_submit` / `_reply` / `_attach_render`,
     `factory_review_changes_check`, `factory_wait` (`factory_list_channels` takes no channel).
-  Stage 4 opens the remaining production tools (clip reviews, plans and music, Gemini / ElevenLabs / media jobs, voices, video numbers,
-  costs, the weekly plan as a draft). The input and output shapes of every tool are unchanged; only which channel ids they accept.
+  Since stage 4 also (the remaining production tools; same paid gates as for a channel -- the owner's switch, the key, the per-job /
+  day / month limits and the factory limits; no new spend path):
+  - Factory: `factory_plan_create` / `_import` / `_update` / `_close` / `_get` / `_list` / `_todo` / `_report` / `_run_stage` / `_rerun` /
+    `_clone_group` / `_request_recheck` / `_withdraw_recheck` (not `factory_plan_move`), `factory_gemini_create_job` / `_get_job` /
+    `_get_status`, `factory_speech_create_job` / `_get_job` / `_get_status`, `factory_music_create_job`, `factory_sfx_create_job`,
+    `factory_voice_list` / `_design` / `_pick` / `_update`, `factory_media_start_session` / `_get_session` / `_stop_session` /
+    `_create_job` / `_get_job` / `_cancel_job`, `factory_jobs_list`, `factory_video_create` / `_list` / `_get_cost`,
+    `factory_publishing_plan_get` / `_list` / `_save`, `factory_publishing_template_get`;
+  - channel worker: the `agent_*` copies of those it has (`agent_plan_*`, `agent_gemini_*`, `agent_speech_*`, `agent_voice_list`,
+    `agent_factory_*` sessions and jobs, `agent_jobs_list`, `agent_video_create` / `_list` / `_get_cost`, `agent_publishing_plan_get` /
+    `_list` / `_save`, `agent_publishing_template_get`) and `agent_list_generation_plans` / `agent_get_generation_plan`;
+  - Producer: `producer_clip_review_submit` / `_list` / `_get` / `_withdraw`, `producer_publishing_plan_get` / `_list`,
+    `producer_week_template_get` / `_propose`, and the per-channel `agent_list_generation_plans` / `agent_get_generation_plan`.
+  Still closed for a draft: `factory_plan_move`, `factory_publishing_coverage` / `agent_publishing_coverage`, `factory_release_recode` /
+  `_folder_rename`, `factory_media_test_runtime`, `producer_publishing_plan_move_slot`, the older owner-approved
+  `agent_request_media_session` / `agent_create_media_job` path, and every upload, queue, metadata, thumbnail, captions, playlist,
+  calendar, live, channel translation / branding and vidIQ tool. On the Factory and Producer endpoints an open tool naming a deleted,
+  bound or unknown draft answers `CHANNEL_NOT_ACTIVE` before it runs. The input and output shapes of every tool are unchanged; only
+  which channel ids they accept.
+- **Production on a draft (stage 4).** Video numbers (`factory_video_create`) are reserved for the draft like for a channel (`V1`, …;
+  the factory makes the `MMDD Vn` folder in the draft's workspace); outputs of Gemini / ElevenLabs / GPU jobs and voice previews go to
+  the draft's `99 Data Exchange/From YTM/`; costs, clip reviews, generation plans (music) and the weekly plan / week template work as
+  for a channel and sync to the other computer. A draft's weekly plan and week template are drafts only: nothing is ever dated on
+  YouTube for them (no upload exists; a move's YouTube side answers `CHANNEL_NOT_BOUND`); the owner decides them in the Web UI
+  (Контент → План, the only Content tab shown for a draft).
 - **Reviews on a draft (stage 3b).** An open tool takes an **active** draft of this computer (an unknown, deleted or bound draft id: the
   module's own "not connected here" answer -- `CHANNEL_NOT_ACTIVE` for image review, `storyboard_channel_unavailable` for storyboards).
   A draft's release package is the same manifest in its workspace (`04 Videos/<MM Month>/<MMDD Vn>/Vn_release.json`, `channelId` = the

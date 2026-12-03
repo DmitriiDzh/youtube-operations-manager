@@ -1,6 +1,6 @@
 # Draft channels («черновой канал») — plan (BL-287)
 
-Status: **PROPOSED; stages 1–2, 3a and 3b built on branch `feature/bl-287-draft-channel` (§7.1–§7.4), not merged.** ADR 0079 (Proposed).
+Status: **PROPOSED; stages 1–2, 3a, 3b and 4 built on branch `feature/bl-287-draft-channel` (§7.1–§7.5), not merged.** ADR 0079 (Proposed).
 Backlog BL-287.
 Acceptance criteria: §8 (AC-DC-01..54), written from the requirement before any code (`AGENTS.md` §L).
 
@@ -412,7 +412,7 @@ S ≤ 1 day, M 1–2 days, L 3–4 days, XL 5+ days of agent work.
 | 1 | **Foundation — built on the branch (§7.1).** `channel-identity` module; `draft_channels` table (schema 132) + sync family; create / rename / list drafts in Settings → Каналы; `assertWriteChannel` draft check first; the route guard in `src/proxy.ts`; inventory tests (tables from a migrated schema, families, API folders, session-credential routes, writers). The build report moved to stage 7; the workspace/synced-folder file-format spike moved to stage 7 (it decides the bind) | L | AC-DC-01..05, 10, 40; AC-DC-11..21 for HTTP routes and the writers' guard; the route half of AC-DC-22 |
 | 2 | **Agents and workspace — built on the branch (§7.2).** Draft workspace over an existing folder; `listChannels` with `bound` (Agent: `channel_list`, see §7.2 correction); Producer wrapper with sentinel user; draft worker token issue/verify; a default-deny draft gate on all three MCP endpoints (moved here from stage 4: opening a draft to agents without it would leave YouTube tools answering with the wrong error, or reading); API versions Factory 1.59 / Producer 1.42 / Agent 4.34 | L | AC-DC-06..09, 21 (MCP), 23..26 |
 | 3 | **Owner draft view + first reviews.** `open_draft_id` overlay (ADR 0004 amendment); header; YouTube tabs hidden; per-channel families enumerate drafts; owner package review, image review, storyboards on a draft on both computers (spike first: package checks with no language baseline and no publishing settings, §2.1a); draft-aware connected-channel ports; editorial profile FK rebuild | XL | AC-DC-22, 27..31, 41..42, 54 |
-| 4 | **Remaining production surfaces.** Clip reviews, generation plans / music, Gemini / ElevenLabs jobs, voices, video numbers, costs, week template / weekly plan drafts — each opened in the stage-2 draft gate's lists; every negative criterion of §4.2 for CLI and the ticks (stage 1 covers HTTP and the writers' guard, stage 2 the three MCP endpoints) | L | AC-DC-11..21 (all entry points), 32 |
+| 4 | **Remaining production surfaces — built on the branch (§7.5).** Clip reviews, generation plans / music, Gemini / ElevenLabs jobs, voices, video numbers, costs, week template / weekly plan drafts — each opened in the stage-2 draft gate's lists; every negative criterion of §4.2 for CLI and the ticks (stage 1 covers HTTP and the writers' guard, stage 2 the three MCP endpoints) | L | AC-DC-11..21 (all entry points), 32 |
 | 5 | **Research link + «оценка ниши»** | M | AC-DC-33..36 |
 | 6 | **Delete a draft** (dry run, tombstone, peer delete, no resurrection) | M | AC-DC-37..39 |
 | 7 | **Bind** (spike first: every workspace / synced-folder file format that names a channel id; then the peer build report in the `draft_channels` family, preconditions, dry run, backup, rebind record, per-computer journalled re-key, tombstone, token reissue, alias for peer rows, snapshot import guard) | XL | AC-DC-43..53 |
@@ -584,6 +584,57 @@ AC-DC-22; **3b** = the three reviews on a draft and the agent tools that feed th
 - **Still missing before the feature is worth merging for Respawn:** stage 4 (clip reviews, generation plans / music, Gemini /
   ElevenLabs / media jobs, voices, video numbers, costs) -- without it the factory cannot render or number a draft's videos through YTM;
   the editorial profile editor; delete (6) and bind (7).
+
+### 7.5 Stage 4 as built (2026-12-03, branch `feature/bl-287-draft-channel`)
+
+Built as 4a (production surfaces, their tools, sync, the Inbox root, the Content «План» for a draft) and 4b (the ticks and CLI).
+
+- **Ports.** The "connected here" port of clip-reviews, generation-plans, gemini-media, elevenlabs-speech, video-projects, video-costs
+  (service and backfill), publishing-plans, the media-jobs relay, the media-generation routes and the factory's GPU session start goes
+  through `draft-channels.isChannelAvailableHere`. `factory_media_test_runtime` still books only a connected channel. Every paid gate
+  (the owner's switch, the key, per-job / day / month limits, the factory limits) is untouched: a draft only becomes an accepted id.
+- **A draft's folder only while it is active.** `channel-workspaces.getWorkspace` answers "not configured" for a draft-looking id that is
+  not active here, even with its row stored -- voices, the music library, the weekly build and job outputs (which find a channel only
+  through its folder) refuse a deleted draft before anything is written or paid.
+- **Sync.** `clip_reviews` and `publishing_plans` enumerate the active drafts (all six §5.2 D families now do). The global D families
+  (`generation_plans`, `media_jobs`, `media_sessions`, `video_reservations`, `video_costs`) never filtered by channel: draft entries
+  travel as they are (bind re-keys them, stage 7).
+- **Routes.** Every `draft` folder is open (`clip-reviews`, `music-library`, `publishing-plans`, `video-costs`, `video-projects`, `voices`,
+  `weekly-build` added); each route checks `assertActiveChannel` itself (pinned). The weekly plan's move port refuses a draft with
+  `CHANNEL_NOT_BOUND` before its precheck reads anything (owner TG 5373: plan and template without YouTube dates). The plans summary
+  (Media badge) counts the open draft.
+- **Agent tools** (`src/mcp/draft-tools.ts`): Factory `factory_plan_*` (not `plan_move`), `factory_gemini_*`, `factory_speech_*`,
+  `factory_music_create_job`, `factory_sfx_create_job`, `factory_voice_*`, `factory_media_start/get/stop_session`,
+  `factory_media_create/get/cancel_job`, `factory_jobs_list`, `factory_video_create/list/get_cost`, `factory_publishing_plan_get/list/save`,
+  `factory_publishing_template_get`; the worker's `agent_*` copies of those it has plus `agent_list/get_generation_plan(s)`; Producer
+  `producer_clip_review_*`, `producer_publishing_plan_get/list`, `producer_week_template_get/propose` and the per-channel
+  `agent_list/get_generation_plan(s)`. New: on the Factory and Producer-only endpoints an open tool naming a deleted, bound or unknown
+  draft answers `CHANNEL_NOT_ACTIVE` before its handler (`assertOpenToolDraftActive`) -- some modules find a channel only through its
+  folder. Kept closed: `factory_plan_move`, the calendar coverage, release recode / folder rename, the runtime test,
+  `producer_publishing_plan_move_slot`, the older owner-approved `agent_request_media_session` path, every YouTube and vidIQ tool.
+- **Ticks and CLI (4b).** The auto-upload tick, the plan-schedule pass and the live-streams tick skip a draft id explicitly (defence in
+  depth: their sources never hold one). Analytics / reach / evening / BL-284 collection walk `channel-fanout.listChannelConnections`
+  (`channels` rows only), auto-upload `autoUploadChannels`, cross-posting needs a `channels` row to connect an account, vidIQ refuses a
+  non-`UC…` channel argument before sending; the CLI's only channel loop (the G1 probe) is `listChannelConnections` and its writes go
+  through `assertWriteChannel`. Each is tested.
+- **Inbox root (3b risk).** `review-notify` derives the workspace root from the connected channels' **and** the active drafts' folders, so
+  a computer with only a draft writes the owner's decisions into `00 YT Producer/Inbox`.
+- **Owner's UI.** For a draft, Content shows only «План» (the weekly plan and the week template, with a «без дат на YouTube» note);
+  «Видео», «Трансляции», the uploads / packages lines and the tab badges are neither shown nor read (they read YouTube). Texts en + ru.
+- **Editorial profile (decision).** Left without an editor for a draft: its editor is `channels/<id>/ai-localization/profile`, a
+  YouTube-only folder next to AI translation of titles and descriptions (Change Sets), and nothing a draft produces reads the profile
+  before bind (agents see it inside `agent_get_channel_context`, YouTube data). It syncs (3b), so a profile set after bind is the same
+  document. A draft-safe editor can come with the bind stage if the owner wants one earlier.
+- **Versions.** Unchanged (Agent 4.34.0, Producer 1.42.0, Factory 1.59.0, unreleased on this branch): no tool shape changed; the version
+  comments and `interfaces.md` list what stage 4 opens. Schema unchanged (133).
+- **Plan corrections.** (1) The Content section is no longer hidden for a draft (3a hid it): its «План» tab is where the owner decides
+  the week template and the plan (owner TG 5373). (2) Release recode (ADR 0071 S codes) stays closed for drafts: it lives in publishing
+  next to the upload records; new numbers (`factory_video_create`, V and S codes) are open. (3) The live-streams, auto-upload and
+  plan-schedule ticks gained explicit draft skips (the plan expected "skip by construction" only).
+- **Tests.** `src/lib/draft-channels/production-surfaces.test.ts` (modules on the real wiring: folder, numbers, costs, plans, clips,
+  weekly plan + YouTube move refusal, voices' paid design), `ticks.production.test.ts`, `inbox.production.test.ts`,
+  `src/mcp/draft-channels-production.test.ts` (exact open lists, closed tools, deleted / unknown drafts, deps reached, worker pin).
+- **Not in stage 4:** the research link and «оценка ниши» (5), delete (6), bind (7).
 
 ## 8. Acceptance criteria (AC-DC)
 

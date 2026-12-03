@@ -177,7 +177,10 @@ export const GRANTED_PERMISSIONS: readonly PermissionClass[] = ["READ", "DRAFT",
 // 4.34.0 (BL-287 stage 2, ADR 0079 §9, DRAFT_CHANNEL_PLAN.md §3.7): draft channels -- a channel token may be issued for an active draft
 // channel (id ytmdraft-…; no Google identity, its session never has credentials); in a draft session channel_list returns the draft
 // { channelId, title, bound: false, workspace } and only agent_get_capabilities, agent_get_channel_workspace, channel_list and the
-// logical path reads run (stage 3b, same unreleased version: also agent_storyboard_*, agent_review_changes_check, agent_wait) -- every
+// logical path reads run (stage 3b, same unreleased version: also agent_storyboard_*, agent_review_changes_check, agent_wait; stage 4:
+// also agent_plan_* (generation plans), agent_list/get_generation_plan(s), agent_gemini_*, agent_speech_*, agent_voice_list,
+// agent_factory_* sessions and jobs, agent_jobs_list, agent_video_create/list/get_cost, agent_publishing_plan_get/list/save and
+// agent_publishing_template_get -- the same paid gates as for a channel) -- every
 // other tool answers CHANNEL_NOT_BOUND before it runs, and so does any tool naming a draft in a …channelId argument. channel_list
 // entries of synced channels gain bound: true. Additive.
 export const AGENT_API_VERSION = "4.34.0";

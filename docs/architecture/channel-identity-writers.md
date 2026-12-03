@@ -151,3 +151,22 @@ stage 1 built).
 - **MCP opening follows the module.** Each tool opened in `src/mcp/draft-tools.ts` reaches only a local module (no Google client) that
   already takes a draft through the rule above; the worker copies keep their channel pin (another draft or a real channel:
   `CHANNEL_NOT_ACTIVE`).
+
+## BL-287 — draft channels, stage 4 (ADR 0079, Proposed)
+
+- **One rule, every production port.** The "connected here" port of each production module (clip-reviews, generation-plans,
+  gemini-media, elevenlabs-speech, video-projects, video-costs, publishing-plans, the media-jobs relay, the media-generation routes, the
+  factory's GPU session start) is `draft-channels.isChannelAvailableHere(id, isConnected)`; the runtime test keeps booking only a
+  connected channel. No module got a copy of the rule.
+- **A draft's folder only while it is active.** `channel-workspaces.getWorkspace` answers `{ configured: false }` for a draft-looking id
+  that is not an active draft here, even with its row still stored -- the modules that find a channel only through its folder (voices,
+  music library, weekly build, job outputs) refuse a deleted draft before anything is written or paid.
+- **MCP.** `src/mcp/draft-tools.ts` lists the stage-4 tools; `assertOpenToolDraftActive` (Factory and Producer-only wrappers) refuses an
+  open tool naming a deleted, bound or unknown draft with `CHANNEL_NOT_ACTIVE` before its handler. The worker needs no such check (its
+  token verifies only while the draft is active; its tools are pinned to its own channel).
+- **YouTube side.** The weekly plan's move port (`composition/publishing-plan-moves.ts`) asserts `assertBoundChannel` before its
+  precheck and write. The auto-upload tick, the plan-schedule pass and the live-streams tick skip a draft id (`looksLikeDraftChannelId`)
+  -- defence in depth over enumerators that never hold one (`channel-fanout.listChannelConnections`, `autoUploadChannels`, cross-posting's
+  `channels` row check, vidIQ's `UC…` argument rule).
+- **Inbox root.** `composition/review-notify.reviewNotifyWorkspaceRoot` derives the root from the connected channels' and the active
+  drafts' folders together.

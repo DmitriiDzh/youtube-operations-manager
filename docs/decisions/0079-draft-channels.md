@@ -1,6 +1,6 @@
 # 0079. Draft channels: a synthetic `ytmdraft-…` id outside `channels`, fail-closed for YouTube, bound once to a new empty channel
 
-Status: Proposed (BL-287 stage 0, 2026-12-03; stages 1–2 built on the branch, plan §7.1–§7.2). Becomes Accepted when the owner
+Status: Proposed (BL-287 stage 0, 2026-12-03; stages 1–4 built on the branch, plan §7.1–§7.5). Becomes Accepted when the owner
 approves the merge of `feature/bl-287-draft-channel` into `dev`.
 
 **Date:** 2026-12-03.
@@ -70,6 +70,10 @@ a live connected Google identity. A draft has none of these.
    package is checked without the two YouTube channel settings it cannot have -- language baseline and captions switch (the scan is
    told `draft: true`, nothing is faked); every other check is unchanged. The always-on review is enforced in package-reviews' one
    gate function and the switch refuses for a draft.
+   **As built (stage 4):** the same helper in every remaining production port (clip reviews, generation plans, Gemini, ElevenLabs,
+   video numbers and costs, weekly plan, the media relay and routes, the factory's GPU session start); a draft's workspace exists only
+   while the draft is active (`channel-workspaces.getWorkspace`); the open MCP tools refuse a deleted or unknown draft
+   (`CHANNEL_NOT_ACTIVE`); the plan's YouTube move refuses a draft; the auto-upload, plan-schedule and live ticks skip a draft id.
 9. **Agent interface, additive** (next minor of each at merge time; at `e7672dc9`: Factory 1.59.0, Producer 1.42.0, Agent
    4.34.0) — `listChannels` gains `bound`; production
    tools accept a draft id; YouTube tools answer `CHANNEL_NOT_BOUND`; a tombstoned id answers `CHANNEL_REBOUND`.
