@@ -1,0 +1,73 @@
+# 0079. Draft channels: a synthetic `ytmdraft-…` id outside `channels`, fail-closed for YouTube, bound once to a new empty channel
+
+Status: Proposed (BL-287 stage 0, 2026-12-03; nothing implemented). Becomes Accepted when the owner approves the merge of
+`feature/bl-287-draft-channel` into `dev`.
+
+**Date:** 2026-12-03.
+- **Requirement:** the owner, Telegram 2026-12-03, msgs 5363 (request), 5368 (purpose), 5369/5370 (defaults, «да, начинай»);
+  first users relayed by the coordinator from the Producer (owner TG 2914).
+- **Plan:** `docs/roadmap/plans/DRAFT_CHANNEL_PLAN.md`, acceptance AC-DC-01..52. Backlog BL-287.
+- **Builds on / amends:** ADR 0004 (active-channel read scoping — amended by §4 below), ADR 0005 (write gateway, unchanged),
+  ADR 0001 (additive schema — one table rebuild, §5), ADR 0040 / 0071 (video numbers, the recode's journal-and-alias pattern
+  reused for bind), ADR 0010 (persistent channel connections, unchanged), Phase 13 decision D1 (no derived metrics from
+  competitor API data — limits the niche summary).
+
+## Context
+
+The owner wants to try a channel idea before a YouTube channel exists: the factory and Producer make pilot videos, he
+reviews them on the usual review tabs, a research topic shows similar channels, and then he either binds the work to a new
+YouTube channel or deletes it. Today a channel id is the YouTube `UC…` id everywhere; the Web UI's active channel is the
+Google session (a channel switch is a sign-in as that channel's identity); nine per-channel sync families enumerate the
+`channels` table; eight tables carry a foreign key to `channels(id)`; agent tokens and the Producer's per-channel calls need
+a live connected Google identity. A draft has none of these.
+
+## Decision
+
+1. **Identity.** A draft's id is `ytmdraft-<22 base64url>`, never starting with `UC`, valid as an agent-token channel id and
+   a sync document key. A new shared module `src/lib/channel-identity/` owns `isDraftChannelId`, `newDraftChannelId`,
+   `assertBoundChannel` (`CHANNEL_NOT_BOUND`) and the tombstone lookup (`CHANNEL_REBOUND { channelId }`).
+2. **Registry, not `channels`.** Drafts live in a new `draft_channels` table and their own `draft_channels` sync family
+   (list, research-topic link, deletion and rebind tombstones, a per-device build report). A draft is never inserted into
+   `channels`, so every YouTube loop over `channels` / connected channels cannot see it. Where a draft belongs (six
+   per-channel families, the agents' `listChannels`, review alerts) one helper adds drafts explicitly.
+3. **Fail closed for YouTube.** `assertWriteChannel` calls `assertBoundChannel` first, before its live identity read (extends
+   the one guard, `AGENTS.md` §G). The YouTube-side cores and every route whose credentials come from the Web UI session call
+   it too, enforced by an inventory test classifying every table, sync family and session-credential route. Agents on a
+   draft run under a sentinel user id that has no `users` row, so a credential lookup fails even if a check were missed.
+   **Drafts never write to YouTube**; no new writer is created (`docs/WRITE_AUTHORIZATIONS.md`, Proposed row).
+4. **Owner's draft view — amends ADR 0004.** The active channel becomes `users.open_draft_id ?? users.selected_channel_id`.
+   The overlay is set only by the owner's explicit «Открыть черновик» and cleared by any channel switch; the existing
+   `mine` write-backs to `selected_channel_id` are unchanged. While a draft is open the layout does not call
+   `/api/youtube/channel-info`, YouTube tabs are not shown, and session-credential routes refuse.
+5. **Schema.** Additive: `draft_channels`, `users.open_draft_id`. One non-additive change: `channel_editorial_profiles` is
+   rebuilt without its `channels(id)` foreign key so a draft can hold an editorial profile (backup first, rows verified).
+   The other seven FK tables are YouTube-only and stay as they are.
+6. **Bind** (owner Web UI only): target connected and its live `mine` identity is the target; target empty (no uploaded
+   video on YouTube, no YTM production data beyond connect-time defaults, no other draft bound to it); both computers
+   reported within 10 minutes on the same build; dry run → backup → confirmation → a synced rebind record → each computer
+   re-keys its own rows and documents under a journal, idempotently and resumably → read-back → audit. The old id is a
+   tombstone; peers' not-yet-re-keyed rows are read through an alias; draft tokens are revoked and reissued as channel
+   tokens. The bind makes no YouTube write and schedules nothing.
+7. **Delete**: dry run, confirmation, tombstone synced; each computer deletes its own draft rows and documents; snapshot
+   import and sync never resurrect them; workspace files stay.
+8. **Agent interface, additive:** Factory 1.59.0, Producer 1.42.0, Agent 4.34.0 — `listChannels` gains `bound`; production
+   tools accept a draft id; YouTube tools answer `CHANNEL_NOT_BOUND`; a tombstoned id answers `CHANNEL_REBOUND`.
+
+## Alternatives rejected
+
+- **(A) Synthetic id with an unbounded re-key** (find-and-replace the id wherever it appears): no closed list of places, so
+  a missed table or file loses data silently. Rejected for the inventory-closed re-key of §6.
+- **(B) An internal channel key with a nullable YouTube id:** hundreds of call sites and every sync family change at once;
+  far larger blast radius for the same result.
+- **(C′) A placeholder row in `channels`** for the draft (would make the FKs and the nine families work): every consumer of
+  `channels` (20 files call `listStoredChannels`) would see a channel with no YouTube behind it; `uploads_playlist_id` would
+  need a fake value. Rejected: fail-open by default.
+- **Draft in `selected_channel_id`** with the `mine` write-backs paused: changes two safety-relevant write-backs and makes
+  "active" depend on which page loaded last. Rejected for the overlay.
+
+## Consequences
+
+- One more identity concept (draft vs bound) that every new channel-scoped table, family or route must classify — the
+  inventory test makes forgetting fail the build.
+- Bind is a multi-step local operation on two computers; risk recorded as RISK-166.
+- «Оценка ниши» shows raw observations and the Producer's words, not computed growth of other channels (Phase 13 D1).

@@ -2570,3 +2570,22 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
 - **Same computer, residual (review of a8ec3c94):** the pass deadline (2 h) abandons a hung pass and `shouldStop` stops it between channels, but not inside the channel that was in flight. If one Analytics request hangs over 2 h and then returns, that one channel can be collected again by the next pass before the old one finishes it. A per-video stop check in `collectMetrics` would close it; not done (needs a >2 h hang that later returns).
 - **Re-evaluate / trigger:** when the quota history shows the same channel collected by two computers within one boundary period, or when a second computer runs the server around the clock; options then: a per-channel claim in the shared folder, or one designated collecting computer.
 - **Gate(s):** none. **Status:** open.
+
+## RISK-166 — Draft channels: a second channel identity and a two-computer re-key at bind — OPEN (proposed design, nothing built), 2026-12-03
+
+- **Affected components (planned):** `src/lib/channel-identity/`, `draft_channels` registry and sync family,
+  `channel-access` (`open_draft_id` overlay), `write-context.assertWriteChannel`, every session-credential route, the six
+  per-channel families a draft uses — BL-287, ADR 0079, `docs/roadmap/plans/DRAFT_CHANNEL_PLAN.md`.
+- **Risk (wrong-channel read):** with a draft open the Web UI session is still a real Google user. Any route that takes its
+  credentials from the session (40 route files by a first grep; stage 1 measures exactly) would read the real channel and could show its data under the
+  draft. Mitigated by design (route guard + inventory test by credential source, layout does not call channel-info,
+  YouTube tabs hidden; AC-DC-22), not yet built.
+- **Risk (data loss at bind):** bind re-keys local rows, Automerge documents and files on two computers. A table, family or
+  file format left out of the inventory keeps its rows under the old id; a crash mid-way leaves a partial state; an older
+  snapshot import or an older-build peer can bring old-id rows back. Mitigated by design: closed inventory test, backup,
+  dry run, journal and resume, idempotent rebind record, tombstones applied inside sync and import, same-build precondition,
+  read-time alias for peer rows (ADR 0071 pattern; RISK-155 shows the alias is read-time only).
+- **Risk (schema):** `channel_editorial_profiles` must be rebuilt without its `channels(id)` foreign key (non-additive).
+- **Gate(s):** none for YouTube writes (a draft never writes; bind writes nothing to YouTube). **Re-evaluate:** at each
+  stage's review; when a new channel-scoped table, family or review surface lands (it must be classified); before the
+  first real bind.
