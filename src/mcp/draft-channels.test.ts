@@ -97,7 +97,7 @@ test("AC-DC-21 negatives: in a draft session every tool not open for drafts answ
   const reached: string[] = [];
   await inSession(DRAFT, DRAFT_USER, reached, async (tools) => {
     const closed = Object.keys(tools).filter((name) => !DRAFT_OPEN_AGENT_TOOLS.includes(name));
-    assert.ok(closed.includes("apply") && closed.includes("playlist_create") && closed.includes("channel_sync") && closed.includes("agent_plan_create"), "the YouTube writes, the sync and the factory copies are among them");
+    assert.ok(closed.includes("apply") && closed.includes("playlist_create") && closed.includes("channel_sync") && closed.includes("agent_publishing_coverage") && closed.includes("agent_live_map_sources"), "the YouTube writes, the sync and the closed factory copies are among them");
     for (const name of closed) {
       const result = await tools[name].handler({ channelId: DRAFT, expectedChannelId: DRAFT, videoId: "v1", playlistId: "p1", title: "T" });
       assert.equal(errorCode(result), "CHANNEL_NOT_BOUND", name);
@@ -116,7 +116,10 @@ test("AC-DC-24 negatives: a draft session cannot read another draft's or a real 
   });
   await inSession("UC_DRAFT_TEST_REAL", "user-real", [], async (tools) => {
     assert.equal(errorCode(await tools.agent_get_channel_workspace.handler({ channelId: DRAFT })), "CHANNEL_NOT_ACTIVE");
-    assert.equal(errorCode(await tools.agent_plan_create.handler({ channelId: DRAFT })), "CHANNEL_NOT_BOUND");
+    // Stage 4 opens the plan copies for drafts: the worker's channel pin answers first (its own channel only); a closed tool still
+    // answers CHANNEL_NOT_BOUND.
+    assert.equal(errorCode(await tools.agent_plan_list.handler({ channelId: DRAFT })), "CHANNEL_NOT_ACTIVE");
+    assert.equal(errorCode(await tools.agent_publishing_coverage.handler({ channelId: DRAFT })), "CHANNEL_NOT_BOUND");
   });
 });
 

@@ -269,12 +269,13 @@ test("AC-DC-54 / §2.1a: a draft package with no other problem waits for the own
 
 // -- The production sync families a draft's reviews use -------------------------------------------------------------------------------
 
-test("the four review families a draft uses enumerate the active drafts; the three YouTube-only per-channel families and stage 4's do not", async () => {
+// Stage 4 (DRAFT_CHANNEL_PLAN.md §7.5) adds clip_reviews and publishing_plans: all six per-channel D families of §5.2 now enumerate drafts.
+test("the six per-channel families a draft uses (§5.2 D) enumerate the active drafts; the three YouTube-only ones do not", async () => {
   const src = (family: string) => readFile(path.join(process.cwd(), "src", "lib", "sync-gateway", `${family}-sync`, "index.ts"), "utf8");
-  for (const family of ["package-reviews", "image-reviews", "storyboards", "editorial-profile"]) {
+  for (const family of ["package-reviews", "image-reviews", "storyboards", "editorial-profile", "clip-reviews", "publishing-plans"]) {
     assert.match(await src(family), /listChannelIds: async \(\) => withActiveDraftIds\(/, family);
   }
-  for (const family of ["change-drafts", "channel-language-settings", "channel-publishing-settings", "clip-reviews", "publishing-plans"]) {
+  for (const family of ["change-drafts", "channel-language-settings", "channel-publishing-settings"]) {
     assert.doesNotMatch(await src(family), /withActiveDraftIds|draft-channels/, family);
   }
 });

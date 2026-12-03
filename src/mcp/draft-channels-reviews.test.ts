@@ -46,17 +46,16 @@ function recordingTree(reached: string[], prefix: string): unknown {
 
 // -- The open lists, exactly (default deny stays deliberate) ---------------------------------------------------------------------
 
-test("stage 3b opens exactly these tools for a draft; the Producer's per-channel tools stay the workspace read only", () => {
+// Stage 4 (DRAFT_CHANNEL_PLAN.md §7.5) opens the remaining production tools; the exact lists are pinned in draft-channels-production.test.ts.
+// Here: every tool 3b opened is still open (a superset), and the YouTube and vidIQ tools are still closed.
+test("stage 3b's review tools stay open for a draft; the YouTube and vidIQ tools stay closed", () => {
   const storyboard = ["create", "update", "get", "list", "submit", "reply", "attach_render"];
-  assert.deepEqual([...DRAFT_OPEN_PRODUCER_CHANNEL_TOOLS], ["agent_get_channel_workspace"]);
-  assert.deepEqual([...DRAFT_OPEN_PRODUCER_ONLY_TOOLS].sort(), ["producer_image_review_get", "producer_image_review_list", "producer_image_review_submit", "producer_image_review_withdraw", "producer_review_changes_check", "producer_wait"]);
-  assert.deepEqual([...DRAFT_OPEN_FACTORY_TOOLS].sort(), [...storyboard.map((t) => `factory_storyboard_${t}`), "factory_review_changes_check", "factory_wait"].sort());
-  assert.deepEqual(
-    [...DRAFT_OPEN_AGENT_TOOLS].sort(),
-    ["agent_get_capabilities", "agent_get_channel_workspace", "channel_list", "agent_list_logical_paths", "agent_get_logical_path", ...storyboard.map((t) => `agent_storyboard_${t}`), "agent_review_changes_check", "agent_wait"].sort()
-  );
-  // Never opened in 3b: anything that reaches YouTube or spends money (stage 4 opens the media and Gemini jobs).
-  for (const name of ["producer_upload_queue_add", "producer_video_thumbnail_replace", "producer_video_captions_add", "producer_video_metadata_update", "producer_vidiq_call", "factory_media_create_job", "factory_gemini_create_job", "factory_video_create", "agent_factory_create_job", "agent_gemini_create_job", "agent_video_create"]) {
+  const includesAll = (list: readonly string[], names: string[]) => names.every((name) => list.includes(name));
+  assert.ok(includesAll(DRAFT_OPEN_PRODUCER_CHANNEL_TOOLS, ["agent_get_channel_workspace"]));
+  assert.ok(includesAll(DRAFT_OPEN_PRODUCER_ONLY_TOOLS, ["producer_image_review_get", "producer_image_review_list", "producer_image_review_submit", "producer_image_review_withdraw", "producer_review_changes_check", "producer_wait"]));
+  assert.ok(includesAll(DRAFT_OPEN_FACTORY_TOOLS, [...storyboard.map((t) => `factory_storyboard_${t}`), "factory_review_changes_check", "factory_wait"]));
+  assert.ok(includesAll(DRAFT_OPEN_AGENT_TOOLS, ["agent_get_capabilities", "agent_get_channel_workspace", "channel_list", "agent_list_logical_paths", "agent_get_logical_path", ...storyboard.map((t) => `agent_storyboard_${t}`), "agent_review_changes_check", "agent_wait"]));
+  for (const name of ["producer_upload_queue_add", "producer_video_thumbnail_replace", "producer_video_captions_add", "producer_video_metadata_update", "producer_vidiq_call"]) {
     assert.equal([...DRAFT_OPEN_PRODUCER_ONLY_TOOLS, ...DRAFT_OPEN_FACTORY_TOOLS, ...DRAFT_OPEN_AGENT_TOOLS].includes(name), false, name);
   }
 });
@@ -109,6 +108,7 @@ function factory(reached: string[]) {
 }
 
 test("Factory: the open storyboard and changes-check tools reach only their own deps for a draft", async () => {
+  await seedDrafts(); // stage 4: an open Factory tool runs only for a draft active here (assertOpenToolDraftActive)
   const reached: string[] = [];
   const tools = factory(reached);
   const result = await tools.factory_storyboard_list.handler({ channelId: DRAFT });

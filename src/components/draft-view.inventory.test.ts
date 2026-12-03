@@ -28,8 +28,9 @@ test("AC-DC-22: fetchChannel reads the open draft first and returns before /api/
 
 test("AC-DC-22: the YouTube-only sections are hidden for a draft and answer «не привязан» by URL", () => {
   const tabs = layout.match(/const YOUTUBE_ONLY_TABS[^;]*;/)?.[0] ?? "";
-  for (const tab of ["home", "content", "analytics", "languages", "batches", "decisions"]) assert.ok(tabs.includes(`"${tab}"`), tab);
-  for (const tab of ["media", "servers", "research", "settings", "merge"]) assert.ok(!tabs.includes(`"${tab}"`), tab);
+  for (const tab of ["home", "analytics", "languages", "batches", "decisions"]) assert.ok(tabs.includes(`"${tab}"`), tab);
+  // Stage 4 (DRAFT_CHANNEL_PLAN.md §7.5; owner TG 5373): Content is shown for a draft, with «План» only (below).
+  for (const tab of ["media", "servers", "research", "settings", "merge", "content"]) assert.ok(!tabs.includes(`"${tab}"`), tab);
   assert.match(layout, /NAV_ITEMS\.filter\(\(item\) => !draftOpen \|\| !YOUTUBE_ONLY_TABS\.has\(item\.value\)\)/);
   assert.match(layout, /draftOpen && tab !== null && YOUTUBE_ONLY_TABS\.has\(tab\) \? <DraftNotBound/);
 });
@@ -44,4 +45,15 @@ test("AC-DC-27 (owner TG 5373): the header marks a draft and offers «Закры
   assert.match(shell, /props\.channel\?\.draft && \(/);
   assert.match(shell, /t\("shell\.draft\.badge"\)/);
   assert.match(shell, /props\.onCloseDraft && <CloseDraftButton/);
+});
+
+test("stage 4 (owner TG 5373): Content shows a draft only «План» -- no videos list, live streams, uploads / packages lines or badges' reads", () => {
+  const content = read("src/app/(app)/content/layout.tsx");
+  assert.match(content, /const draft = channel\?\.draft === true;/);
+  assert.match(content, /useContentTabBadges\(draft \? null : /);
+  assert.match(content, /const tabs = draft \? CONTENT_TABS\.filter\(\(item\) => item\.value === "week-plan"\) : CONTENT_TABS;/);
+  assert.match(content, /if \(draftElsewhere\) router\.replace\("\/content\/week-plan"\);/);
+  assert.match(content, /\{!draft && \(\s*<div className=\{tab === "videos"/);
+  assert.match(content, /\{!draft && \(\s*<div className=\{tab === "streams"/);
+  assert.match(content, /\{draft \? \(\s*<p[^>]*>\s*\{t\("weekPlan\.draftNote"\)\}/);
 });

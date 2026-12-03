@@ -64,14 +64,16 @@ test("negatives of the guard: the draft prefix in any case, padded, malformed or
   assert.deepEqual(bad, { refuse: true, status: 400, code: "invalid_request", channelId: null });
 });
 
-// Stage 1 pinned this list empty; stage 3b (DRAFT_CHANNEL_PLAN.md §7.4) opens exactly the owner's three reviews, the storyboard setting
-// and the editorial profile's conflict routes -- the requirement changed with the stage, not the guard.
-test("stage 3b opens exactly the review folders; a draft id is still refused on every other draft folder, an unclassified or empty one", () => {
-  assert.deepEqual([...DRAFT_OPEN_CHANNEL_ROUTES].sort(), ["editorial-profile", "image-reviews", "package-reviews", "storyboard-settings", "storyboards"]);
-  for (const folder of ["package-reviews", "image-reviews", "storyboards", "storyboard-settings", "editorial-profile"]) {
+// Stage 1 pinned this list empty; stage 3b (DRAFT_CHANNEL_PLAN.md §7.4) opened the owner's three reviews, the storyboard setting and the
+// editorial profile's conflict routes; stage 4 (§7.5) opens every remaining `draft` folder -- the requirement changed with the stage
+// (plan §4.1: these are the production surfaces a draft uses), not the guard.
+test("stage 4 opens exactly every draft folder; a draft id is still refused on every youtube_only folder, an unclassified or empty one", () => {
+  const draftFolders = ["clip-reviews", "editorial-profile", "image-reviews", "music-library", "package-reviews", "publishing-plans", "storyboard-settings", "storyboards", "video-costs", "video-projects", "voices", "weekly-build"];
+  assert.deepEqual([...DRAFT_OPEN_CHANNEL_ROUTES].sort(), draftFolders);
+  for (const folder of draftFolders) {
     assert.deepEqual(draftChannelRouteDecision(`/api/channels/${DRAFT}/${folder}`), { refuse: false }, folder);
   }
-  for (const folder of ["clip-reviews", "music-library", "publishing-plans", "video-costs", "video-projects", "voices", "weekly-build", "not-a-real-folder", ""]) {
+  for (const folder of ["publishing", "publishing-settings", "videos", "analytics", "live-stream", "change-sets", "worker-actions", "not-a-real-folder", ""]) {
     assert.equal(refusedNotBound(`/api/channels/${DRAFT}/${folder}`), true, folder);
   }
   assert.equal(refusedNotBound(`/api/channels/${DRAFT}`), true);
@@ -83,7 +85,7 @@ test("stage 3b: every route file in an open draft folder checks the active chann
     for (const file of await routeFiles(path.join(API, "channels", "[channelId]", folder))) {
       const text = await readFile(file, "utf8");
       // Either the route checks it inline, or it takes its handlers from the folder's `handlers.ts`, which checks it in `guarded`.
-      const handlersImport = /from\s+["']((?:\.\.?\/)+(?:[a-z-]+\/)?handlers)["']/.exec(text);
+      const handlersImport = /from\s+["']((?:\.\.?\/)+(?:[a-z-]+\/)?(?:handlers|shared))["']/.exec(text);
       if (/assertActiveChannel\(/.test(text)) continue;
       if (handlersImport) {
         const handlers = await readFile(path.resolve(path.dirname(file), `${handlersImport[1]}.ts`), "utf8");
