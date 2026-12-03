@@ -1,4 +1,5 @@
 import type { ProgressReporter } from "@/lib/operation-progress";
+import { assertBoundChannel } from "@/lib/channel-identity";
 import { YOUTUBE_READ_SCOPE } from "@/lib/auth";
 import type { ChannelAccessService } from "@/lib/channel-access";
 import {
@@ -202,6 +203,8 @@ export function createChannelSyncServices(deps: ServiceDependencies) {
   return {
     async syncChannel(input: unknown, options: { progress?: ProgressReporter } = {}): Promise<SyncChannelResult> {
       const parsedInput = parseWithSchema(syncChannelInputSchema, input, "sync channel input");
+      // BL-287 review fix 3 (ADR 0079 §3): a draft channel has no YouTube channel -- refused before any credential is resolved.
+      assertBoundChannel(parsedInput.channelId);
       const progress = options.progress;
 
       try {

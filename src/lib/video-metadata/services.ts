@@ -1,4 +1,5 @@
 import { YOUTUBE_READ_SCOPE, YOUTUBE_WRITE_SCOPE } from "@/lib/auth";
+import { assertBoundChannel } from "@/lib/channel-identity";
 import { pickWritableSnippetFields } from "@/lib/youtube-write-gateway";
 import {
   DomainError,
@@ -204,6 +205,8 @@ export function createVideoMetadataServices(deps: ServiceDependencies) {
   return {
     async listVideos(input: unknown) {
       const parsedInput = parseWithSchema(listVideosInputSchema, input, "list videos input");
+      // BL-287 review fix 3 (ADR 0079 §3): a draft channel has no YouTube channel -- refused before any credential is resolved.
+      assertBoundChannel(parsedInput.channelId);
 
       try {
         const credentials = await deps.authResolver.resolve({

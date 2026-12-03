@@ -59,6 +59,19 @@ export function isDraftAgentUserId(userId: unknown): boolean {
 }
 
 /**
+ * BL-287 review fix 3: a draft agent user never gets a YouTube client (the read gateway's credential constructors call this before reading
+ * any token) -- `CHANNEL_NOT_BOUND`, the same answer as for the draft id itself. Any other user id passes unchanged.
+ */
+export function assertNotDraftAgentUser(userId: string | null | undefined): void {
+  if (!isDraftAgentUserId(userId)) return;
+  throw new DomainError({
+    code: "CHANNEL_NOT_BOUND",
+    message: "This is a draft channel's agent session with no YouTube channel yet: nothing can be read from or written to YouTube for it.",
+    details: { userId },
+  });
+}
+
+/**
  * The first draft-looking channel id among a tool call's top-level arguments whose name ends in `channelId` (any case: `channelId`,
  * `toChannelId`, `watchlistChannelId`, …), or null. Used by the agent endpoints' draft gates: a tool not open for drafts is refused
  * whatever field names the draft.

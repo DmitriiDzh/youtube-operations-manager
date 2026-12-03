@@ -8,6 +8,7 @@ import {
   saveUserOAuthTokens,
 } from "../db";
 import { DomainError } from "../video-metadata/contracts";
+import { assertBoundChannel, assertNotDraftAgentUser } from "@/lib/channel-identity";
 import { wrapYoutubeClientForQuotaClassification } from "./error-classification";
 
 /**
@@ -58,6 +59,8 @@ export async function createYoutubeClient(
 }
 
 export async function getAuthenticatedYoutube(userId: string) {
+  // BL-287 review fix 3 (ADR 0079 §3): a draft channel's agent user never gets a client.
+  assertNotDraftAgentUser(userId);
   const user = await getUserOAuthTokens(userId);
 
   if (!user?.accessToken) throw new Error("User not authenticated");
@@ -106,6 +109,7 @@ export async function listVideosByChannel(args: {
   channelId: string;
   maxResults?: number;
 }) {
+  assertBoundChannel(args.channelId);
   const uploadsPlaylistRes = await args.youtube.channels.list({
     part: ["contentDetails"],
     id: [args.channelId],
@@ -176,6 +180,7 @@ export async function getChannelForSync(
   youtube: youtube_v3.Youtube,
   channelId?: string
 ): Promise<ChannelForSync | null> {
+  assertBoundChannel(channelId);
   const res = await youtube.channels.list(
     channelId
       ? { part: ["snippet", "contentDetails"], id: [channelId] }
@@ -239,6 +244,7 @@ export async function getPublicChannelSnapshot(
   youtube: youtube_v3.Youtube,
   channelId: string
 ): Promise<PublicChannelSnapshot | null> {
+  assertBoundChannel(channelId);
   const res = await youtube.channels.list({
     part: ["snippet", "statistics", "contentDetails"],
     id: [channelId],
@@ -277,6 +283,7 @@ export type PublicChannelStats = {
  * placeholder 0. A channel YouTube does not return (deleted, terminated) is simply absent from the result.
  */
 export async function getPublicChannelStats(youtube: youtube_v3.Youtube, channelIds: string[]): Promise<PublicChannelStats[]> {
+  for (const channelId of channelIds) assertBoundChannel(channelId);
   const results: PublicChannelStats[] = [];
   for (const batch of chunk([...new Set(channelIds)], YOUTUBE_VIDEOS_LIST_BATCH_SIZE)) {
     const res = await youtube.channels.list({ part: ["snippet", "statistics"], id: batch, maxResults: batch.length });
@@ -837,6 +844,7 @@ export type ChannelLocalizationsContext = {
 };
 
 export async function getChannelLocalizationsContext(youtube: youtube_v3.Youtube, channelId: string): Promise<ChannelLocalizationsContext | null> {
+  assertBoundChannel(channelId);
   const res = await youtube.channels.list({ part: ["snippet", "brandingSettings", "localizations"], id: [channelId] });
   const item = res.data.items?.[0];
   if (!item?.id) return null;
@@ -867,6 +875,7 @@ export type ChannelBrandingContext = {
 };
 
 export async function getChannelBrandingContext(youtube: youtube_v3.Youtube, channelId: string): Promise<ChannelBrandingContext | null> {
+  assertBoundChannel(channelId);
   const res = await youtube.channels.list({ part: ["snippet", "brandingSettings", "localizations"], id: [channelId] });
   const item = res.data.items?.[0];
   if (!item?.id) return null;
