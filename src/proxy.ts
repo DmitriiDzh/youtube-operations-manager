@@ -5,7 +5,7 @@ import { assertDeviceAvailableForMutation, assertNoOperationLock, waitForExportL
 import { OperationLockError } from "@/lib/operation-lock";
 import { RecoveryModeError } from "@/lib/device-mutation-gate";
 import { recordActivity } from "@/lib/idle-shutdown";
-import { isRemoteRequest } from "@/lib/loopback-guard";
+import { isRemoteRequest, remoteHttpsOrigin } from "@/lib/loopback-guard";
 
 // Next.js 16 renamed `middleware.ts` to `proxy.ts` (functionally identical) --
 // node_modules/next/dist/docs/01-app/03-api-reference/03-file-conventions/proxy.md. Proxy
@@ -83,8 +83,8 @@ function isExemptReadOnlyPath(pathname: string): boolean {
 
 // BL-251 (docs/roadmap/plans/REMOTE_ACCESS_PLAN.md, ADR 0067): what a request from the owner's other devices (through
 // `tailscale serve`) may reach. Checked FIRST, before every exemption below. Mac-only: every agent endpoint, the device
-// handoff / sync, moving cloud keys, agent tokens, Google sign-in and cloud connection (their callbacks are localhost), the
-// remote-access settings themselves and the operation lock.
+// handoff / sync, moving cloud keys, agent tokens, disconnecting the cloud connection, the remote-access settings themselves and
+// the operation lock. Google sign-in and connecting the cloud are reachable since BL-285 (REMOTE_GOOGLE_OAUTH_PATHS below).
 const REMOTE_BLOCKED_PREFIXES = [
   "/api/mcp",
   "/api/device-handoff",
@@ -95,8 +95,6 @@ const REMOTE_BLOCKED_PREFIXES = [
   "/api/producer-agent-token",
   "/api/cloud-connection",
   "/api/operation-lock",
-  "/api/auth/signin/google",
-  "/api/auth/callback/google",
   // security review M2: this computer's paths, the hub's relay secret, the RunPod credentials and disconnecting a channel are the
   // owner's on the Mac too. The Gemini, ElevenLabs, Hugging Face and GitHub keys are entered from his other devices too since owner
   // TG 5161 (2026-11-29, ADR 0067 amendment 3) -- still behind the password session, the pinned login and a same-origin request.
@@ -119,6 +117,17 @@ const REMOTE_BLOCKED_PREFIXES = [
 // блокировки (HTTP 403)»). Only GET, only with a current phone session; every action on these routes stays Mac-only.
 const REMOTE_STATUS_READS = new Set(["/api/operation-lock", "/api/device-sync/status", "/api/device-sync/divergence",
   "/api/cloud-connection/status"]);
+
+// BL-285 (owner TG 5342, ADR 0067 amendment 4): Google sign-in (connect a channel, renew its grant) and connecting the Google
+// Cloud from the owner's other devices. Only on the HTTPS Tailscale name (Google returns the browser there) and only with a CURRENT
+// password session -- a Google sign-in must never be a way in without the password (`/api/auth/*` otherwise passes without one).
+// Disconnecting the cloud stays Mac-only (the `/api/cloud-connection` prefix above).
+const REMOTE_GOOGLE_OAUTH_PATHS = ["/api/auth/signin/google", "/api/auth/callback/google", "/api/cloud-connection/start",
+  "/api/cloud-connection/callback"];
+
+function isRemoteGoogleOAuthPath(pathname: string): boolean {
+  return REMOTE_GOOGLE_OAUTH_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+}
 
 function blocked(status: number, code: string, message: string, api: boolean) {
   return api ? NextResponse.json({ error: code, message }, { status }) : new NextResponse(message, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
@@ -144,7 +153,11 @@ async function remoteGate(request: NextRequest): Promise<NextResponse | null> {
   const state = await remote.state();
   if (!state.enabled) return blocked(403, "remote_access_disabled", "Access from other devices is turned off on the Mac.", api);
   const statusRead = request.method === "GET" && REMOTE_STATUS_READS.has(pathname);
-  const isMacOnly = !statusRead && (REMOTE_BLOCKED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ||
+  const googleOAuth = isRemoteGoogleOAuthPath(pathname);
+  if (googleOAuth && !remoteHttpsOrigin(request.headers)) {
+    return blocked(403, "remote_access_https_required", "Google sign-in from another device works only at the Mac's Tailscale address (https://<mac>.<tailnet>.ts.net).", api);
+  }
+  const isMacOnly = !statusRead && !googleOAuth && (REMOTE_BLOCKED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ||
     (pathname === "/api/remote-access" && request.method !== "GET"));
   if (isMacOnly) return blocked(403, "remote_access_mac_only", "This works only on the Mac itself.", api);
   if (MUTATING_METHODS.has(request.method) && !isSameOriginMutation(request.headers)) {
@@ -155,14 +168,13 @@ async function remoteGate(request: NextRequest): Promise<NextResponse | null> {
   const token = await getToken({ req: request, secret: process.env.NEXTAUTH_SECRET }).catch(() => null);
   // operation-lock's GET has no session check of its own (it must answer while the database is down): a phone needs one here
   if (api && !token && !remoteApiWithoutSession(pathname, request.method)) return blocked(401, "unauthorized", "Sign in with the password.", true);
-  if (token) {
-    const login = request.headers.get("tailscale-user-login");
-    const valid = token.remote === true && (await remote.sessionValid(token.remoteEpoch, login));
-    if (!valid) {
-      if (pathname === "/api/auth/session") return NextResponse.json({}); // the page then shows the password form
-      if (api && !pathname.startsWith("/api/auth/")) return blocked(401, "unauthorized", "Sign in again with the password.", true);
-    }
+  const login = request.headers.get("tailscale-user-login");
+  const valid = !!token && token.remote === true && (await remote.sessionValid(token.remoteEpoch, login));
+  if (token && !valid) {
+    if (pathname === "/api/auth/session") return NextResponse.json({}); // the page then shows the password form
+    if (api && !pathname.startsWith("/api/auth/")) return blocked(401, "unauthorized", "Sign in again with the password.", true);
   }
+  if (googleOAuth && !valid) return blocked(401, "unauthorized", "Sign in with the password first.", api);
   return null;
 }
 

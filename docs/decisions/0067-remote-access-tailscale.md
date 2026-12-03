@@ -70,3 +70,26 @@ the vidIQ key did (ADR 0077 amendment 2). A remote request still needs remote ac
 the pinned Tailscale login and a same-origin request; the keys stay stored on this Mac only and never return except as a hint.
 Still Mac-only: the RunPod credentials, this computer's paths, the relay secret, disconnecting a channel, agent tokens, MCP, the
 device handoff/sync, Google sign-in and the operation lock.
+
+**Amendment 4 (2026-12-03, BL-285, owner TG 5342 «сделай чтобы я мог логиниться и с других устройств»).** Google sign-in
+(connecting a channel, renewing an expiring or dead grant) and connecting the Google Cloud work from the owner's other devices.
+- **Return address per request.** `loopback-guard.remoteHttpsOrigin` (one derivation, also used by the Meta connect of ADR 0068):
+  a remote request whose Host is a port-less `*.ts.net` name gives `https://<that host>`; anything else gives none. Google's
+  redirect_uri is then `https://<host>/api/auth/callback/google` / `https://<host>/api/cloud-connection/callback`; on the Mac it
+  stays `${NEXTAUTH_URL}/...` exactly as before. `NEXTAUTH_URL` is not changed (next-auth 4.24 takes its whole origin from it).
+  For NextAuth the route builds per-request options (`src/lib/auth-remote.ts`) only for a remote request that already carries a
+  current password session: the Google provider gets the address in its authorization request and in its token exchange (a
+  `token.request` running the same openid-client `callback`, so state, PKCE and the ID token stay checked), and NextAuth's
+  localhost redirects are rewritten to the Tailscale address. Start and callback derive it from the same Host.
+- **Never a way in without the password.** The proxy lets `/api/auth/signin/google`, `/api/auth/callback/google`,
+  `/api/cloud-connection/start` and `/api/cloud-connection/callback` through for a remote request only on the Tailscale HTTPS
+  name (else 403 `remote_access_https_required`) and only with a current phone session (switch on, same epoch, pinned
+  Tailscale login; else 401), on top of the same-origin check for the sign-in POST. The login page on a remote host stays the
+  password form. A Google sign-in from the phone keeps the session a phone session (`remote` + the same epoch), like switching
+  channel; the channel's tokens are stored on the Mac only (the same `signIn` callback), channel identity checks unchanged.
+- **Why the host cannot redirect tokens elsewhere:** a request reaches these routes only through the remote gate (password
+  session + pinned login); Google sends the code only to a redirect_uri registered in the OAuth client (the owner registers the
+  two https addresses next to the localhost ones), and the code is useless without the PKCE verifier (an httpOnly cookie of
+  that same origin) and the client secret, which never leaves the server.
+- Still Mac-only: disconnecting the Cloud, disconnecting a channel and everything else in the Mac-only list above. The Google
+  connect / reconnect buttons show on the phone (Settings → Channels, the channel switcher, the re-login dialog).

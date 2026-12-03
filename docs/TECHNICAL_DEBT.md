@@ -84,7 +84,7 @@ Additionally:
 
 **Status: NOT satisfied — and not currently planned.** The product's deployment model today is, and is expected to remain, local-first/single-operator (`docs/PROJECT_SPEC.md` §37) unless the project owner makes an explicit product decision to change it.
 
-**2026-11-14 (BL-251, ADR 0067, owner msgs 4210/4219):** the owner decided one narrow exposure: his own devices over his private Tailscale network (`tailscale serve`, never the LAN or the internet), behind a password. Addressed for that path: CSRF (a remote mutating request needs its own `Origin`), the reachability inventory (ADR 0067: MCP, handoff/sync, key transfer, agent tokens, Google/cloud connection, operation lock and the remote-access settings stay Mac-only; everything else needs the password session), the deployment assumptions (ADR 0067). Still open and accepted only inside that private network: RISK-07, RISK-06, RISK-01. RISK-153 covers the new path.
+**2026-11-14 (BL-251, ADR 0067, owner msgs 4210/4219):** the owner decided one narrow exposure: his own devices over his private Tailscale network (`tailscale serve`, never the LAN or the internet), behind a password. Addressed for that path: CSRF (a remote mutating request needs its own `Origin`), the reachability inventory (ADR 0067: MCP, handoff/sync, key transfer, agent tokens, Google/cloud connection, operation lock and the remote-access settings stay Mac-only; everything else needs the password session; since BL-285, ADR 0067 amendment 4, Google sign-in and connecting the cloud work on the Tailscale HTTPS name with a current password session, disconnecting the cloud stays Mac-only), the deployment assumptions (ADR 0067). Still open and accepted only inside that private network: RISK-07, RISK-06, RISK-01. RISK-153 covers the new path.
 
 ## Release boundary
 
@@ -2487,6 +2487,10 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
 - **Mitigation:** the switch is off by default and its state stays on this Mac; MCP and key/handoff/token routes are Mac-only; a
   CSRF origin check; scrypt + persisted lockout; the first remote sign-in pins the Tailscale login; the script never uses Funnel;
   after enabling, one real proxied request's headers are checked before the owner relies on it.
+- **BL-285 (2026-12-03, ADR 0067 amendment 4):** Google sign-in and the Cloud connection from a remote device take their
+  redirect_uri from the request's Host (a port-less `*.ts.net` name only). Bounded by the remote gate (they need a current
+  password session and the pinned login), Google's registered redirect URIs and PKCE + the server-side client secret; a remote
+  Google sign-in keeps the phone session (same epoch), so it adds no way in without the password.
 - **Gate(s):** none for YouTube writes (Live writes unchanged). **Re-evaluate:** any exposure beyond the owner's tailnet, a
   second person needing access, or a proxy other than `tailscale serve`.
 

@@ -2366,6 +2366,11 @@ instead, not a route here.
   "connectedEmail": "...", "scope": "...", "connectedAt": "..." }` — never includes a token
 - `POST /api/cloud-connection/disconnect` — revokes the token with Google, clears the stored grant
 
+`start` and `callback` also work from the owner's other devices (BL-285, ADR 0067 amendment 4): only on the Tailscale HTTPS name
+(else 403 `remote_access_https_required`) and with a current password session (else 401); the redirect_uri is then
+`https://<host>/api/cloud-connection/callback`. `disconnect` stays Mac-only (`remote_access_mac_only`). The same applies to the
+NextAuth Google sign-in (`/api/auth/signin/google`, `/api/auth/callback/google`, redirect_uri `https://<host>/api/auth/callback/google`).
+
 ### Gemini media API (BL-174, ADR 0035, Settings → Gemini)
 
 Owner-only (Web session required, 401 otherwise); mutating methods pass the device-availability gate. No route ever returns the key.

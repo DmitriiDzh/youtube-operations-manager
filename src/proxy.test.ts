@@ -561,7 +561,9 @@ test("AC-RA-3: switch off -- every remote request is refused, a page and an API;
 test("AC-RA-3: switch on -- MCP and Mac-only routes 403, CSRF origin enforced, the password callback passes", async () => {
   await remoteOn(true);
   const origin = { origin: "https://mac.tail1234.ts.net" };
-  for (const p of ["/api/mcp", "/api/mcp/factory", "/api/agent-tokens", "/api/cloud-credentials/export", "/api/auth/signin/google",
+  // BL-285 (owner TG 5342, 2026-12-03 -- the requirement changed: Google sign-in from the owner's other devices too):
+  // `/api/auth/signin/google` left this list; its own test below.
+  for (const p of ["/api/mcp", "/api/mcp/factory", "/api/agent-tokens", "/api/cloud-credentials/export",
     "/api/media-generation/credentials", "/api/logical-paths/value",
     "/api/channel-connections/disconnect", "/api/social/meta/app", "/api/social/posting", "/api/social/disconnect"]) {
     const r = await proxy(remoteReq("POST", p, origin));
@@ -630,7 +632,8 @@ test("BL-251 (msg 4236): the shell's status reads work from a phone session; the
       assert.equal((await proxy(remoteReq("GET", p))).status, 401, `${p} without a session`);
     }
     for (const [m, p] of [["POST", "/api/operation-lock"], ["DELETE", "/api/operation-lock"], ["POST", "/api/device-sync/sync-now"],
-      ["POST", "/api/device-sync/resolve"], ["GET", "/api/cloud-connection/start"], ["POST", "/api/cloud-connection/disconnect"],
+      // BL-285 (owner TG 5342 -- the requirement changed): GET /api/cloud-connection/start is reachable now (its own test below)
+      ["POST", "/api/device-sync/resolve"], ["POST", "/api/cloud-connection/disconnect"],
       ["GET", "/api/agent-tokens"]]) {
       const r = await proxy(remoteReq(m, p, origin));
       assert.equal(r.status, 403, `${m} ${p}`);
@@ -655,4 +658,69 @@ test("BL-251 hardening (review 14.11): a remote API call without a session stops
   assert.equal((await encoded.json()).error, "remote_access_mac_only");
   // local requests are untouched: no session needed at the proxy
   assert.equal((await proxy(new NextRequest(new Request("http://127.0.0.1:3000/api/channels/UC_A/clip-reviews/c1/video", { headers: { host: "127.0.0.1:3000" } })))).status, 200);
+});
+
+// BL-285 (owner TG 5342 «сделай чтобы я мог логиниться и с других устройств», ADR 0067 amendment 4): Google sign-in and the
+// Cloud connection from the owner's other devices -- only on the HTTPS Tailscale name and only with a current password session.
+test("BL-285: remote Google sign-in and Cloud connect need the Tailscale HTTPS name and a current password session", async () => {
+  const ra = await remoteOn(true);
+  const { encode } = await import("next-auth/jwt");
+  const previous = process.env.NEXTAUTH_SECRET;
+  process.env.NEXTAUTH_SECRET = "test-secret-remote-access";
+  try {
+    const { epoch } = await ra.verifyPassword("correct horse", "owner@example.com"); // pins owner@example.com
+    const cookie = async (claims: Record<string, unknown>) =>
+      `next-auth.session-token=${await encode({ token: { sub: "u1", ...claims }, secret: "test-secret-remote-access" })}`;
+    const good = await cookie({ remote: true, remoteEpoch: epoch });
+    const origin = "https://mac.tail1234.ts.net";
+    const routes: [string, string][] = [["POST", "/api/auth/signin/google"], ["GET", "/api/auth/callback/google"],
+      ["GET", "/api/cloud-connection/start"], ["GET", "/api/cloud-connection/callback"]];
+
+    // positive: a current phone session passes the gate on to NextAuth / the route
+    for (const [m, p] of routes) assert.equal((await proxy(remoteReq(m, p, { origin, cookie: good }))).status, 200, `${m} ${p}`);
+    // Google's own redirect back is a top-level GET from accounts.google.com: no Origin of ours, the session cookie (lax) rides along
+    assert.equal((await proxy(remoteReq("GET", "/api/auth/callback/google?code=c&state=s", { cookie: good }))).status, 200);
+
+    // negative: no password session -- not even the sign-in page of Google is reachable
+    for (const [m, p] of routes) {
+      const r = await proxy(remoteReq(m, p, { origin }));
+      assert.equal(r.status, 401, `${m} ${p} without a session`);
+    }
+    // negative: a Mac (Google) session token is not a phone session
+    const notRemote = await cookie({});
+    for (const [m, p] of routes) assert.equal((await proxy(remoteReq(m, p, { origin, cookie: notRemote }))).status, 401, `${m} ${p} non-remote token`);
+    // negative: another Tailscale login carrying the owner's cookie
+    for (const [m, p] of routes) {
+      assert.equal((await proxy(remoteReq(m, p, { origin, cookie: good, "tailscale-user-login": "intruder@example.com" }))).status, 401, `${m} ${p} other login`);
+    }
+    // negative: a remote request that is not on the HTTPS Tailscale name (Google could not return there)
+    for (const [m, p] of routes) {
+      const r = await proxy(new NextRequest(new Request(`http://127.0.0.1:3000${p}`, { method: m, headers: { ...TS, host: "127.0.0.1:3000", origin: "http://127.0.0.1:3000", cookie: good } })));
+      assert.equal(r.status, 403, `${m} ${p} remote on 127.0.0.1`);
+      assert.equal((await r.json()).error, "remote_access_https_required");
+    }
+    // negative: a forged ts.net Host sent to the loopback port without the owner's session never reaches the sign-in
+    const forged = await proxy(new NextRequest(new Request("http://evil.ts.net/api/auth/signin/google", { method: "POST", headers: { host: "evil.ts.net", origin: "https://evil.ts.net" } })));
+    assert.equal(forged.status, 401);
+    // ... nor with the owner's own cookie: tailscale serve always writes Tailscale-User-Login, a direct loopback request has none
+    const forgedWithCookie = await proxy(new NextRequest(new Request("http://mac.tail1234.ts.net/api/auth/signin/google", { method: "POST", headers: { host: "mac.tail1234.ts.net", origin: "https://mac.tail1234.ts.net", cookie: good } })));
+    assert.equal(forgedWithCookie.status, 401);
+    // negative: CSRF still applies to the sign-in POST
+    assert.equal((await proxy(remoteReq("POST", "/api/auth/signin/google", { cookie: good }))).status, 403, "no Origin");
+    assert.equal((await proxy(remoteReq("POST", "/api/auth/signin/google", { cookie: good, origin: "https://evil.example" }))).status, 403);
+    // still Mac-only: disconnecting the Cloud
+    const disc = await proxy(remoteReq("POST", "/api/cloud-connection/disconnect", { origin, cookie: good }));
+    assert.equal(disc.status, 403);
+    assert.equal((await disc.json()).error, "remote_access_mac_only");
+    // a stale epoch (password changed) ends it
+    await ra.setPassword("another horse");
+    for (const [m, p] of routes) assert.equal((await proxy(remoteReq(m, p, { origin, cookie: good }))).status, 401, `${m} ${p} stale epoch`);
+    // the Mac itself: unchanged, no session needed at the proxy
+    for (const [m, p] of routes) {
+      assert.equal((await proxy(new NextRequest(new Request(`http://localhost:3000${p}`, { method: m, headers: { ...LOCAL, origin: "http://localhost:3000" } })))).status, 200, `Mac ${m} ${p}`);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.NEXTAUTH_SECRET;
+    else process.env.NEXTAUTH_SECRET = previous;
+  }
 });

@@ -61,7 +61,11 @@ own Connect flow, never handed off with a snapshot/device-handoff import.
 ### 15.4 OAuth flow
 
 Entirely separate from the NextAuth channel-login flow (`src/lib/auth.ts`'s `authOptions`/
-`GoogleProvider`) — a full-page browser redirect, not a NextAuth provider:
+`GoogleProvider`) — a full-page browser redirect, not a NextAuth provider. The redirect_uri comes from
+`cloudConnectionCallbackRedirectUri(request.headers)` for both steps: `${NEXTAUTH_URL}/api/cloud-connection/callback` on the
+Mac; since BL-285 (ADR 0067 amendment 4) `https://<host>.ts.net/api/cloud-connection/callback` from the owner's other device
+(`loopback-guard.remoteHttpsOrigin`), and a remote request on any other host is refused (403). The callback answers with a
+relative `Location`, so the browser stays on the address it is on:
 
 1. `GET /api/cloud-connection/start` — requires an active channel-login session (any authenticated
    user of this app, independent of which channel is currently active). Builds Google's consent
