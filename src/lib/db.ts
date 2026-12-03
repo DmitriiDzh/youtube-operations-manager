@@ -2650,9 +2650,8 @@ export const creativeAssets = sqliteTable(
   "creative_assets",
   {
     id: text("id").primaryKey(),
-    channelId: text("channel_id")
-      .notNull()
-      .references(() => channels.id),
+    // BL-287 review fix 4 (schema 134): no foreign key to `channels(id)` -- a draft channel's generated files are registered under its id.
+    channelId: text("channel_id").notNull(),
     assetType: text("asset_type").notNull(),
     referenceKind: text("reference_kind").notNull(),
     referenceValue: text("reference_value").notNull(),
@@ -6628,7 +6627,84 @@ export const SCHEMA_MIGRATIONS: SchemaMigration[] = [
       await rebuildEditorialProfilesWithoutChannelForeignKey(client);
     },
   },
+  {
+    version: 134,
+    description:
+      "creative_assets without the FK to channels(id) -- BL-287 review fix 4 (ADR 0079 §5, DRAFT_CHANNEL_PLAN.md §7.6): a draft channel's Gemini / ElevenLabs / GPU outputs are registered as assets under the draft id, which is never a channels row. Rebuilt (non-additive, covered by ADR 0079 under ADR 0001's rule) in one transaction with foreign keys off for the swap only: every row compared before the old table is dropped, linked_video_id REFERENCES videos(id) and both indexes kept, content_proposal_artifacts' references checked before commit (the boot path took the pre-migration backup)",
+    apply: async (client) => {
+      await rebuildCreativeAssetsWithoutChannelForeignKey(client);
+    },
+  },
 ];
+
+const CREATIVE_ASSET_COLUMNS = "id, channel_id, asset_type, reference_kind, reference_value, title, description, linked_video_id, provenance_json, created_at";
+
+/**
+ * BL-287 review fix 4 (SCHEMA_MIGRATIONS version 134): rebuilds `creative_assets` without `channel_id REFERENCES channels(id)`, so a draft
+ * channel (never a `channels` row) can register its generated files. Runs only while the stored table still declares that foreign key
+ * (`linked_video_id REFERENCES videos(id)` stays, so the check names `channels`); a missing table (a published snapshot has none) or a
+ * second run finds nothing to do. `content_proposal_artifacts.asset_id` references this table, and with foreign keys on, dropping it
+ * would delete-check those rows: foreign keys are switched off on this connection for the swap only (the pragma is a no-op inside a
+ * transaction, so before BEGIN) and put back as they were afterwards, success or not. One transaction: copy into a new table, compare
+ * row count and every row's content (all columns, ordered by id), drop the old table, rename the copy, recreate both indexes, and
+ * the artifacts' asset references must resolve exactly as before -- a mismatch, a new dangling reference or a crash rolls everything back.
+ * Exported for its test.
+ */
+export async function rebuildCreativeAssetsWithoutChannelForeignKey(client: SqlExecutor): Promise<"rebuilt" | "not_needed"> {
+  const rowsOf = async (query: string) => ((await client.execute(query)) as { rows: ArrayLike<unknown>[] }).rows;
+  const found = await rowsOf("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'creative_assets'");
+  const sql = found[0]?.[0];
+  if (typeof sql !== "string" || !/references\s+channels\b/i.test(sql)) return "not_needed";
+  // The copy names its columns: a stored table with any other column set would lose data silently, so it is refused before anything.
+  const columns = (await rowsOf("PRAGMA table_info(creative_assets)")).map((row) => String(row[1])).sort();
+  const expected = CREATIVE_ASSET_COLUMNS.split(", ").sort();
+  if (JSON.stringify(columns) !== JSON.stringify(expected)) {
+    throw new Error(`creative_assets rebuild: unexpected columns (${columns.join(", ")}); nothing was changed.`);
+  }
+  const content = async (table: string) => JSON.stringify((await rowsOf(`SELECT ${CREATIVE_ASSET_COLUMNS} FROM ${table} ORDER BY id`)).map((row) => Array.from(row)));
+  // The one table that references this one: its rows must point at the same assets after the swap (counted, not `foreign_key_check` over
+  // the whole database -- an unrelated older orphan elsewhere must never stop the boot).
+  const hasArtifacts = (await rowsOf("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'content_proposal_artifacts'")).length > 0;
+  const danglingArtifactRefs = async () =>
+    hasArtifacts ? Number((await rowsOf("SELECT count(*) FROM content_proposal_artifacts a LEFT JOIN creative_assets c ON c.id = a.asset_id WHERE c.id IS NULL"))[0]?.[0]) : 0;
+  const danglingBefore = await danglingArtifactRefs();
+  const foreignKeysWereOn = Number((await rowsOf("PRAGMA foreign_keys"))[0]?.[0]) === 1;
+  await client.execute("PRAGMA foreign_keys = OFF");
+  try {
+    await client.execute("BEGIN IMMEDIATE");
+    try {
+      await client.execute(
+        "CREATE TABLE creative_assets_bl287 (" +
+          "id TEXT PRIMARY KEY, " +
+          "channel_id TEXT NOT NULL, " +
+          "asset_type TEXT NOT NULL, " +
+          "reference_kind TEXT NOT NULL, " +
+          "reference_value TEXT NOT NULL, " +
+          "title TEXT, " +
+          "description TEXT, " +
+          "linked_video_id TEXT REFERENCES videos(id), " +
+          "provenance_json TEXT, " +
+          "created_at INTEGER NOT NULL DEFAULT (unixepoch()))"
+      );
+      await client.execute(`INSERT INTO creative_assets_bl287 (${CREATIVE_ASSET_COLUMNS}) SELECT ${CREATIVE_ASSET_COLUMNS} FROM creative_assets`);
+      const before = await content("creative_assets");
+      const after = await content("creative_assets_bl287");
+      if (before !== after) throw new Error("creative_assets rebuild: the copied rows differ from the original rows; nothing was changed.");
+      await client.execute("DROP TABLE creative_assets");
+      await client.execute("ALTER TABLE creative_assets_bl287 RENAME TO creative_assets");
+      await client.execute("CREATE INDEX IF NOT EXISTS creative_assets_channel_id_idx ON creative_assets(channel_id)");
+      await client.execute("CREATE INDEX IF NOT EXISTS creative_assets_reference_idx ON creative_assets(channel_id, reference_kind, reference_value)");
+      if ((await danglingArtifactRefs()) !== danglingBefore) throw new Error("creative_assets rebuild: an artifact's asset reference would dangle; nothing was changed.");
+      await client.execute("COMMIT");
+      return "rebuilt";
+    } catch (error) {
+      await client.execute("ROLLBACK").catch(() => undefined);
+      throw error;
+    }
+  } finally {
+    if (foreignKeysWereOn) await client.execute("PRAGMA foreign_keys = ON");
+  }
+}
 
 const EDITORIAL_PROFILE_COLUMNS = "channel_id, version, target_audience, tone_notes, terminology_notes, title_constraints, description_constraints, updated_at";
 

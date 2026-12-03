@@ -62,11 +62,12 @@ const allRows = async (client: Client) =>
   (await client.execute("SELECT * FROM channel_editorial_profiles ORDER BY channel_id")).rows.map((r) => Array.from(r as unknown as unknown[]));
 const userColumns = async (client: Client) => (await client.execute("PRAGMA table_info(users)")).rows.map((r) => String(r.name));
 
-test("schema 133 exists and is the current version; a fresh database has open_draft_id and an editorial table with no FK", async () => {
+test("schema 133 exists; a fresh database has open_draft_id and an editorial table with no FK", async () => {
   assert.ok(SCHEMA_MIGRATIONS.find((m) => m.version === 133));
-  assert.equal(SCHEMA_CURRENT_VERSION, 133);
+  // Schema 134 (BL-287 review fix 4, creative_assets) came after: 133 is no longer the newest.
+  assert.ok(SCHEMA_CURRENT_VERSION >= 133);
   await withDb(async (client) => {
-    assert.equal(await readSchemaVersion(client), 133);
+    assert.equal(await readSchemaVersion(client), SCHEMA_CURRENT_VERSION);
     assert.ok((await userColumns(client)).includes("open_draft_id"));
     assert.doesNotMatch(await tableSql(client), /references/i);
   });
@@ -79,7 +80,7 @@ test("AC-DC-42: upgrading 132 → 133 keeps every editorial profile row unchange
     const before = await allRows(client);
     assert.equal(before.length, ROWS.length);
     await initializeDatabaseSchema(client);
-    assert.equal(await readSchemaVersion(client), 133);
+    assert.equal(await readSchemaVersion(client), SCHEMA_CURRENT_VERSION);
     assert.doesNotMatch(await tableSql(client), /references/i);
     assert.deepEqual(await allRows(client), before);
     // By hand: the rows are exactly the ones written above, column for column.

@@ -59,7 +59,7 @@ export const DRAFT_TABLE_CLASSES: Readonly<Record<string, DraftTableEntry>> = Ob
   cloud_connection: { class: "not_channel_scoped" },
   content_proposal_artifacts: { class: "youtube_only" },
   content_proposals: { class: "youtube_only" },
-  creative_assets: { class: "youtube_only" },
+  creative_assets: { class: "draft", note: "a draft's Gemini / ElevenLabs / GPU outputs are registered here; its channels(id) foreign key is dropped in schema 134 (review fix 4)" },
   device_secrets: { class: "not_channel_scoped" },
   draft_channels: { class: "not_channel_scoped", note: "the draft registry projection itself; bound_channel_id names the real channel after bind" },
   elevenlabs_speech_jobs: { class: "draft" },
