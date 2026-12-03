@@ -1,6 +1,7 @@
 # Draft channels («черновой канал») — plan (BL-287)
 
-Status: **stage 0 (documents only), PROPOSED.** Nothing here is implemented. ADR 0079 (Proposed). Backlog BL-287.
+Status: **PROPOSED; stages 1–2 built on branch `feature/bl-287-draft-channel` (§7.1, §7.2), not merged.** ADR 0079 (Proposed).
+Backlog BL-287.
 Acceptance criteria: §8 (AC-DC-01..54), written from the requirement before any code (`AGENTS.md` §L).
 
 ## 0. Requirement (owner, Telegram 2026-12-03, msgs 5363 / 5368 / 5369 / 5370 «да, начинай»)
@@ -409,9 +410,9 @@ S ≤ 1 day, M 1–2 days, L 3–4 days, XL 5+ days of agent work.
 |---|---|---|---|
 | 0 | Documents: this plan, ADR 0079, AC list, write-authorization row, RISK-166, BL-287 | S (done) | — |
 | 1 | **Foundation — built on the branch (§7.1).** `channel-identity` module; `draft_channels` table (schema 132) + sync family; create / rename / list drafts in Settings → Каналы; `assertWriteChannel` draft check first; the route guard in `src/proxy.ts`; inventory tests (tables from a migrated schema, families, API folders, session-credential routes, writers). The build report moved to stage 7; the workspace/synced-folder file-format spike moved to stage 7 (it decides the bind) | L | AC-DC-01..05, 10, 40; AC-DC-11..21 for HTTP routes and the writers' guard; the route half of AC-DC-22 |
-| 2 | **Agents and workspace.** Draft workspace over an existing folder; `listChannels` with `bound`; Producer wrapper with sentinel user; draft worker token issue/verify; API versions Factory 1.59 / Producer 1.42 / Agent 4.34 | L | AC-DC-06..09, 23..26 |
+| 2 | **Agents and workspace — built on the branch (§7.2).** Draft workspace over an existing folder; `listChannels` with `bound` (Agent: `channel_list`, see §7.2 correction); Producer wrapper with sentinel user; draft worker token issue/verify; a default-deny draft gate on all three MCP endpoints (moved here from stage 4: opening a draft to agents without it would leave YouTube tools answering with the wrong error, or reading); API versions Factory 1.59 / Producer 1.42 / Agent 4.34 | L | AC-DC-06..09, 21 (MCP), 23..26 |
 | 3 | **Owner draft view + first reviews.** `open_draft_id` overlay (ADR 0004 amendment); header; YouTube tabs hidden; per-channel families enumerate drafts; owner package review, image review, storyboards on a draft on both computers (spike first: package checks with no language baseline and no publishing settings, §2.1a); draft-aware connected-channel ports; editorial profile FK rebuild | XL | AC-DC-22, 27..31, 41..42, 54 |
-| 4 | **Remaining production surfaces.** Clip reviews, generation plans / music, Gemini / ElevenLabs jobs, voices, video numbers, costs, week template / weekly plan drafts; every negative criterion of §4.2 for MCP, CLI, the Producer and the ticks (stage 1 covers HTTP and the writers' guard only) | L | AC-DC-11..21 (all entry points), 32 |
+| 4 | **Remaining production surfaces.** Clip reviews, generation plans / music, Gemini / ElevenLabs jobs, voices, video numbers, costs, week template / weekly plan drafts — each opened in the stage-2 draft gate's lists; every negative criterion of §4.2 for CLI and the ticks (stage 1 covers HTTP and the writers' guard, stage 2 the three MCP endpoints) | L | AC-DC-11..21 (all entry points), 32 |
 | 5 | **Research link + «оценка ниши»** | M | AC-DC-33..36 |
 | 6 | **Delete a draft** (dry run, tombstone, peer delete, no resurrection) | M | AC-DC-37..39 |
 | 7 | **Bind** (spike first: every workspace / synced-folder file format that names a channel id; then the peer build report in the `draft_channels` family, preconditions, dry run, backup, rebind record, per-computer journalled re-key, tombstone, token reissue, alias for peer rows, snapshot import guard) | XL | AC-DC-43..53 |
@@ -443,6 +444,37 @@ storyboard reviews) before any bind code exists.
   (English and Russian texts). Error codes `CHANNEL_NOT_BOUND` (409) and `DRAFT_CHANNEL_NOT_FOUND` (404).
 - Not in stage 1: opening a draft, its workspace, agents on drafts, MCP/CLI/Producer/tick refusals tested per surface (stage 4),
   delete, bind, the build report.
+
+### 7.2 Stage 2 as built (2026-12-03, branch `feature/bl-287-draft-channel`)
+
+- **Workspace.** `channel-workspaces` takes the active drafts as a port (`draft-channels/active.ts`, read from the local
+  `draft_channels` projection): `setWorkspace` accepts an active draft (an existing folder used as it is), the BL-272 nesting rule
+  counts drafts' folders both ways; `listWorkspaces` stays the connected channels (its callers walk it as channels) and a new
+  `listDraftWorkspaces` lists the drafts; `GET /api/channel-workspaces` returns both. Settings → Каналы → «Черновые каналы»: each draft row
+  mounts the same workspace and agent-key fields as a channel row.
+- **Sentinel user.** `channel-identity.draftAgentUserId` = `ytmdraft-user:<draft id>`. `db.getUserOAuthTokens` answers null for it (the one
+  token lookup behind `google-credentials`, `cli-auth`, `channel-connections` and the read client), and the three `users` writers refuse it.
+- **Tokens.** `agent-tokens` issue / import for a draft: only an active, well-formed draft, bound to its sentinel user, no live-owner read
+  (`DRAFT_CHANNEL_NOT_FOUND` otherwise); verify: a draft row is valid only with exactly its sentinel user and while the draft is active here
+  (no channel-connection check). Synced to the other computer by the existing `agent_tokens` family; the peer checks its own registry.
+- **Draft gate (default deny), `src/mcp/draft-tools.ts`.** A call naming a draft (a worker's draft session, or a draft id in any top-level
+  `…channelId` argument) runs only a tool in its endpoint's open list; every other tool answers `CHANNEL_NOT_BOUND` before its handler.
+  Enforced in the channel-worker wrapper (worker copies of factory tools included), the Producer per-channel wrapper and Producer-only
+  wrapper, and the Factory server's wrapper. Open in stage 2: worker — `agent_get_capabilities`, `agent_get_channel_workspace`,
+  `channel_list`, the two logical-path reads; Producer — `agent_get_channel_workspace` (run under the sentinel user; `resolveConnectedChannelUser`
+  is unchanged and still null for drafts); Factory — none. A tool whose input schema demands a `UC…` id answers the SDK's validation
+  error before the gate (still before anything runs).
+- **Lists.** `producer_list_channels` / `factory_list_channels` add `bound` (true for a connected channel) and append the active drafts
+  (`bound: false`); the Producer's portfolio, milestones and live analytics keep walking the connected channels only.
+- **Versions.** Agent 4.34.0, Producer 1.42.0, Factory 1.59.0 (additive). No schema change (still 132).
+- **Plan corrections made in stage 2.** (1) AC-DC-07's "Agent `listChannels`": the Agent API has no such tool; its `channel_list`
+  returns the synced YouTube channels in a strict shape with `uploadsPlaylistId` required. Fitting a draft into that shape would need fake
+  values (rejected by ADR 0079 alternative C′) or a breaking type change (AC-DC-26). Built instead: synced channels gain `bound: true`, and
+  a draft session's `channel_list` is the draft alone with only `{ channelId, title, bound: false, workspace }`. (2) The MCP part of
+  AC-DC-21 and of the §4.2 refusals moved from stage 4 to stage 2 (the draft gate), because stage 2 lets drafts through the wrappers that
+  until then refused them only as "not connected". (3) AC-DC-08's "production tool" is, in stage 2, `agent_get_channel_workspace`; the
+  production modules still gate on "connected here" and open for drafts in stages 3–4.
+- **Not in stage 2:** the owner's draft view, any production tool beyond the workspace read, CLI and tick negatives, delete, bind.
 
 ## 8. Acceptance criteria (AC-DC)
 

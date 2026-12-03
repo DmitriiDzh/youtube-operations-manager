@@ -114,7 +114,7 @@ Every section below was moved verbatim (2026-11-17, `docs/roadmap/plans/DOCS_SPL
 | BL-207 | live stream translations at publish | `docs/architecture/live-streams.md` |
 | BL-210 | a channel's own translations | `docs/architecture/channel-identity-writers.md` |
 | BL-223 | the channel branding writer | `docs/architecture/channel-identity-writers.md` |
-| BL-287 | draft channels: the identity rule, the extended write guard, the proxy route guard, the registry and the inventory (ADR 0079) | `docs/architecture/channel-identity-writers.md` |
+| BL-287 | draft channels: the identity rule, the extended write guard, the proxy route guard, the registry and the inventory (stage 1); draft workspaces, draft agent tokens under a credential-less user, the MCP draft gate (stage 2) (ADR 0079) | `docs/architecture/channel-identity-writers.md` |
 | BL-225 | the weekly publishing plan | `docs/architecture/publishing.md` |
 | BL-221 | the Content section redesign | `docs/architecture/web-ui.md` |
 | BL-266 | «Ролики и релизы» folded into «План» | `docs/architecture/web-ui.md` |

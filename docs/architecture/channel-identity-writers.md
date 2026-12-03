@@ -108,3 +108,15 @@ stage 1 built).
   sync family; the set of places a draft's data can live is closed before delete and bind exist.
 - **Limits of stage 1.** No route is open for drafts; MCP, CLI, the Producer and the server ticks refuse drafts today only because
   they walk connected channels (tested per surface in stage 4); the owner cannot open a draft yet (overlay, stage 3).
+
+### Stage 2 — agents and workspace (plan §7.2)
+
+- **No credential can exist for a draft session.** Agents on a draft run under `ytmdraft-user:<draft id>`; the one token lookup
+  (`db.getUserOAuthTokens`) answers null for it and the `users` writers refuse it -- a layer independent of every `CHANNEL_NOT_BOUND` check.
+- **Draft tokens without a Google owner.** `agent-tokens` gets the active-draft check as a port; a draft row verifies only with exactly
+  its sentinel user and while the draft is active (read from the local projection on every call). `resolveConnectedChannelUser` is not
+  changed: it is null for drafts, so the upload queue, playlists and every other core that resolves a channel's Google user stay closed.
+- **Default-deny draft gate, one file.** `src/mcp/draft-tools.ts` holds each endpoint's open list and `assertDraftToolOpen`; the three
+  MCP wrappers call it before any handler. A new tool is closed for drafts until a stage opens it deliberately.
+- **Drafts are listed apart.** `listWorkspaces` and the Producer's portfolio inputs stay "the connected channels"; drafts are appended
+  only where a draft belongs (`listDraftWorkspaces`, the two `list_channels` tools, a draft session's `channel_list`).

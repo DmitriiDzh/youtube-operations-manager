@@ -29,7 +29,7 @@
 - **Read/Write:** сам guardrail не пишет в YouTube; используется исключительно перед write-вызовами.
 - **Важные ограничения безопасности:** несовпадение → `WRITE_CHANNEL_MISMATCH`; невозможность определить активный канал → `WRITE_CHANNEL_UNRESOLVED`; отсутствие `expectedChannelId` → `WRITE_CHANNEL_REQUIRED`. **`channel-sync` (Phase 2) этот guardrail не использует — синхронизация read-only и не нуждается в проверке канала записи** (см. `docs/ARCHITECTURE.md` §4.3).
 
-### 2.9bx Черновые каналы (BL-287, ADR 0079 Proposed, `docs/roadmap/plans/DRAFT_CHANNEL_PLAN.md`) — **этап 1 IMPLEMENTED на ветке `feature/bl-287-draft-channel`**
+### 2.9bx Черновые каналы (BL-287, ADR 0079 Proposed, `docs/roadmap/plans/DRAFT_CHANNEL_PLAN.md`) — **этапы 1–2 IMPLEMENTED на ветке `feature/bl-287-draft-channel`**
 
 - **Что:** идея канала до создания канала на YouTube; id `ytmdraft-<22 base64url>`, никогда не `UC…`.
 - **Файлы:** `src/lib/channel-identity/` (`isDraftChannelId`, `assertBoundChannel` → `CHANNEL_NOT_BOUND`, `route-classes.ts`,
@@ -38,7 +38,14 @@
   `/api/draft-channels`, `/api/draft-channels/[draftId]`, карточка `src/components/draft-channels-settings.tsx` (Настройки → Каналы).
 - **Безопасность:** `write-context.assertWriteChannel` отказывает черновику первым, до живого чтения `mine`; `src/proxy.ts` отказывает
   `/api/channels/<черновик>/…` (409 `CHANNEL_NOT_BOUND`) для любого метода; черновик никогда не строка `channels`.
-- **Ещё нет:** открыть черновик (этап 3), агенты на черновике (2), удаление (6), привязка (7).
+- **Этап 2 (агенты и папка):** `draft-channels/active.ts` (активные черновики из проекции); `channel-workspaces` принимает активный
+  черновик (существующая папка как есть, правило вложенности учитывает папки черновиков, `listDraftWorkspaces` отдельно от
+  `listWorkspaces`); `agent-tokens` выдаёт / импортирует / проверяет ключ черновика без Google-владельца, пользователь ключа —
+  `ytmdraft-user:<id>` (`channel-identity.draftAgentUserId`), для него `getUserOAuthTokens` всегда null, а писатели `users` отказывают;
+  `src/mcp/draft-tools.ts` — списки инструментов, открытых черновику, и шлюз «по умолчанию отказ» (`CHANNEL_NOT_BOUND` до обработчика) в
+  обёртках работника канала, Продюсера и Фабрики; `producer_list_channels` / `factory_list_channels` / `channel_list` с `bound`.
+  Версии: Agent 4.34.0, Producer 1.42.0, Factory 1.59.0.
+- **Ещё нет:** открыть черновик (этап 3), производственные инструменты для черновика (3–4), удаление (6), привязка (7).
 
 ### 2.15 Configuration / local state — **IMPLEMENTED**
 

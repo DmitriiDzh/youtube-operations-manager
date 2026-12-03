@@ -2571,7 +2571,7 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
 - **Re-evaluate / trigger:** when the quota history shows the same channel collected by two computers within one boundary period, or when a second computer runs the server around the clock; options then: a per-channel claim in the shared folder, or one designated collecting computer.
 - **Gate(s):** none. **Status:** open.
 
-## RISK-166 — Draft channels: a second channel identity and a two-computer re-key at bind — OPEN (proposed design, nothing built), 2026-12-03
+## RISK-166 — Draft channels: a second channel identity and a two-computer re-key at bind — OPEN (stages 1–2 built on the branch, bind not built), 2026-12-03
 
 - **Affected components (planned):** `src/lib/channel-identity/`, `draft_channels` registry and sync family,
   `channel-access` (`open_draft_id` overlay), `write-context.assertWriteChannel`, every session-credential route, the six
@@ -2588,8 +2588,14 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
 - **Risk (schema):** `channel_editorial_profiles` must be rebuilt without its `channels(id)` foreign key (non-additive).
 - **Stage 1 (built on the branch, 2026-12-03):** the write guard (`assertWriteChannel` refuses a draft before any network call), the
   proxy route guard (no `/api/channels/<draft>/…` route open), the registry (schema 132) and the table / family / API-folder
-  inventories exist. Still open: MCP, CLI, Producer and tick refusals are not tested per surface until stage 4 (today they refuse
-  only because drafts are not connected channels); the wrong-channel-read risk above needs the stage-3 overlay guard.
+  inventories exist.
+- **Stage 2 (built on the branch, 2026-12-03):** agents now reach drafts (draft tokens, the Producer's per-channel wrapper), so the
+  "refused only because not connected" protection no longer holds on MCP. Replaced by: a default-deny draft gate on all three MCP
+  endpoints (`src/mcp/draft-tools.ts`: only the listed tools run for a draft, every other answers `CHANNEL_NOT_BOUND` before its
+  handler; tested over every registered tool), and the draft agent user `ytmdraft-user:<id>` for which every credential lookup fails
+  and no `users` row can be written. **New residual risk:** opening a tool for drafts in a later stage relies on that tool's own module
+  not reaching YouTube for a draft id -- each opening must come with that module's own negative test. Still open: CLI and tick
+  refusals per surface (stage 4); the wrong-channel-read risk above needs the stage-3 overlay guard.
 - **Gate(s):** none for YouTube writes (a draft never writes; bind writes nothing to YouTube). **Re-evaluate:** at each
   stage's review; when a new channel-scoped table, family or review surface lands (it must be classified); before the
   first real bind.

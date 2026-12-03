@@ -134,7 +134,7 @@ YouTube Read Gateway (src/lib/youtube-read-gateway/, googleapis) + Write Gateway
 | 2.9bs | vidIQ (BL-278), статус компонента | этап 1 в dev; этапы 2–3 IMPLEMENTED на ветке | `docs/system/component-status.md` |
 | 2.9bv | Сверка изменений между версиями видео на проверке (BL-281): отпечатки mp4, их задание, сравнение, удержание до комментариев агента | этапы 1–4 IMPLEMENTED на ветке `feature/bl-281-review-changes` (этап 3: `*_review_changes_check`, цель ожидания `review_changes`, счётчики в пакете плана; этап 4: экран владельца — флаги и список изменений, упаковка, «следующее / только изменения») | `docs/system/publishing.md` |
 | 2.9bw | Сбор аналитики без открытой страницы (BL-284): серверный тик дневного сбора, вечернего досбора и «Исследований» | IMPLEMENTED на ветке `feature/bl-284-server-daily-analytics` | `docs/system/analytics.md` |
-| 2.9bx | Черновые каналы (BL-287): `ytmdraft-…`, реестр и семейство `draft_channels`, отказ черновику в `assertWriteChannel` и в proxy | этап 1 IMPLEMENTED на ветке `feature/bl-287-draft-channel` | `docs/system/auth-identity.md` |
+| 2.9bx | Черновые каналы (BL-287): `ytmdraft-…`, реестр и семейство `draft_channels`, отказ черновику в `assertWriteChannel` и в proxy; папка черновика, ключи агентов черновика, `bound` в списках каналов, шлюз `CHANNEL_NOT_BOUND` в MCP | этапы 1–2 IMPLEMENTED на ветке `feature/bl-287-draft-channel` | `docs/system/auth-identity.md` |
 | 2.9bh | Решения владельца будят Продюсера | IMPLEMENTED, влито в `dev` (`b598da19`) | `docs/system/agent-operations.md` |
 | 2.9bo2 | Теги видео только на чтение | IMPLEMENTED | `docs/system/component-status.md` |
 | 2.9br2 | Настройки публикации канала: статус | IMPLEMENTED на ветке | `docs/system/component-status.md` |

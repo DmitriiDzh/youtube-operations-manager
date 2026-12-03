@@ -1,7 +1,7 @@
 # 0079. Draft channels: a synthetic `ytmdraft-…` id outside `channels`, fail-closed for YouTube, bound once to a new empty channel
 
-Status: Proposed (BL-287 stage 0, 2026-12-03; nothing implemented). Becomes Accepted when the owner approves the merge of
-`feature/bl-287-draft-channel` into `dev`.
+Status: Proposed (BL-287 stage 0, 2026-12-03; stages 1–2 built on the branch, plan §7.1–§7.2). Becomes Accepted when the owner
+approves the merge of `feature/bl-287-draft-channel` into `dev`.
 
 **Date:** 2026-12-03.
 - **Requirement:** the owner, Telegram 2026-12-03, msgs 5363 (request), 5368 (purpose), 5369/5370 (defaults, «да, начинай»);
@@ -10,8 +10,8 @@ Status: Proposed (BL-287 stage 0, 2026-12-03; nothing implemented). Becomes Acce
 - **Builds on / amends:** ADR 0004 (active-channel read scoping — amended by §4 below), ADR 0005 (write gateway, unchanged),
   ADR 0001 (additive schema — one table rebuild, §5), ADR 0071 (the recode's journal-and-alias pattern reused for bind;
   read for this ADR), ADR 0040 (video numbers: a draft reserves numbers like a channel; not re-read in stage 0, stage 4
-  checks it), ADR 0010 (persistent channel connections: not expected to change; not re-read in stage 0, stage 2 checks
-  it), ADR 0070 / 0078 (owner package review: decisions keyed by manifest hash, so bind never rewrites manifests), Phase 13
+  checks it), ADR 0010 (persistent channel connections: unchanged -- checked in stage 2: activating a stored identity goes through
+  a channel's connection, which a draft never has, and `users` rows are Google identities, which the draft agent user never becomes), ADR 0070 / 0078 (owner package review: decisions keyed by manifest hash, so bind never rewrites manifests), Phase 13
   decision D1 (no derived metrics from competitor API data — limits the niche summary).
 
 ## Context
