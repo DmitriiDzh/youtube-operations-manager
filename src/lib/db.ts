@@ -23,6 +23,7 @@ import {
 import { createRecoverableInitializer } from "@/lib/recoverable-initializer";
 import { acquireOperationLock, OperationLockError, releaseOperationLock, releaseStaleExportLock } from "@/lib/operation-lock";
 import { getAgentSession } from "@/lib/agent-session";
+import { isDraftAgentUserId } from "@/lib/channel-identity";
 import { decodeStoredOAuthToken, encodeStoredOAuthToken } from "@/lib/oauth-token-crypto";
 
 // Platform-aware app-data location (docs/decisions/0002-additive-schema-versioning.md's
@@ -7119,6 +7120,9 @@ export type StoredOAuthToken = {
 export async function getUserOAuthTokens(
   userId: string
 ): Promise<StoredOAuthToken | null> {
+  // BL-287 stage 2 (ADR 0079 §3): a draft channel's agent user never has Google credentials -- not even if a row with that id existed.
+  // Every token lookup (credentials, sessions, connections, the read client) comes through here, so a draft session fails closed.
+  if (isDraftAgentUserId(userId)) return null;
   const [row] = await db.select().from(users).where(eq(users.id, userId));
   if (!row) return null;
 
@@ -7142,10 +7146,16 @@ export async function getUserOAuthTokens(
   };
 }
 
+/** BL-287 stage 2: a draft channel's agent user id never becomes a `users` row and never stores a token. */
+function refuseDraftAgentUser(userId: string): void {
+  if (isDraftAgentUserId(userId)) throw new Error("a draft channel's agent user never stores Google credentials");
+}
+
 export async function saveUserOAuthTokens(
   userId: string,
   patch: Partial<Omit<StoredOAuthToken, "userId">>
 ) {
+  refuseDraftAgentUser(userId);
   await db
     .update(users)
     .set({
@@ -7171,6 +7181,7 @@ type UpsertUserOAuthOnSignInInput = {
 export async function upsertUserOAuthOnSignIn(
   input: UpsertUserOAuthOnSignInInput
 ) {
+  refuseDraftAgentUser(input.userId);
   const existing = await getUserOAuthTokens(input.userId);
 
   if (existing) {
@@ -7243,6 +7254,7 @@ export type OAuthUserSummary = {
 };
 
 export async function upsertOAuthUserFromCli(input: UpsertOAuthUserFromCliInput) {
+  refuseDraftAgentUser(input.userId);
   const [existing] = await db.select().from(users).where(eq(users.id, input.userId));
 
   if (existing) {
@@ -11765,6 +11777,12 @@ export async function replaceDraftChannelRows(rows: readonly DraftChannelRow[], 
     await tx.delete(draftChannels);
     if (rows.length > 0) await tx.insert(draftChannels).values(rows.map((row) => ({ ...row })));
   });
+}
+
+/** BL-287 stage 2: one draft of this computer's projection, any state, or null (the agent token check reads it on every call). */
+export async function getDraftChannelRow(id: string, database: AppDb = db): Promise<DraftChannelRow | null> {
+  const [row] = await database.select().from(draftChannels).where(eq(draftChannels.id, id));
+  return row ?? null;
 }
 
 /** BL-287: every draft in this computer's projection, oldest first. */

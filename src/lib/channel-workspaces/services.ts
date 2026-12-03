@@ -22,6 +22,11 @@ export type ServiceDependencies = {
   store: ChannelWorkspaceStore;
   /** Every channel currently connected on this installation (`src/lib/channel-connections`). */
   listConnectedChannelIds(): Promise<string[]>;
+  /**
+   * BL-287 stage 2 (ADR 0079, DRAFT_CHANNEL_PLAN.md §4.1): every active draft channel on this computer (`draft-channels/active`). A
+   * draft has a workspace like a connected channel -- usually an existing folder, used as it is. Absent: no drafts.
+   */
+  listActiveDraftIds?(): Promise<string[]>;
   /** Set-time only (`src/lib/local-path-validation`). Deliberately NOT used by any read below:
    * a read returns the stored string and never touches the workspace path (AC-P11-09). */
   validatePath(candidatePath: string): Promise<WorkspacePathValidationResult>;
@@ -30,12 +35,19 @@ export type ServiceDependencies = {
 };
 
 export function createChannelWorkspacesServices(deps: ServiceDependencies) {
+  const listActiveDraftIds = async (): Promise<string[]> => (deps.listActiveDraftIds ? deps.listActiveDraftIds() : []);
+
+  /** The channels whose folders are compared and may be set: connected here, plus active drafts (BL-287). */
+  async function listWorkspaceOwners(): Promise<Set<string>> {
+    const [connected, drafts] = await Promise.all([deps.listConnectedChannelIds(), listActiveDraftIds()]);
+    return new Set([...connected, ...drafts]);
+  }
+
   async function requireConnectedChannel(channelId: string): Promise<void> {
-    const connected = await deps.listConnectedChannelIds();
-    if (!connected.includes(channelId)) {
+    if (!(await listWorkspaceOwners()).has(channelId)) {
       throw new DomainError({
         code: "CHANNEL_WORKSPACE_CHANNEL_NOT_CONNECTED",
-        message: "channelId is not one of this installation's connected channels",
+        message: "channelId is not one of this installation's connected channels or active draft channels",
         details: { channelId },
       });
     }
@@ -56,7 +68,8 @@ export function createChannelWorkspacesServices(deps: ServiceDependencies) {
    * inside that channel's workspace" rule). Disconnected channels' rows are left out: they cannot be cleared from Settings.
    */
   async function nestedChannelOf(deviceId: string, channelId: string, candidate: string): Promise<string | null> {
-    const connected = new Set(await deps.listConnectedChannelIds());
+    // BL-287 stage 2: an active draft's folder counts like a connected channel's, both ways (AC-DC-06).
+    const connected = await listWorkspaceOwners();
     const others = (await deps.store.list(deviceId)).filter((row) => row.channelId !== channelId && connected.has(row.channelId));
     if (others.length === 0) return null;
     const real = await comparablePath(candidate);
@@ -98,9 +111,24 @@ export function createChannelWorkspacesServices(deps: ServiceDependencies) {
     },
 
     /**
+     * BL-287 stage 2: one entry per active draft channel, `path: null` when unset -- kept apart from `listWorkspaces` on purpose: its
+     * callers walk it as "the connected channels" (review alerts, the agents' channel lists), and a draft is not one of them.
+     */
+    async listDraftWorkspaces(): Promise<ChannelWorkspaceListEntry[]> {
+      const deviceId = await deps.readDeviceId();
+      const [drafts, stored] = await Promise.all([listActiveDraftIds(), deviceId ? deps.store.list(deviceId) : Promise.resolve([])]);
+      const byChannel = new Map(stored.map((row) => [row.channelId, row]));
+      return drafts.map((channelId) => {
+        const row = byChannel.get(channelId);
+        return { channelId, path: row?.path ?? null, updatedAt: row ? row.updatedAt.toISOString() : null };
+      });
+    },
+
+    /**
      * Operator-only write -- never reachable from an agent surface. Validates the path once, at set
      * time (absolute, exists, is a directory, does not overlap the app-data directory, BL-272: not inside, equal to or around
-     * another connected channel's folder on this device -- CHANNEL_WORKSPACE_NESTED). Nothing is
+     * another connected channel's -- BL-287: or active draft's -- folder on this device -- CHANNEL_WORKSPACE_NESTED). An existing
+     * folder is used as it is: nothing inside it is read, created or changed. Nothing is
      * stored when validation fails. `null`/blank clears.
      */
     async setWorkspace(input: unknown): Promise<ChannelWorkspaceResult> {

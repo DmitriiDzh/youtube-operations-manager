@@ -41,6 +41,36 @@ export function assertBoundChannel(channelId: string | null | undefined): void {
   }
 }
 
+/**
+ * BL-287 stage 2 (ADR 0079 §3, DRAFT_CHANNEL_PLAN.md §3.2): the user id an agent session on a draft runs under. It never exists in
+ * `users` and never holds a Google token (`getUserOAuthTokens` answers null for it), so any credential lookup inside a draft session
+ * fails even if a `CHANNEL_NOT_BOUND` check were missed. Derived from the draft id alone: a token row is valid for a draft only when
+ * its user is exactly this value.
+ */
+export const DRAFT_AGENT_USER_PREFIX = "ytmdraft-user:";
+
+export function draftAgentUserId(draftId: string): string {
+  return `${DRAFT_AGENT_USER_PREFIX}${draftId}`;
+}
+
+/** True for anything shaped like a draft agent user id (any case, padded): such a user never gets credentials. */
+export function isDraftAgentUserId(userId: unknown): boolean {
+  return typeof userId === "string" && userId.trim().toLowerCase().startsWith(DRAFT_AGENT_USER_PREFIX);
+}
+
+/**
+ * The first draft-looking channel id among a tool call's top-level arguments whose name ends in `channelId` (any case: `channelId`,
+ * `toChannelId`, `watchlistChannelId`, …), or null. Used by the agent endpoints' draft gates: a tool not open for drafts is refused
+ * whatever field names the draft.
+ */
+export function findDraftChannelArgument(args: unknown): string | null {
+  if (typeof args !== "object" || args === null || Array.isArray(args)) return null;
+  for (const [key, value] of Object.entries(args as Record<string, unknown>)) {
+    if (/channelid$/i.test(key) && looksLikeDraftChannelId(value)) return String(value);
+  }
+  return null;
+}
+
 export {
   API_CHANNEL_ROUTE_CLASSES,
   API_TOP_LEVEL_ROUTE_CLASSES,

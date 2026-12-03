@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorText } from "@/lib/ui-text";
 import { formatDisplayDateTime } from "@/lib/shared-formatting";
+import { ChannelAgentTokenField } from "./channel-agent-token-field";
+import { ChannelWorkspaceField } from "./channel-workspace-field";
+import { FeatureErrorBoundary } from "./feature-error-boundary";
 import { InfoTooltip } from "./info-tooltip";
 import { LoadingIndicator } from "./operation-progress";
 import { useT } from "./ui-text-provider";
@@ -11,8 +14,9 @@ type DraftChannelView = { draftId: string; title: string; createdAt: string; cre
 
 /**
  * BL-287 (ADR 0079, DRAFT_CHANNEL_PLAN.md stage 1): Settings → Каналы, the owner's draft channels -- list, create, rename. A draft is
- * a channel idea with no YouTube channel; it is marked «черновик» everywhere it is shown. Opening a draft, its workspace, binding and
- * deleting come in later stages.
+ * a channel idea with no YouTube channel; it is marked «черновик» everywhere it is shown. Stage 2: each draft row has the same
+ * workspace folder and agent key fields as a channel row (each in its own error boundary). Opening a draft, binding and deleting come
+ * in later stages.
  */
 export function DraftChannelsSettings() {
   const t = useT();
@@ -97,41 +101,49 @@ export function DraftChannelsSettings() {
       ) : (
         <ul className="space-y-2">
           {drafts.map((d) => (
-            <li key={d.draftId} className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-zinc-700 bg-zinc-950 p-3">
-              {editing?.draftId === d.draftId ? (
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                  <input
-                    value={editing.title}
-                    onChange={(e) => setEditing({ draftId: d.draftId, title: e.target.value })}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") void handleRename();
-                      if (e.key === "Escape") setEditing(null);
-                    }}
-                    maxLength={100}
-                    aria-label={t("settingsCards.draftChannels.rename")}
-                    className="min-w-0 flex-1 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm text-zinc-100"
-                  />
-                  <button onClick={() => void handleRename()} disabled={saving || editing.title.trim() === ""} className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50">
-                    {t("settingsCards.draftChannels.save")}
-                  </button>
-                  <button onClick={() => setEditing(null)} className="rounded-md border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800">
-                    {t("settingsCards.draftChannels.cancel")}
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <div className="min-w-0">
-                    <p className="flex items-center gap-2 truncate text-sm text-zinc-200">
-                      <span className="truncate">{d.title}</span>
-                      <span className="shrink-0 rounded-full bg-amber-950/60 px-2 py-0.5 text-[11px] font-medium text-amber-400">{t("settingsCards.draftChannels.badge")}</span>
-                    </p>
-                    <p className="truncate text-xs text-zinc-500">{t("settingsCards.draftChannels.createdOn", { date: formatDisplayDateTime(d.createdAt) })}</p>
+            <li key={d.draftId} className="space-y-2 rounded-lg border border-dashed border-zinc-700 bg-zinc-950 p-3">
+              <div className="flex items-center justify-between gap-3">
+                {editing?.draftId === d.draftId ? (
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <input
+                      value={editing.title}
+                      onChange={(e) => setEditing({ draftId: d.draftId, title: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") void handleRename();
+                        if (e.key === "Escape") setEditing(null);
+                      }}
+                      maxLength={100}
+                      aria-label={t("settingsCards.draftChannels.rename")}
+                      className="min-w-0 flex-1 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm text-zinc-100"
+                    />
+                    <button onClick={() => void handleRename()} disabled={saving || editing.title.trim() === ""} className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-50">
+                      {t("settingsCards.draftChannels.save")}
+                    </button>
+                    <button onClick={() => setEditing(null)} className="rounded-md border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800">
+                      {t("settingsCards.draftChannels.cancel")}
+                    </button>
                   </div>
-                  <button onClick={() => setEditing({ draftId: d.draftId, title: d.title })} className="shrink-0 rounded-md border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800">
-                    {t("settingsCards.draftChannels.rename")}
-                  </button>
-                </>
-              )}
+                ) : (
+                  <>
+                    <div className="min-w-0">
+                      <p className="flex items-center gap-2 truncate text-sm text-zinc-200">
+                        <span className="truncate">{d.title}</span>
+                        <span className="shrink-0 rounded-full bg-amber-950/60 px-2 py-0.5 text-[11px] font-medium text-amber-400">{t("settingsCards.draftChannels.badge")}</span>
+                      </p>
+                      <p className="truncate text-xs text-zinc-500">{t("settingsCards.draftChannels.createdOn", { date: formatDisplayDateTime(d.createdAt) })}</p>
+                    </div>
+                    <button onClick={() => setEditing({ draftId: d.draftId, title: d.title })} className="shrink-0 rounded-md border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800">
+                      {t("settingsCards.draftChannels.rename")}
+                    </button>
+                  </>
+                )}
+              </div>
+              <FeatureErrorBoundary label={t("settingsCards.channels.workspaceBoundary")}>
+                <ChannelWorkspaceField channelId={d.draftId} />
+              </FeatureErrorBoundary>
+              <FeatureErrorBoundary label={t("settingsCards.channels.tokenBoundary")}>
+                <ChannelAgentTokenField channelId={d.draftId} />
+              </FeatureErrorBoundary>
             </li>
           ))}
         </ul>

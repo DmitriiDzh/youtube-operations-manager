@@ -117,7 +117,11 @@
 // 1.58.0, any of its channels) -- a package's changes since the owner's last decision with their coverage by reviewChanges, a draft
 // list tested for that answer only; producer_wait target review_changes; producer_publishing_plan_get / _list -- a slot's package gains
 // reviewChanges (counts); the calendar and plan problem codes owner_review_changes_uncommented / owner_review_changes_checking. Additive.
-export const PRODUCER_API_VERSION = "1.41.0";
+// 1.42.0 (BL-287 stage 2, ADR 0079 §9, DRAFT_CHANNEL_PLAN.md §3.7): draft channels -- producer_list_channels entries gain bound (true
+// for a YouTube channel); the owner's active draft channels follow with bound: false. A draft id is accepted only by
+// agent_get_channel_workspace (run under the draft's agent user, which never has credentials); every other tool answers
+// CHANNEL_NOT_BOUND before it runs; an unknown, deleted or bound draft id is CHANNEL_NOT_ACTIVE on that tool. Additive.
+export const PRODUCER_API_VERSION = "1.42.0";
 
 /** The channel agent's READ tools the Producer gets; each call names its channel and runs in that channel's agent scope. */
 export const PRODUCER_CHANNEL_TOOLS: Readonly<Record<string, { capability: string }>> = Object.freeze({

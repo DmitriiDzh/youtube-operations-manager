@@ -10,6 +10,9 @@ import type { VideoMetadataCore } from "@/lib/video-metadata";
 import { createCliAuthService, type CliAuthService } from "@/lib/cli-auth";
 import { getStoredVideo, insertWorkerActionLogEntry, listWorkerActionLogEntries, recordGatewayCallOutcome } from "@/lib/db";
 import { describeWorkerWrite, describeWriteOutcome, serializeWorkerDetail } from "./worker-actions";
+import { draftAgentUserId, isDraftChannelId, looksLikeDraftChannelId } from "@/lib/channel-identity";
+import { getActiveDraftChannel } from "@/lib/draft-channels/active";
+import { assertDraftToolOpen, DRAFT_OPEN_AGENT_TOOLS, DRAFT_OPEN_PRODUCER_CHANNEL_TOOLS, DRAFT_OPEN_PRODUCER_ONLY_TOOLS } from "./draft-tools";
 import { createWorkerPrivacyCore, setPrivacyInputSchema } from "@/lib/worker-privacy";
 import { createRestartWhenIdleCore } from "@/lib/restart-when-idle";
 import { createFactoryChannelDeps } from "./factory-channel-deps";
@@ -504,6 +507,11 @@ export type ProducerSession = {
   /** The Google account the channel is connected under on THIS device, or null when it is not connected here. */
   resolveChannelUser(channelId: string): Promise<string | null>;
   /**
+   * BL-287 stage 2 (ADR 0079 §3): whether a draft channel is active on this computer -- the per-channel tools open for drafts then run
+   * under the draft's agent user. Absent: no draft is active (every draft id is refused).
+   */
+  isActiveDraft?(channelId: string): Promise<boolean>;
+  /**
    * One call-log row. `target` / `details` (a JSON string, at most 500 characters) are set only for the Producer's playlist writes:
    * which playlist, what was sent, and the counts YouTube's answer gave (owner TG 4782 review).
    */
@@ -515,6 +523,7 @@ export type ProducerSession = {
     target?: string | null;
     details?: string | null;
   }): Promise<void>;
+  /** The channels connected here, then (BL-287 stage 2) the active draft channels; `producer_list_channels` adds `bound`. */
   listChannels(): Promise<Array<{ channelId: string; title: string; workspace: string | null }>>;
   portfolioOverview(input: { startDate: string; endDate: string }): Promise<Record<string, unknown>>;
   /** BL-166: every connected channel's uploads in the range with their day-7 / day-28 milestones and Reach (stored data only). */
@@ -1535,8 +1544,20 @@ export function createMcpToolHandlers(
 
       try {
         const credentialRef = await resolveCredentialRef(parsedInput.data.credentialRef);
+        // BL-287 stage 2 (ADR 0079 §9, Agent API 4.34.0): a worker on a draft token sees its draft -- { channelId, title, bound: false,
+        // workspace } with no YouTube fields (a draft has none) -- and nothing is read from the synced channels or YouTube.
+        const sessionChannelId = getAgentSession()?.channelId ?? null;
+        if (looksLikeDraftChannelId(sessionChannelId)) {
+          const draft = isDraftChannelId(sessionChannelId) ? await getActiveDraftChannel(sessionChannelId) : null;
+          if (!draft) return toolSuccessResult({ channels: [] });
+          const workspace = await channelWorkspacesCore.getWorkspace({ channelId: draft.draftId });
+          return toolSuccessResult({
+            channels: [{ channelId: draft.draftId, title: draft.title, bound: false, workspace: workspace.configured ? workspace.path : null }],
+          });
+        }
         const result = await channelSyncCore.listChannels({ credentialRef });
-        return toolSuccessResult(result as unknown as Record<string, unknown>);
+        // Every synced channel is a YouTube channel: `bound: true` (additive since 4.34.0).
+        return toolSuccessResult({ channels: result.channels.map((channel) => ({ ...channel, bound: true })) });
       } catch (error) {
         return toolErrorResult(error);
       }
@@ -3200,6 +3221,9 @@ export function createMcpServer(
       try {
         assertAgentSession(session.tokenId);
         await session.reverify();
+        // BL-287 stage 2 (ADR 0079 §3): a worker on a draft token, or any call naming a draft, runs only a tool open for drafts --
+        // every other tool answers CHANNEL_NOT_BOUND here, before its handler (no credential, no YouTube call, nothing written).
+        assertDraftToolOpen(name, DRAFT_OPEN_AGENT_TOOLS, args, session.channelId);
       } catch (error) {
         await recordGatewayCallOutcome("mcp_tool_calls", "blocked");
         result = toolErrorResult(error);
@@ -3276,6 +3300,8 @@ export function createMcpServer(
         let result: ToolResponse;
         try {
           await session.reverify();
+          // BL-287 stage 2: a draft id reaches only a Producer tool open for drafts (none yet); the rest answer CHANNEL_NOT_BOUND first.
+          assertDraftToolOpen(name, DRAFT_OPEN_PRODUCER_ONLY_TOOLS, args);
         } catch (error) {
           await recordGatewayCallOutcome("mcp_tool_calls", "blocked");
           result = toolErrorResult(error);
@@ -3328,7 +3354,14 @@ export function createMcpServer(
       let userId: string | null;
       try {
         await session.reverify();
-        userId = await session.resolveChannelUser(channelId);
+        // BL-287 stage 2 (ADR 0079 §3): a draft runs only a channel tool open for drafts (CHANNEL_NOT_BOUND otherwise, before anything
+        // else), and only while it is active here; it runs under the draft's agent user, which never has Google credentials.
+        assertDraftToolOpen(name, DRAFT_OPEN_PRODUCER_CHANNEL_TOOLS, args);
+        userId = looksLikeDraftChannelId(channelId)
+          ? (await session.isActiveDraft?.(channelId)) === true
+            ? draftAgentUserId(channelId)
+            : null
+          : await session.resolveChannelUser(channelId);
       } catch (error) {
         return refuse(error);
       }
@@ -3401,10 +3434,13 @@ export function createMcpServer(
     "producer_list_channels",
     {
       description:
-        "Every channel connected on this computer (Settings → Channels), with its title and the production-workspace folder set for it on this computer (null when none is set). These are the channels the other Producer tools accept as `channelId`. A local read, no YouTube call.",
+        "Every channel connected on this computer (Settings → Channels), with its title and the production-workspace folder set for it on this computer (null when none is set). These are the channels the other Producer tools accept as `channelId`. A local read, no YouTube call. Since 1.42.0 (BL-287) every entry has `bound`: true for a YouTube channel; the owner's active draft channels follow with `bound: false` -- a channel idea with no YouTube channel yet, id `ytmdraft-` + 22 characters. A draft id is accepted only by the tools open for drafts (today agent_get_channel_workspace); every other tool answers CHANNEL_NOT_BOUND for it, and nothing is ever read from or written to YouTube for a draft.",
       inputSchema: z.object({}).strict(),
     },
-    async () => toolSuccessResult({ channels: await producerSession!.listChannels() })
+    async () =>
+      toolSuccessResult({
+        channels: (await producerSession!.listChannels()).map((channel) => ({ ...channel, bound: !looksLikeDraftChannelId(channel.channelId) })),
+      })
   );
 
   registerTool(

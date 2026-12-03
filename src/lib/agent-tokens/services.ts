@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { draftAgentUserId, isDraftChannelId, looksLikeDraftChannelId } from "@/lib/channel-identity";
 import { AGENT_TOKEN_PREFIX, DomainError } from "./contracts";
 import type { AgentTokenBinding, AgentTokenSummary, IssuedAgentToken } from "./contracts";
 import { importAgentTokenInputSchema, issueAgentTokenInputSchema, parseWithSchema, revokeAgentTokenInputSchema } from "./schemas";
@@ -27,6 +28,12 @@ export type ServiceDependencies = {
   getChannelConnectedUserId(channelId: string): Promise<string | null>;
   /** The channel that identity's live OAuth credentials actually own right now (`channels.list mine`). */
   getLiveChannelIdForUser(userId: string): Promise<string | null>;
+  /**
+   * BL-287 stage 2 (ADR 0079 §3): whether a draft channel is active on this computer (neither deleted nor bound). A draft has no
+   * Google identity: its token is bound to the draft id and to the draft's agent user (`draftAgentUserId`), which never has
+   * credentials. Absent: every draft token is refused.
+   */
+  isActiveDraft?(channelId: string): Promise<boolean>;
   /** Injectable for tests; defaults to 32 random bytes. */
   generateSecret?: () => string;
 };
@@ -89,6 +96,22 @@ export function createAgentTokenServices(deps: ServiceDependencies) {
     return userId;
   }
 
+  async function isActiveDraft(channelId: string): Promise<boolean> {
+    return isDraftChannelId(channelId) && deps.isActiveDraft !== undefined && (await deps.isActiveDraft(channelId));
+  }
+
+  /**
+   * The user a new or imported token is bound to. A real channel: its live owner (above). BL-287 stage 2: a draft channel (any id with
+   * the draft prefix) -- only an active, well-formed draft, bound to its agent user; no Google identity is read, no YouTube call made.
+   */
+  async function requireTokenOwner(channelId: string): Promise<string> {
+    if (!looksLikeDraftChannelId(channelId)) return requireLiveOwner(channelId);
+    if (!(await isActiveDraft(channelId))) {
+      throw new DomainError({ code: "DRAFT_CHANNEL_NOT_FOUND", message: "no active draft channel with this id", details: { channelId } });
+    }
+    return draftAgentUserId(channelId);
+  }
+
   return {
     /**
      * Operator-only. Issues a token bound to `channelId` and to the Google identity that owns that
@@ -107,7 +130,7 @@ export function createAgentTokenServices(deps: ServiceDependencies) {
           details: { channelId: parsed.channelId },
         });
       }
-      const userId = await requireLiveOwner(parsed.channelId);
+      const userId = await requireTokenOwner(parsed.channelId);
 
       const token = `${AGENT_TOKEN_PREFIX}${parsed.channelId}.${generateSecret()}`;
       const id = randomUUID();
@@ -151,7 +174,7 @@ export function createAgentTokenServices(deps: ServiceDependencies) {
       }
 
       rejectTokenLikeLabel(parsed.label);
-      const userId = await requireLiveOwner(parsed.channelId);
+      const userId = await requireTokenOwner(parsed.channelId);
       const tokenHash = hashAgentToken(token);
 
       // Already known here: a no-op only for the same binding. A row recorded under a Google identity
@@ -223,6 +246,13 @@ export function createAgentTokenServices(deps: ServiceDependencies) {
       // Review round 2: a token is only as valid as the channel connection it was issued for. A
       // channel disconnected (or reconnected under another Google identity) since issue invalidates
       // it immediately -- checked on every verification, including MCP's per-call re-verification.
+      // BL-287 stage 2 (ADR 0079 §3): a draft token is valid only while its draft is active here, and only for the draft's own agent
+      // user -- never through a channel connection (a draft has none). Deleted or bound: refused from the next call on.
+      if (looksLikeDraftChannelId(row.channelId)) {
+        if (!isDraftChannelId(row.channelId) || row.userId !== draftAgentUserId(row.channelId)) throw invalid();
+        if (!(await isActiveDraft(row.channelId))) throw invalid();
+        return { tokenId: row.id, channelId: row.channelId, userId: row.userId };
+      }
       if ((await deps.getChannelConnectedUserId(row.channelId)) !== row.userId) throw invalid();
       return { tokenId: row.id, channelId: row.channelId, userId: row.userId };
     },

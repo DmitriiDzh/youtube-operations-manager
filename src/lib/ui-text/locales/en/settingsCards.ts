@@ -205,7 +205,7 @@ export const settingsCards = {
   "settingsCards.channels.workerActionsBoundary": "Worker's writes",
   "settingsCards.channels.connectNew": "Connect a new channel",
   "settingsCards.draftChannels.title": "Draft channels",
-  "settingsCards.draftChannels.info": "A draft channel is a channel idea before its YouTube channel exists: the factory and the Producer can make pilot videos for it, and you can later bind it to a new empty YouTube channel or delete it. A draft never reads from or writes to YouTube.",
+  "settingsCards.draftChannels.info": "A draft channel is a channel idea before its YouTube channel exists: the factory and the Producer can make pilot videos for it, and you can later bind it to a new empty YouTube channel or delete it. Set its production folder (an existing folder is used as it is) and issue its agent key below, like for a channel. A draft never reads from or writes to YouTube.",
   "settingsCards.draftChannels.none": "No draft channels yet.",
   "settingsCards.draftChannels.badge": "draft",
   "settingsCards.draftChannels.newPlaceholder": "Name of the channel idea",

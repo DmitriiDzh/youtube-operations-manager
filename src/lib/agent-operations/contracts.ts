@@ -174,7 +174,12 @@ export const GRANTED_PERMISSIONS: readonly PermissionClass[] = ["READ", "DRAFT",
 // 1.58.0, this channel only) -- a package's changes since the owner's last decision with their coverage by reviewChanges; agent_wait
 // target review_changes; agent_publishing_plan_get / _list -- a slot's package gains reviewChanges (counts); the calendar and plan problem
 // codes owner_review_changes_uncommented / owner_review_changes_checking; yt-release-package/2 documents reviewChanges. Additive.
-export const AGENT_API_VERSION = "4.33.0";
+// 4.34.0 (BL-287 stage 2, ADR 0079 §9, DRAFT_CHANNEL_PLAN.md §3.7): draft channels -- a channel token may be issued for an active draft
+// channel (id ytmdraft-…; no Google identity, its session never has credentials); in a draft session channel_list returns the draft
+// { channelId, title, bound: false, workspace } and only agent_get_capabilities, agent_get_channel_workspace, channel_list and the
+// logical path reads run -- every other tool answers CHANNEL_NOT_BOUND before it runs, and so does any tool naming a draft in a
+// …channelId argument. channel_list entries of synced channels gain bound: true. Additive.
+export const AGENT_API_VERSION = "4.34.0";
 
 /**
  * One entry per capability an agent can actually call today -- never a speculative/planned entry

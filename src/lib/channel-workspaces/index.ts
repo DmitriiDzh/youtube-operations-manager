@@ -2,6 +2,7 @@ import { realpath } from "node:fs/promises";
 import { createBootstrapConfigStore } from "@/lib/bootstrap-config";
 import { createChannelConnectionsCore } from "@/lib/channel-connections";
 import { appDataPaths } from "@/lib/db";
+import { listActiveDraftChannels } from "@/lib/draft-channels/active";
 import { validateOperatorDirectoryPath } from "@/lib/local-path-validation";
 import { createChannelWorkspaceStore } from "./adapters/store";
 import { createChannelWorkspacesServices } from "./services";
@@ -20,6 +21,7 @@ export function createChannelWorkspacesCore() {
     store: createChannelWorkspaceStore(),
     listConnectedChannelIds: async () =>
       (await channelConnectionsCore.listConnectedChannels()).map((channel) => channel.channelId),
+    listActiveDraftIds: async () => (await listActiveDraftChannels()).map((draft) => draft.draftId),
     validatePath: validateOperatorDirectoryPath,
     realpath: (candidate) => realpath(candidate),
   });

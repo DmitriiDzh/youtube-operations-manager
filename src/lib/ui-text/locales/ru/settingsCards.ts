@@ -206,7 +206,7 @@ export const settingsCards: Record<keyof typeof en, string> = {
   "settingsCards.channels.workerActionsBoundary": "Действия воркера",
   "settingsCards.channels.connectNew": "Подключить новый канал",
   "settingsCards.draftChannels.title": "Черновые каналы",
-  "settingsCards.draftChannels.info": "Черновой канал — идея канала до того, как канал на YouTube создан: фабрика и Продюсер могут делать для него пилотные ролики, а потом его можно привязать к новому пустому каналу YouTube или удалить. Черновик никогда ничего не читает из YouTube и не пишет туда.",
+  "settingsCards.draftChannels.info": "Черновой канал — идея канала до того, как канал на YouTube создан: фабрика и Продюсер могут делать для него пилотные ролики, а потом его можно привязать к новому пустому каналу YouTube или удалить. Папку производства (можно уже существующую — она используется как есть) и ключ агента задают ниже, как у канала. Черновик никогда ничего не читает из YouTube и не пишет туда.",
   "settingsCards.draftChannels.none": "Черновых каналов пока нет.",
   "settingsCards.draftChannels.badge": "черновик",
   "settingsCards.draftChannels.newPlaceholder": "Название идеи канала",

@@ -22,7 +22,11 @@ export const sharedAgentTokenSchema = z
     role: z.enum(["channel", "factory", "producer"]),
     /** The channel a channel token is bound to; null for a role token. */
     channelId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).nullable(),
-    /** The Google account (`users.id`, Google's stable `sub`) a channel token was issued under; null for a role token. */
+    /**
+     * The Google account (`users.id`, Google's stable `sub`) a channel token was issued under; null for a role token. BL-287 stage 2: a
+     * draft channel's token carries the draft's agent user (`ytmdraft-user:<draft id>`, never a `users` row) -- the peer verifies it
+     * against its own copy of the draft registry.
+     */
     userId: z.string().min(1).max(255).nullable(),
     label: z.string().max(100).nullable(),
     createdAt: z.string().datetime({ offset: true }),
