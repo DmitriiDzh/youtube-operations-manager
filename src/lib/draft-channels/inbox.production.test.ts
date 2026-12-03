@@ -8,7 +8,7 @@ import { getReviewNotifyCore, reviewNotifyWorkspaceRoot } from "@/composition/re
 import { createBootstrapConfigStore } from "@/lib/bootstrap-config";
 import { createImageReviewsOwnerCore, createImageReviewsProducerCore } from "@/lib/image-reviews";
 import { createChannelConnectionsCore } from "@/lib/channel-connections";
-import { appDataPaths, replaceDraftChannelRows, setChannelWorkspacePath } from "@/lib/db";
+import { appDataPaths, rawSqlClient, replaceDraftChannelRows, setChannelWorkspacePath } from "@/lib/db";
 
 // BL-287 stage 4 (DRAFT_CHANNEL_PLAN.md §7.4 "still missing" / §7.5; AC-DC-28): the review-notify writer finds the Producer's Inbox
 // from the workspace root even when this computer has only a draft and no connected channel -- the root is the one parent of every
@@ -81,4 +81,28 @@ test("Inbox root without a connected channel: the draft's folder gives the root;
   assert.equal(files.length >= 1, true, `a file was written into the Inbox (${JSON.stringify(result)})`);
   const texts = await Promise.all(files.map((name) => readFile(path.join(inbox, name), "utf8")));
   assert.ok(texts.some((text) => text.includes(RESPAWN)), "the notice names the draft id");
+});
+
+// BL-287 review fix 5: a draft folder outside the YouTube root (anywhere else on the disk) must not switch the Inbox off for every
+// channel. Expected by hand: with a connected channel's folder set, the root is that folder's parent whatever the drafts' folders are;
+// the drafts' folders give the root only when no connected channel has a folder here.
+test("Inbox root with a connected channel: its folder's parent wins; a draft folder elsewhere does not make the root ambiguous", async () => {
+  const CONNECTED = "UCinboxRootConnectedChan1";
+  await replaceDraftChannelRows([draftRow(RESPAWN, "Respawn")]);
+  const root = await realpath(await mkdtemp(path.join(tmpdir(), "draft-inbox-root-")));
+  const elsewhere = await realpath(await mkdtemp(path.join(tmpdir(), "draft-inbox-other-")));
+  await rawSqlClient.execute({ sql: "INSERT OR IGNORE INTO users (id, email) VALUES ('inbox-root-user', 'r@example.invalid')", args: [] });
+  await rawSqlClient.execute({ sql: "INSERT OR REPLACE INTO channels (id, title, uploads_playlist_id, connected_user_id) VALUES (?, 'Connected', 'UU', 'inbox-root-user')", args: [CONNECTED] });
+  try {
+    const { deviceId } = await createBootstrapConfigStore(appDataPaths.bootstrapConfigPath).ensureExists();
+    await setChannelWorkspacePath(deviceId, CONNECTED, path.join(root, "01 Connected"));
+    await setChannelWorkspacePath(deviceId, RESPAWN, path.join(elsewhere, "05 Respawn"));
+    assert.equal(await reviewNotifyWorkspaceRoot(), root, "the connected channel's root, not null");
+    // Only the drafts count while no connected channel has a folder here.
+    await rawSqlClient.execute({ sql: "DELETE FROM channel_workspaces WHERE channel_id = ?", args: [CONNECTED] });
+    assert.equal(await reviewNotifyWorkspaceRoot(), elsewhere);
+  } finally {
+    await rawSqlClient.execute({ sql: "DELETE FROM channel_workspaces WHERE channel_id = ?", args: [CONNECTED] });
+    await rawSqlClient.execute({ sql: "DELETE FROM channels WHERE id = ?", args: [CONNECTED] });
+  }
 });

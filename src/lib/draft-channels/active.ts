@@ -40,8 +40,37 @@ export async function isChannelAvailableHere(channelId: string, isConnected: (ch
   return isConnected(channelId);
 }
 
-/** BL-287 stage 3b: `channelIds` (connected or stored channels) followed by every active draft not already in it. */
-export async function withActiveDraftIds(channelIds: readonly string[]): Promise<string[]> {
-  const drafts = (await listActiveDraftChannels()).map((draft) => draft.draftId);
+let draftReadFailureLogged = false;
+
+/**
+ * BL-287 review fix 6: the active drafts for a list that also carries real channels (the sync families' channel lists, the Inbox
+ * writer, the fingerprint job) -- a registry read failure answers no drafts (logged once until a read succeeds again) instead of
+ * stopping the real channels' work. Only for such unions: a gate (`isActiveDraftChannel`, `getActiveDraftChannel`,
+ * `isChannelAvailableHere`) still fails on a read error, so a draft is never taken for active by mistake. No consumer prunes by absence
+ * (a channel missing from one cycle's list is only skipped in that cycle).
+ */
+export async function listActiveDraftChannelsOrNone(
+  read: () => Promise<ActiveDraftChannel[]> = listActiveDraftChannels,
+  log: (message: string) => void = (message) => console.warn(message)
+): Promise<ActiveDraftChannel[]> {
+  try {
+    const drafts = await read();
+    draftReadFailureLogged = false;
+    return drafts;
+  } catch (error) {
+    if (!draftReadFailureLogged) {
+      draftReadFailureLogged = true;
+      log(`[draft-channels] the draft registry could not be read; real channels go on without drafts: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return [];
+  }
+}
+
+/**
+ * BL-287 stage 3b: `channelIds` (connected or stored channels) followed by every active draft not already in it. Review fix 6: a draft
+ * registry read failure leaves the real channels' list as it is (`listActiveDraftChannelsOrNone`).
+ */
+export async function withActiveDraftIds(channelIds: readonly string[], read?: () => Promise<ActiveDraftChannel[]>): Promise<string[]> {
+  const drafts = (await listActiveDraftChannelsOrNone(read)).map((draft) => draft.draftId);
   return [...channelIds, ...drafts.filter((id) => !channelIds.includes(id))];
 }

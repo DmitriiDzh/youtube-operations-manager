@@ -1,7 +1,7 @@
 import { createChannelConnectionsCore } from "@/lib/channel-connections";
 import { createChannelWorkspacesCore } from "@/lib/channel-workspaces";
 import { clipSourceOf, decidingRecordOf, wellFormedAttachments } from "@/lib/clip-reviews";
-import { listActiveDraftChannels } from "@/lib/draft-channels/active";
+import { listActiveDraftChannelsOrNone } from "@/lib/draft-channels/active";
 import { decidingImageRecordOf } from "@/lib/image-reviews";
 import { commentIsTimedText, decisionsOfVideo, issuesOf, issuesReadout, ownerReviewStateOf, standingDecision, timedCommentsReadout, wellFormedTimedComments } from "@/lib/package-reviews";
 import {
@@ -609,7 +609,8 @@ export function reviewNotifyChannels(): Promise<Array<{ channelId: string; name:
   if (!channelsMemo || Date.now() - channelsMemo.at > 10_000) {
     // BL-287 stage 3b (ADR 0079 §3): the active draft channels follow the connected ones, so the owner's decisions on a draft's
     // reviews reach the Producer's Inbox under the draft id (their documents are local and synced like a channel's).
-    const value = Promise.all([createChannelConnectionsCore().listConnectedChannels(), listActiveDraftChannels()]).then(([list, drafts]) => [
+    // Review fix 6: a draft registry read failure means no drafts this run, never no Inbox for the real channels.
+    const value = Promise.all([createChannelConnectionsCore().listConnectedChannels(), listActiveDraftChannelsOrNone()]).then(([list, drafts]) => [
       ...list.map((c) => ({ channelId: c.channelId, name: c.title || null })),
       ...drafts.filter((d) => !list.some((c) => c.channelId === d.draftId)).map((d) => ({ channelId: d.draftId, name: d.title || null })),
     ]);
@@ -639,13 +640,18 @@ async function readDocument<T>(dir: string, channelId: string, read: () => Promi
 
 /**
  * The workspace root (the one parent of the channels' folders) the Producer's folder and Inbox live in. BL-287 stage 4 (ADR 0079 §3,
- * DRAFT_CHANNEL_PLAN.md §7.5): the active drafts' folders count too, so a computer with only a draft (no connected channel yet) still
- * finds the Inbox -- e.g. `05 Respawn` next to `00 YT Producer` in the same YouTube root.
+ * DRAFT_CHANNEL_PLAN.md §7.5): a computer with only a draft (no connected channel's folder yet) still finds the Inbox from the active
+ * drafts' folders -- e.g. `05 Respawn` next to `00 YT Producer` in the same YouTube root. Review fix 5: the drafts' folders count ONLY
+ * when no connected channel has a folder here -- a draft folder elsewhere on the disk must never make the root ambiguous (null) and
+ * switch the Inbox off for every channel; and a draft registry read failure then only means no root from drafts.
  */
 export async function reviewNotifyWorkspaceRoot(): Promise<string | null> {
   const workspaces = createChannelWorkspacesCore();
-  const [channels, drafts] = await Promise.all([workspaces.listWorkspaces(), workspaces.listDraftWorkspaces()]);
-  return workspaceRootOf([...channels, ...drafts].map((e) => e.path).filter((p): p is string => typeof p === "string" && p.length > 0));
+  const pathsOf = (entries: ReadonlyArray<{ path: string | null }>) => entries.map((e) => e.path).filter((p): p is string => typeof p === "string" && p.length > 0);
+  const channels = pathsOf(await workspaces.listWorkspaces());
+  if (channels.length > 0) return workspaceRootOf(channels);
+  const drafts = await workspaces.listDraftWorkspaces().catch(() => []);
+  return workspaceRootOf(pathsOf(drafts));
 }
 const workspaceRoot = reviewNotifyWorkspaceRoot;
 
