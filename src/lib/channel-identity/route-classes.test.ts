@@ -178,6 +178,13 @@ test("AC-DC-22: the refusal while a draft is open covers reads and writes of the
     `/api/channels/${REAL}/analytics`,
     `/api/channels/${REAL}/publishing/uploads`,
     `/api/channels/${REAL}/not-a-real-folder`,
+    // BL-287 review fix 2: a real channel id in the path is refused whole while a draft is open, its production folders too -- the
+    // draft view sends only the draft id, and a real channel's `publishing-plans/move` would write a real publishAt on YouTube.
+    ...[...DRAFT_OPEN_CHANNEL_ROUTES].map((folder) => `/api/channels/${REAL}/${folder}`),
+    `/api/channels/${REAL}/publishing-plans/move`,
+    `/api/channels/${REAL}/storyboards/sb1/versions`,
+    `/api/channels/${REAL}`,
+    `/api/channels/%55C${REAL.slice(2)}/storyboards`,
     "/api/analytics/auto-collect-all",
     "/api/reach/sync-all",
     "/api/publishing/refresh-stale",
@@ -196,8 +203,8 @@ test("AC-DC-22: the refusal while a draft is open covers reads and writes of the
     "/api/agent-tokens",
     "/api/market-intelligence/overview",
     "/api/market-intelligence/watchlist-table",
-    `/api/channels/${REAL}/storyboards`,
     `/api/channels/${DRAFT}/storyboards`,
+    `/api/channels/${DRAFT}/publishing-plans/move`,
     "/api/settings",
     "/api/generation-plans/summary",
     "/api/live-streams/notices",

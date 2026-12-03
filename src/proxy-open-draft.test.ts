@@ -74,6 +74,13 @@ const REFUSED: Array<[string, "GET" | "POST"]> = [
   [`/api/channels/${REAL}/analytics`, "GET"],
   [`/api/channels/${REAL}/reach/sync`, "POST"],
   [`/api/channels/${REAL}/batches/b1/prepare`, "POST"],
+  // BL-287 review fix 2: the real channel's production folders too (the draft view sends only the draft id); the plan move writes a
+  // real publishAt on YouTube.
+  [`/api/channels/${REAL}/publishing-plans/move`, "POST"],
+  [`/api/channels/${REAL}/publishing-plans`, "GET"],
+  [`/api/channels/${REAL}/storyboards`, "GET"],
+  [`/api/channels/${REAL}/package-reviews`, "GET"],
+  [`/api/channels/${REAL}/clip-reviews`, "POST"],
   ["/api/analytics/auto-collect-all", "POST"],
   ["/api/analytics/evening-collect", "POST"],
   ["/api/reach/sync-all", "POST"],
@@ -87,7 +94,7 @@ const REFUSED: Array<[string, "GET" | "POST"]> = [
   ["/api/decision-engine/hypotheses", "GET"],
 ];
 
-const STILL_OPEN = ["/api/draft-channels/open", "/api/draft-channels", "/api/channel-connections", "/api/agent-tokens", "/api/market-intelligence/overview", `/api/channels/${REAL}/storyboards`, "/api/generation-plans/summary"];
+const STILL_OPEN = ["/api/draft-channels/open", "/api/draft-channels", "/api/channel-connections", "/api/agent-tokens", "/api/market-intelligence/overview", `/api/channels/${DRAFT}/storyboards`, `/api/channels/${DRAFT}/publishing-plans`, "/api/generation-plans/summary"];
 
 async function setup() {
   await rawSqlClient.execute({ sql: "INSERT OR IGNORE INTO users (id, email) VALUES (?, 'o@example.invalid'), (?, 'p@example.invalid')", args: [OWNER, OTHER] });

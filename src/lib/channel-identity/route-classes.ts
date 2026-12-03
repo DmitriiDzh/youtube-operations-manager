@@ -219,9 +219,12 @@ function matchesRoutePattern(pattern: string, parts: readonly string[]): boolean
 }
 
 /**
- * True when `src/proxy.ts` must refuse this path while the session's user has a draft open. `/api/channels/<id>/<folder>/…` with a
- * real (non-draft) id is refused unless the folder is a `draft` folder (production data, scoped by `assertActiveChannel`); a draft
- * id there is decided by `draftChannelRouteDecision` instead. An undecodable path is refused.
+ * True when `src/proxy.ts` must refuse this path while the session's user has a draft open. `/api/channels/<id>/…` with a real
+ * (non-draft) id is refused whole, its production (`draft`) folders included (BL-287 review fix 2): the draft view sends only the
+ * draft id, and a real channel's production route can act on YouTube (`publishing-plans/move` writes a real publishAt) -- background
+ * work never passes the proxy, so this stops only a hand-made or stale request. A draft id there is decided by
+ * `draftChannelRouteDecision` instead (open folders only; another or a deleted draft is refused by the route). An undecodable path
+ * is refused.
  */
 export function openDraftRouteRefused(pathname: string): boolean {
   let decoded: string;
@@ -236,10 +239,7 @@ export function openDraftRouteRefused(pathname: string): boolean {
   if (OPEN_DRAFT_REFUSED_TOP_LEVEL.has(top)) return true;
   if (OPEN_DRAFT_REFUSED_ROUTES.some((pattern) => matchesRoutePattern(pattern, parts))) return true;
   if (top === "channels" && parts.length >= 4 && parts[3] !== "sync") {
-    if (parts[3].trim().toLowerCase().startsWith(DRAFT_CHANNEL_ID_PREFIX)) return false;
-    const folder = parts[4] ?? "";
-    const entry = Object.prototype.hasOwnProperty.call(API_CHANNEL_ROUTE_CLASSES, folder) ? API_CHANNEL_ROUTE_CLASSES[folder] : undefined;
-    return entry?.class !== "draft";
+    return !parts[3].trim().toLowerCase().startsWith(DRAFT_CHANNEL_ID_PREFIX);
   }
   return false;
 }
