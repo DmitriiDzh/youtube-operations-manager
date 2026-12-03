@@ -134,6 +134,7 @@ export const analytics: Record<keyof typeof en, string> = {
   "reach.title": "Показы и CTR",
   "reach.freshness.updated": "Обновлено {date}",
   "reach.freshness.never": "Ещё не обновлялось",
+  "reach.freshness.failed": "Последняя попытка обновления {date} не удалась (причина ниже)",
   "reach.freshness.next": "следующее обновление {date}",
   "reach.freshness.hint": "Сервер обновляет отчёты сам раз в день (06:00 UTC, повтор в 18:00 UTC), открывать приложение не нужно.",
   "reach.loadFailed": "Не удалось загрузить данные о показах",

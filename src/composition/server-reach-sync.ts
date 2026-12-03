@@ -13,8 +13,12 @@ import type { ScheduledReachChannelOutcome } from "@/lib/reach-reports";
  *   morning is not due here); still importing -> wait for the next tick, nothing recorded;
  * - then the sync, as a registered operation (restart-when-idle waits for it), and this computer's rows out.
  *
- * Paused during an import / migration and in recovery mode by `instrumentation.ts`'s device gate, like the other loops.
+ * Paused during an import / migration and in recovery mode by `instrumentation.ts`'s device gate, like the other loops. A pass longer than
+ * `REACH_PASS_DEADLINE_MS` (a hung request: googleapis has no timeout here) is given up like BL-284's: its operation ends at once, so
+ * restart-when-idle is not blocked, and the next tick may run again.
  */
+
+export const REACH_PASS_DEADLINE_MS = 60 * 60_000;
 
 export type ServerReachTickDeps = {
   reportingReadsEnabled(): Promise<boolean>;
@@ -22,12 +26,14 @@ export type ServerReachTickDeps = {
   importPeers?(): Promise<{ imported: number; pending: boolean }>;
   sync(): Promise<{ channels: ScheduledReachChannelOutcome[] }>;
   publishLocal?(): Promise<unknown>;
-  /** Runs the sync as a registered operation; absent = run directly. */
-  trackPass?<T>(work: () => Promise<T>): Promise<T>;
+  /** Runs the sync as a registered operation; absent = run directly. `abandoned` fires at the deadline: the operation must end then. */
+  trackPass?<T>(work: () => Promise<T>, abandoned: AbortSignal): Promise<T>;
+  /** Default `REACH_PASS_DEADLINE_MS`; injectable for tests. */
+  passDeadlineMs?: number;
 };
 
 export type ServerReachTickResult =
-  | { skipped: "reporting_reads_disabled" | "nothing_due" | "import_pending" }
+  | { skipped: "reporting_reads_disabled" | "nothing_due" | "import_pending" | "deadline_exceeded" }
   | { skipped: null; channels: ScheduledReachChannelOutcome[] };
 
 export function createServerReachTick(deps: ServerReachTickDeps) {
@@ -37,9 +43,25 @@ export function createServerReachTick(deps: ServerReachTickDeps) {
       // A failing check counts as due (the safe path runs; the sync decides per channel again).
       if (!(await deps.isAnyDue().catch(() => true))) return { skipped: "nothing_due" };
       if (deps.importPeers && (await deps.importPeers()).pending) return { skipped: "import_pending" };
-      const { channels } = deps.trackPass ? await deps.trackPass(() => deps.sync()) : await deps.sync();
-      if (channels.some((c) => c.outcome === "synced")) await deps.publishLocal?.().catch(() => undefined);
-      return { skipped: null, channels };
+      const abandon = new AbortController();
+      const work = deps.trackPass ? deps.trackPass(() => deps.sync(), abandon.signal) : deps.sync();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const expired = new Promise<"expired">((resolve) => {
+        timer = setTimeout(() => resolve("expired"), deps.passDeadlineMs ?? REACH_PASS_DEADLINE_MS);
+        (timer as { unref?: () => void }).unref?.();
+      });
+      try {
+        const winner = await Promise.race([work, expired]);
+        if (winner === "expired") {
+          abandon.abort();
+          work.catch(() => undefined);
+          return { skipped: "deadline_exceeded" };
+        }
+        if (winner.channels.some((c) => c.outcome === "synced")) await deps.publishLocal?.().catch(() => undefined);
+        return { skipped: null, channels: winner.channels };
+      } finally {
+        clearTimeout(timer);
+      }
     },
   };
 }

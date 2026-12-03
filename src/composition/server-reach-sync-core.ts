@@ -20,20 +20,22 @@ export function createServerReachSyncCore() {
   let lastError: string | null = null;
   // BL-284's tracker: a heartbeat under the registry's 3-minute timeout, so a long first sync (many files) is never swept as dead.
   const track = createPassTracker({ registry: getOperationRegistry, kind: REACH_SYNC_OPERATION_KIND, channelId: REACH_SYNC_OPERATION_CHANNEL, title: "Daily reach reports sync" });
-  const never = new AbortController().signal;
   const tick = createServerReachTick({
     reportingReadsEnabled: () => getReportingReadsEnabled(),
     isAnyDue: () => reach.isAnyScheduledSyncDue(),
     importPeers: importPeersFirst,
     sync: () => reach.syncScheduledReachReports(),
     publishLocal: () => getAnalyticsDataSync().publishLocal(),
-    trackPass: (work) => track(work, never),
+    trackPass: (work, abandoned) => track(work, abandoned),
   });
   return {
     async tick(): Promise<void> {
       try {
         const result = await tick.tick();
         lastError = null;
+        if (result.skipped === "deadline_exceeded") {
+          logger.info({ event: "reach.server_sync", context: { message: "the sync pass exceeded its deadline and was given up" } });
+        }
         if (result.skipped === null) {
           logger.info({
             event: "reach.server_sync",

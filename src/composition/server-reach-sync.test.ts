@@ -72,3 +72,17 @@ test("a failing due check counts as due; nothing synced -> nothing published", a
   assert.equal((await tick.tick()).skipped, null);
   assert.deepEqual(calls, ["toggle", "import", "track"]);
 });
+
+test("a hung sync is given up at the deadline: the tick returns, and the registered operation is told to end", async () => {
+  let abandoned: AbortSignal | null = null;
+  const { tick } = harness({
+    sync: () => new Promise(() => undefined),
+    trackPass: (work, signal) => {
+      abandoned = signal;
+      return work();
+    },
+    passDeadlineMs: 20,
+  });
+  assert.deepEqual(await tick.tick(), { skipped: "deadline_exceeded" });
+  assert.equal((abandoned as AbortSignal | null)?.aborted, true);
+});

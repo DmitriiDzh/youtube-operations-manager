@@ -131,6 +131,7 @@ export const analytics = {
   "reach.title": "Impressions and click-through rate",
   "reach.freshness.updated": "Updated {date}",
   "reach.freshness.never": "Not updated yet",
+  "reach.freshness.failed": "The last update attempt {date} failed (reason below)",
   "reach.freshness.next": "next update {date}",
   "reach.freshness.hint": "The server updates these reports by itself once a day (06:00 UTC, retry at 18:00 UTC); the app does not need to be open.",
   "reach.loadFailed": "Failed to load impressions data",
