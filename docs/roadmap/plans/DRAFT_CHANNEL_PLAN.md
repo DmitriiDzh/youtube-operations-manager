@@ -1,7 +1,7 @@
 # Draft channels («черновой канал») — plan (BL-287)
 
 Status: **stage 0 (documents only), PROPOSED.** Nothing here is implemented. ADR 0079 (Proposed). Backlog BL-287.
-Acceptance criteria: §8 (AC-DC-01..52), written from the requirement before any code (`AGENTS.md` §L).
+Acceptance criteria: §8 (AC-DC-01..54), written from the requirement before any code (`AGENTS.md` §L).
 
 ## 0. Requirement (owner, Telegram 2026-12-03, msgs 5363 / 5368 / 5369 / 5370 «да, начинай»)
 
@@ -39,7 +39,11 @@ future review windows above; any operating instruction for the factory/Producer 
 
 ## 2. Verified facts (dev `e7672dc9`, 2026-12-03)
 
-Every fact below was re-read in the code for this plan; line numbers are at `e7672dc9`.
+Every fact below was re-read in the code for this plan; line numbers are at `e7672dc9`. Where something was not read it says so (*unverified*). Documents read for stage 0: `AGENTS.md`, `SYSTEM_MAP.md`
+and `ARCHITECTURE.md` (whole), PROJECT_SPEC §8 and §27, PLAYBOOK §6.6 and §6.12, ARCHITECTURE §24, ADR 0004, ADR 0071 and
+RISK-155, `WRITE_AUTHORIZATIONS.md` (structure and the latest entries); read only in part or not at all: PROJECT_SPEC §21 /
+§30 / §37, PLAYBOOK §6.5 / §6.14, ADR 0010 and 0040, `docs/system/auth-identity.md`, `device-sync.md`, `agent-operations.md`
+(their facts were taken from the code instead). Stage 1 reads the rest before code.
 
 ### 2.1 Channel identity today
 
@@ -82,7 +86,33 @@ Every fact below was re-read in the code for this plan; line numbers are at `e76
   `market-intelligence/schemas.ts:17` (watchlist ids of other channels), `agent-proposals/schemas.ts:7`,
   `vidiq-gateway/contract.ts:136`, `youtube-read-gateway/feed.ts:35`, `components/research-vidiq-model.ts:121`. One
   `UC→UU` derivation: `src/lib/publishing/index.ts:469` (a non-`UC` id maps to itself).
-- API versions at `e7672dc9`: Agent 4.33.0, Producer 1.41.0, Factory 1.58.0.
+- API versions at `e7672dc9`: Agent 4.33.0 (`src/lib/agent-operations/contracts.ts:177`), Producer 1.41.0
+  (`src/mcp/producer-tools.ts:120`), Factory 1.58.0 (`src/mcp/factory-server.ts:261`).
+- **Production modules gate on "connected here".** Each has an `isChannelConnected` / `listConnectedChannelIds` port
+  backed by `listConnectedChannels()`: storyboards (`storyboards/services.ts:253`, port `storyboards/index.ts:39`), image
+  reviews (`image-reviews/services.ts:14`), clip reviews (`clip-reviews/services.ts:30`), and also `gemini-media`,
+  `elevenlabs-speech`, `publishing-plans`, `video-projects` (video numbers), `video-costs`, `market-assignments`,
+  `channel-workspaces`. The Factory's channel tools reach these modules, so they inherit the gate (e.g. `factory_video_create`
+  "channelId (connected here, with a readable workspace folder)", `factory-server.ts:2073`). A draft is refused by all of
+  them today; each port becomes draft-aware through `channel-identity` (one helper, not eleven copies).
+- **Only `rules.user_id` references `users(id)`** (`db.ts:6661`, an inert table); `agent_channel_tokens.user_id` has no
+  foreign key (`db.ts:4298-4305`). A sentinel agent user with no `users` row can therefore be stored on a token.
+
+### 2.1a Release packages and the owner package review
+
+- A release manifest carries `channelId`; the package checks add `other_channel` when it differs from the scanned channel
+  (`src/lib/publishing/packages.ts:387`).
+- The owner review gate applies only to a package with **no other problem** (`src/lib/publishing/package-scan.ts:291`):
+  any problem code keeps a package away from the owner's review (also ADR 0078 §1).
+- The scan's channel expectations come from the channel's language baseline (`getChannelExpectedLanguages`, a `channels`
+  row) and the publishing settings' captions switch (`src/lib/publishing/index.ts:394-401`). For a draft both are absent.
+  **Unverified, stage 3 spike:** which package checks fire with a null baseline and no publishing settings; any that fire
+  must not apply to a draft, or no draft package ever reaches the owner.
+- The owner's decisions are keyed by the manifest's SHA-256 (`package_review_drafts(channel_id, manifest_sha256)`, ADR
+  0070). **Rewriting the manifests' `channelId` at bind would change every hash and drop every approval** — so at bind
+  manifests are not rewritten; the scan accepts a tombstoned draft id as the bound channel (alias, §3.5).
+- On a draft the owner review is always required (the switch is on and cannot be turned off while unbound): a draft
+  package is never "ready" without the owner's decision.
 
 ### 2.2 Session-credential reads (the `mine` risk, measured by credential source)
 
@@ -105,7 +135,8 @@ every route by credential source in an inventory test (§5).
   (`src/lib/db.ts:7501-7504`): `change_drafts`, `channel_language_settings`, `channel_publishing_settings`, `clip_reviews`,
   `editorial_profile`, `image_reviews`, `package_reviews`, `publishing_plans`, `storyboards`. **A draft kept out of
   `channels` syncs nothing in these** — including the three reviews the first users need.
-- **15 global documents** (`GLOBAL_DOCUMENT_KEY`): 9 embed channel ids in their entries (`agent_tokens`,
+- **15 global documents** (`GLOBAL_DOCUMENT_KEY`): by a grep of each family's sources (stage 1 confirms by reading the
+  schemas), 9 embed channel ids in their entries (`agent_tokens`,
   `generation_plans`, `media_jobs`, `media_sessions`, `video_reservations`, `video_costs`, `publishing_uploads`,
   `live_streams`, `live_analytics`), 6 do not (`ai_connections`, `media_settings`, `gemini_settings`, `gemini_spend`,
   `elevenlabs_settings`, `elevenlabs_spend`).
@@ -120,7 +151,7 @@ every route by credential source in an inventory test (§5).
   (RISK-155).
 - **No existing report carries a peer's app build.** Per-device reports carry `deviceId` and `updatedAt` only
   (`sync-gateway/per-device-report/index.ts:11`); the review presence files carry what is open
-  (`sync-gateway/generation-plans/presence.ts`). The bind precondition needs a new build report (§4.6).
+  (`sync-gateway/generation-plans/presence.ts`). The bind precondition needs a new build report (§4.3).
 
 ### 2.4 Market intelligence (the research link)
 
@@ -204,7 +235,7 @@ on this computer and its connected identity's live `mine` answer is that channel
 **empty** — no uploaded videos on YouTube (live read through the read gateway, cheap `channels.list` statistics /
 uploads playlist), and no production data in YTM under the target id beyond what connecting creates (`channels` row,
 defaults in the language/publishing settings documents); **no other draft is bound to it**; both computers have reported
-in the last 10 minutes on the **same build** (new `draft_channels` build report, §4.6).
+in the last 10 minutes on the **same build** (new `draft_channels` build report, §4.3).
 
 Flow: dry run (per table / document / file: what moves, counts) → full backup (`backups/migrations/pre-draft-bind-*.db`)
 → owner confirmation (in-app dialog, no native dialog) → **rebind record** `{ draftId, channelId, at, byDevice }` written
@@ -216,6 +247,18 @@ Draft worker tokens are revoked and the owner issues new channel tokens (live ow
 scheduled by the bind itself; the automatic upload sees the channel only from the next tick and only under the channel's
 normal settings and owner review gate.
 
+Files are **not rewritten** at bind: release manifests keep the draft id in `channelId` (rewriting would change the
+manifest hashes the owner's decisions are keyed by, §2.1a); the package scan, review-notify ledger keys and any other file
+format that names the draft id read it through the tombstone as the bound channel. New files after bind carry the real id.
+
+**Open design points for stage 7 (decided in that stage's own spike, before code):**
+- Connecting the target already creates per-channel documents (`channel_language_settings`, `channel_publishing_settings`,
+  possibly others) on the target id. The six draft documents (§5.2) are moved by renaming the document key; how a target
+  document that already exists for one of those six is handled (refuse bind as "not empty", or merge the draft document
+  into it) is not yet verified.
+- Whether `channel_record_assignments` rows of the draft (research records assigned to it) are re-keyed or follow the
+  topic link only.
+
 ### 3.6 Deleting a draft
 
 Owner Web UI, with a dry-run list and confirmation. Registry `state = deleted` (tombstone, synced: a peer on its next cycle
@@ -224,7 +267,7 @@ deleted (§9 Q3). Draft tokens are revoked. Nothing on YouTube is touched (there
 
 ### 3.7 Agent interface (additive)
 
-Factory 1.59.0, Producer 1.42.0, Agent 4.34.0: `listChannels` entries gain `bound: boolean` (drafts `false`); production
+Factory 1.59.0, Producer 1.42.0, Agent 4.34.0 (the next minor of each at merge time): `listChannels` entries gain `bound: boolean` (drafts `false`); production
 tools accept a draft id; YouTube-side tools answer `CHANNEL_NOT_BOUND`; a tombstoned id answers `CHANNEL_REBOUND
 { channelId }`. No tool is removed or renamed. How the agents use drafts is their own business (§B).
 
@@ -257,6 +300,12 @@ every peer seen in the last 7 days to have reported within 10 minutes with the s
 Drizzle `text("channel_id")` definitions agree). Stage 1 turns this into a test that fails on an unclassified table or
 family (like `SNAPSHOT_DEVICE_LOCAL_TABLES`), so the re-key set is closed.
 
+How the classes were assigned: the D tables were each read (column list and the schema comment next to their `CREATE`);
+the Y list is assigned by what the table holds (YouTube data, YouTube writes, analytics, live, social) from its name and
+module, and stage 1 confirms each one by reading it. `channel_record_assignments` (Phase 12: per-channel assignment of
+globally collected market records, `db.ts:4315`) and `workspace_export_files` (research exports written into a channel
+workspace, `db.ts:4535`) are D because a draft has a workspace and may have research records assigned.
+
 ### 5.1 Tables
 
 **D — a draft may hold rows; re-keyed at bind, deleted at delete (16 with `channel_id`):** `channel_editorial_profiles`
@@ -265,11 +314,11 @@ family (like `SNAPSHOT_DEVICE_LOCAL_TABLES`), so the re-key set is closed.
 `package_review_drafts`, `video_reservations`, `workspace_export_files`, `agent_channel_tokens` (revoked, never re-keyed),
 `producer_call_log` and `worker_action_log` (history: kept under the old id, read through the tombstone).
 
-**D-child — follow a parent id, no re-key needed (17):** `generation_plan_events`, `generation_plan_peer_group_notes`,
+**D-child — follow a parent id, no re-key needed (16):** `generation_plan_events`, `generation_plan_peer_group_notes`,
 `generation_plan_peer_picks`, `generation_plan_peer_verdicts`, `generation_plan_picks`, `generation_plan_rechecks`,
 `generation_plan_results`, `generation_plan_review_claims`, `generation_plan_verdict_history`, `media_job_commands_out`,
-`media_job_peer_commands`, `media_exchange_files`, `media_exchange_inputs`, `media_control_events`,
-`media_capacity_attempts`, `media_fingerprints`, `review_change_diffs`.
+`media_job_peer_commands`, `media_exchange_files`, `media_exchange_inputs` (by job), `media_capacity_attempts` (by
+session), `media_fingerprints`, `review_change_diffs` (by file hash).
 
 **Text keys / JSON holding a channel id (re-key or alias, stage 1 verifies each):** `review_notify_ledger.entry_key`,
 `audit_events` details (history: kept), `app_settings` keys that embed a channel id (stage 1 enumerates).
@@ -290,7 +339,7 @@ family (like `SNAPSHOT_DEVICE_LOCAL_TABLES`), so the re-key set is closed.
 `batch_ledger_rows`, `experiments`, `experiment_arm_videos`, `experiment_outcomes`, `hypothesis_evidence`,
 `hypothesis_generation_provenance`, `content_proposal_artifacts`) follow.
 
-**G — not channel-scoped (the remaining 53):** `users` (gains `open_draft_id`), `channels`, settings / credentials /
+**G — not channel-scoped (the remaining 54):** `users` (gains `open_draft_id`), `channels`, settings / credentials /
 tokens without a channel (`app_settings`, `ai_connections`, `ai_connection_credentials`, `cloud_connection`,
 `device_secrets`, `gemini_credentials`, `media_credentials`, `factory_agent_tokens`, `producer_agent_tokens`,
 `agent_connections`, `agent_capability_zones`), locks and runtime (`app_operation_locks`, `video_execution_locks`,
@@ -298,7 +347,7 @@ tokens without a channel (`app_settings`, `ai_connections`, `ai_connection_crede
 `sync_family_status`, `gateway_call_events`, `quota_ledger`, `logical_paths`, `logical_path_values`, `rules`,
 `audit_events`), market intelligence and research (`research_channels`, `research_evidence`, `market_*` 11 tables,
 `topic_wikipedia_articles`, `wikipedia_pageviews_daily`, `vidiq_cache`, `vidiq_ledger`), media infrastructure
-(`media_gpu_availability_*` 3, `media_workflow_templates`), system topic (`system_topic_*` 4), `review_notify_ledger`.
+(`media_gpu_availability_*` 3, `media_workflow_templates`, `media_control_events` — a device-local audit of model and template actions), system topic (`system_topic_*` 4), `review_notify_ledger`.
 Stage 1's test lists every one by name.
 
 ### 5.2 Sync families (24) and other sync paths
@@ -359,13 +408,13 @@ S ≤ 1 day, M 1–2 days, L 3–4 days, XL 5+ days of agent work.
 | # | Stage | Effort | Acceptance |
 |---|---|---|---|
 | 0 | Documents: this plan, ADR 0079, AC list, write-authorization row, RISK-166, BL-287 | S (done) | — |
-| 1 | **Foundation.** `channel-identity` module; `draft_channels` table + sync family + build report; create / rename / list drafts in Settings → Каналы; `assertWriteChannel` draft check first; session-credential route guard; inventory tests (tables, families, credential sources, `UC` sites); spike on workspace/synced-folder file formats | L | AC-DC-01..05, 10..22, 40 |
+| 1 | **Foundation.** `channel-identity` module; `draft_channels` table + sync family + build report; create / rename / list drafts in Settings → Каналы; `assertWriteChannel` draft check first; session-credential route guard; inventory tests (tables, families, credential sources, `UC` sites); spike on workspace/synced-folder file formats | L | AC-DC-01..05, 10..21, 40 (route-guard half of 22) |
 | 2 | **Agents and workspace.** Draft workspace over an existing folder; `listChannels` with `bound`; Producer wrapper with sentinel user; draft worker token issue/verify; API versions Factory 1.59 / Producer 1.42 / Agent 4.34 | L | AC-DC-06..09, 23..26 |
-| 3 | **Owner draft view + first reviews.** `open_draft_id` overlay (ADR 0004 amendment); header; YouTube tabs hidden; per-channel families enumerate drafts; owner package review, image review, storyboards on a draft on both computers; editorial profile FK rebuild | XL | AC-DC-27..31, 41..42 |
+| 3 | **Owner draft view + first reviews.** `open_draft_id` overlay (ADR 0004 amendment); header; YouTube tabs hidden; per-channel families enumerate drafts; owner package review, image review, storyboards on a draft on both computers (spike first: package checks with no language baseline and no publishing settings, §2.1a); draft-aware connected-channel ports; editorial profile FK rebuild | XL | AC-DC-22, 27..31, 41..42, 54 |
 | 4 | **Remaining production surfaces.** Clip reviews, generation plans / music, Gemini / ElevenLabs jobs, voices, video numbers, costs, week template / weekly plan drafts; every negative criterion of §4.2 incl. the ticks | L | AC-DC-10..22 (all), 32 |
 | 5 | **Research link + «оценка ниши»** | M | AC-DC-33..36 |
 | 6 | **Delete a draft** (dry run, tombstone, peer delete, no resurrection) | M | AC-DC-37..39 |
-| 7 | **Bind** (preconditions, dry run, backup, rebind record, per-computer journalled re-key, tombstone, token reissue, alias for peer rows, snapshot import guard) | XL | AC-DC-43..52 |
+| 7 | **Bind** (preconditions, dry run, backup, rebind record, per-computer journalled re-key, tombstone, token reissue, alias for peer rows, snapshot import guard) | XL | AC-DC-43..53 |
 
 Stages 1–3 give the first users (a draft over an existing folder, agents switching to the draft id, package / image /
 storyboard reviews) before any bind code exists.
@@ -415,7 +464,7 @@ are stated by hand.
 - **AC-DC-23** A draft worker session's credential lookup fails even if `CHANNEL_NOT_BOUND` were bypassed (sentinel user
   has no `users` row; test calls the credential path directly).
 - **AC-DC-24** A draft token cannot act for another draft or for a real channel.
-- **AC-DC-25** API versions are bumped exactly to Factory 1.59.0, Producer 1.42.0, Agent 4.34.0; no tool is removed.
+- **AC-DC-25** Each of the three API versions is raised by one minor step over the version current on `dev` at merge time (at `e7672dc9`: Factory 1.59.0, Producer 1.42.0, Agent 4.34.0); no tool is removed or renamed.
 - **AC-DC-26** An old-build agent client calling `listChannels` still parses the answer (field added only).
 
 **Owner draft view and reviews**
@@ -471,6 +520,11 @@ are stated by hand.
 - **AC-DC-51** A snapshot taken before the bind and imported after it does not resurrect draft-keyed rows.
 - **AC-DC-52** The bind itself makes no YouTube write and uploads or schedules nothing; the first automatic upload, if
   any, follows the channel's normal settings and the owner review gate.
+- **AC-DC-53** An owner decision (approve / return, timed comments) made on a draft package is still in force on the same
+  package after bind, with the manifest file unchanged (no manifest rewritten, its SHA-256 unchanged); the scan shows the
+  package under the real channel without an `other_channel` problem.
+- **AC-DC-54** On a draft the owner review cannot be switched off; a draft package without the owner's approval is never
+  `ready`.
 
 ## 9. Questions for the owner (plain words, each with a default)
 

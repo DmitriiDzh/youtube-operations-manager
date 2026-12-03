@@ -6,11 +6,13 @@ Status: Proposed (BL-287 stage 0, 2026-12-03; nothing implemented). Becomes Acce
 **Date:** 2026-12-03.
 - **Requirement:** the owner, Telegram 2026-12-03, msgs 5363 (request), 5368 (purpose), 5369/5370 (defaults, «да, начинай»);
   first users relayed by the coordinator from the Producer (owner TG 2914).
-- **Plan:** `docs/roadmap/plans/DRAFT_CHANNEL_PLAN.md`, acceptance AC-DC-01..52. Backlog BL-287.
+- **Plan:** `docs/roadmap/plans/DRAFT_CHANNEL_PLAN.md`, acceptance AC-DC-01..54. Backlog BL-287.
 - **Builds on / amends:** ADR 0004 (active-channel read scoping — amended by §4 below), ADR 0005 (write gateway, unchanged),
-  ADR 0001 (additive schema — one table rebuild, §5), ADR 0040 / 0071 (video numbers, the recode's journal-and-alias pattern
-  reused for bind), ADR 0010 (persistent channel connections, unchanged), Phase 13 decision D1 (no derived metrics from
-  competitor API data — limits the niche summary).
+  ADR 0001 (additive schema — one table rebuild, §5), ADR 0071 (the recode's journal-and-alias pattern reused for bind;
+  read for this ADR), ADR 0040 (video numbers: a draft reserves numbers like a channel; not re-read in stage 0, stage 4
+  checks it), ADR 0010 (persistent channel connections: not expected to change; not re-read in stage 0, stage 2 checks
+  it), ADR 0070 / 0078 (owner package review: decisions keyed by manifest hash, so bind never rewrites manifests), Phase 13
+  decision D1 (no derived metrics from competitor API data — limits the niche summary).
 
 ## Context
 
@@ -38,7 +40,7 @@ a live connected Google identity. A draft has none of these.
 4. **Owner's draft view — amends ADR 0004.** The active channel becomes `users.open_draft_id ?? users.selected_channel_id`.
    The overlay is set only by the owner's explicit «Открыть черновик» and cleared by any channel switch; the existing
    `mine` write-backs to `selected_channel_id` are unchanged. While a draft is open the layout does not call
-   `/api/youtube/channel-info`, YouTube tabs are not shown, and session-credential routes refuse.
+   `/api/youtube/channel-info`, YouTube tabs are not shown, and session-credential routes refuse. RISK-02 (fixed by ADR 0004) keeps its guarantee: exactly one scope is active at a time and only its data is shown.
 5. **Schema.** Additive: `draft_channels`, `users.open_draft_id`. One non-additive change: `channel_editorial_profiles` is
    rebuilt without its `channels(id)` foreign key so a draft can hold an editorial profile (backup first, rows verified).
    The other seven FK tables are YouTube-only and stay as they are.
@@ -47,10 +49,16 @@ a live connected Google identity. A draft has none of these.
    reported within 10 minutes on the same build; dry run → backup → confirmation → a synced rebind record → each computer
    re-keys its own rows and documents under a journal, idempotently and resumably → read-back → audit. The old id is a
    tombstone; peers' not-yet-re-keyed rows are read through an alias; draft tokens are revoked and reissued as channel
-   tokens. The bind makes no YouTube write and schedules nothing.
+   tokens. Files (release manifests above all) are never rewritten: the owner's package decisions are keyed by the
+   manifest's hash, so a manifest naming the draft id is read as the bound channel through the tombstone. The bind makes
+   no YouTube write and schedules nothing.
 7. **Delete**: dry run, confirmation, tombstone synced; each computer deletes its own draft rows and documents; snapshot
    import and sync never resurrect them; workspace files stay.
-8. **Agent interface, additive:** Factory 1.59.0, Producer 1.42.0, Agent 4.34.0 — `listChannels` gains `bound`; production
+8. **Production modules' "connected here" ports** (storyboards, image and clip reviews, Gemini, ElevenLabs, publishing
+   plans, video numbers, costs, market assignments, workspaces) accept an active draft through one `channel-identity`
+   helper. On a draft the owner package review is always required.
+9. **Agent interface, additive** (next minor of each at merge time; at `e7672dc9`: Factory 1.59.0, Producer 1.42.0, Agent
+   4.34.0) — `listChannels` gains `bound`; production
    tools accept a draft id; YouTube tools answer `CHANNEL_NOT_BOUND`; a tombstoned id answers `CHANNEL_REBOUND`.
 
 ## Alternatives rejected
