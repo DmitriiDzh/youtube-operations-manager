@@ -23,5 +23,4 @@ export const remoteAccess = {
   "remoteAccess.login.disabled": "Access from other devices is turned off on the Mac.",
   "remoteAccess.login.noChannel": "No connected channel on the Mac to sign in with.",
   "remoteAccess.login.failed": "Could not sign in.",
-  "remoteAccess.onMacOnly": "Connecting Google accounts works only on the Mac itself.",
 } as const;

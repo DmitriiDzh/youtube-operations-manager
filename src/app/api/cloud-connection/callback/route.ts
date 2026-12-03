@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { createCloudConnectionCore } from "@/lib/cloud-connection";
 import { isDomainError } from "@/lib/cloud-connection/contracts";
 import { cloudConnectionCallbackRedirectUri } from "@/lib/cloud-connection/redirect-uri";
-import { CLOUD_CONNECTION_STATE_COOKIE } from "../start/route";
+import { CLOUD_CONNECTION_STATE_COOKIE, REMOTE_HTTPS_REQUIRED } from "../start/route";
 
 // A small, closed set of reasons the Settings card (cloud-connection-settings.tsx) maps to a
 // specific, actionable message -- the owner reported that one generic "Connection failed" message
@@ -53,6 +53,9 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  const redirectUri = cloudConnectionCallbackRedirectUri(request.headers);
+  if (!redirectUri) return NextResponse.json(REMOTE_HTTPS_REQUIRED, { status: 403 });
+
   const url = new URL(request.url);
   const code = url.searchParams.get("code");
   const state = url.searchParams.get("state");
@@ -94,7 +97,7 @@ export async function GET(request: Request) {
         code,
         state,
         expectedState,
-        redirectUri: cloudConnectionCallbackRedirectUri(),
+        redirectUri,
       });
       redirectTo.searchParams.set("cloudConnection", "connected");
     } catch (error) {
@@ -107,7 +110,9 @@ export async function GET(request: Request) {
     }
   }
 
-  const response = NextResponse.redirect(redirectTo);
+  // BL-285: a relative Location keeps the browser on the address it is on (the Mac's localhost or the Tailscale name), like the
+  // Meta callback; an absolute one built from request.url would point a phone at the server's own view of its address.
+  const response = new NextResponse(null, { status: 307, headers: { location: `${redirectTo.pathname}${redirectTo.search}` } });
   response.cookies.delete({ name: CLOUD_CONNECTION_STATE_COOKIE, path: "/api/cloud-connection" });
   return response;
 }

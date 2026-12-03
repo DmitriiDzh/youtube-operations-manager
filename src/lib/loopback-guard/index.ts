@@ -76,3 +76,20 @@ export function isLoopbackRequest(headers: Headers): boolean {
 export function isOwnerBrowserRequest(headers: Headers): boolean {
   return isLoopbackRequest(headers) || isRemoteRequest(headers);
 }
+
+/**
+ * The owner's HTTPS Tailscale address of this Mac (`https://<mac>.<tailnet>.ts.net`, BL-251) when THIS request came through
+ * `tailscale serve` on it, else null. A remote request (`isRemoteRequest`) whose Host is a port-less `*.ts.net` name: that is the
+ * address the browser is on, so an OAuth provider can send it back there. Anything else -- localhost, another host, a port, a
+ * malformed Host -- is null: callers fail closed or keep the Mac's own localhost address. The one derivation for every OAuth
+ * return address on that host: Meta (BL-252), Google sign-in and the Google Cloud connection (BL-285). It never authorizes
+ * anything by itself: the proxy's remote gate (password session, pinned Tailscale login, same origin) runs before any route, and
+ * the provider accepts only return addresses registered in its own app settings.
+ */
+export function remoteHttpsOrigin(headers: Headers): string | null {
+  const m = /^([a-z0-9.-]+)(?::(\d{1,5}))?$/i.exec((headers.get("host") ?? "").trim());
+  if (!m || m[2] !== undefined) return null;
+  const hostname = m[1].toLowerCase();
+  if (!hostname.endsWith(".ts.net") || hostname.startsWith(".") || hostname.includes("..")) return null;
+  return isRemoteRequest(headers) ? `https://${hostname}` : null;
+}

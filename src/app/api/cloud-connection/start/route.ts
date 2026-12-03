@@ -6,6 +6,11 @@ import { cloudConnectionCallbackRedirectUri } from "@/lib/cloud-connection/redir
 
 export const CLOUD_CONNECTION_STATE_COOKIE = "cloud_connection_oauth_state";
 
+export const REMOTE_HTTPS_REQUIRED = {
+  error: "remote_access_https_required",
+  message: "From another device, open YT Manager at its Tailscale address (https://<mac>.<tailnet>.ts.net) to connect Google.",
+};
+
 /**
  * Starts the Cloud connection flow (`docs/decisions/0008-cloud-connection.md`): a full-page
  * redirect to Google's consent screen, entirely separate from the NextAuth channel-login flow --
@@ -14,15 +19,17 @@ export const CLOUD_CONNECTION_STATE_COOKIE = "cloud_connection_oauth_state";
  * the redirect actually came from a consent screen this same browser started, mirroring the CSRF
  * protection every other OAuth entry point in this app already applies.
  */
-export async function GET() {
+export async function GET(request: Request) {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const { authUrl, state } = createCloudConnectionCore().beginConnect({
-    redirectUri: cloudConnectionCallbackRedirectUri(),
-  });
+  // BL-285: the Mac's localhost address, or the HTTPS Tailscale address when started from the owner's other device.
+  const redirectUri = cloudConnectionCallbackRedirectUri(request.headers);
+  if (!redirectUri) return NextResponse.json(REMOTE_HTTPS_REQUIRED, { status: 403 });
+
+  const { authUrl, state } = createCloudConnectionCore().beginConnect({ redirectUri });
 
   const response = NextResponse.redirect(authUrl);
   response.cookies.set(CLOUD_CONNECTION_STATE_COOKIE, state, {

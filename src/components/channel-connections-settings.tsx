@@ -1,6 +1,5 @@
 "use client";
 
-import { isRemoteHost } from "./remote-host";
 import { errorText } from "@/lib/ui-text";
 import { useState } from "react";
 import { signIn, signOut } from "next-auth/react";
@@ -119,14 +118,12 @@ export function ChannelConnectionsSettings() {
                           >
                             {dead ? t("shell.reconnectNeeded") : t("settingsCards.channels.expiresIn", { days: h.daysLeft ?? "?" })}
                           </span>
-                          {!isRemoteHost() && (
-                            <button
-                              onClick={() => void signIn("google", undefined, { login_hint: c.connectedEmail })}
-                              className="rounded-md border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
-                            >
-                              {t("settingsCards.reconnect")}
-                            </button>
-                          )}
+                          <button
+                            onClick={() => void signIn("google", undefined, { login_hint: c.connectedEmail })}
+                            className="rounded-md border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-800"
+                          >
+                            {t("settingsCards.reconnect")}
+                          </button>
                         </>
                       );
                     })()}
@@ -166,16 +163,12 @@ export function ChannelConnectionsSettings() {
         </ul>
       )}
 
-      {isRemoteHost() ? (
-        <p className="text-xs text-zinc-500">{t("remoteAccess.onMacOnly")}</p>
-      ) : (
-        <button
-          onClick={() => signIn("google")}
-          className="rounded-md border border-zinc-700 px-4 py-1.5 text-sm font-medium text-zinc-200 hover:border-zinc-500 hover:bg-zinc-800"
-        >
-          {t("settingsCards.channels.connectNew")}
-        </button>
-      )}
+      <button
+        onClick={() => signIn("google")}
+        className="rounded-md border border-zinc-700 px-4 py-1.5 text-sm font-medium text-zinc-200 hover:border-zinc-500 hover:bg-zinc-800"
+      >
+        {t("settingsCards.channels.connectNew")}
+      </button>
 
       {error && <p className="text-xs text-red-400">{error}</p>}
 

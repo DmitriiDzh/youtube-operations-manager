@@ -415,19 +415,36 @@ export async function probeGoogleRefreshToken(refreshToken: string): Promise<Ref
   }
 }
 
+/**
+ * The Google sign-in provider. Without an argument: NextAuth's own return address, `${NEXTAUTH_URL}/api/auth/callback/google`
+ * (the Mac's localhost), exactly as before. BL-285 (owner TG 5342, ADR 0067 amendment 4): `redirectUri` replaces it for a sign-in
+ * from the owner's other device -- next-auth 4.24 builds `provider.callbackUrl` from NEXTAUTH_URL only (`core/lib/providers.js`,
+ * user options cannot override it), so the address goes into the authorization request (`redirect_uri` param, which
+ * openid-client's `authorizationUrl` lets override its default) AND into the token exchange (a `token.request` that runs the very
+ * same `client.callback` NextAuth would run -- state, PKCE and the ID token still checked -- with that address). Google requires
+ * the two to match byte for byte. See `src/lib/auth-remote.ts` for who gets this.
+ */
+export function googleProvider(redirectUri?: string) {
+  return GoogleProvider({
+    clientId: process.env.GOOGLE_CLIENT_ID!,
+    clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
+    authorization: {
+      params: {
+        scope: YOUTUBE_SCOPES_STRING,
+        access_type: "offline",
+        prompt: "select_account consent",
+        ...(redirectUri ? { redirect_uri: redirectUri } : {}),
+      },
+    },
+    ...(redirectUri
+      ? { token: { async request({ client, params, checks }) { return { tokens: await client.callback(redirectUri, params, checks) }; } } }
+      : {}),
+  });
+}
+
 export const authOptions: NextAuthOptions = {
   providers: [
-    GoogleProvider({
-      clientId: process.env.GOOGLE_CLIENT_ID!,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
-      authorization: {
-        params: {
-          scope: YOUTUBE_SCOPES_STRING,
-          access_type: "offline",
-          prompt: "select_account consent",
-        },
-      },
-    }),
+    googleProvider(),
     // `docs/decisions/0010-persistent-channel-connections.md` -- reactivates an already-connected
     // channel's stored identity (its tokens already live in `users`, never deleted between
     // sessions) without a Google round-trip. Never rendered on any sign-in page (this app's login

@@ -25,5 +25,4 @@ export const remoteAccess: Record<keyof typeof en, string> = {
   "remoteAccess.login.disabled": "Доступ с других устройств выключен на Mac.",
   "remoteAccess.login.noChannel": "На Mac нет подключённого канала, под которым можно войти.",
   "remoteAccess.login.failed": "Не удалось войти.",
-  "remoteAccess.onMacOnly": "Подключение аккаунтов Google работает только на самом Mac.",
 };
