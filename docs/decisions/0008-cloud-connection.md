@@ -135,7 +135,8 @@ independence the owner asked for.
 (fails closed otherwise) and requires `http://localhost:3000/api/cloud-connection/callback` (or the
 deployed `NEXTAUTH_URL`'s equivalent) to be added to the OAuth client's own "Authorized redirect
 URIs" in Google Cloud Console -- a separate redirect URI from the one NextAuth's channel-login flow
-already uses.
+already uses. (BL-285, ADR 0067 amendment 4, 2026-12-03: connecting from the owner's other device uses
+`https://<mac>.<tailnet>.ts.net/api/cloud-connection/callback`, registered on the same OAuth client.)
 
 **New risk tracked:** RISK-48 (`docs/TECHNICAL_DEBT.md`) -- no key-rotation/backup procedure for
 `CLOUD_CONNECTION_ENCRYPTION_KEY`, mirroring RISK-15's already-accepted shape for the AI-connections

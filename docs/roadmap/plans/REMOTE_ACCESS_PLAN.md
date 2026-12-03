@@ -42,7 +42,7 @@ owner's own tailnet only, never from the LAN or the internet. New ADR.
 LAN exposure; Funnel; per-device accounts; changing the Google login; phone layout polish (later, if the owner asks).
 
 ## BL-285 — Google sign-in and the Cloud connection from other devices (owner TG 5342, ADR 0067 amendment 4)
-Acceptance criteria, written from the requirement before the code (tests: `src/lib/auth-remote.test.ts`, `src/proxy.test.ts`):
+Acceptance criteria, from the requirement (tests: `src/lib/auth-remote.test.ts`, `src/proxy.test.ts`):
 - AC-RG-01 `remoteHttpsOrigin`: a remote request on a port-less `*.ts.net` Host → `https://<host>`; localhost, 127.0.0.1, a
   ts.net name with a port, another domain, a look-alike suffix, a loopback Host forwarded for a ts.net name, no Host → none.
 - AC-RG-02 Cloud connection redirect_uri, the same for start and callback: Mac `${NEXTAUTH_URL}/api/cloud-connection/callback`;
@@ -54,8 +54,10 @@ Acceptance criteria, written from the requirement before the code (tests: `src/l
 - AC-RG-07 NextAuth's localhost answers (Location, JSON `url`) are rewritten to the Tailscale address; cookies and Google's URL kept.
 - AC-RG-08 Remote options only for a current phone session (no session, a Mac token, another Tailscale login, a stale epoch, a
   non-ts.net host, the Mac itself → plain options).
-- AC-RG-09 Through next-auth's own handler: the consent URL carries the Tailscale redirect_uri remotely (PKCE + state on) and
-  the localhost one on the Mac.
+- AC-RG-09 Through next-auth's own handler (Google's discovery and code exchange stubbed): the consent URL carries the Tailscale
+  redirect_uri remotely (PKCE + state on) and the localhost one on the Mac; the callback exchanges the code with the same
+  redirect_uri, lands on the phone's page, the new session cookie is still `remote` with the same epoch, no Google token in
+  the browser's answer, the tokens stored on the Mac.
 - AC-RG-10 Proxy: the four paths pass with a current phone session; 401 without a session, with a Mac token, another Tailscale
-  login or a stale epoch; 403 `remote_access_https_required` off the Tailscale HTTPS name; a forged ts.net Host without the
-  session → 401; the sign-in POST still needs its own Origin; Cloud disconnect stays Mac-only; the Mac unchanged.
+  login or a stale epoch; 403 `remote_access_https_required` off the Tailscale HTTPS name; a forged ts.net Host on the loopback
+  port → 401 without the session and with the owner's cookie but no Tailscale login; the sign-in POST still needs its own Origin; Cloud disconnect stays Mac-only; the Mac unchanged.

@@ -702,6 +702,9 @@ test("BL-285: remote Google sign-in and Cloud connect need the Tailscale HTTPS n
     // negative: a forged ts.net Host sent to the loopback port without the owner's session never reaches the sign-in
     const forged = await proxy(new NextRequest(new Request("http://evil.ts.net/api/auth/signin/google", { method: "POST", headers: { host: "evil.ts.net", origin: "https://evil.ts.net" } })));
     assert.equal(forged.status, 401);
+    // ... nor with the owner's own cookie: tailscale serve always writes Tailscale-User-Login, a direct loopback request has none
+    const forgedWithCookie = await proxy(new NextRequest(new Request("http://mac.tail1234.ts.net/api/auth/signin/google", { method: "POST", headers: { host: "mac.tail1234.ts.net", origin: "https://mac.tail1234.ts.net", cookie: good } })));
+    assert.equal(forgedWithCookie.status, 401);
     // negative: CSRF still applies to the sign-in POST
     assert.equal((await proxy(remoteReq("POST", "/api/auth/signin/google", { cookie: good }))).status, 403, "no Origin");
     assert.equal((await proxy(remoteReq("POST", "/api/auth/signin/google", { cookie: good, origin: "https://evil.example" }))).status, 403);

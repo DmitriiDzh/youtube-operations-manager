@@ -149,13 +149,23 @@ test("AC-RG-08 remoteAuthContext: only a current phone session on the Tailscale 
 
 test("AC-RG-09 end to end through next-auth's own handler: the Google consent URL carries the Tailscale redirect_uri remotely, localhost on the Mac", async () => {
   // No network: Google's discovery document is replaced by the same endpoints, locally.
-  const { Issuer } = await import("openid-client");
-  const discover = mock.method(Issuer, "discover", async () => new Issuer({
+  const { Issuer, TokenSet } = await import("openid-client");
+  const issuer = new Issuer({
     issuer: "https://accounts.google.com",
     authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
     token_endpoint: "https://oauth2.googleapis.com/token",
     jwks_uri: "https://www.googleapis.com/oauth2/v3/certs",
-  }));
+  });
+  const discover = mock.method(Issuer, "discover", async () => issuer);
+  // The code exchange with Google, replaced: records the redirect_uri it was given and answers like Google (an ID token).
+  const exchanges: unknown[][] = [];
+  const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+  const idToken = `${b64({ alg: "RS256" })}.${b64({ sub: "google-sub-285", email: "owner@example.com", name: "Owner", picture: "https://x/p.png" })}.sig`;
+  const exchange = mock.method((issuer as unknown as { Client: { prototype: { callback: unknown } } }).Client.prototype, "callback",
+    async (...args: unknown[]) => {
+      exchanges.push(args);
+      return new TokenSet({ access_token: "access-285", refresh_token: "refresh-285", id_token: idToken, token_type: "Bearer", expires_at: 4102444800, scope: "openid email" });
+    });
   // next-auth's exported handler, its API-route form (the App Router form needs Next's request context); same core underneath.
   const NextAuth = (await import("next-auth")).default as unknown as (req: unknown, res: unknown, options: NextAuthOptions) => Promise<void>;
   const previousUrl = process.env.NEXTAUTH_URL;
@@ -166,7 +176,7 @@ test("AC-RG-09 end to end through next-auth's own handler: the Google consent UR
   const macOptions: NextAuthOptions = { ...authOptions, providers: authOptions.providers.map((p) => (p.id === "google" ? googleProvider() : p)) };
   const secret = "test-secret-bl285";
   const csrf = "t".repeat(64);
-  const signIn = async (options: NextAuthOptions, host: string, callbackUrl: string) => {
+  const call = async (options: NextAuthOptions, req: { method: string; query: Record<string, unknown>; headers: Record<string, string>; cookies: Record<string, string>; body?: unknown }) => {
     const headers: Record<string, string | string[]> = {};
     let json: { url?: string } = {};
     const res = {
@@ -177,14 +187,21 @@ test("AC-RG-09 end to end through next-auth's own handler: the Google consent UR
       send: () => undefined,
       end: () => undefined,
     };
-    await NextAuth({
+    await NextAuth(req, res, { ...options, secret, logger: { error: (code: unknown) => console.error("next-auth", code), warn: () => undefined, debug: () => undefined } });
+    const setCookies = ([] as string[]).concat(headers["set-cookie"] ?? []);
+    const jar = Object.fromEntries(setCookies.map((c) => c.split(";")[0]).map((kv) => [kv.slice(0, kv.indexOf("=")), decodeURIComponent(kv.slice(kv.indexOf("=") + 1))]));
+    return { json, location: headers["location"] as string | undefined, cookies: setCookies.join("\n"), jar };
+  };
+  const csrfCookie = { "next-auth.csrf-token": `${csrf}|${createHash("sha256").update(`${csrf}${secret}`).digest("hex")}` };
+  const signIn = async (options: NextAuthOptions, host: string, callbackUrl: string) => {
+    const r = await call(options, {
       method: "POST",
       query: { nextauth: ["signin", "google"], login_hint: "owner@example.com" },
       headers: { host },
-      cookies: { "next-auth.csrf-token": `${csrf}|${createHash("sha256").update(`${csrf}${secret}`).digest("hex")}` },
+      cookies: csrfCookie,
       body: { csrfToken: csrf, callbackUrl, json: "true" },
-    }, res, { ...options, secret, logger: { error: (code: unknown) => console.error("next-auth", code), warn: () => undefined, debug: () => undefined } });
-    return { url: new URL(json.url ?? "http://missing"), cookies: ([] as string[]).concat(headers["set-cookie"] ?? []).join("\n") };
+    });
+    return { url: new URL(r.json.url ?? "http://missing"), cookies: r.cookies, jar: r.jar };
   };
   try {
     const remoteOptions = remoteGoogleAuthOptions(macOptions, { origin: `https://${HOST}`, remoteEpoch: 1 });
@@ -199,7 +216,31 @@ test("AC-RG-09 end to end through next-auth's own handler: the Google consent UR
 
     const mac = await signIn(macOptions, "localhost:3000", "http://localhost:3000/settings/channels");
     assert.equal(mac.url.searchParams.get("redirect_uri"), "http://localhost:3000/api/auth/callback/google", "the Mac flow is unchanged");
+
+    // The callback leg: Google sends the phone back with code + state; the same state/PKCE cookies of the sign-in step ride along.
+    const back = await call(remoteOptions, {
+      method: "GET",
+      query: { nextauth: ["callback", "google"], code: "code-285", state: remote.url.searchParams.get("state") },
+      headers: { host: HOST },
+      cookies: { ...csrfCookie, ...remote.jar },
+    });
+    assert.equal(exchanges.length, 1, "one code exchange");
+    const [exchangeUri, exchangeParams, exchangeChecks] = exchanges[0] as [string, { code?: string }, { state?: string; code_verifier?: string }];
+    assert.equal(exchangeUri, `https://${HOST}/api/auth/callback/google`, "the token exchange uses the same redirect_uri as the consent request");
+    assert.equal(exchangeParams.code, "code-285");
+    assert.equal(exchangeChecks.state, remote.url.searchParams.get("state"), "state checked");
+    assert.ok(exchangeChecks.code_verifier, "the PKCE verifier from the cookie");
+    const final = await withRemoteOrigin(new Response(null, { status: 302, headers: { location: back.location ?? "" } }), `https://${HOST}`);
+    assert.equal(final.headers.get("location"), `https://${HOST}/settings/channels`, "back on the phone's page");
+    const { decode } = await import("next-auth/jwt");
+    const session = await decode({ token: back.jar["next-auth.session-token"], secret });
+    assert.deepEqual([session?.sub, session?.remote, session?.remoteEpoch], ["google-sub-285", true, 1], "still a phone session, same epoch");
+    assert.doesNotMatch(back.cookies + JSON.stringify(back.json), /access-285|refresh-285/, "no Google token reaches the browser");
+    const { getUserOAuthTokens } = await import("./db");
+    const stored = await getUserOAuthTokens("google-sub-285");
+    assert.equal(stored?.refreshToken, "refresh-285", "the channel's tokens are stored on the Mac");
   } finally {
+    exchange.mock.restore();
     discover.mock.restore();
     if (previousUrl === undefined) delete process.env.NEXTAUTH_URL;
     else process.env.NEXTAUTH_URL = previousUrl;
