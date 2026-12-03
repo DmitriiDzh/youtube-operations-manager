@@ -1846,3 +1846,22 @@ test("BL-281: producer_review_changes_check reaches only the session's reviewCha
   const refusedTarget = await toolResult(await endpoint.handle(rpc(call("producer_wait", { target: "media_job", id: "j1" }), bearer(token))));
   assert.match(refusedTarget.text, /invalid_request/);
 });
+
+// BL-287 stage 2 (DRAFT_CHANNEL_PLAN.md §7.2, AC-DC-08 / 17 / 21): through the real transport and the SDK's input validation, a draft id
+// is refused before any session dep runs -- CHANNEL_NOT_BOUND from the draft gate, or the SDK's input error for a tool whose schema
+// demands a UC… id (producer_propose).
+test("AC-DC-08 / 17 negatives (transport): a draft id on a YouTube channel tool, the thumbnail writer and producer_propose is refused first", async () => {
+  const { endpoint, tokens, thumbnailCalls, proposalCalls } = setup();
+  const token = (await tokens.issueToken({})).token;
+  const draft = "ytmdraft-AbCdEfGhIjKlMnOpQrSt_-";
+  const codeOf = (text: string) => (payloadOf(text).error as { code?: string } | undefined)?.code;
+  const analytics = await toolResult(await endpoint.handle(rpc(call("agent_query_channel_analytics", { channelId: draft, startDate: "2026-11-01", endDate: "2026-11-30" }), bearer(token))));
+  assert.equal(analytics.isError, true);
+  assert.equal(codeOf(analytics.text), "CHANNEL_NOT_BOUND");
+  const thumbnail = await toolResult(await endpoint.handle(rpc(call("producer_video_thumbnail_replace", { channelId: draft, videoId: "abcdefghijk", path: "04 Videos/x.jpg" }), bearer(token))));
+  assert.equal(codeOf(thumbnail.text), "CHANNEL_NOT_BOUND");
+  const propose = await toolResult(await endpoint.handle(rpc(call("producer_propose", { channelId: draft, kind: "watchlist.delete", text: "x", payload: {} }), bearer(token))));
+  assert.equal(propose.isError, true);
+  assert.deepEqual(thumbnailCalls, []);
+  assert.deepEqual(proposalCalls, []);
+});
