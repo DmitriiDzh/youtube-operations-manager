@@ -2193,6 +2193,19 @@ Both are operator-only and require a NextAuth session. The mutating methods are 
 - `PUT /api/market-assignments` with `{ recordKind, recordId, channelIds }` replaces that record's
   channel set. Every channel must be connected and the record must exist.
 
+### Draft channels API (BL-287 stage 1, ADR 0079)
+
+- `GET /api/draft-channels` → `{ drafts: [{ draftId, title, createdAt, createdVia, createdOn, researchTopicId, state, boundChannelId }] }`
+  (active drafts only, oldest first). Web session required.
+- `POST /api/draft-channels` with `{ title }` (trimmed, 1–100 characters, one line) → 201 `{ draft }`; `draftId` is
+  `ytmdraft-` + 22 base64url characters. `validation_failed` 400.
+- `PATCH /api/draft-channels/[draftId]` with `{ title }` → `{ draft }`; an unknown, deleted or bound draft is
+  `DRAFT_CHANNEL_NOT_FOUND` 404.
+- Any `/api/channels/<draft id>/…` route answers 409 `{ error: "CHANNEL_NOT_BOUND", details: { channelId } }` from the proxy,
+  for every method (stage 1 opens no route for drafts); an undecodable channel segment is 400 `invalid_request`. Every YouTube
+  write refuses a draft `expectedChannelId` with `CHANNEL_NOT_BOUND` before any network call (`assertWriteChannel`).
+- No MCP tool or CLI command yet (agents on drafts: stage 2).
+
 ### Channel Workspaces API (Phase 11, `docs/roadmap/plans/PHASE_11_PLAN.md`)
 
 - `GET /api/channel-workspaces` → `{ workspaces: [{ channelId, path | null, updatedAt | null }] }`.

@@ -86,3 +86,25 @@ only writer of a channel's `brandingSettings` (`docs/WRITE_AUTHORIZATIONS.md`, P
   `POST .../apply`.
 - **Not yet verified against the real API:** whether YouTube keeps `bannerExternalUrl` exactly as sent, and how it formats keywords;
   the read-back reports either. The first real apply is the live acceptance.
+
+## BL-287 — draft channels, stage 1 (ADR 0079, Proposed)
+
+A draft channel is a channel idea with no YouTube channel. Plan: `docs/roadmap/plans/DRAFT_CHANNEL_PLAN.md` (§7.1 lists what
+stage 1 built).
+
+- **Identity rule, one place.** `src/lib/channel-identity/` is a pure leaf (the id generator in `new-id.ts` alone needs
+  `node:crypto`). `isDraftChannelId` is the strict shape; `assertBoundChannel` refuses anything with the `ytmdraft-` prefix in any
+  case, padded or malformed (`CHANNEL_NOT_BOUND`): fail closed.
+- **The write guard is extended, not copied.** `assertWriteChannel` resolves the expected channel from local state first and calls
+  `assertBoundChannel` before its live `channels.list(mine)` read; a test pins that every module importing a writing gateway function
+  calls `assertWriteChannel`.
+- **The proxy is the HTTP choke point.** `draftChannelRouteDecision` (pure, in `route-classes.ts`) runs in `src/proxy.ts` for every
+  `/api/*` request and method: a draft id in `/api/channels/<id>/…` is refused unless its folder is a `draft` folder already open.
+  Every folder is classified; an unclassified one is refused for a draft and fails the inventory test.
+- **Registry.** The truth is the `draft_channels` sync family (one global Automerge document, the image-reviews genesis pattern);
+  the `draft_channels` table (schema 132) is a one-way projection. Drafts are never rows of `channels`, so every YouTube loop over
+  channels cannot see them.
+- **Inventory.** `src/lib/draft-channels/inventory.ts` classifies every table (checked against a freshly migrated schema) and every
+  sync family; the set of places a draft's data can live is closed before delete and bind exist.
+- **Limits of stage 1.** No route is open for drafts; MCP, CLI, the Producer and the server ticks refuse drafts today only because
+  they walk connected channels (tested per surface in stage 4); the owner cannot open a draft yet (overlay, stage 3).

@@ -41,11 +41,11 @@ a live connected Google identity. A draft has none of these.
    The overlay is set only by the owner's explicit «Открыть черновик» and cleared by any channel switch; the existing
    `mine` write-backs to `selected_channel_id` are unchanged. While a draft is open the layout does not call
    `/api/youtube/channel-info`, YouTube tabs are not shown, and session-credential routes refuse. RISK-02 (fixed by ADR 0004) keeps its guarantee: exactly one scope is active at a time and only its data is shown.
-5. **Schema.** Additive: `draft_channels`, `users.open_draft_id`. One non-additive change: `channel_editorial_profiles` is
+5. **Schema.** Additive: `draft_channels` (schema 132, stage 1), `users.open_draft_id` (stage 3). One non-additive change: `channel_editorial_profiles` is
    rebuilt without its `channels(id)` foreign key so a draft can hold an editorial profile (backup first, rows verified).
    The other seven FK tables are YouTube-only and stay as they are.
 6. **Bind** (owner Web UI only): target connected and its live `mine` identity is the target; target empty (no uploaded
-   video on YouTube, no YTM production data beyond connect-time defaults, no other draft bound to it); both computers
+   video on YouTube, hidden ones included, and no playlist — owner TG 5373, no YTM production data beyond connect-time defaults, no other draft bound to it); both computers
    reported within 10 minutes on the same build; dry run → backup → confirmation → a synced rebind record → each computer
    re-keys its own rows and documents under a journal, idempotently and resumably → read-back → audit. The old id is a
    tombstone; peers' not-yet-re-keyed rows are read through an alias; draft tokens are revoked and reissued as channel

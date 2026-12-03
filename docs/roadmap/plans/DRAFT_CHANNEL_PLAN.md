@@ -173,7 +173,7 @@ every route by credential source in an inventory test (§5).
 
 ### 3.1 Identity
 
-- **Synthetic id** `ytmdraft-<22 base64url chars>` (random, 132 bits). Never starts with `UC`; matches the agent-token
+- **Synthetic id** `ytmdraft-<22 base64url chars>` (16 random bytes, 128 bits). Never starts with `UC`; matches the agent-token
   channel pattern `^[A-Za-z0-9_-]{1,64}$` (`agent-tokens/services.ts:45`) and the document key rule; safe in file names.
 - **New module `src/lib/channel-identity/`** (shared logic, `AGENTS.md` §M): `isDraftChannelId`, `newDraftChannelId`,
   `assertBoundChannel(channelId)` → `DomainError CHANNEL_NOT_BOUND { channelId }`, `resolveRebound(channelId)` → the real
@@ -232,8 +232,8 @@ except `channel_editorial_profiles`, which a draft needs: stage 3 rebuilds that 
 
 Preconditions, all checked again immediately before the move: the draft is `active`; the target `UC…` channel is connected
 on this computer and its connected identity's live `mine` answer is that channel (`requireLiveOwner`-style); the target is
-**empty** — no uploaded videos on YouTube (live read through the read gateway, cheap `channels.list` statistics /
-uploads playlist), and no production data in YTM under the target id beyond what connecting creates (`channels` row,
+**empty** — no uploaded videos on YouTube, hidden ones included, and **no playlists** (owner TG 5373; live reads through the
+read gateway: the uploads playlist and `playlists.list(mine)` of the target identity), and no production data in YTM under the target id beyond what connecting creates (`channels` row,
 defaults in the language/publishing settings documents); **no other draft is bound to it**; both computers have reported
 in the last 10 minutes on the **same build** (new `draft_channels` build report, §4.3).
 
@@ -296,7 +296,7 @@ every peer seen in the last 7 days to have reported within 10 minutes with the s
 
 ## 5. Inventory (measured at `e7672dc9`)
 
-146 tables (`CREATE TABLE IF NOT EXISTS` in `src/lib/db.ts`); **67 carry `channel_id`** (counted twice: SQL text and the
+146 tables at `e7672dc9` (`CREATE TABLE IF NOT EXISTS` in `src/lib/db.ts`; stage 1 measures 148 in a migrated database: those, `draft_channels` and `schema_meta`); **67 carry `channel_id`** (counted twice: SQL text and the
 Drizzle `text("channel_id")` definitions agree). Stage 1 turns this into a test that fails on an unclassified table or
 family (like `SNAPSHOT_DEVICE_LOCAL_TABLES`), so the re-key set is closed.
 
@@ -408,16 +408,41 @@ S ≤ 1 day, M 1–2 days, L 3–4 days, XL 5+ days of agent work.
 | # | Stage | Effort | Acceptance |
 |---|---|---|---|
 | 0 | Documents: this plan, ADR 0079, AC list, write-authorization row, RISK-166, BL-287 | S (done) | — |
-| 1 | **Foundation.** `channel-identity` module; `draft_channels` table + sync family + build report; create / rename / list drafts in Settings → Каналы; `assertWriteChannel` draft check first; session-credential route guard; inventory tests (tables, families, credential sources, `UC` sites); spike on workspace/synced-folder file formats | L | AC-DC-01..05, 10..21, 40 (route-guard half of 22) |
+| 1 | **Foundation — built on the branch (§7.1).** `channel-identity` module; `draft_channels` table (schema 132) + sync family; create / rename / list drafts in Settings → Каналы; `assertWriteChannel` draft check first; the route guard in `src/proxy.ts`; inventory tests (tables from a migrated schema, families, API folders, session-credential routes, writers). The build report moved to stage 7; the workspace/synced-folder file-format spike moved to stage 7 (it decides the bind) | L | AC-DC-01..05, 10, 40; AC-DC-11..21 for HTTP routes and the writers' guard; the route half of AC-DC-22 |
 | 2 | **Agents and workspace.** Draft workspace over an existing folder; `listChannels` with `bound`; Producer wrapper with sentinel user; draft worker token issue/verify; API versions Factory 1.59 / Producer 1.42 / Agent 4.34 | L | AC-DC-06..09, 23..26 |
 | 3 | **Owner draft view + first reviews.** `open_draft_id` overlay (ADR 0004 amendment); header; YouTube tabs hidden; per-channel families enumerate drafts; owner package review, image review, storyboards on a draft on both computers (spike first: package checks with no language baseline and no publishing settings, §2.1a); draft-aware connected-channel ports; editorial profile FK rebuild | XL | AC-DC-22, 27..31, 41..42, 54 |
-| 4 | **Remaining production surfaces.** Clip reviews, generation plans / music, Gemini / ElevenLabs jobs, voices, video numbers, costs, week template / weekly plan drafts; every negative criterion of §4.2 incl. the ticks | L | AC-DC-10..22 (all), 32 |
+| 4 | **Remaining production surfaces.** Clip reviews, generation plans / music, Gemini / ElevenLabs jobs, voices, video numbers, costs, week template / weekly plan drafts; every negative criterion of §4.2 for MCP, CLI, the Producer and the ticks (stage 1 covers HTTP and the writers' guard only) | L | AC-DC-11..21 (all entry points), 32 |
 | 5 | **Research link + «оценка ниши»** | M | AC-DC-33..36 |
 | 6 | **Delete a draft** (dry run, tombstone, peer delete, no resurrection) | M | AC-DC-37..39 |
-| 7 | **Bind** (preconditions, dry run, backup, rebind record, per-computer journalled re-key, tombstone, token reissue, alias for peer rows, snapshot import guard) | XL | AC-DC-43..53 |
+| 7 | **Bind** (spike first: every workspace / synced-folder file format that names a channel id; then the peer build report in the `draft_channels` family, preconditions, dry run, backup, rebind record, per-computer journalled re-key, tombstone, token reissue, alias for peer rows, snapshot import guard) | XL | AC-DC-43..53 |
 
 Stages 1–3 give the first users (a draft over an existing folder, agents switching to the draft id, package / image /
 storyboard reviews) before any bind code exists.
+
+### 7.1 Stage 1 as built (2026-12-03, branch `feature/bl-287-draft-channel`)
+
+- `src/lib/channel-identity/` (pure leaf; `new-id.ts` alone uses `node:crypto`): `isDraftChannelId` (strict shape),
+  `looksLikeDraftChannelId` / `assertBoundChannel` (wider on purpose: the prefix in any case, padded or malformed, is refused —
+  `CHANNEL_NOT_BOUND`), `route-classes.ts` (every `api/channels/[channelId]/*` folder `youtube_only` or `draft` with the stage
+  that opens it; every top-level `api/*` folder `youtube` / `local` / `channels` / `agent_endpoint` / `auth`;
+  `DRAFT_OPEN_CHANNEL_ROUTES` empty in stage 1).
+- `write-context.assertWriteChannel` resolves the expected channel locally (explicit, else the stored selection) and calls
+  `assertBoundChannel` before the live `channels.list(mine)` read and before anything is persisted.
+- `src/proxy.ts` refuses a draft id in `/api/channels/<id>/…` (percent-decoded; undecodable → 400) with 409
+  `CHANNEL_NOT_BOUND` for every method, unless the folder is a `draft` folder already open (none yet). Routes without a channel in
+  the path that use the Web session's Google identity are pinned to `youtube` folders by a test; their refusal for an open draft
+  arrives with the overlay in stage 3.
+- Every module that imports a writing function of the write gateway is pinned (test) to call `assertWriteChannel`, so the
+  stage-1 guard covers all of them (uploads, captions, thumbnails, playlists, live, channel translations and branding, details,
+  batches, metadata).
+- Registry: sync family `draft_channels` (one global Automerge document, fixed-actor time-0 genesis, a draft assigned whole then
+  changed field by field; `deletedAt` / `boundChannelId` only ever set) and table `draft_channels` (schema **132**), a one-way
+  projection rebuilt from the whole document after every change, merge and adopt. Device-local in the snapshot, `not_api_data`.
+- `src/lib/draft-channels/` (create / rename / list, `inventory.ts` with every table and family classified),
+  `GET/POST /api/draft-channels`, `PATCH /api/draft-channels/[draftId]`, the «Черновые каналы» card in Settings → Каналы
+  (English and Russian texts). Error codes `CHANNEL_NOT_BOUND` (409) and `DRAFT_CHANNEL_NOT_FOUND` (404).
+- Not in stage 1: opening a draft, its workspace, agents on drafts, MCP/CLI/Producer/tick refusals tested per surface (stage 4),
+  delete, bind, the build report.
 
 ## 8. Acceptance criteria (AC-DC)
 
@@ -504,8 +529,9 @@ are stated by hand.
 **Bind**
 - **AC-DC-43** Bind is refused when the target's connected identity's live `mine` answer is another channel
   (identity mismatch), or the target is not connected.
-- **AC-DC-44** Bind is refused when the target has any uploaded video on YouTube, or YTM holds production data under the
-  target id beyond what connecting creates; connect-time documents (language / publishing settings defaults) do not count.
+- **AC-DC-44** Bind is refused when the target has any uploaded video on YouTube (hidden ones included) **or any playlist**
+  (owner TG 5373: playlists are not allowed either), or YTM holds production data under the target id beyond what connecting
+  creates; connect-time documents (language / publishing settings defaults) do not count.
 - **AC-DC-45** Bind is refused when the other computer has not reported within 10 minutes or reports a different build
   or schema; refused when another draft is already bound to the target.
 - **AC-DC-46** The dry run lists every table, document and file to move with counts; nothing changes until the owner
@@ -543,3 +569,9 @@ are stated by hand.
 6. **Тема исследования.** Одна тема на черновик? *По умолчанию: одна.*
 7. **Недельный план у черновика.** Можно собирать шаблон недели и план как черновик, без дат на YouTube? *По умолчанию:
    да.*
+
+**Ответы владельца (TG 5373, 2026-12-03):** 1 — да («Черновой канал», пометка «черновик» в шапке); 2 — да (цифры по
+датам + вывод Продюсера, vidIQ по кнопке); 3 — да (папка на диске остаётся); **4 — строже, чем по умолчанию: «пустой» =
+ни одного видео (даже скрытого) И ни одного плейлиста; плейлисты НЕ допускаются** (AC-DC-44, §3.5); 5 — да (после
+привязки ничего не загружается само, проверка видео до публикации включена); 6 — да (одна тема на черновик); 7 — да (шаблон
+недели и план без дат на YouTube).

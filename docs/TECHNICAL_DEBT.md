@@ -2586,6 +2586,10 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
   dry run, journal and resume, idempotent rebind record, tombstones applied inside sync and import, same-build precondition,
   read-time alias for peer rows (ADR 0071 pattern; RISK-155 shows the alias is read-time only).
 - **Risk (schema):** `channel_editorial_profiles` must be rebuilt without its `channels(id)` foreign key (non-additive).
+- **Stage 1 (built on the branch, 2026-12-03):** the write guard (`assertWriteChannel` refuses a draft before any network call), the
+  proxy route guard (no `/api/channels/<draft>/…` route open), the registry (schema 132) and the table / family / API-folder
+  inventories exist. Still open: MCP, CLI, Producer and tick refusals are not tested per surface until stage 4 (today they refuse
+  only because drafts are not connected channels); the wrong-channel-read risk above needs the stage-3 overlay guard.
 - **Gate(s):** none for YouTube writes (a draft never writes; bind writes nothing to YouTube). **Re-evaluate:** at each
   stage's review; when a new channel-scoped table, family or review surface lands (it must be classified); before the
   first real bind.

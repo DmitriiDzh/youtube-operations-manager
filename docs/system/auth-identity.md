@@ -29,6 +29,17 @@
 - **Read/Write:** сам guardrail не пишет в YouTube; используется исключительно перед write-вызовами.
 - **Важные ограничения безопасности:** несовпадение → `WRITE_CHANNEL_MISMATCH`; невозможность определить активный канал → `WRITE_CHANNEL_UNRESOLVED`; отсутствие `expectedChannelId` → `WRITE_CHANNEL_REQUIRED`. **`channel-sync` (Phase 2) этот guardrail не использует — синхронизация read-only и не нуждается в проверке канала записи** (см. `docs/ARCHITECTURE.md` §4.3).
 
+### 2.9bx Черновые каналы (BL-287, ADR 0079 Proposed, `docs/roadmap/plans/DRAFT_CHANNEL_PLAN.md`) — **этап 1 IMPLEMENTED на ветке `feature/bl-287-draft-channel`**
+
+- **Что:** идея канала до создания канала на YouTube; id `ytmdraft-<22 base64url>`, никогда не `UC…`.
+- **Файлы:** `src/lib/channel-identity/` (`isDraftChannelId`, `assertBoundChannel` → `CHANNEL_NOT_BOUND`, `route-classes.ts`,
+  `new-id.ts`), `src/lib/draft-channels/` (создание / переименование / список, `inventory.ts`), семейство
+  `src/lib/sync-gateway/draft-channels{,-sync}/`, таблица `draft_channels` (v132, проекция документа), маршруты
+  `/api/draft-channels`, `/api/draft-channels/[draftId]`, карточка `src/components/draft-channels-settings.tsx` (Настройки → Каналы).
+- **Безопасность:** `write-context.assertWriteChannel` отказывает черновику первым, до живого чтения `mine`; `src/proxy.ts` отказывает
+  `/api/channels/<черновик>/…` (409 `CHANNEL_NOT_BOUND`) для любого метода; черновик никогда не строка `channels`.
+- **Ещё нет:** открыть черновик (этап 3), агенты на черновике (2), удаление (6), привязка (7).
+
 ### 2.15 Configuration / local state — **IMPLEMENTED**
 
 - **Ответственность:** переменные окружения и локальные файлы состояния.
