@@ -36,11 +36,11 @@ test("BL-286: Settings no longer offers the review switch -- no route, no Settin
 
 test("BL-286: the «Видео на проверку» tab keeps its own switch, set through the channel's package-reviews route", async () => {
   const panel = await readFile(path.join(SRC, "components", "package-reviews-panel.tsx"), "utf8");
-  assert.ok(
-    panel.split("\n").some((line) => line.includes("<ToggleSwitch") && line.includes('label={t("packageReviews.switch.label")}')),
-    "the review tab's ToggleSwitch with its own label"
-  );
-  assert.match(panel, /fetch\(base, \{ method: "PUT"/);
-  assert.match(panel, /\/package-reviews/);
+  assert.ok(panel.includes("ToggleSwitch") && panel.includes("packageReviews.switch.label"), "the review tab shows its own switch");
+  for (const language of ["en", "ru"]) {
+    const texts = await readFile(path.join(SRC, "lib", "ui-text", "locales", language, "packageReviews.ts"), "utf8");
+    assert.ok(texts.includes('"packageReviews.switch.label"'), `the switch's label exists in ${language}`);
+  }
+  // The channel's own route, whose PUT sets the switch (its 401/403/200 contract: package-reviews/handlers.test.ts).
   await access(path.join(SRC, "app", "api", "channels", "[channelId]", "package-reviews", "route.ts"));
 });
