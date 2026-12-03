@@ -11944,7 +11944,6 @@ export async function requeueRunningMediaFingerprints(at: Date, database: AppDb 
   return Number(result.rowsAffected ?? 0);
 }
 
-/** Records that a manifest stated this mp4 (first sight keeps its packaging snapshot; a later sight only moves last_seen_at). */
 export type DraftChannelRow = typeof draftChannels.$inferSelect;
 
 /** BL-287: rebuilds this computer's `draft_channels` projection from the whole registry document, in one transaction. */
@@ -11966,6 +11965,7 @@ export async function listDraftChannelRows(database: AppDb = db): Promise<DraftC
   return database.select().from(draftChannels).orderBy(asc(draftChannels.createdAt), asc(draftChannels.id));
 }
 
+/** Records that a manifest stated this mp4 (first sight keeps its packaging snapshot; a later sight only moves last_seen_at). */
 export async function recordMediaFingerprintSource(row: MediaFingerprintSourceRow, database: AppDb = db): Promise<void> {
   await database
     .insert(mediaFingerprintSources)
