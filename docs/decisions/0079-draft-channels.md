@@ -42,7 +42,8 @@ a live connected Google identity. A draft has none of these.
    credential constructors (`getAuthenticatedYoutube`, `getAuthenticatedYoutubeAnalytics`) refuse a draft agent user
    (`channel-identity.assertNotDraftAgentUser`). Because a caller builds its client before calling such a function, the two read cores a
    CLI or stdio MCP call reaches with a channel id (`channel-sync.syncChannel`, `video-metadata.listVideos`) also refuse before resolving
-   credentials, so a draft id never moves a gateway counter.
+   credentials, so for those two a draft id never moves a gateway counter (any other read core reaching the gateway with a draft id
+   would have built its client first -- one counted "allowed" client construction, then the refusal, still no YouTube call).
 4. **Owner's draft view — amends ADR 0004.** The active channel becomes `users.open_draft_id ?? users.selected_channel_id`.
    The overlay is set only by the owner's explicit «Открыть черновик» and cleared by any channel switch; the existing
    `mine` write-backs to `selected_channel_id` are unchanged. While a draft is open the layout does not call

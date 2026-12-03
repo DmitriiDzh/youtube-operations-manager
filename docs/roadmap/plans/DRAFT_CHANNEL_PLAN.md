@@ -492,7 +492,8 @@ AC-DC-22; **3b** = the three reviews on a draft and the agent tools that feed th
   per-channel fan-outs) asserts with it. Strict "draft only" would have stopped real-channel collection while a draft is open.
 - **AC-DC-22 guard.** `src/proxy.ts` refuses, for the signed-in user with a draft open, every path `channel-identity.openDraftRouteRefused`
   names (409 `CHANNEL_NOT_BOUND`, any method): the whole `youtube`, `video-metadata` and `decision-engine` folders; `/api/channels` and
-  `/api/channels/sync`; `channels/<UC…>/<folder>` unless the folder is a `draft` folder; the dashboard's all-channel collections
+  `/api/channels/sync`; `channels/<UC…>/<folder>` unless the folder is a `draft` folder (review fix 2, §7.6: since then every
+  `channels/<non-draft id>/…`); the dashboard's all-channel collections
   (`analytics/auto-collect-all`, `analytics/evening-collect`, `reach/sync-all`, `publishing/refresh-stale`); the six research routes that
   collect with the session's credentials. The stage-1 regex missed indirect forms (`credentialRef: { userId }`, `sessionUserId`,
   `getAuthenticatedYoutube(userId)`): the new inventory test matches all three (50 files) and requires each to be refused (or allowed
@@ -651,7 +652,12 @@ The independent review of stages 1–4 found nine points; each was checked, give
    own plan, session and job; plan import refuses an existing id and links only the channel's own jobs; the owner's plan routes show
    only the active channel's plans; Gemini job cancel checks the active channel; proposals, social and the upload tools cannot hold a
    draft entity (their create tools are closed for drafts; folders of drafts and channels never nest, AC-DC-06); a storyboard's `planId`
-   is a label only. Left for stage 6: a deleted draft's existing GPU session or plan is still reached by its id.
+   is a label only; a weekly plan's slots live in the channel's own document (inferred from the per-channel document and its ports, not
+   traced line by line). The 216 top-level route files the open-draft refusal does not cover were listed: none writes to YouTube for the
+   stored real channel; the ones that act on a named channel are the owner's instance-level settings for every channel (social
+   accounts / posting / retry -- a retry only marks a job --, GPU session approve / reject / stop, live-stream settings, channel
+   connections, agent keys), and a proposal approval acts only in the active channel (the open draft). Left for stage 6: a deleted
+   draft's existing GPU session or plan is still reached by its id.
 2. **Proxy under an open draft.** `/api/channels/<stored UC>/<draft folder>` passed and `publishing-plans/move` wrote a real publishAt.
    `openDraftRouteRefused` now refuses every `/api/channels/<non-draft id>/…` path while a draft is open; the stage 3a decision
    (`assertActiveChannel` also accepts the stored selection) stays for the paths that never pass the proxy (ticks, fan-outs, CLI).

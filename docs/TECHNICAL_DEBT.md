@@ -2641,8 +2641,8 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
   packages in 3b).
 - **Review fixes (built on the branch, 2026-12-03, plan §7.6):** (1) a generation plan never moves between a draft and any other
   channel (`generation-plans.movePlan` refuses a draft source or destination, `CHANNEL_NOT_BOUND`; the MCP gate saw only the
-  destination); the entity-id audit of every MCP tool and the plan / media / Gemini / proposal / social routes found no other path
-  (each secondary id is checked against the channel by its module, or is a label only); (2) with a draft open the proxy refuses every
+  destination); the entity-id audit of every MCP tool and of the top-level routes found no other path (each secondary id is checked
+  against the channel by its module, or is a label only; weekly-plan slots inferred from their per-channel document); (2) with a draft open the proxy refuses every
   `/api/channels/<non-draft id>/…` route, production folders included -- closes stage 3a residual 1 for the HTTP path (a real
   channel's `publishing-plans/move` wrote a real publishAt); (3) the read gateway refuses a draft channel id in every function that takes
   one and a draft agent user in its credential constructors, and `channel-sync` / `video-metadata` refuse before any credential; (4)
