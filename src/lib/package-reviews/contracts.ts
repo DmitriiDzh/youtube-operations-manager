@@ -99,6 +99,8 @@ export type PackageReviewItem = {
 export type PackageReviewsView = {
   channelId: string;
   required: boolean;
+  /** BL-287 stage 3b (AC-DC-54): true on a draft channel -- the review is always on and the switch cannot change it. */
+  requiredLocked: boolean;
   requiredUpdatedAt: string | null;
   /** False when the review document exists but cannot be read here (the gate then holds every package). */
   readable: boolean;

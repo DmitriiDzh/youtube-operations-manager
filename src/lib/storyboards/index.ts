@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { createChannelConnectionsCore } from "@/lib/channel-connections";
 import { createChannelWorkspacesCore } from "@/lib/channel-workspaces";
+import { isChannelAvailableHere } from "@/lib/draft-channels/active";
 import { nudgeReviewNotify } from "@/lib/review-notify";
 import { createStoryboardsCoreForProduction } from "@/lib/sync-gateway";
 import { createVideoProjectsServiceForProduction } from "@/lib/video-projects";
@@ -36,7 +37,9 @@ export function createStoryboardsServiceForProduction(): StoryboardsService {
       // BL-194 (ADR 0040): a storyboard's video is checked by the shared video-projects module.
       videos: { assertAttachable: (channelId, video) => createVideoProjectsServiceForProduction().assertAttachable(channelId, video) },
       files: createStoryboardFiles((channelId) => createChannelWorkspacesCore().getWorkspace({ channelId })),
-      isChannelConnected: async (channelId) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === channelId),
+      // BL-287 stage 3b (ADR 0079 §3): a connected channel or an active draft of this computer.
+      isChannelConnected: (channelId) =>
+        isChannelAvailableHere(channelId, async (id) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === id)),
       deviceLabel: async () => hostLabel(),
       now: () => new Date(),
       randomId: () => randomUUID().replace(/-/g, "").slice(0, 16),

@@ -64,12 +64,35 @@ test("negatives of the guard: the draft prefix in any case, padded, malformed or
   assert.deepEqual(bad, { refuse: true, status: 400, code: "invalid_request", channelId: null });
 });
 
-test("in stage 1 no draft folder is open: a draft id is refused even on a draft-class folder, and on an unclassified or empty folder", () => {
-  assert.equal(DRAFT_OPEN_CHANNEL_ROUTES.size, 0);
-  for (const folder of ["storyboards", "package-reviews", "image-reviews", "not-a-real-folder", ""]) {
+// Stage 1 pinned this list empty; stage 3b (DRAFT_CHANNEL_PLAN.md §7.4) opens exactly the owner's three reviews, the storyboard setting
+// and the editorial profile's conflict routes -- the requirement changed with the stage, not the guard.
+test("stage 3b opens exactly the review folders; a draft id is still refused on every other draft folder, an unclassified or empty one", () => {
+  assert.deepEqual([...DRAFT_OPEN_CHANNEL_ROUTES].sort(), ["editorial-profile", "image-reviews", "package-reviews", "storyboard-settings", "storyboards"]);
+  for (const folder of ["package-reviews", "image-reviews", "storyboards", "storyboard-settings", "editorial-profile"]) {
+    assert.deepEqual(draftChannelRouteDecision(`/api/channels/${DRAFT}/${folder}`), { refuse: false }, folder);
+  }
+  for (const folder of ["clip-reviews", "music-library", "publishing-plans", "video-costs", "video-projects", "voices", "weekly-build", "not-a-real-folder", ""]) {
     assert.equal(refusedNotBound(`/api/channels/${DRAFT}/${folder}`), true, folder);
   }
   assert.equal(refusedNotBound(`/api/channels/${DRAFT}`), true);
+});
+
+test("stage 3b: every route file in an open draft folder checks the active channel (the owner's open draft) itself", async () => {
+  const offenders: string[] = [];
+  for (const folder of DRAFT_OPEN_CHANNEL_ROUTES) {
+    for (const file of await routeFiles(path.join(API, "channels", "[channelId]", folder))) {
+      const text = await readFile(file, "utf8");
+      // Either the route checks it inline, or it takes its handlers from the folder's `handlers.ts`, which checks it in `guarded`.
+      const handlersImport = /from\s+["']((?:\.\.?\/)+(?:[a-z-]+\/)?handlers)["']/.exec(text);
+      if (/assertActiveChannel\(/.test(text)) continue;
+      if (handlersImport) {
+        const handlers = await readFile(path.resolve(path.dirname(file), `${handlersImport[1]}.ts`), "utf8");
+        if (/await deps\.assertActiveChannel\(/.test(handlers)) continue;
+      }
+      offenders.push(path.relative(API, file));
+    }
+  }
+  assert.deepEqual(offenders, []);
 });
 
 test("a real channel id and every other path pass untouched", () => {

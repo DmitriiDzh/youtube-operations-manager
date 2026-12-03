@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { createReleaseFolderRename } from "./release-folder-rename";
 import { createReleaseRecode, type ReleaseRecodeDeps, type ReleaseRecodeJournal } from "./release-recode";
 import { writeFileAtomic } from "@/lib/atomic-json-file";
+import { looksLikeDraftChannelId } from "@/lib/channel-identity";
 import { releaseRecodeJournalDir, releaseRecodeJournalPath } from "@/lib/release-recode-journals";
 import { lstat, mkdir, open, readdir, readFile, realpath, rename as renamePath, stat, unlink } from "node:fs/promises";
 import { hostname } from "node:os";
@@ -82,7 +83,7 @@ import { createWorkspaceVideoFiles, videoNumberOfFolder, videosFolderSignature, 
 import { reportVersionFor } from "@/lib/shared-video-code";
 import { createPackageScan, isPackageThumbnailPath, VIDEOS_FOLDER, type PackageScanDeps, type ScannedPackage } from "./package-scan";
 import { createPackageScanSignature } from "./scan-signature";
-import { imageKindOf } from "./packages";
+import { imageKindOf, type ChannelExpectations } from "./packages";
 import { createPackageComposer } from "./package-composer";
 import { authorizedOAuth, createPublishingFinishWrites, createPublishingYoutubeWrites, freshAccessToken } from "./adapters/youtube-writes";
 import { ACTIVE_UPLOAD_STATUSES, createUploadRunner, isPlanChangeCancel, holdsPackage, holdsSlot, syntheticMediaOf, UNKNOWN_OUTCOME_RELEASED, type ApprovedPackage, type UploadRunnerDeps } from "./upload-runner";
@@ -318,6 +319,23 @@ function triedPackagesOf(keys: { manifests: Set<string>; media: Array<{ video: s
 }
 
 
+/**
+ * The package scan's channel expectations (its `channel` port): the channel's language baseline and its captions switch, read with every
+ * scan. BL-287 stage 3b (ADR 0079 §3, DRAFT_CHANNEL_PLAN.md §2.1a): a draft channel has no language baseline and no publishing settings,
+ * and neither is read or faked -- the scan is told it is a draft, and only the checks that need YouTube channel settings stand aside
+ * (`packages.ts`).
+ */
+export async function channelExpectationsFor(channelId: string): Promise<ChannelExpectations> {
+  if (looksLikeDraftChannelId(channelId)) return { channelId, defaultLanguage: null, defaultAudioLanguage: null, captionsEnabled: false, draft: true };
+  const baseline = await getChannelExpectedLanguages(channelId);
+  // BL-269 (ADR 0074 §2): the channel's captions switch, read with every scan (unreadable: off -- a `captions` field then blocks).
+  const captionsEnabled = await createPublishingSettingsCore()
+    .read(channelId)
+    .then((view) => view.settings.captionsEnabled === true)
+    .catch(() => false);
+  return { channelId, defaultLanguage: baseline.defaultLanguage, defaultAudioLanguage: baseline.defaultAudioLanguage, captionsEnabled };
+}
+
 function createPackageScanReads() {
   const workspaces = createChannelWorkspacesCore();
   const files = createWorkspaceVideoFiles();
@@ -391,15 +409,7 @@ function createPackageScanReads() {
       return (await probeVideo(absolutePath).catch(() => null))?.frame ?? null;
     },
     orientations: { get: (channelId) => getVideoOrientations(channelId), remember: (channelId, video, orientation) => rememberVideoOrientation(channelId, video, orientation) },
-    async channel(channelId) {
-      const baseline = await getChannelExpectedLanguages(channelId);
-      // BL-269 (ADR 0074 §2): the channel's captions switch, read with every scan (unreadable: off -- a `captions` field then blocks).
-      const captionsEnabled = await createPublishingSettingsCore()
-        .read(channelId)
-        .then((view) => view.settings.captionsEnabled === true)
-        .catch(() => false);
-      return { channelId, defaultLanguage: baseline.defaultLanguage, defaultAudioLanguage: baseline.defaultAudioLanguage, captionsEnabled };
-    },
+    channel: (channelId) => channelExpectationsFor(channelId),
     async videos(channelId) {
       return (await videoStore.listVideosByChannel(channelId)).map((video) => ({ videoId: video.videoId, title: video.title, description: video.description, privacyStatus: video.privacyStatus, publishAt: video.publishAt, publishedAt: video.publishedAt }));
     },

@@ -127,6 +127,12 @@ export type ChannelExpectations = {
   defaultAudioLanguage: string | null;
   /** BL-269 (ADR 0074 §2): the channel's synced publishing default `captionsEnabled` (absent: off). */
   captionsEnabled?: boolean;
+  /**
+   * BL-287 stage 3b (ADR 0079 §3, DRAFT_CHANNEL_PLAN.md §2.1a): a draft channel (no YouTube channel yet). It has no language baseline
+   * and no captions switch, so the checks against those (`no_channel_baseline`, `language_differs`, `audio_language_differs`, the
+   * captions reason `channel_disabled`) do not apply; every other check is unchanged. Absent: a YouTube channel.
+   */
+  draft?: boolean;
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -400,10 +406,13 @@ function allPackageChecks(pkg: ReleasePackage, facts: PackageFacts, channel: Cha
   if (pkg.tags.some((tag) => hasAngleBrackets(tag))) problems.push({ code: "tags_angle_brackets" });
   problems.push(...chapterProblems(pkg.description, facts.video.durationSeconds ?? pkg.durationSeconds));
 
-  if (channel.defaultLanguage === null) problems.push({ code: "no_channel_baseline" });
-  else if (pkg.defaultLanguage !== channel.defaultLanguage) problems.push({ code: "language_differs", params: { package: pkg.defaultLanguage, channel: channel.defaultLanguage } });
-  if (channel.defaultAudioLanguage !== null && pkg.defaultAudioLanguage !== channel.defaultAudioLanguage) {
-    problems.push({ code: "audio_language_differs", params: { package: pkg.defaultAudioLanguage, channel: channel.defaultAudioLanguage } });
+  // BL-287 stage 3b: a draft has no language baseline to compare with (the package's own translations are still checked below).
+  if (channel.draft !== true) {
+    if (channel.defaultLanguage === null) problems.push({ code: "no_channel_baseline" });
+    else if (pkg.defaultLanguage !== channel.defaultLanguage) problems.push({ code: "language_differs", params: { package: pkg.defaultLanguage, channel: channel.defaultLanguage } });
+    if (channel.defaultAudioLanguage !== null && pkg.defaultAudioLanguage !== channel.defaultAudioLanguage) {
+      problems.push({ code: "audio_language_differs", params: { package: pkg.defaultAudioLanguage, channel: channel.defaultAudioLanguage } });
+    }
   }
 
   if (!facts.video.exists) problems.push({ code: "video_missing", params: { file: pkg.files.video } });
@@ -441,7 +450,8 @@ function allPackageChecks(pkg: ReleasePackage, facts: PackageFacts, channel: Cha
   // BL-269: the captions, blocking (never in PACKAGE_WARNING_CODES).
   problems.push(
     ...captionsProblems(pkg.captions, facts.captions ?? [], {
-      captionsEnabled: channel.captionsEnabled === true,
+      // BL-287 stage 3b: a draft has no captions switch -- the captions themselves are checked as for any channel.
+      captionsEnabled: channel.draft === true || channel.captionsEnabled === true,
       video: pkg.video,
       orientation: facts.orientation ?? null,
       durationSeconds: facts.video.durationSeconds ?? pkg.durationSeconds,

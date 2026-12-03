@@ -331,6 +331,7 @@ const DOMAIN_ERROR_STATUS = {
   package_review_not_found: 404,
   package_review_uploaded: 409,
   package_review_changes_held: 409,
+  package_review_required_for_draft: 409,
   package_review_no_sha256: 422,
   package_review_video_missing: 409,
   package_review_video_mismatch: 409,

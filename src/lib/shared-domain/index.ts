@@ -442,6 +442,7 @@ export type DomainErrorCode =
   | "package_review_not_found"
   | "package_review_uploaded"
   | "package_review_changes_held"
+  | "package_review_required_for_draft"
   | "package_review_no_sha256"
   | "package_review_video_missing"
   | "package_review_video_mismatch"

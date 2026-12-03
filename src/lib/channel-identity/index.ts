@@ -71,6 +71,15 @@ export function findDraftChannelArgument(args: unknown): string | null {
   return null;
 }
 
+/**
+ * BL-287 stage 3b (ADR 0079 §3.1): the review alert routes' channel list -- the connected channels, plus the owner's active scope when
+ * it is a draft (his open draft, already checked against the registry by `channel-access`). Any other active scope adds nothing.
+ */
+export function withOpenDraft(channelIds: readonly string[], activeChannelId: string | null): string[] {
+  if (activeChannelId === null || !isDraftChannelId(activeChannelId) || channelIds.includes(activeChannelId)) return [...channelIds];
+  return [...channelIds, activeChannelId];
+}
+
 export {
   API_CHANNEL_ROUTE_CLASSES,
   API_TOP_LEVEL_ROUTE_CLASSES,

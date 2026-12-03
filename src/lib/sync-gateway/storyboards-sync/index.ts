@@ -1,6 +1,7 @@
 import { createBootstrapConfigStore } from "@/lib/bootstrap-config";
 import { createDefaultLogger } from "@/lib/shared-logger";
 import { listStoredChannels } from "@/lib/db";
+import { withActiveDraftIds } from "@/lib/draft-channels/active";
 import { getProductionAppPaths } from "@/lib/platform-paths/runtime";
 import { createPerChannelFilesystemTransport, createSyncRunner, type SyncRunner } from "../automerge-core";
 import { createStoryboardsCoreForProduction } from "../storyboards";
@@ -22,7 +23,8 @@ export function createStoryboardsSyncRunnerForProduction(): SyncRunner {
       syncthingSubfolderName: "storyboards",
       bootstrapConfig: createBootstrapConfigStore(paths.bootstrapConfigPath),
       localFallbackDir: paths.storyboardsSyncFallbackDir,
-      listChannelIds: async () => (await listStoredChannels()).map((channel) => channel.channelId),
+      // BL-287 stage 3b (ADR 0079 §3.1): the active draft channels too, so a draft's document reaches the other computer.
+      listChannelIds: async () => withActiveDraftIds((await listStoredChannels()).map((channel) => channel.channelId)),
       family: {
         exportBytes: (channelId) => storyboards.exportBytes(channelId),
         async mergeIncoming(channelId, incomingBytes) {

@@ -41,6 +41,8 @@ export type PackageReviewDto = {
 export type PackageReviewsDto = {
   channelId: string;
   required: boolean;
+  /** BL-287 stage 3b (AC-DC-54): a draft channel -- the review is always on, the switch locked. Absent from an older server: false. */
+  requiredLocked?: boolean;
   requiredUpdatedAt: string | null;
   readable: boolean;
   packages: "ok" | "no_workspace" | "workspace_unavailable";

@@ -2,6 +2,7 @@ import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 import { createChannelAccessCore } from "@/lib/channel-access";
+import { withOpenDraft } from "@/lib/channel-identity";
 import { createChannelConnectionsCore } from "@/lib/channel-connections";
 import { createStoryboardsServiceForProduction, type StoryboardSummary } from "@/lib/storyboards";
 
@@ -35,7 +36,9 @@ export function createStoryboardAlertsHandler(deps: StoryboardAlertsDeps = defau
     const userId = session?.user?.id;
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     try {
-      const [activeChannelId, channelIds] = await Promise.all([deps.activeChannelId(userId), deps.connectedChannelIds(userId)]);
+      const [activeChannelId, connectedIds] = await Promise.all([deps.activeChannelId(userId), deps.connectedChannelIds(userId)]);
+      // BL-287 stage 3b (ADR 0079 §3.1): the owner's open draft channel (the active scope, read through the registry) is asked too.
+      const channelIds = withOpenDraft(connectedIds, activeChannelId);
       const settled = await Promise.allSettled(channelIds.map(async (channelId) => ({ channelId, list: await deps.list(channelId) })));
       const channels = settled.flatMap((r) => {
         if (r.status !== "fulfilled") return [];

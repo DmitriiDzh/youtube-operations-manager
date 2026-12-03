@@ -50,13 +50,15 @@ test("AC-DC-40: a table with a channel_id column is draft or youtube_only; a not
   assert.deepEqual(wrong, []);
 });
 
-test("the measured inventory at stage 1: 148 tables (146 in db.ts migrations + draft_channels + schema_meta), 67 with channel_id (16 draft, 51 youtube_only)", async () => {
+// Stage 3b moved `video_edit_audit_events` from youtube_only to draft (history): the owner's package and image review decisions -- which
+// a draft has since 3b -- are audited there under the channel id (DRAFT_CHANNEL_PLAN.md §7.4 correction). Before: 16 draft, 51 youtube_only.
+test("the measured inventory (stage 3b): 148 tables (146 in db.ts migrations + draft_channels + schema_meta), 67 with channel_id (17 draft, 50 youtube_only)", async () => {
   const schema = await realSchema();
   const withChannelId = [...schema].filter(([, columns]) => columns.includes("channel_id")).map(([t]) => t);
   assert.equal(schema.size, 148);
   assert.equal(withChannelId.length, 67);
-  assert.equal(withChannelId.filter((t) => DRAFT_TABLE_CLASSES[t].class === "draft").length, 16);
-  assert.equal(withChannelId.filter((t) => DRAFT_TABLE_CLASSES[t].class === "youtube_only").length, 51);
+  assert.equal(withChannelId.filter((t) => DRAFT_TABLE_CLASSES[t].class === "draft").length, 17);
+  assert.equal(withChannelId.filter((t) => DRAFT_TABLE_CLASSES[t].class === "youtube_only").length, 50);
 });
 
 test("AC-DC-40: every sync family is classified (the type forces it; this checks the runtime list), none stale", () => {

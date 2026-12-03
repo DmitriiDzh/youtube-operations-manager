@@ -7,6 +7,7 @@ export const packageReviews = {
   "packageReviews.loadFailed": "Could not load the videos for review.",
   "packageReviews.switch.label": "Review the final video before upload",
   "packageReviews.switch.hint": "On: every new package of this channel waits for your approval. Off: packages are ready as soon as the factory writes them.",
+  "packageReviews.switch.lockedForDraft": "A draft channel: every video waits for your approval, always. The switch turns off only once the draft is bound to a YouTube channel.",
   "packageReviews.switch.updated": "Changed {when}",
   "packageReviews.switch.failed": "Could not change the switch: {message}",
   "packageReviews.unreadable": "The review record of this channel cannot be read on this computer. Until it syncs again, every package waits.",
@@ -66,6 +67,7 @@ export const packageReviews = {
   "packageReviews.error.package_review_not_found": "This package changed meanwhile: the list was reloaded.",
   "packageReviews.error.package_review_uploaded": "This video is already on YouTube.",
   "packageReviews.error.package_review_changes_held": "This video is not ready for your review yet: the agent has not commented every change since your last decision.",
+  "packageReviews.error.package_review_required_for_draft": "A draft channel's videos are always reviewed by you: the switch cannot be turned off.",
   "packageReviews.error.package_review_draft_changed": "Your comments at moments changed meanwhile (another tab or the phone): they were loaded again. Check them and decide again.",
   // BL-265 (ADR 0072 §2): a comment on the packaging -- never blocks anything.
   "packageReviews.action.comment": "Packaging comment",

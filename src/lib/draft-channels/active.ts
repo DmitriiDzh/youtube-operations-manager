@@ -1,4 +1,4 @@
-import { isDraftChannelId } from "@/lib/channel-identity";
+import { isDraftChannelId, looksLikeDraftChannelId } from "@/lib/channel-identity";
 import { getDraftChannelRow, listDraftChannelRows, type DraftChannelRow } from "@/lib/db";
 
 // BL-287 stage 2 (ADR 0079 §3, DRAFT_CHANNEL_PLAN.md §3.2): which drafts are active on this computer, read from the local
@@ -27,4 +27,21 @@ export async function isActiveDraftChannel(channelId: string): Promise<boolean> 
 /** Every active draft on this computer, oldest first. */
 export async function listActiveDraftChannels(): Promise<ActiveDraftChannel[]> {
   return (await listDraftChannelRows()).filter(isActiveRow).map((row) => ({ draftId: row.id, title: row.title }));
+}
+
+/**
+ * BL-287 stage 3b (ADR 0079 §3, DRAFT_CHANNEL_PLAN.md §2.1 "production modules gate on connected here"): the one rule a production
+ * module's "connected here" port uses once it is draft-aware -- a draft-looking id (any case, malformed included) is available only as
+ * an active draft of this computer's registry; any other id is asked of the caller's own connected-channel check. A draft therefore
+ * never needs a `channels` row, and a deleted, bound or unknown draft is never available.
+ */
+export async function isChannelAvailableHere(channelId: string, isConnected: (channelId: string) => Promise<boolean>): Promise<boolean> {
+  if (looksLikeDraftChannelId(channelId)) return isActiveDraftChannel(channelId);
+  return isConnected(channelId);
+}
+
+/** BL-287 stage 3b: `channelIds` (connected or stored channels) followed by every active draft not already in it. */
+export async function withActiveDraftIds(channelIds: readonly string[]): Promise<string[]> {
+  const drafts = (await listActiveDraftChannels()).map((draft) => draft.draftId);
+  return [...channelIds, ...drafts.filter((id) => !channelIds.includes(id))];
 }

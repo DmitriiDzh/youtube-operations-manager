@@ -153,7 +153,8 @@ export const DRAFT_TABLE_CLASSES: Readonly<Record<string, DraftTableEntry>> = Ob
   video_comment_channel_state: { class: "youtube_only" },
   video_comment_state: { class: "youtube_only" },
   video_comments: { class: "youtube_only" },
-  video_edit_audit_events: { class: "youtube_only" },
+  // BL-287 stage 3b: the owner's package and image review decisions are audited here under the channel id, a draft's too (plan §7.4).
+  video_edit_audit_events: { class: "draft", note: "history: the owner's review decisions on a draft are audited under its id; kept, read through the tombstone" },
   video_execution_locks: { class: "not_channel_scoped" },
   video_metrics_daily: { class: "youtube_only" },
   video_milestones: { class: "youtube_only" },

@@ -51,8 +51,13 @@ export const API_CHANNEL_ROUTE_CLASSES: Readonly<Record<string, ApiChannelRouteC
   "worker-actions": { class: "youtube_only" },
 });
 
-/** The `draft` folders already open for a draft. Empty in stage 1: every module behind them still refuses a non-connected channel. */
-export const DRAFT_OPEN_CHANNEL_ROUTES: ReadonlySet<string> = new Set<string>();
+/**
+ * The `draft` folders already open for a draft (empty in stages 1-3a). Stage 3b (DRAFT_CHANNEL_PLAN.md §7.4) opens the owner package
+ * review, image review, storyboards (with their setting) and the editorial profile's conflict routes: their modules accept an active
+ * draft as "connected here" and every route in them checks `assertActiveChannel` (the open draft). A draft id still has to be the
+ * owner's open draft: another draft or a deleted one answers `CHANNEL_NOT_ACTIVE` from the route.
+ */
+export const DRAFT_OPEN_CHANNEL_ROUTES: ReadonlySet<string> = new Set<string>(["editorial-profile", "image-reviews", "package-reviews", "storyboard-settings", "storyboards"]);
 
 /**
  * A top-level folder under `src/app/api/`:

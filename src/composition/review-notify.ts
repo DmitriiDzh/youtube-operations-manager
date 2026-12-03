@@ -1,6 +1,7 @@
 import { createChannelConnectionsCore } from "@/lib/channel-connections";
 import { createChannelWorkspacesCore } from "@/lib/channel-workspaces";
 import { clipSourceOf, decidingRecordOf, wellFormedAttachments } from "@/lib/clip-reviews";
+import { listActiveDraftChannels } from "@/lib/draft-channels/active";
 import { decidingImageRecordOf } from "@/lib/image-reviews";
 import { commentIsTimedText, decisionsOfVideo, issuesOf, issuesReadout, ownerReviewStateOf, standingDecision, timedCommentsReadout, wellFormedTimedComments } from "@/lib/package-reviews";
 import {
@@ -602,13 +603,16 @@ export function planFeedsOfOutgoing(
 
 // --- production wiring -----------------------------------------------------------------------------------------------------
 
-/** Review N7: the connected channels once per run (the sources run one after another within seconds). */
+/** Review N7: the connected channels (BL-287 stage 3b: and the active drafts) once per run (the sources run one after another within seconds). */
 let channelsMemo: { at: number; value: Promise<Channel[]> } | null = null;
-function connectedChannels(): Promise<Channel[]> {
+export function reviewNotifyChannels(): Promise<Array<{ channelId: string; name: string | null }>> {
   if (!channelsMemo || Date.now() - channelsMemo.at > 10_000) {
-    const value = createChannelConnectionsCore()
-      .listConnectedChannels()
-      .then((list) => list.map((c) => ({ channelId: c.channelId, name: c.title || null })));
+    // BL-287 stage 3b (ADR 0079 §3): the active draft channels follow the connected ones, so the owner's decisions on a draft's
+    // reviews reach the Producer's Inbox under the draft id (their documents are local and synced like a channel's).
+    const value = Promise.all([createChannelConnectionsCore().listConnectedChannels(), listActiveDraftChannels()]).then(([list, drafts]) => [
+      ...list.map((c) => ({ channelId: c.channelId, name: c.title || null })),
+      ...drafts.filter((d) => !list.some((c) => c.channelId === d.draftId)).map((d) => ({ channelId: d.draftId, name: d.title || null })),
+    ]);
     channelsMemo = { at: Date.now(), value };
     value.catch(() => {
       channelsMemo = null;
@@ -642,7 +646,7 @@ async function workspaceRoot(): Promise<string | null> {
 async function perChannel<T>(read: (channel: Channel) => Promise<T[]>): Promise<{ items: T[]; errors: string[] }> {
   const items: T[] = [];
   const errors: string[] = [];
-  for (const channel of await connectedChannels()) {
+  for (const channel of await reviewNotifyChannels()) {
     try {
       items.push(...(await read(channel)));
     } catch (error) {
@@ -688,14 +692,14 @@ function createProductionReviewNotify(): ReviewNotify {
       {
         name: "plans (this computer)",
         async list(since) {
-          const names = new Map((await connectedChannels()).map((c) => [c.channelId, c.name]));
+          const names = new Map((await reviewNotifyChannels()).map((c) => [c.channelId, c.name]));
           return (await listPlanReviewActivity(since)).map((a) => planFeedOfActivity(a, names.get(a.channelId) ?? null));
         },
       },
       {
         name: "plans (other computer)",
         async list(since) {
-          const names = new Map((await connectedChannels()).map((c) => [c.channelId, c.name]));
+          const names = new Map((await reviewNotifyChannels()).map((c) => [c.channelId, c.name]));
           const reports = await createGenerationPlansShareCoreForProduction().listPeerReports();
           return reports.flatMap((r) => r.plans.map((p) => planFeedOfPeerPlan(p, names.get(p.channelId) ?? null, Date.parse(since)))).filter((f) => f.entries.length > 0);
         },
@@ -703,7 +707,7 @@ function createProductionReviewNotify(): ReviewNotify {
       {
         name: "plans (sent from this computer)",
         async list(since) {
-          const names = new Map((await connectedChannels()).map((c) => [c.channelId, c.name]));
+          const names = new Map((await reviewNotifyChannels()).map((c) => [c.channelId, c.name]));
           const plans = new Map<string, { channelId: string; title: string; groupOf: Map<string, string | null> }>();
           for (const report of await createGenerationPlansShareCoreForProduction().listPeerReports()) {
             for (const p of report.plans) if (!plans.has(p.planId)) plans.set(p.planId, { channelId: p.channelId, title: p.title, groupOf: new Map(p.items.map((i) => [i.itemKey, i.groupId])) });
