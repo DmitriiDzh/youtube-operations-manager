@@ -228,6 +228,8 @@ two safety-relevant write-backs, rejected); a separate URL-scoped draft section 
 Rows keyed by the draft id live in the "draft may hold data" tables (§5.1); the 8 FK tables are classified YouTube-only
 except `channel_editorial_profiles`, which a draft needs: stage 3 rebuilds that one table without the `channels` FK
 (a non-additive migration, covered by ADR 0079 under ADR 0001's rule; backup first, row count and content verified).
+Correction (review fix 4, §7.6): `creative_assets` needs it too -- a draft's generated files are registered there -- and is rebuilt the
+same way in schema 134 (§5.1's Y list predates this and §7.4's audit-table correction).
 
 ### 3.5 Binding (owner Web UI only)
 
@@ -635,6 +637,40 @@ Built as 4a (production surfaces, their tools, sync, the Inbox root, the Content
   weekly plan + YouTube move refusal, voices' paid design), `ticks.production.test.ts`, `inbox.production.test.ts`,
   `src/mcp/draft-channels-production.test.ts` (exact open lists, closed tools, deleted / unknown drafts, deps reached, worker pin).
 - **Not in stage 4:** the research link and «оценка ниши» (5), delete (6), bind (7).
+
+### 7.6 Review fixes (2026-12-03, branch `feature/bl-287-draft-channel`)
+
+The independent review of stages 1–4 found nine points; each was checked, given a negative test that failed first, and fixed.
+
+1. **Plan move.** `factory_plan_move({ planId: <a draft's plan>, channelId: "UC…" })` passed the MCP gate (it sees only `…channelId`
+   arguments, the destination) and `movePlan` checked only the destination. `generation-plans.movePlan` now refuses a draft source or
+   destination (`CHANNEL_NOT_BOUND`, checkOnly too) before any check or write. **Entity-id audit** (every MCP tool with an id argument,
+   from the registered schemas, nested ids included, and the plan / media-generation / Gemini / media-jobs / proposal / social routes):
+   no other path. Plan run / rerun and job creation check the session's channel against the plan; job links, storyboard checks, takes,
+   clip-review image approvals and plan reads by the Producer are scoped by channel in their modules; a worker's tools are pinned to its
+   own plan, session and job; plan import refuses an existing id and links only the channel's own jobs; the owner's plan routes show
+   only the active channel's plans; Gemini job cancel checks the active channel; proposals, social and the upload tools cannot hold a
+   draft entity (their create tools are closed for drafts; folders of drafts and channels never nest, AC-DC-06); a storyboard's `planId`
+   is a label only. Left for stage 6: a deleted draft's existing GPU session or plan is still reached by its id.
+2. **Proxy under an open draft.** `/api/channels/<stored UC>/<draft folder>` passed and `publishing-plans/move` wrote a real publishAt.
+   `openDraftRouteRefused` now refuses every `/api/channels/<non-draft id>/…` path while a draft is open; the stage 3a decision
+   (`assertActiveChannel` also accepts the stored selection) stays for the paths that never pass the proxy (ticks, fan-outs, CLI).
+3. **YouTube reads.** The read gateway refuses a draft channel id in every function that takes one and a draft agent user in its two
+   credential constructors; `channel-sync.syncChannel` and `video-metadata.listVideos` refuse before resolving credentials (the client is
+   built before the gateway function runs). Test: `youtube-read-gateway/draft-channel-reads.test.ts` (no client touch, counters still).
+4. **`creative_assets`.** **Schema 134** (a separate migration, not folded into 133: test databases of the stage 3 runtime checks may
+   already be stamped 133) rebuilds it without `REFERENCES channels(id)` -- the editorial-profile pattern plus foreign keys off on the
+   connection for the swap (`content_proposal_artifacts` references it), both indexes recreated, `linked_video_id`'s FK kept. Inventory:
+   `creative_assets` is `draft` (18 draft, 49 youtube_only tables).
+5. **Inbox root.** From the connected channels' folders; the active drafts' folders only when no connected channel has one here.
+6. **Registry read failure.** `withActiveDraftIds` and `reviewNotifyChannels` go on with no drafts (`listActiveDraftChannelsOrNone`,
+   logged once until a read succeeds); the gates still fail.
+7. **Peer records.** The projection skips a record with a malformed id, an id that is not its key, a missing title / createdAt /
+   createdVia or a malformed tombstone field; `isActiveRow` requires a well-formed id.
+8. **Sign-in.** Closing the open draft in the `jwt` callback is kept; a database error there is logged and no longer fails the sign-in.
+9. **`db.ts`.** The draft functions no longer sit between `recordMediaFingerprintSource`'s comment and its function.
+
+Versions unchanged (no tool shape changed; `factory_plan_move` refuses one more case, `docs/interfaces.md`). Schema 134.
 
 ## 8. Acceptance criteria (AC-DC)
 

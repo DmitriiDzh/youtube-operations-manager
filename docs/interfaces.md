@@ -2247,7 +2247,9 @@ Both are operator-only and require a NextAuth session. The mutating methods are 
     `_list` / `_save`, `agent_publishing_template_get`) and `agent_list_generation_plans` / `agent_get_generation_plan`;
   - Producer: `producer_clip_review_submit` / `_list` / `_get` / `_withdraw`, `producer_publishing_plan_get` / `_list`,
     `producer_week_template_get` / `_propose`, and the per-channel `agent_list_generation_plans` / `agent_get_generation_plan`.
-  Still closed for a draft: `factory_plan_move`, `factory_publishing_coverage` / `agent_publishing_coverage`, `factory_release_recode` /
+  Still closed for a draft: `factory_plan_move` (both ways: a draft destination `channelId` is refused by the gate, a draft's plan as
+  the source -- named only by `planId` -- by the plans core itself, `CHANNEL_NOT_BOUND` `details: { channelId: <the draft> }`, also with
+  `checkOnly`; review fix 1), `factory_publishing_coverage` / `agent_publishing_coverage`, `factory_release_recode` /
   `_folder_rename`, `factory_media_test_runtime`, `producer_publishing_plan_move_slot`, the older owner-approved
   `agent_request_media_session` / `agent_create_media_job` path, and every upload, queue, metadata, thumbnail, captions, playlist,
   calendar, live, channel translation / branding and vidIQ tool. On the Factory and Producer endpoints an open tool naming a deleted,
@@ -2255,7 +2257,8 @@ Both are operator-only and require a NextAuth session. The mutating methods are 
   which channel ids they accept.
 - **Production on a draft (stage 4).** Video numbers (`factory_video_create`) are reserved for the draft like for a channel (`V1`, …;
   the factory makes the `MMDD Vn` folder in the draft's workspace); outputs of Gemini / ElevenLabs / GPU jobs and voice previews go to
-  the draft's `99 Data Exchange/From YTM/`; costs, clip reviews, generation plans (music) and the weekly plan / week template work as
+  the draft's `99 Data Exchange/From YTM/` and are registered as the draft's assets like a channel's (`assetId` set; since the review
+  fixes, schema 134 -- before, a draft's job answered `assetId: null` with an error note); costs, clip reviews, generation plans (music) and the weekly plan / week template work as
   for a channel and sync to the other computer. A draft's weekly plan and week template are drafts only: nothing is ever dated on
   YouTube for them (no upload exists; a move's YouTube side answers `CHANNEL_NOT_BOUND`); the owner decides them in the Web UI
   (Контент → План, the only Content tab shown for a draft).
@@ -2267,7 +2270,8 @@ Both are operator-only and require a NextAuth session. The mutating methods are 
   YouTube channel's settings do not apply (`no_channel_baseline`, `language_differs`, `audio_language_differs`, and the captions
   reason `channel_disabled`) -- every other check is unchanged. The owner's decisions (package, image, storyboard) reach the Producer's
   Inbox as the usual `REVIEW-DECISION-…` files naming the draft id, on either computer (the review documents of active drafts sync like
-  a channel's). Nothing is uploaded for a draft: the upload, queue, publishing and calendar tools stay closed.
+  a channel's). The Inbox folder's root is the one parent of the connected channels' folders; the drafts' folders give it only when no
+  connected channel has a folder on that computer (review fix 5). Nothing is uploaded for a draft: the upload, queue, publishing and calendar tools stay closed.
 - **Credentials.** A draft session runs under `ytmdraft-user:<draft id>`; every credential lookup for it fails, so even a tool opened by
   mistake could not reach YouTube. A draft token cannot act for another draft or a real channel (`CHANNEL_NOT_ACTIVE`).
 

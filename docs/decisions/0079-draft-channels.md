@@ -37,6 +37,12 @@ a live connected Google identity. A draft has none of these.
    it too, enforced by an inventory test classifying every table, sync family and session-credential route. Agents on a
    draft run under a sentinel user id that has no `users` row, so a credential lookup fails even if a check were missed.
    **Drafts never write to YouTube**; no new writer is created (`docs/WRITE_AUTHORIZATIONS.md`, Proposed row).
+   **As built (review fixes, plan §7.6):** the YouTube read side refuses in one place, the read gateway (ADR 0007): every
+   `@/lib/youtube-read-gateway` function that takes a channel id calls `assertBoundChannel` before touching its client, and the
+   credential constructors (`getAuthenticatedYoutube`, `getAuthenticatedYoutubeAnalytics`) refuse a draft agent user
+   (`channel-identity.assertNotDraftAgentUser`). Because a caller builds its client before calling such a function, the two read cores a
+   CLI or stdio MCP call reaches with a channel id (`channel-sync.syncChannel`, `video-metadata.listVideos`) also refuse before resolving
+   credentials, so a draft id never moves a gateway counter.
 4. **Owner's draft view — amends ADR 0004.** The active channel becomes `users.open_draft_id ?? users.selected_channel_id`.
    The overlay is set only by the owner's explicit «Открыть черновик» and cleared by any channel switch; the existing
    `mine` write-backs to `selected_channel_id` are unchanged. While a draft is open the layout does not call
@@ -45,12 +51,16 @@ a live connected Google identity. A draft has none of these.
    the open draft **and still the stored selection**, because the owner's Google user is usually also the connected user of a real
    channel whose own background work (server ticks, per-channel fan-outs) asserts with that user -- an open draft must not stop it. The
    real channel's data is still not shown under the draft: the UI asks only for the active (draft) id, and `src/proxy.ts` refuses every
-   YouTube route (session credentials, the session channel's lists and sync, `channels/<UC…>/<YouTube folder>`, Video Details,
-   Decisions) while the signed-in user has a draft open. One open draft per computer: opening clears every other user's, and every
+   YouTube route (session credentials, the session channel's lists and sync, Video Details, Decisions) and **every
+   `/api/channels/<non-draft id>/…` route, its production folders included** (review fix 2: a real channel's `publishing-plans/move`
+   writes a real publishAt on YouTube) while the signed-in user has a draft open. The acceptance of the stored selection above stays for
+   the non-proxy paths only (server ticks, per-channel fan-outs, CLI): they never pass the proxy. One open draft per computer: opening clears every other user's, and every
    sign-in (a channel switch is one) clears it.
-5. **Schema.** Additive: `draft_channels` (schema 132, stage 1), `users.open_draft_id` (schema 133, stage 3). One non-additive change: `channel_editorial_profiles` is
-   rebuilt without its `channels(id)` foreign key so a draft can hold an editorial profile (backup first, rows verified).
-   The other seven FK tables are YouTube-only and stay as they are.
+5. **Schema.** Additive: `draft_channels` (schema 132, stage 1), `users.open_draft_id` (schema 133, stage 3). Two non-additive changes:
+   `channel_editorial_profiles` (schema 133) and `creative_assets` (schema 134, review fix 4: a draft's Gemini / ElevenLabs / GPU outputs
+   are registered there) are rebuilt without their `channels(id)` foreign key (backup first, rows verified; `creative_assets` keeps
+   `linked_video_id REFERENCES videos(id)`, and its swap runs with foreign keys off on that connection because `content_proposal_artifacts`
+   references it). The other six FK tables are YouTube-only and stay as they are.
 6. **Bind** (owner Web UI only): target connected and its live `mine` identity is the target; target empty (no uploaded
    video on YouTube, hidden ones included, and no playlist — owner TG 5373, no YTM production data beyond connect-time defaults, no other draft bound to it); both computers
    reported within 10 minutes on the same build; dry run → backup → confirmation → a synced rebind record → each computer
@@ -74,6 +84,11 @@ a live connected Google identity. A draft has none of these.
    video numbers and costs, weekly plan, the media relay and routes, the factory's GPU session start); a draft's workspace exists only
    while the draft is active (`channel-workspaces.getWorkspace`); the open MCP tools refuse a deleted or unknown draft
    (`CHANNEL_NOT_ACTIVE`); the plan's YouTube move refuses a draft; the auto-upload, plan-schedule and live ticks skip a draft id.
+   **Review fixes:** a generation plan never moves between a draft and any other channel, refused in `generation-plans.movePlan` for
+   the source and the destination (the MCP gate sees only the destination); the review-notify Inbox root comes from the connected
+   channels' folders, the drafts' only when there are none; a draft registry read failure leaves the real channels' lists (sync
+   families, Inbox) without drafts instead of stopping them, while the gates still fail; the registry projection skips a malformed peer
+   record (never repairs a broken tombstone into an active draft).
 9. **Agent interface, additive** (next minor of each at merge time; at `e7672dc9`: Factory 1.59.0, Producer 1.42.0, Agent
    4.34.0) — `listChannels` gains `bound`; production
    tools accept a draft id; YouTube tools answer `CHANNEL_NOT_BOUND`; a tombstoned id answers `CHANNEL_REBOUND`.

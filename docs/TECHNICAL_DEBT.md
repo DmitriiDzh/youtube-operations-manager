@@ -2586,7 +2586,9 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
   dry run, journal and resume, idempotent rebind record, tombstones applied inside sync and import, same-build precondition,
   read-time alias for peer rows (ADR 0071 pattern; RISK-155 shows the alias is read-time only).
 - **Risk (schema):** `channel_editorial_profiles` must be rebuilt without its `channels(id)` foreign key (non-additive; done in
-  schema 133, stage 3a: one transaction, every row compared before the old table is dropped, the boot path's pre-migration backup).
+  schema 133, stage 3a: one transaction, every row compared before the old table is dropped, the boot path's pre-migration backup);
+  `creative_assets` the same in schema 134 (review fix 4; foreign keys off on the connection for the swap only, the artifacts'
+  references counted before and after).
 - **Stage 1 (built on the branch, 2026-12-03):** the write guard (`assertWriteChannel` refuses a draft before any network call), the
   proxy route guard (no `/api/channels/<draft>/…` route open), the registry (schema 132) and the table / family / API-folder
   inventories exist.
@@ -2637,6 +2639,22 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
   `media_sessions`, `video_reservations`, `video_costs`) carry draft entries with no extra filter -- the bind stage must re-key them
   (plan §5.2); no two-store test for `clip_reviews` / `video_reservations` with a draft (the per-channel runner is the one tested for
   packages in 3b).
+- **Review fixes (built on the branch, 2026-12-03, plan §7.6):** (1) a generation plan never moves between a draft and any other
+  channel (`generation-plans.movePlan` refuses a draft source or destination, `CHANNEL_NOT_BOUND`; the MCP gate saw only the
+  destination); the entity-id audit of every MCP tool and the plan / media / Gemini / proposal / social routes found no other path
+  (each secondary id is checked against the channel by its module, or is a label only); (2) with a draft open the proxy refuses every
+  `/api/channels/<non-draft id>/…` route, production folders included -- closes stage 3a residual 1 for the HTTP path (a real
+  channel's `publishing-plans/move` wrote a real publishAt); (3) the read gateway refuses a draft channel id in every function that takes
+  one and a draft agent user in its credential constructors, and `channel-sync` / `video-metadata` refuse before any credential; (4)
+  `creative_assets` rebuilt without its `channels(id)` FK (schema 134) -- a draft's generated files get an asset id; (5) the Inbox root
+  comes from the connected channels' folders, drafts' only when there are none (a draft folder elsewhere switched the Inbox off for
+  every channel); (6) a draft registry read failure no longer stops the real channels' sync families or Inbox list (logged once; the
+  gates still fail); (7) the registry projection skips a malformed peer record instead of failing every cycle, and only a well-formed
+  id is ever active; (8) a database error while a sign-in closes the open draft no longer fails the sign-in. **Residual:** stage 4
+  residual (2) remains for the top-level media / Gemini / ElevenLabs routes that take the channel in the body (not under
+  `/api/channels/…`): they still accept the stored real channel as well as the open draft -- local production only, no YouTube call;
+  existing GPU sessions or plans of a draft deleted later (stage 6) are reached by their ids without a channel argument -- stage 6
+  must stop or close them on delete.
 - **Gate(s):** none for YouTube writes (a draft never writes; bind writes nothing to YouTube). **Re-evaluate:** at each
   stage's review; when a new channel-scoped table, family or review surface lands (it must be classified); before the
   first real bind.
