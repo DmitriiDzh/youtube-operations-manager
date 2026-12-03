@@ -671,8 +671,8 @@ Key MCP tools:
     keyed by canonical `videoId`) are raw FACT values; `totals` are DERIVED, with the CTR
     **impressions-weighted** (never an average of per-row CTRs); a `ctr` of `null` means the report
     left it empty. `coverage` (`firstDate`/`lastDate`/`importedFiles`) shows which days exist. The
-    app refreshes the data when its dashboard is opened, at most every 6 hours; an agent cannot
-    trigger the sync. Requires `channelId` to be the caller's active channel (checked inside the
+    app's server refreshes the data once a day (06:00 UTC, one retry at 18:00 UTC when no new day
+    came; BL-288 — before, when the dashboard was opened); an agent cannot trigger the sync. Requires `channelId` to be the caller's active channel (checked inside the
     service, before any data is read). Maximum range 400 days.
   - `agent_query_video_analytics` — `{ channelId, videoId?, startDate?, endDate?, metricNames?,
     credentialRef? }` → `VideoAnalyticsContext` (raw already-collected rows, `metricDefinitions`,
@@ -845,7 +845,10 @@ Key MCP tools:
     `nextAutoCheckAt`, `importedFiles`, `files[]` with `lagHours` = createTime − endTime, `firstFileLag[{ date, createTime, lagHours }]`)
     plus `otherReports[]` for `channel_basic_a3` and `channel_traffic_source_a3` (`reportTypeId`, `job`, `lastAttempt`,
     `importedFiles`, `files`, `firstFileLag`). A local read, never a Google call. `GET /api/channels/[id]/reach/status` returns the
-    same fields.
+    same fields. BL-288 (no field removed or renamed): `nextAutoCheckAt` is when the server's daily job next looks at Reach (06:00
+    UTC, the 18:00 UTC retry when no new day came, or now when a slot is unserved) and is always set; each `lastAttempt.failures[]`
+    entry may carry `attempts` (failed parses), `createTime`, `parseVersion` and `givenUp: true` (no longer downloaded
+    automatically after 3 failed parses).
   - `agent_get_reporting_traffic_sources` (BL-181, owner msg 2702, Agent API 3.15.0, capability
     `analytics.query_reporting_traffic_sources`, READ, channel-scoped) — `{ channelId, startDate, endDate, videoId?, groupBy?:
     "video_day", credentialRef? }` (Pacific days, at most 400) → `{ channelId, state (no_job | waiting_for_first_report | ready),

@@ -417,7 +417,7 @@ Plan: `docs/roadmap/plans/ANALYTICS_DATA_SHARING_PLAN.md`; owner msgs 2004/2008.
   - sync attempts: shared without error text.
 - **When it runs.**
   - Every 2 minutes on the server (`src/instrumentation.ts`).
-  - Before deciding what is stale: `auto-collect-all` and the automatic `reach/sync-all` first call `importPeersFirst()`, which waits at most 30 s and never fails the collection. Each publishes once its collection is done. Since BL-196 a load with nothing due skips this. For `reach/sync-all`, nothing is due when no channel is due. For `auto-collect-all`, the active channel is current and the import moves after the response.
+  - Before deciding what is stale: `auto-collect-all` and the automatic `reach/sync-all` (since BL-288: the server's daily Reach tick, `server-reach-sync.ts`) first call `importPeersFirst()`, which waits at most 30 s and never fails the collection. Each publishes once its collection is done. Since BL-196 a load with nothing due skips this. For `reach/sync-all`, nothing is due when no channel is due. For `auto-collect-all`, the active channel is current and the import moves after the response.
   - The existing staleness checks are unchanged. They now see the other device's runs and stamps, so a channel it collected today is current here. The startup window then says "collected on the other computer".
 - **Measured on a copy of the Mac's database (2026-10-07).**
   - Everything: 45,780 metric rows and 1,880 reach rows, 4.3 MB as JSON. One day: about 11,000 rows.

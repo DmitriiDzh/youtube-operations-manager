@@ -227,7 +227,8 @@ itself, so a racing second tab stays safe. `auto-collect-all` first asks `isAuto
 active channel is current, the route answers at once. The other computer's import, the active channel's weekly report and catch-up
 plan, and every other channel then run in `after()`, in the same order as a collecting load. A failing check falls back to the full
 path. The research `collect-if-stale` and the automatic `reach/sync-all` likewise return before device sync and the peers' import
-when their own read-only due checks (`countResearchChannelsDueForCollection`, `isAnyReachSyncDue`) find nothing.
+when their own read-only due checks (`countResearchChannelsDueForCollection`, `isAnyReachSyncDue`) find nothing. (BL-288 removed
+`reach/sync-all`: the server's daily Reach job does the same with `isAnyScheduledSyncDue`, §14.13.)
 
 **No page needed (BL-284, owner TG 2897, `docs/roadmap/plans/SERVER_DAILY_ANALYTICS_PLAN.md`).** A page load is no longer the only
 trigger. `instrumentation.ts` (production server only) ticks `src/composition/server-daily-collection.ts` every 15 minutes, first
@@ -670,7 +671,23 @@ Decision record: `docs/decisions/0014-youtube-reporting-api-gateway-child.md`.
 - **Gateway.** `youtube-read-gateway/reporting-api.ts` is the third `googleapis` child. The client constructor (`createYoutubeReportingClient`) is the single choke point for the **Reporting reads** toggle and the `reporting_reads` traffic counter. `jobs.reports` is a nested resource that the quota-classification proxy does not wrap, so each call goes through `callYoutubeApi` explicitly. A report's `downloadUrl` comes from an API response, so the download refuses any host except `youtubereporting.googleapis.com` before any credential is sent. Creating a job is **not** a YouTube write (ADR 0014): no Live writes, no write gateway.
 - **Module.** `reach-reports` follows the usual layering and does not import `analytics` (AGENTS.md §M): turning Reporting off, or a failure here, never affects the Analytics tab or `agent_query_channel_analytics`.
   - `syncReachReports`: `assertActiveChannel` (fail closed, before any credential use) -> `ensureReportingJob` (reuse an existing job, never duplicate) -> list files -> skip ids already in the ledger -> process oldest `createTime` first -> per file: download, parse by header name, map, import in one transaction. One bad file lands in `failures` and is retried next time. `onlyIfDue` skips the whole run if the job was checked, or a sync attempted with outcome `ok`/`partial`, less than 6 h ago (a `failed` attempt holds the active channel for 1 h, `FAILED_ACTIVE_RETRY_AFTER_MINUTES`, BL-197: its cause is usually fixable). Every attempt after the channel check is recorded in `reporting_sync_attempts` (outcome `ok` / `partial` / `failed`, error text, failed files); a failure that stops the sync before any import is recorded and then rethrown. Failed files are deliberately **not** put in the file ledger, so they stay retryable.
-  - `syncAllReachReports` (BL-141, `POST /api/reach/sync-all`, once per dashboard load after the active channel is
+  - **BL-288 (owner TG 5391/5394): the daily server job.** `syncAllReachReports` and its route, described next, are removed. The server
+    syncs every connected channel itself: `syncScheduledReachReports`, ticked by its own loop in `instrumentation.ts` through
+    `src/composition/server-reach-sync(-core).ts` (production only; the Reporting reads toggle first, then a read-only
+    `isAnyScheduledSyncDue`, the peers' import, the sync as the registered operation `reach-sync`, then the publish; paused during an
+    import / migration and in recovery mode). Due rule, per channel and report type, from the stored attempt rows
+    (`reach-reports/schedule.ts`): the last attempt is older than the latest 06:00 UTC slot (this also catches up a missed slot), or
+    it is past 18:00 UTC and the morning run brought no new report day (one retry). Draft channels are skipped before anything is
+    recorded; every other channel uses its own `connected_user_id` with no session, through the same `assertActiveChannel`.
+    `syncFilesOfType` reuses the stored job id (a 404 is `reporting_job_not_found` -> `ensureReportingJob` and a full listing), lists
+    with `createdAfter` = the ledger's newest `createTime` after a clean attempt (a full listing while a failed file is still to be
+    retried, after `failed`, and after a peer's `partial` row with no file list), and runs a channel's three types side by side.
+    A file that fails to **parse** carries `attempts` / `createTime` / `parseVersion` in the attempt's `failures_json`; from 3
+    (`MAX_FILE_PARSE_ATTEMPTS`) the automatic sync stops downloading it (`givenUp`) until a sync by hand or a newer
+    `REPORT_PARSE_VERSION`; download errors do not count; a stopped attempt keeps the previous counts. `channel_basic_a3`'s
+    `likes` / `dislikes` / `comments` may be negative (net daily change). `getReachStatus.nextAutoCheckAt` = `nextReachRun`. The web
+    loading window no longer has a Reach step (`BACKGROUND_TASKS` in `startup-progress.ts`). No schema change.
+  - `syncAllReachReports` (BL-141, removed by BL-288; `POST /api/reach/sync-all`, once per dashboard load after the active channel was
     resolved): every stored channel, concurrently. The session's active channel uses the session's credentials; every
     other channel goes through `syncReachReports` with its own `connected_user_id`, so its `assertActiveChannel` still
     fails closed when that user has another channel selected. For background channels a failed attempt also throttles
