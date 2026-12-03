@@ -261,7 +261,7 @@ test("initializeDatabaseSchema: a fresh database ends stamped at SCHEMA_CURRENT_
   }));
 
 // Phase 7 slice D (docs/AGENT_OPERATIONS_INTERFACE.md §4c).
-test("creative_assets: inserts and lists by channel, filtered by videoId/assetType, enforcing the channel/video foreign keys", () =>
+test("creative_assets: inserts and lists by channel, filtered by videoId/assetType, enforcing the video foreign key (no channel FK since schema 134)", () =>
   withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
@@ -303,15 +303,29 @@ test("creative_assets: inserts and lists by channel, filtered by videoId/assetTy
     assert.equal(fetched?.title, "Cover art v1");
     assert.equal(fetched?.description, null);
 
-    // A channel that was never synced must fail the FK, not silently create an orphaned row.
+    // BL-287 review fix 4 (ADR 0079 §5, schema 134): `channel_id` no longer references `channels(id)` -- a draft channel (never a
+    // `channels` row) registers its generated files here. The requirement changed; the old expectation (a channel with no `channels` row
+    // is refused) was replaced. The video foreign key stays: an unknown linked video is still refused.
+    await insertCreativeAsset(
+      {
+        id: "asset-3",
+        channelId: "ytmdraft-AbCdEfGhIjKlMnOpQrStUv",
+        assetType: "generated_image",
+        referenceKind: "local_path",
+        referenceValue: "/ws/05 Draft/99 Data Exchange/From YTM/gemini/j1/out.png",
+      },
+      isolatedDb
+    );
+    assert.equal((await getCreativeAssetById("asset-3", isolatedDb))?.channelId, "ytmdraft-AbCdEfGhIjKlMnOpQrStUv");
     await assert.rejects(() =>
       insertCreativeAsset(
         {
-          id: "asset-3",
-          channelId: "UC_NEVER_SYNCED",
+          id: "asset-4",
+          channelId: "UC_A",
           assetType: "other",
           referenceKind: "external_artifact_id",
           referenceValue: "artifact-123",
+          linkedVideoId: "vid-never-synced",
         },
         isolatedDb
       )

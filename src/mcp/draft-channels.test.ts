@@ -76,7 +76,8 @@ test("AC-DC-23 negative: even a users row with tokens under the draft agent user
   // Inserted directly, bypassing the writers above -- the lookup itself must still fail closed.
   await db.insert(users).values({ id: DRAFT_USER, email: "planted@example.invalid", accessToken: "planted-access", refreshToken: "planted-refresh" } as typeof users.$inferInsert);
   assert.equal(await getUserOAuthTokens(DRAFT_USER), null);
-  await assert.rejects(getAuthenticatedYoutube(DRAFT_USER), /User not authenticated/);
+  // Review fix 3: refused even before the token lookup (CHANNEL_NOT_BOUND from the read gateway); was "User not authenticated".
+  await assert.rejects(getAuthenticatedYoutube(DRAFT_USER), (e: unknown) => (e as { code?: string }).code === "CHANNEL_NOT_BOUND");
   await assert.rejects(resolveGoogleCredentials({ credentialRef: { userId: DRAFT_USER }, requiredScopes: [] }));
   // In a draft agent session the credential ref is always the session's own (draft) user -- never the device's active user.
   const auth = createCliAuthService();
