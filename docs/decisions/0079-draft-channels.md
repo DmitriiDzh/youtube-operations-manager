@@ -41,7 +41,14 @@ a live connected Google identity. A draft has none of these.
    The overlay is set only by the owner's explicit «Открыть черновик» and cleared by any channel switch; the existing
    `mine` write-backs to `selected_channel_id` are unchanged. While a draft is open the layout does not call
    `/api/youtube/channel-info`, YouTube tabs are not shown, and session-credential routes refuse. RISK-02 (fixed by ADR 0004) keeps its guarantee: exactly one scope is active at a time and only its data is shown.
-5. **Schema.** Additive: `draft_channels` (schema 132, stage 1), `users.open_draft_id` (stage 3). One non-additive change: `channel_editorial_profiles` is
+   **As built (stage 3a):** `getActiveChannelId` (what the Web UI shows, list filtering) is the open draft; `assertActiveChannel` accepts
+   the open draft **and still the stored selection**, because the owner's Google user is usually also the connected user of a real
+   channel whose own background work (server ticks, per-channel fan-outs) asserts with that user -- an open draft must not stop it. The
+   real channel's data is still not shown under the draft: the UI asks only for the active (draft) id, and `src/proxy.ts` refuses every
+   YouTube route (session credentials, the session channel's lists and sync, `channels/<UC…>/<YouTube folder>`, Video Details,
+   Decisions) while the signed-in user has a draft open. One open draft per computer: opening clears every other user's, and every
+   sign-in (a channel switch is one) clears it.
+5. **Schema.** Additive: `draft_channels` (schema 132, stage 1), `users.open_draft_id` (schema 133, stage 3). One non-additive change: `channel_editorial_profiles` is
    rebuilt without its `channels(id)` foreign key so a draft can hold an editorial profile (backup first, rows verified).
    The other seven FK tables are YouTube-only and stay as they are.
 6. **Bind** (owner Web UI only): target connected and its live `mine` identity is the target; target empty (no uploaded

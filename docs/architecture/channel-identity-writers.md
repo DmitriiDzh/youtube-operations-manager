@@ -120,3 +120,19 @@ stage 1 built).
   MCP wrappers call it before any handler. A new tool is closed for drafts until a stage opens it deliberately.
 - **Drafts are listed apart.** `listWorkspaces` and the Producer's portfolio inputs stay "the connected channels"; drafts are appended
   only where a draft belongs (`listDraftWorkspaces`, the two `list_channels` tools, a draft session's `channel_list`).
+
+### Stage 3a — the owner's draft view (plan §7.3)
+
+- **Overlay, not a session switch.** The Web session stays a real Google user; `users.open_draft_id` (schema 133) is read by
+  `channel-access` only (`getActiveChannelId` = open draft ?? selection). CLI and `write-context` read the selection directly and are
+  unchanged; an agent process never sees the overlay (`getOpenDraftChannel` answers null under an agent session). The open draft is
+  read through the registry, so a draft deleted or bound by the other computer stops being open by itself.
+- **Selection still in scope for asserts.** `assertActiveChannel` accepts the open draft and the stored selection: the server ticks and
+  the per-channel fan-outs assert a real channel with its connected user, often the owner's own Google user.
+- **The proxy decides by path, the database only when needed.** `openDraftRouteRefused` (pure, `route-classes.ts`) names the YouTube
+  routes; only for those the proxy decodes the session JWT (`next-auth/jwt`) and reads the open draft. The inventory test ties every
+  credential-building route file to that list (or to an allowance with a reason; none so far).
+- **One owner of "which draft is open".** `draft-channels/open-draft.ts` (ports) with `/api/draft-channels/open`; every sign-in clears
+  the overlay in NextAuth's `jwt` callback, so a channel switch never needs a separate "close" call.
+- **Editorial profile without the FK.** Rebuilt in one transaction (copy, compare every row, drop, rename); the Drizzle definition and
+  the baseline `CREATE` no longer declare the reference.

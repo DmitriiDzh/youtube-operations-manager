@@ -1,6 +1,6 @@
 # Draft channels («черновой канал») — plan (BL-287)
 
-Status: **PROPOSED; stages 1–2 built on branch `feature/bl-287-draft-channel` (§7.1, §7.2), not merged.** ADR 0079 (Proposed).
+Status: **PROPOSED; stages 1–2 and 3a built on branch `feature/bl-287-draft-channel` (§7.1–§7.3), not merged.** ADR 0079 (Proposed).
 Backlog BL-287.
 Acceptance criteria: §8 (AC-DC-01..54), written from the requirement before any code (`AGENTS.md` §L).
 
@@ -475,6 +475,49 @@ storyboard reviews) before any bind code exists.
   until then refused them only as "not connected". (3) AC-DC-08's "production tool" is, in stage 2, `agent_get_channel_workspace`; the
   production modules still gate on "connected here" and open for drafts in stages 3–4.
 - **Not in stage 2:** the owner's draft view, any production tool beyond the workspace read, CLI and tick negatives, delete, bind.
+
+### 7.3 Stage 3a as built (2026-12-03, branch `feature/bl-287-draft-channel`)
+
+Stage 3 was split (coordinator brief): **3a** = the overlay, the editorial profile rebuild, YouTube refusal under an open draft and
+AC-DC-22; **3b** = the three reviews on a draft and the agent tools that feed them.
+
+- **Overlay.** `users.open_draft_id` (schema **133**, additive). `channel-access.getActiveChannelId` = open draft ?? stored selection;
+  the open draft is read through the registry (deleted / bound → not open) and never in an agent process. `GET/POST/DELETE
+  /api/draft-channels/open` (`draft-channels/open-draft.ts`): only an active draft opens (`DRAFT_CHANNEL_NOT_FOUND` 404 otherwise, AC-DC-30);
+  one open draft per computer (opening clears every other user's); every sign-in -- a channel switch is one -- clears it (NextAuth `jwt`).
+- **Plan correction (ADR 0079 §4 as built).** `assertActiveChannel` accepts the open draft **and still the stored selection**: the
+  owner's Google user is usually the connected user of a real channel too, and that channel's background work (server ticks,
+  per-channel fan-outs) asserts with it. Strict "draft only" would have stopped real-channel collection while a draft is open.
+- **AC-DC-22 guard.** `src/proxy.ts` refuses, for the signed-in user with a draft open, every path `channel-identity.openDraftRouteRefused`
+  names (409 `CHANNEL_NOT_BOUND`, any method): the whole `youtube`, `video-metadata` and `decision-engine` folders; `/api/channels` and
+  `/api/channels/sync`; `channels/<UC…>/<folder>` unless the folder is a `draft` folder; the dashboard's all-channel collections
+  (`analytics/auto-collect-all`, `analytics/evening-collect`, `reach/sync-all`, `publishing/refresh-stale`); the six research routes that
+  collect with the session's credentials. The stage-1 regex missed indirect forms (`credentialRef: { userId }`, `sessionUserId`,
+  `getAuthenticatedYoutube(userId)`): the new inventory test matches all three (50 files) and requires each to be refused (or allowed
+  with a reason: none). `channel-connections` and `agent-tokens` stay open (the switcher, Settings and draft keys need them; their
+  credential use is per named channel, not the session's).
+- **Web UI.** The layout reads the open draft before anything else and then never calls `/api/youtube/channel-info`; the header shows the
+  draft's title with the «черновик» mark and «Закрыть черновик»; Главная, Контент, Аналитика, Языки, Пакеты and Решения are hidden and,
+  opened by URL, show «Не привязан к YouTube» with a link to Медиа; the dashboard's Analytics / Reach / evening collections do not start.
+  The channel switcher lists the active drafts (Open); Settings → Каналы → «Черновые каналы» has «Открыть» per row. Texts in English and
+  Russian.
+- **Editorial profile.** `channel_editorial_profiles` rebuilt without `REFERENCES channels(id)` in the same schema 133 (one
+  transaction; count and every row compared before the old table is dropped; a failure rolls back; a second run does nothing; the boot
+  path's pre-migration backup). The route and the `editorial_profile` family open for drafts in 3b.
+- **Spike (§2.1a), result -- a draft package cannot reach the owner's review today:** `packageChecks` adds `no_channel_baseline` whenever
+  the channel's language baseline is null (`publishing/packages.ts:403`), and a draft has no `channels` row, so every draft package
+  carries a problem and the owner review gate (only for a package with no other problem, `package-scan.ts:291`) never applies; a package
+  with captions also gets `captions_invalid` / `channel_disabled` (no publishing settings document); and the owner review gate is "no
+  document: no gate" (`ownerReviewGateFor`), against AC-DC-54. To fix in 3b: the scan's channel port says "draft" so the language and
+  captions-switch checks do not apply to a draft (never a faked baseline), and the gate is always on for a draft.
+- **AC results (3a):** AC-DC-22 met for the routes and the layout (`src/proxy-open-draft.test.ts` with a signed session on a test
+  database: 28 session routes, reads and writes, answer 409 with a draft open and pass without; `route-classes.test.ts` inventory;
+  `draft-view.inventory.test.ts` for the layout); AC-DC-27 met (`channel-access/services.test.ts`, `proxy-open-draft.test.ts`: overlay,
+  `mine` write-back meanwhile ignored, close, sign-in clears, agent process unaffected); AC-DC-30 met (`open-draft.test.ts`,
+  `open/handlers.test.ts`); AC-DC-31 met for the new strings (en + ru, `ui-text` tests); AC-DC-42 met (`db-draft-channel-view.test.ts`).
+  AC-DC-28/29/41/54 belong to 3b.
+- **Not in 3a:** opening the draft-class routes and the per-channel families for drafts, the three reviews, the agent tools for them
+  (3b); no API version change (agent contracts unchanged).
 
 ## 8. Acceptance criteria (AC-DC)
 

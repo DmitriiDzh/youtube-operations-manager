@@ -29,7 +29,7 @@
 - **Read/Write:** сам guardrail не пишет в YouTube; используется исключительно перед write-вызовами.
 - **Важные ограничения безопасности:** несовпадение → `WRITE_CHANNEL_MISMATCH`; невозможность определить активный канал → `WRITE_CHANNEL_UNRESOLVED`; отсутствие `expectedChannelId` → `WRITE_CHANNEL_REQUIRED`. **`channel-sync` (Phase 2) этот guardrail не использует — синхронизация read-only и не нуждается в проверке канала записи** (см. `docs/ARCHITECTURE.md` §4.3).
 
-### 2.9bx Черновые каналы (BL-287, ADR 0079 Proposed, `docs/roadmap/plans/DRAFT_CHANNEL_PLAN.md`) — **этапы 1–2 IMPLEMENTED на ветке `feature/bl-287-draft-channel`**
+### 2.9bx Черновые каналы (BL-287, ADR 0079 Proposed, `docs/roadmap/plans/DRAFT_CHANNEL_PLAN.md`) — **этапы 1–3a IMPLEMENTED на ветке `feature/bl-287-draft-channel`**
 
 - **Что:** идея канала до создания канала на YouTube; id `ytmdraft-<22 base64url>`, никогда не `UC…`.
 - **Файлы:** `src/lib/channel-identity/` (`isDraftChannelId`, `assertBoundChannel` → `CHANNEL_NOT_BOUND`, `route-classes.ts`,
@@ -45,7 +45,17 @@
   `src/mcp/draft-tools.ts` — списки инструментов, открытых черновику, и шлюз «по умолчанию отказ» (`CHANNEL_NOT_BOUND` до обработчика) в
   обёртках работника канала, Продюсера и Фабрики; `producer_list_channels` / `factory_list_channels` / `channel_list` с `bound`.
   Версии: Agent 4.34.0, Producer 1.42.0, Factory 1.59.0.
-- **Ещё нет:** открыть черновик (этап 3), производственные инструменты для черновика (3–4), удаление (6), привязка (7).
+- **Этап 3a (вид черновика у владельца):** `users.open_draft_id` (v133) — надстройка над активным каналом: `channel-access.getActiveChannelId`
+  = открытый черновик ?? `selected_channel_id`; `assertActiveChannel` принимает черновик и по-прежнему сохранённый выбор (фоновая работа
+  реального канала того же пользователя Google не останавливается). Открыть / закрыть: `GET/POST/DELETE /api/draft-channels/open`
+  (`draft-channels/open-draft.ts`; только активный черновик, иначе 404 `DRAFT_CHANNEL_NOT_FOUND`); один открытый черновик на компьютер;
+  любой вход (смена канала тоже) закрывает его (`auth.ts` jwt). `src/proxy.ts` при открытом черновике отказывает (409 `CHANNEL_NOT_BOUND`)
+  каждому маршруту YouTube (`channel-identity.openDraftRouteRefused`: учётные данные сессии, списки и синхронизация канала сессии,
+  `channels/<UC…>/<папка YouTube>`, `video-metadata`, `decision-engine`, сбор «Исследований»). Шапка: пометка «черновик» и «Закрыть
+  черновик»; разделы только для YouTube скрыты и по адресу говорят «Не привязан к YouTube»; `channel-info` для черновика не вызывается.
+  Переключатель каналов показывает черновики. `channel_editorial_profiles` без внешнего ключа (v133).
+- **Ещё нет:** проверки владельца (видео, кадры, раскадровки) и инструменты агентов для них на черновике (этап 3b), прочее производство
+  (4), удаление (6), привязка (7).
 
 ### 2.15 Configuration / local state — **IMPLEMENTED**
 

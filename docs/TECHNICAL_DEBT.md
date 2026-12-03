@@ -2571,7 +2571,7 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
 - **Re-evaluate / trigger:** when the quota history shows the same channel collected by two computers within one boundary period, or when a second computer runs the server around the clock; options then: a per-channel claim in the shared folder, or one designated collecting computer.
 - **Gate(s):** none. **Status:** open.
 
-## RISK-166 — Draft channels: a second channel identity and a two-computer re-key at bind — OPEN (stages 1–2 built on the branch, bind not built), 2026-12-03
+## RISK-166 — Draft channels: a second channel identity and a two-computer re-key at bind — OPEN (stages 1–3a built on the branch, bind not built), 2026-12-03
 
 - **Affected components (planned):** `src/lib/channel-identity/`, `draft_channels` registry and sync family,
   `channel-access` (`open_draft_id` overlay), `write-context.assertWriteChannel`, every session-credential route, the six
@@ -2585,7 +2585,8 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
   snapshot import or an older-build peer can bring old-id rows back. Mitigated by design: closed inventory test, backup,
   dry run, journal and resume, idempotent rebind record, tombstones applied inside sync and import, same-build precondition,
   read-time alias for peer rows (ADR 0071 pattern; RISK-155 shows the alias is read-time only).
-- **Risk (schema):** `channel_editorial_profiles` must be rebuilt without its `channels(id)` foreign key (non-additive).
+- **Risk (schema):** `channel_editorial_profiles` must be rebuilt without its `channels(id)` foreign key (non-additive; done in
+  schema 133, stage 3a: one transaction, every row compared before the old table is dropped, the boot path's pre-migration backup).
 - **Stage 1 (built on the branch, 2026-12-03):** the write guard (`assertWriteChannel` refuses a draft before any network call), the
   proxy route guard (no `/api/channels/<draft>/…` route open), the registry (schema 132) and the table / family / API-folder
   inventories exist.
@@ -2596,6 +2597,17 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
   and no `users` row can be written. **New residual risk:** opening a tool for drafts in a later stage relies on that tool's own module
   not reaching YouTube for a draft id -- each opening must come with that module's own negative test. Still open: CLI and tick
   refusals per surface (stage 4); the wrong-channel-read risk above needs the stage-3 overlay guard.
+- **Stage 3a (built on the branch, 2026-12-03):** the overlay `users.open_draft_id` (schema 133) and the wrong-channel-read guard.
+  `src/proxy.ts` refuses, for the signed-in user with a draft open, every route classified by `channel-identity.openDraftRouteRefused`
+  (409 `CHANNEL_NOT_BOUND`, reads and writes); `route-classes.test.ts` pins every route file that builds YouTube credentials
+  (`credentialRef` / `getAuthenticatedYoutube` / `sessionUserId`, 50 files) to that refusal, and `src/proxy-open-draft.test.ts` checks
+  it with a signed session cookie on a test database. The layout reads the open draft before it would read the real channel and never
+  calls channel-info then. `channel_editorial_profiles` rebuilt without its FK (rows compared, one transaction). **Residual:**
+  (1) `assertActiveChannel` still accepts the stored selection while a draft is open (needed for that user's real-channel background
+  work), so a hand-made request to a real channel's **local production** route (`channels/<UC…>/storyboards` etc.) is answered under
+  the draft view -- no YouTube call, nothing the UI asks for; (2) the overlay is per computer and shared by the Mac browser and the
+  phone (same server); a phone's password sign-in closes it; (3) research collection with the session's credentials is refused while a
+  draft is open (AC-DC-22 as written; stage 5 decides whether it should run).
 - **Gate(s):** none for YouTube writes (a draft never writes; bind writes nothing to YouTube). **Re-evaluate:** at each
   stage's review; when a new channel-scoped table, family or review surface lands (it must be classified); before the
   first real bind.
