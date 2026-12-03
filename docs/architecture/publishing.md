@@ -228,7 +228,7 @@ is already set everywhere), 2734 (one merge for the whole stage).
 - **The watcher** (`publishing/auto-upload.ts`, `createAutoPrivateUploadCore` in `index.ts`), its own loop in `instrumentation.ts`
   every 5 minutes (the next tick starts after the previous one ended; skipped during an import/migration or in recovery mode). Off, a
   tick reads the switch only. On, for every channel with a connected account (no channel is skipped: BL-283 removed the per-channel
-  pause `auto_private_upload_paused_channels`, owner TG 2298 -- the row is inert, never read; the review gate is the per-channel hold): the package scan, then per package -- `ready` (the
+  pause `auto_private_upload_paused_channels`, owner TG 2298 -- the row is inert, never read; the review gate, switched on the review screen, is the per-channel hold): the package scan, then per package -- `ready` (the
   scan's checks) with a thumbnail and a manifest hash → the manifest's top-level `sha256` (`packages.ts`, optional, lower-case hex;
   none → owner's approval only) → not held here or by a peer → its manifest hash never in any upload row here (`listTriedManifestHashes`:
   automatic or manual, any status -- review M1) → the video's size equals `sizeBytes` (no hash otherwise) → its SHA-256, cached in memory per (manifest hash, size,
@@ -529,12 +529,9 @@ flags the error as not sent; the mark keeps the retry count, so a failing insert
   2026-11-24): `GET /api/package-review-alerts` (`createPackageReviewAlertsHandler` in the same `handlers.ts`, so AC-PR-08's single
   composer holds) -- per connected channel the owner surface's `waiting(channelId)` (= `view().waiting`; 0 without a scan when the gate
   is off), the Media menu badge for the active channel and a bell entry (group `packages`, `/media/packages`) for the others
-  (`src/components/package-review-alerts.ts`, the storyboard-alerts pattern). BL-283 (owner TG 2888): `GET/PUT
-  /api/package-review-switches` (`createPackageReviewSwitchesHandlers`, same `handlers.ts`) lists and sets the same `required` switch for
-  every channel connected on this computer, for ANY signed-in Web session whichever Google account connected the channel (403 only for a
-  channel not connected here; not limited to the active channel -- ADR 0004 exception, TECHNICAL_DEBT RISK-49) through the owner surface's
-  `switchState` (the gate's reading, no package scan) and `setSwitch` (the screen's own writer); Settings' Live writes card shows it per
-  channel as «Проверка видео до публикации».
+  (`src/components/package-review-alerts.ts`, the storyboard-alerts pattern). The `required` switch has one
+  surface, the review screen (BL-286, owner TG 5359: BL-283's Settings list «Проверка видео до публикации», its `GET/PUT
+  /api/package-review-switches` route and the owner surface's `switchState`/`setSwitch` were removed).
 - **Timed comments (owner TG 4817, PACKAGE_REVIEW_PLAN.md AC-TC-01..09):** `package-reviews/timed-comments.ts` (pure, import-free: limits,
   `m:ss` spelling, well-formed reading) is the one rule for server and screen. A decision (approved / returned only) may carry
   `timedComments [{ atSeconds, text }]` in the synced document; `wellFormedDecision` keeps the well-formed ones and never drops the decision

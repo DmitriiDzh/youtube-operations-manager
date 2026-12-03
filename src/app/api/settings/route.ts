@@ -342,7 +342,7 @@ export async function POST(request: Request) {
     await setAutoPrivateUploadEnabled(body.autoPrivateUploadEnabled);
   }
   // BL-283: `autoPrivateUploadPausedChannels` (owner TG 2298) is no longer accepted -- the per-channel control is the package-review
-  // switch (`/api/package-review-switches`); a body still carrying it changes nothing.
+  // switch (set on the «Видео на проверку» screen, BL-286); a body still carrying it changes nothing.
   if (typeof body.mcpConnectionEnabled === "boolean") {
     await setMcpConnectionEnabled(body.mcpConnectionEnabled);
   }
