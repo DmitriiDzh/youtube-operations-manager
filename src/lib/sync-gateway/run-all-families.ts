@@ -23,6 +23,7 @@ import { createElevenlabsSettingsSyncRunnerForProduction } from "./elevenlabs-se
 import { createClipReviewsSyncRunnerForProduction } from "./clip-reviews-sync";
 import { createPackageReviewsSyncRunnerForProduction } from "./package-reviews-sync";
 import { createImageReviewsSyncRunnerForProduction } from "./image-reviews-sync";
+import { createDraftChannelsSyncRunnerForProduction } from "./draft-channels-sync";
 
 /** Runs one family's cycle and unconditionally records its outcome to `sync_family_status`
  * (2026-09-23, Merge-tab redesign) -- regardless of whether it resolved or threw, so the
@@ -53,7 +54,7 @@ async function runAndRecord<T>(
  * process-wide guard in `runAllSyncFamiliesOnce` below.
  */
 async function runAllOnce() {
-  const [changeDrafts, editorialProfile, aiConnections, mediaSessions, generationPlans, mediaSettings, agentTokens, liveStreams, channelLanguageSettings, channelPublishingSettings, publishingUploads, storyboards, mediaJobs, geminiSpend, geminiSettings, videoReservations, videoCosts, liveAnalytics, publishingPlans, elevenlabsSpend, elevenlabsSettings, clipReviews, packageReviews, imageReviews] = await Promise.all([
+  const [changeDrafts, editorialProfile, aiConnections, mediaSessions, generationPlans, mediaSettings, agentTokens, liveStreams, channelLanguageSettings, channelPublishingSettings, publishingUploads, storyboards, mediaJobs, geminiSpend, geminiSettings, videoReservations, videoCosts, liveAnalytics, publishingPlans, elevenlabsSpend, elevenlabsSettings, clipReviews, packageReviews, imageReviews, draftChannels] = await Promise.all([
     runAndRecord("change_drafts", () => createChangeDraftsSyncCoreForProduction().runSyncCycle()),
     runAndRecord("editorial_profile", () => createEditorialProfileSyncRunnerForProduction().runSyncCycle()),
     runAndRecord("ai_connections", () => createAiConnectionsCatalogSyncRunnerForProduction().runSyncCycle()),
@@ -99,8 +100,10 @@ async function runAllOnce() {
     runAndRecord("package_reviews", () => createPackageReviewsSyncRunnerForProduction().runSyncCycle()),
     // BL-272 (ADR 0076): each channel's master still images for review (the Producer's submissions, the owner's decisions), the same everywhere.
     runAndRecord("image_reviews", () => createImageReviewsSyncRunnerForProduction().runSyncCycle()),
+    // BL-287 (ADR 0079): the registry of draft channels (one global document), the same on every computer.
+    runAndRecord("draft_channels", () => createDraftChannelsSyncRunnerForProduction().runSyncCycle()),
   ]);
-  return { changeDrafts, editorialProfile, aiConnections, mediaSessions, generationPlans, mediaSettings, agentTokens, liveStreams, channelLanguageSettings, channelPublishingSettings, publishingUploads, storyboards, mediaJobs, geminiSpend, geminiSettings, videoReservations, videoCosts, liveAnalytics, publishingPlans, elevenlabsSpend, elevenlabsSettings, clipReviews, packageReviews, imageReviews };
+  return { changeDrafts, editorialProfile, aiConnections, mediaSessions, generationPlans, mediaSettings, agentTokens, liveStreams, channelLanguageSettings, channelPublishingSettings, publishingUploads, storyboards, mediaJobs, geminiSpend, geminiSettings, videoReservations, videoCosts, liveAnalytics, publishingPlans, elevenlabsSpend, elevenlabsSettings, clipReviews, packageReviews, imageReviews, draftChannels };
 }
 
 type AllFamiliesResult = Awaited<ReturnType<typeof runAllOnce>>;

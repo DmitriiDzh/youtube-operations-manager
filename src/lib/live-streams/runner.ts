@@ -1,5 +1,6 @@
 import type { LiveStreamsSettings } from "./contracts";
 import type { StreamSupervisor } from "./supervisor";
+import { looksLikeDraftChannelId } from "@/lib/channel-identity";
 
 // ---------------------------------------------------------------------------
 // BL-176 (LIVE_STREAMS_PLAN.md §3.1/§3.6/§3.8, ADR 0036 §4) -- what the server does for live streams on its own, every
@@ -112,6 +113,9 @@ export function createLiveStreamsRunner(deps: RunnerDependencies) {
       publishedOff = false;
       stoppedForOff = false;
       for (const stream of await deps.listStreams()) {
+        // BL-287 stage 4 (ADR 0079 §3.2, AC-DC-18): a draft channel is never a live stream's channel -- no encoder is started, adopted or
+        // stopped for it and nothing is read on YouTube (none can be stored for a draft; closed anyway).
+        if (looksLikeDraftChannelId(stream.channelId)) continue;
         if (stream.intent !== "on") {
           // A stream the owner stopped never keeps an encoder (e.g. one a Stop could not reach in time).
           if (await deps.supervisor.liveHelper(stream.channelId).catch(() => null)) await deps.supervisor.stopEncoder(stream.channelId, "intent_off").catch(() => false);

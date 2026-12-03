@@ -11,6 +11,7 @@ import { createVideoProjectsStore } from "./adapters/store";
 import { createVideoProjectsWorkspace } from "./adapters/workspace";
 import { DomainError } from "./contracts";
 import { createVideoProjectsService, type VideoProjectsService } from "./services";
+import { isChannelAvailableHere } from "@/lib/draft-channels/active";
 
 // BL-194 stage 1 (ADR 0040): the video-projects module of THIS server process. One instance per process (keyed on globalThis: the
 // Factory route, the Web routes and the media modules are compiled separately), so its lock covers every reservation here.
@@ -41,7 +42,8 @@ export function createVideoProjectsServiceForProduction(): VideoProjectsService 
       ownDevice: async () => ({ deviceId: (await bootstrap.ensureExists()).deviceId, hostName: hostLabel() }),
       // BL-263: unfinished recode journals (the shared journal module; video-projects never imports publishing).
       pendingRecodes: (channelId) => listPendingRecodeJournals(getProductionAppPaths().appDataDir, channelId),
-      isChannelConnected: async (channelId) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === channelId),
+      // BL-287 stage 4 (ADR 0079 §3): a connected channel or an active draft of this computer (a draft's numbers live in its folder).
+      isChannelConnected: (channelId) => isChannelAvailableHere(channelId, async (id) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === id)),
       workspace: createVideoProjectsWorkspace((channelId) => createChannelWorkspacesCore().getWorkspace({ channelId })),
       // BL-243: the synced copy -- listed videos (YouTube's publishedAt), removed ones, the last completed removed check.
       channelCopy: async (channelId, videoIds) => {

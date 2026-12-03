@@ -1,6 +1,7 @@
 import { createChannelConnectionsCore } from "@/lib/channel-connections";
 import { createChannelWorkspacesCore } from "@/lib/channel-workspaces";
 import { clipSourceOf, decidingRecordOf, wellFormedAttachments } from "@/lib/clip-reviews";
+import { listActiveDraftChannelsOrNone } from "@/lib/draft-channels/active";
 import { decidingImageRecordOf } from "@/lib/image-reviews";
 import { commentIsTimedText, decisionsOfVideo, issuesOf, issuesReadout, ownerReviewStateOf, standingDecision, timedCommentsReadout, wellFormedTimedComments } from "@/lib/package-reviews";
 import {
@@ -602,13 +603,17 @@ export function planFeedsOfOutgoing(
 
 // --- production wiring -----------------------------------------------------------------------------------------------------
 
-/** Review N7: the connected channels once per run (the sources run one after another within seconds). */
+/** Review N7: the connected channels (BL-287 stage 3b: and the active drafts) once per run (the sources run one after another within seconds). */
 let channelsMemo: { at: number; value: Promise<Channel[]> } | null = null;
-function connectedChannels(): Promise<Channel[]> {
+export function reviewNotifyChannels(): Promise<Array<{ channelId: string; name: string | null }>> {
   if (!channelsMemo || Date.now() - channelsMemo.at > 10_000) {
-    const value = createChannelConnectionsCore()
-      .listConnectedChannels()
-      .then((list) => list.map((c) => ({ channelId: c.channelId, name: c.title || null })));
+    // BL-287 stage 3b (ADR 0079 §3): the active draft channels follow the connected ones, so the owner's decisions on a draft's
+    // reviews reach the Producer's Inbox under the draft id (their documents are local and synced like a channel's).
+    // Review fix 6: a draft registry read failure means no drafts this run, never no Inbox for the real channels.
+    const value = Promise.all([createChannelConnectionsCore().listConnectedChannels(), listActiveDraftChannelsOrNone()]).then(([list, drafts]) => [
+      ...list.map((c) => ({ channelId: c.channelId, name: c.title || null })),
+      ...drafts.filter((d) => !list.some((c) => c.channelId === d.draftId)).map((d) => ({ channelId: d.draftId, name: d.title || null })),
+    ]);
     channelsMemo = { at: Date.now(), value };
     value.catch(() => {
       channelsMemo = null;
@@ -633,16 +638,28 @@ async function readDocument<T>(dir: string, channelId: string, read: () => Promi
   return value;
 }
 
-async function workspaceRoot(): Promise<string | null> {
-  const entries = await createChannelWorkspacesCore().listWorkspaces();
-  return workspaceRootOf(entries.map((e) => e.path).filter((p): p is string => typeof p === "string" && p.length > 0));
+/**
+ * The workspace root (the one parent of the channels' folders) the Producer's folder and Inbox live in. BL-287 stage 4 (ADR 0079 §3,
+ * DRAFT_CHANNEL_PLAN.md §7.5): a computer with only a draft (no connected channel's folder yet) still finds the Inbox from the active
+ * drafts' folders -- e.g. `05 Respawn` next to `00 YT Producer` in the same YouTube root. Review fix 5: the drafts' folders count ONLY
+ * when no connected channel has a folder here -- a draft folder elsewhere on the disk must never make the root ambiguous (null) and
+ * switch the Inbox off for every channel; and a draft registry read failure then only means no root from drafts.
+ */
+export async function reviewNotifyWorkspaceRoot(): Promise<string | null> {
+  const workspaces = createChannelWorkspacesCore();
+  const pathsOf = (entries: ReadonlyArray<{ path: string | null }>) => entries.map((e) => e.path).filter((p): p is string => typeof p === "string" && p.length > 0);
+  const channels = pathsOf(await workspaces.listWorkspaces());
+  if (channels.length > 0) return workspaceRootOf(channels);
+  const drafts = await workspaces.listDraftWorkspaces().catch(() => []);
+  return workspaceRootOf(pathsOf(drafts));
 }
+const workspaceRoot = reviewNotifyWorkspaceRoot;
 
 /** Review N2: one channel's broken document is reported and never stops the other channels. */
 async function perChannel<T>(read: (channel: Channel) => Promise<T[]>): Promise<{ items: T[]; errors: string[] }> {
   const items: T[] = [];
   const errors: string[] = [];
-  for (const channel of await connectedChannels()) {
+  for (const channel of await reviewNotifyChannels()) {
     try {
       items.push(...(await read(channel)));
     } catch (error) {
@@ -688,14 +705,14 @@ function createProductionReviewNotify(): ReviewNotify {
       {
         name: "plans (this computer)",
         async list(since) {
-          const names = new Map((await connectedChannels()).map((c) => [c.channelId, c.name]));
+          const names = new Map((await reviewNotifyChannels()).map((c) => [c.channelId, c.name]));
           return (await listPlanReviewActivity(since)).map((a) => planFeedOfActivity(a, names.get(a.channelId) ?? null));
         },
       },
       {
         name: "plans (other computer)",
         async list(since) {
-          const names = new Map((await connectedChannels()).map((c) => [c.channelId, c.name]));
+          const names = new Map((await reviewNotifyChannels()).map((c) => [c.channelId, c.name]));
           const reports = await createGenerationPlansShareCoreForProduction().listPeerReports();
           return reports.flatMap((r) => r.plans.map((p) => planFeedOfPeerPlan(p, names.get(p.channelId) ?? null, Date.parse(since)))).filter((f) => f.entries.length > 0);
         },
@@ -703,7 +720,7 @@ function createProductionReviewNotify(): ReviewNotify {
       {
         name: "plans (sent from this computer)",
         async list(since) {
-          const names = new Map((await connectedChannels()).map((c) => [c.channelId, c.name]));
+          const names = new Map((await reviewNotifyChannels()).map((c) => [c.channelId, c.name]));
           const plans = new Map<string, { channelId: string; title: string; groupOf: Map<string, string | null> }>();
           for (const report of await createGenerationPlansShareCoreForProduction().listPeerReports()) {
             for (const p of report.plans) if (!plans.has(p.planId)) plans.set(p.planId, { channelId: p.channelId, title: p.title, groupOf: new Map(p.items.map((i) => [i.itemKey, i.groupId])) });

@@ -3,7 +3,7 @@
 import { useT } from "./ui-text-provider";
 import { useEffect, useRef, useState } from "react";
 import { signIn } from "next-auth/react";
-import { activateStoredChannel, useConnectedChannels } from "./use-connected-channels";
+import { activateStoredChannel, openDraftChannel, useConnectedChannels } from "./use-connected-channels";
 import type { PlanChannelWork } from "@/lib/generation-plans/contracts";
 import { waitingLabel } from "./channel-work";
 
@@ -19,12 +19,40 @@ import { waitingLabel } from "./channel-work";
  * Connect a new channel" at the bottom of the list; picking an existing row reactivates it the
  * same way Settings → Channels' "Activate" button does.
  */
-export function ChannelSwitcher({ channelWork }: { channelWork?: readonly PlanChannelWork[] } = {}) {
+export function ChannelSwitcher({ channelWork, draftOpen = false }: { channelWork?: readonly PlanChannelWork[]; draftOpen?: boolean } = {}) {
   const { channels, refetch } = useConnectedChannels();
   const t = useT();
   const [open, setOpen] = useState(false);
   const [activatingChannelId, setActivatingChannelId] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  // BL-287 stage 3 (ADR 0079 §3.3): the active draft channels, read when the list opens; picking one opens it (not a sign-in).
+  const [drafts, setDrafts] = useState<{ draftId: string; title: string }[]>([]);
+  const [draftFailed, setDraftFailed] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    fetch("/api/draft-channels")
+      .then((res) => (res.ok ? (res.json() as Promise<{ drafts: { draftId: string; title: string; state: string }[] }>) : { drafts: [] }))
+      .then((data) => {
+        if (!cancelled) setDrafts(data.drafts.filter((d) => d.state === "active"));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  async function handleOpenDraft(draftId: string) {
+    setActivatingChannelId(draftId);
+    setDraftFailed(false);
+    try {
+      const { ok } = await openDraftChannel(draftId);
+      if (ok) setOpen(false);
+      else setDraftFailed(true);
+    } finally {
+      setActivatingChannelId(null);
+    }
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -72,7 +100,8 @@ export function ChannelSwitcher({ channelWork }: { channelWork?: readonly PlanCh
               <li key={c.channelId}>
                 <button
                   onClick={() => handleActivate(c.channelId)}
-                  disabled={c.isActive || activatingChannelId === c.channelId}
+                  // BL-287 stage 3: with a draft open no real channel is the active one -- picking any of them leaves the draft.
+                  disabled={(c.isActive && !draftOpen) || activatingChannelId === c.channelId}
                   className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-zinc-200 hover:bg-zinc-800 disabled:cursor-default disabled:opacity-60 disabled:hover:bg-transparent"
                 >
                   {c.thumbnailUrl ? (
@@ -89,7 +118,7 @@ export function ChannelSwitcher({ channelWork }: { channelWork?: readonly PlanCh
                       return label ? <span className="block truncate text-[11px] text-amber-300">{label}</span> : null;
                     })()}
                   </span>
-                  {c.isActive ? (
+                  {c.isActive && !draftOpen ? (
                     <span className="shrink-0 text-[10px] font-medium text-emerald-400">{t("channelSwitcher.active")}</span>
                   ) : activatingChannelId === c.channelId ? (
                     <span className="shrink-0 text-[10px] text-zinc-500">{t("channelSwitcher.activating")}</span>
@@ -98,6 +127,27 @@ export function ChannelSwitcher({ channelWork }: { channelWork?: readonly PlanCh
               </li>
             ))}
           </ul>
+          {drafts.length > 0 && (
+            <div className="border-t border-zinc-800 p-1">
+              <p className="px-2 pb-1 pt-1.5 text-[11px] font-medium uppercase tracking-wide text-zinc-500">{t("channelSwitcher.drafts")}</p>
+              <ul className="max-h-40 overflow-y-auto">
+                {drafts.map((d) => (
+                  <li key={d.draftId}>
+                    <button
+                      onClick={() => handleOpenDraft(d.draftId)}
+                      disabled={activatingChannelId === d.draftId}
+                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-zinc-200 hover:bg-zinc-800 disabled:opacity-60"
+                    >
+                      <span className="min-w-0 flex-1 truncate">{d.title}</span>
+                      <span className="shrink-0 rounded-full border border-amber-500/50 px-1.5 text-[10px] text-amber-300">{t("shell.draft.badge")}</span>
+                      <span className="shrink-0 text-[10px] text-zinc-400">{activatingChannelId === d.draftId ? t("channelSwitcher.activating") : t("channelSwitcher.openDraft")}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {draftFailed && <p className="px-2 py-1 text-xs text-red-400" role="alert">{t("shell.draft.openFailed")}</p>}
+            </div>
+          )}
           <div className="border-t border-zinc-800 p-1">
             <button
               onClick={() => signIn("google")}

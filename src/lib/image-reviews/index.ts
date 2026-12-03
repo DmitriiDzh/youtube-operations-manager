@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { createChannelConnectionsCore } from "@/lib/channel-connections";
 import { createChannelWorkspacesCore } from "@/lib/channel-workspaces";
+import { isChannelAvailableHere } from "@/lib/draft-channels/active";
 import { insertVideoEditAuditEvent, rawSqlClient } from "@/lib/db";
 import { assertDeviceAvailableForMutation } from "@/lib/device-mutation-gate";
 import { createLargeImagePreviewerForProduction, readImageInfo } from "@/lib/media-preview";
@@ -28,7 +29,9 @@ function service(): ImageReviewsService {
   const lock = (holder[LOCK_KEY] ??= { queue: Promise.resolve() });
   return createImageReviewsService({
     store: createImageReviewsCoreForProduction(),
-    isChannelConnected: async (channelId) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === channelId),
+    // BL-287 stage 3b (ADR 0079 §3): a connected channel or an active draft of this computer.
+    isChannelConnected: (channelId) =>
+      isChannelAvailableHere(channelId, async (id) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === id)),
     async workspace(channelId) {
       const workspace = await createChannelWorkspacesCore().getWorkspace({ channelId });
       return workspace.configured ? workspace.path : null;

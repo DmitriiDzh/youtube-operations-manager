@@ -22,6 +22,9 @@ const DOMAIN_ERROR_STATUS = {
   WRITE_CHANNEL_UNRESOLVED: 422,
   WRITE_CHANNEL_MISMATCH: 409,
   CHANNEL_NOT_ACTIVE: 403,
+  // BL-287 (ADR 0079): a draft channel has no YouTube channel (409, like a write-channel mismatch); an unknown draft (404).
+  CHANNEL_NOT_BOUND: 409,
+  DRAFT_CHANNEL_NOT_FOUND: 404,
   change_not_approvable: 409,
   batch_invalid_selection: 400,
   batch_not_found: 404,
@@ -328,6 +331,7 @@ const DOMAIN_ERROR_STATUS = {
   package_review_not_found: 404,
   package_review_uploaded: 409,
   package_review_changes_held: 409,
+  package_review_required_for_draft: 409,
   package_review_no_sha256: 422,
   package_review_video_missing: 409,
   package_review_video_mismatch: 409,

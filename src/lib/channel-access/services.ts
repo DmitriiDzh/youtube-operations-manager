@@ -19,9 +19,16 @@ import type { ChannelAccessDependencies } from "./contracts";
  * implicit/"mine" resolution) -- see those call sites.
  */
 export function createChannelAccessService(deps: ChannelAccessDependencies) {
+  // BL-287 stage 3 (ADR 0079 §3.3, amends ADR 0004): the owner's open draft is an overlay -- the active channel is
+  // `open draft ?? stored selection`. The selection keeps being written by the `mine` paths unchanged; while a draft is open it does
+  // not change what is active.
+  async function openDraftOf(userId: string): Promise<string | null> {
+    return deps.getOpenDraftChannelId ? deps.getOpenDraftChannelId(userId) : null;
+  }
+
   async function getActiveChannelId(userId: string | null | undefined): Promise<string | null> {
     if (!userId) return null;
-    return deps.getSelectedChannelId(userId);
+    return (await openDraftOf(userId)) ?? deps.getSelectedChannelId(userId);
   }
 
   /**
@@ -34,15 +41,22 @@ export function createChannelAccessService(deps: ChannelAccessDependencies) {
     userId: string | null | undefined;
     channelId: string;
   }): Promise<string> {
-    const activeChannelId = await getActiveChannelId(args.userId);
-    if (!activeChannelId || activeChannelId !== args.channelId) {
+    const openDraft = args.userId ? await openDraftOf(args.userId) : null;
+    // BL-287 stage 3: with a draft open, the draft is in scope -- and so is still the stored selection. The same Google user is
+    // usually the connected user of a real channel, and that channel's own background work (the server ticks, the per-channel
+    // fan-outs) asserts with that user: an open draft must not stop it. What the Web UI shows is `getActiveChannelId` (the draft),
+    // and every YouTube route is refused by `src/proxy.ts` while a draft is open (AC-DC-22), so the selection's data is not shown
+    // under the draft.
+    if (openDraft !== null && openDraft === args.channelId) return openDraft;
+    const selected = args.userId ? await deps.getSelectedChannelId(args.userId) : null;
+    if (!selected || selected !== args.channelId) {
       throw new DomainError({
         code: "CHANNEL_NOT_ACTIVE",
         message: "The requested channel is not this session's currently active channel.",
-        details: { channelId: args.channelId, activeChannelId },
+        details: { channelId: args.channelId, activeChannelId: openDraft ?? selected },
       });
     }
-    return activeChannelId;
+    return selected;
   }
 
   /** For list endpoints: narrows to the active channel instead of throwing (an empty/absent

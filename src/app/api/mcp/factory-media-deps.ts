@@ -2,6 +2,7 @@ import { createChannelConnectionsCore } from "@/lib/channel-connections";
 import { createGenerationPlansCore, withPlanLock } from "@/lib/generation-plans";
 import { createMediaGenerationCore, DomainError, withJobErrorCode } from "@/lib/media-generation";
 import type { FactoryToolDeps } from "@/mcp/factory-server";
+import { isChannelAvailableHere } from "@/lib/draft-channels/active";
 
 // BL-218 (WORKER_CAPABILITIES_PLAN.md stage 4): the Factory Operator's media wiring (models, templates, runtimes, GPU data, sessions
 // and jobs), moved out of the factory route so the channel workers' MCP route can hand the session and job part, channel-pinned,
@@ -91,8 +92,10 @@ export function createFactoryMediaDeps(): FactoryToolDeps["media"] {
       // only in THOSE sessions -- another session (a channel's, the owner's) behaves like one that does not exist.
       startSession: async (input) => {
         const core = createMediaGenerationCore();
-        const connected = await channelConnections.listConnectedChannels();
-        if (!connected.some((c) => c.channelId === input.channelId)) {
+        // BL-287 stage 4 (ADR 0079 §3): a connected channel or an active draft of this computer (its outputs go to the draft's folder);
+        // the factory limits, the owner's switch and every other check below are the same for both.
+        const available = await isChannelAvailableHere(input.channelId, async (id) => (await channelConnections.listConnectedChannels()).some((c) => c.channelId === id));
+        if (!available) {
           throw new DomainError({ code: "CHANNEL_WORKSPACE_CHANNEL_NOT_CONNECTED", message: "No connected channel with this id; outputs go to a connected channel's workspace.", details: { channelId: input.channelId } });
         }
         let gpu = input.gpu;

@@ -179,6 +179,7 @@ export const SNAPSHOT_DEVICE_LOCAL_TABLES: Readonly<Record<string, string>> = Ob
   media_fingerprints: "this computer's index of its own mp4 fingerprints; the bodies are files on this computer only (BL-281, ADR 0078 §5)",
   media_fingerprint_sources: "which mp4 and packaging each manifest stated when this computer saw it; the baseline for its own comparisons (BL-281, ADR 0078 §5)",
   review_change_diffs: "this computer's cached comparisons of its own fingerprints (BL-281, ADR 0078 §5)",
+  draft_channels: "this computer's projection of the draft channel registry; every computer gets the registry through the draft_channels sync family, never a snapshot (BL-287, ADR 0079)",
   vidiq_ledger: "this computer's vidIQ call ledger and credits budget source; the key lives on this computer only (BL-278, ADR 0077, owner TG 4961)",
   review_notify_ledger: "this device's own record of the owner decisions it wrote into the Producer's Inbox (BL-248); each writer keeps its own",
   analytics_weekly_reports: "rebuilt from the device's own local metrics",

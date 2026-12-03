@@ -7,7 +7,8 @@ import { getVideoMetadataErrorStatus } from "@/app/api/video-metadata/error-stat
 
 type ChannelWorkspacesRouteDeps = {
   getSession: () => Promise<{ user?: { id?: string | null } } | null>;
-  core: Pick<ReturnType<typeof createChannelWorkspacesCore>, "listWorkspaces" | "setWorkspace">;
+  core: Pick<ReturnType<typeof createChannelWorkspacesCore>, "listWorkspaces" | "setWorkspace"> &
+    Partial<Pick<ReturnType<typeof createChannelWorkspacesCore>, "listDraftWorkspaces">>;
 };
 
 const defaultDeps: ChannelWorkspacesRouteDeps = {
@@ -32,7 +33,7 @@ function errorResponse(error: unknown) {
 // channel's workspace path can be set; agents can read it (MCP `agent_get_channel_workspace`) but
 // never set it. Not active-channel-scoped (the Settings "Channels" card manages every connected
 // channel at once, like its Activate/Disconnect actions); the service itself refuses any channelId
-// that isn't one of this installation's connected channels. PUT is a mutating method, so
+// that isn't one of this installation's connected channels or (BL-287 stage 2) active draft channels. PUT is a mutating method, so
 // `src/proxy.ts`'s device-availability gate already covers it.
 export function createChannelWorkspacesGetHandler(deps: ChannelWorkspacesRouteDeps = defaultDeps) {
   return async function GET() {
@@ -42,7 +43,9 @@ export function createChannelWorkspacesGetHandler(deps: ChannelWorkspacesRouteDe
     }
 
     try {
-      return NextResponse.json({ workspaces: await deps.core.listWorkspaces() });
+      // BL-287 stage 2: the active draft channels' folders follow the connected channels' (Settings → Каналы, «Черновые каналы»).
+      const [connected, drafts] = await Promise.all([deps.core.listWorkspaces(), deps.core.listDraftWorkspaces?.() ?? Promise.resolve([])]);
+      return NextResponse.json({ workspaces: [...connected, ...drafts] });
     } catch (error) {
       return errorResponse(error);
     }

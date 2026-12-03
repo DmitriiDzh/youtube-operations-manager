@@ -1,3 +1,4 @@
+import { looksLikeDraftChannelId } from "@/lib/channel-identity";
 import { parseWithSchema, type DomainErrorCode } from "@/lib/shared-domain";
 import {
   DomainError,
@@ -86,13 +87,24 @@ function draftOfJson(value: unknown): { comments: DraftTimedComment[]; issueActi
 
 const STATE_ORDER: Record<PackageReviewItemState, number> = { pending: 0, returned: 1, approved: 2, uploaded: 3 };
 
+/**
+ * BL-287 stage 3b (ADR 0079 §3, DRAFT_CHANNEL_PLAN.md §2.1a, AC-DC-54): the gate of one channel from its document -- on a draft channel
+ * (any draft-looking id) the owner review is always on, whatever the document says: a draft package is never ready without his decision.
+ * The one place every reader of the gate passes through (the scan's port, the changes check and the fingerprint job via
+ * `readOwnerReviewState`, the owner's screen).
+ */
+function gateOf(channelId: string, snapshot: PackageReviewsSnapshot | "unreadable", aliases: ReadonlyMap<string, string>): OwnerReviewState {
+  const gate = ownerReviewStateOf(snapshot, aliases);
+  return looksLikeDraftChannelId(channelId) ? { ...gate, required: true } : gate;
+}
+
 export function createPackageReviewsService(deps: PackageReviewsDeps) {
   const refuse = (code: DomainErrorCode, message: string, details: Record<string, unknown> = {}) => new DomainError({ code, message, details });
 
   /** The gate's view; a document that cannot be read is "required, nothing approved" (AC-PR-07). Never throws. */
   async function ownerReviewState(channelId: string): Promise<OwnerReviewState> {
     const snapshot = await deps.store.read(channelId).catch(() => "unreadable" as const);
-    return ownerReviewStateOf(snapshot, await aliasesFor(channelId, snapshot));
+    return gateOf(channelId, snapshot, await aliasesFor(channelId, snapshot));
   }
 
   /** The recode aliases, read only where a decision could use them (a gated channel's document); never throws. */
@@ -197,7 +209,7 @@ export function createPackageReviewsService(deps: PackageReviewsDeps) {
   /** The owner's screen: the switch, and every package of the channel not yet uploaded (pending first), plus the last decided uploads. */
   async function view(channelId: string): Promise<PackageReviewsView> {
     const snapshot = await snapshotOrUnreadable(channelId);
-    const gate = ownerReviewStateOf(snapshot, await aliasesFor(channelId, snapshot));
+    const gate = gateOf(channelId, snapshot, await aliasesFor(channelId, snapshot));
     const decisions = snapshot === "unreadable" ? [] : Object.values(snapshot.decisions);
     const comments = decisions
       .map(wellFormedDecision)
@@ -207,6 +219,8 @@ export function createPackageReviewsService(deps: PackageReviewsDeps) {
     const base = {
       channelId,
       required: gate.required,
+      // BL-287 stage 3b (AC-DC-54): a draft's switch is on and cannot be turned off.
+      requiredLocked: looksLikeDraftChannelId(channelId),
       requiredUpdatedAt: snapshot === "unreadable" ? null : (snapshot.required?.updatedAt ?? null),
       readable: snapshot !== "unreadable",
     };
@@ -252,6 +266,10 @@ export function createPackageReviewsService(deps: PackageReviewsDeps) {
   /** The owner's switch (Web UI only): the review screen's own (BL-286: Settings no longer lists it). */
   async function setRequired(channelId: string, input: unknown): Promise<PackageReviewsView> {
     const { required } = parseWithSchema(packageReviewSwitchInputSchema, input, "package review switch");
+    // BL-287 stage 3b (AC-DC-54): on a draft channel the owner review cannot be switched off (nothing is stored either way).
+    if (looksLikeDraftChannelId(channelId)) {
+      throw refuse("package_review_required_for_draft", "A draft channel's videos are always reviewed by the owner: the switch cannot be turned off", { channelId });
+    }
     await deps.assertDeviceAvailable();
     await deps.withLock(async () => {
       await deps.store.setRequired(channelId, { value: required, updatedAt: deps.now().toISOString(), by: "owner", device: await deps.deviceLabel() });

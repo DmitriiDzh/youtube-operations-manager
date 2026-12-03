@@ -29,6 +29,58 @@
 - **Read/Write:** сам guardrail не пишет в YouTube; используется исключительно перед write-вызовами.
 - **Важные ограничения безопасности:** несовпадение → `WRITE_CHANNEL_MISMATCH`; невозможность определить активный канал → `WRITE_CHANNEL_UNRESOLVED`; отсутствие `expectedChannelId` → `WRITE_CHANNEL_REQUIRED`. **`channel-sync` (Phase 2) этот guardrail не использует — синхронизация read-only и не нуждается в проверке канала записи** (см. `docs/ARCHITECTURE.md` §4.3).
 
+### 2.9bx Черновые каналы (BL-287, ADR 0079 Proposed, `docs/roadmap/plans/DRAFT_CHANNEL_PLAN.md`) — **этапы 1–4 IMPLEMENTED на ветке `feature/bl-287-draft-channel`**
+
+- **Что:** идея канала до создания канала на YouTube; id `ytmdraft-<22 base64url>`, никогда не `UC…`.
+- **Файлы:** `src/lib/channel-identity/` (`isDraftChannelId`, `assertBoundChannel` → `CHANNEL_NOT_BOUND`, `route-classes.ts`,
+  `new-id.ts`), `src/lib/draft-channels/` (создание / переименование / список, `inventory.ts`), семейство
+  `src/lib/sync-gateway/draft-channels{,-sync}/`, таблица `draft_channels` (v132, проекция документа), маршруты
+  `/api/draft-channels`, `/api/draft-channels/[draftId]`, карточка `src/components/draft-channels-settings.tsx` (Настройки → Каналы).
+- **Безопасность:** `write-context.assertWriteChannel` отказывает черновику первым, до живого чтения `mine`; `src/proxy.ts` отказывает
+  `/api/channels/<черновик>/…` (409 `CHANNEL_NOT_BOUND`) для любого метода; черновик никогда не строка `channels`.
+- **Этап 2 (агенты и папка):** `draft-channels/active.ts` (активные черновики из проекции); `channel-workspaces` принимает активный
+  черновик (существующая папка как есть, правило вложенности учитывает папки черновиков, `listDraftWorkspaces` отдельно от
+  `listWorkspaces`); `agent-tokens` выдаёт / импортирует / проверяет ключ черновика без Google-владельца, пользователь ключа —
+  `ytmdraft-user:<id>` (`channel-identity.draftAgentUserId`), для него `getUserOAuthTokens` всегда null, а писатели `users` отказывают;
+  `src/mcp/draft-tools.ts` — списки инструментов, открытых черновику, и шлюз «по умолчанию отказ» (`CHANNEL_NOT_BOUND` до обработчика) в
+  обёртках работника канала, Продюсера и Фабрики; `producer_list_channels` / `factory_list_channels` / `channel_list` с `bound`.
+  Версии: Agent 4.34.0, Producer 1.42.0, Factory 1.59.0.
+- **Этап 3a (вид черновика у владельца):** `users.open_draft_id` (v133) — надстройка над активным каналом: `channel-access.getActiveChannelId`
+  = открытый черновик ?? `selected_channel_id`; `assertActiveChannel` принимает черновик и по-прежнему сохранённый выбор (фоновая работа
+  реального канала того же пользователя Google не останавливается). Открыть / закрыть: `GET/POST/DELETE /api/draft-channels/open`
+  (`draft-channels/open-draft.ts`; только активный черновик, иначе 404 `DRAFT_CHANNEL_NOT_FOUND`); один открытый черновик на компьютер;
+  любой вход (смена канала тоже) закрывает его (`auth.ts` jwt). `src/proxy.ts` при открытом черновике отказывает (409 `CHANNEL_NOT_BOUND`)
+  каждому маршруту YouTube (`channel-identity.openDraftRouteRefused`: учётные данные сессии, списки и синхронизация канала сессии,
+  любой `channels/<не черновой id>/…`, папки производства тоже — исправление ревью 2, `video-metadata`, `decision-engine`, сбор
+  «Исследований»). Шапка: пометка «черновик» и «Закрыть
+  черновик»; разделы только для YouTube скрыты и по адресу говорят «Не привязан к YouTube»; `channel-info` для черновика не вызывается.
+  Переключатель каналов показывает черновики. `channel_editorial_profiles` без внешнего ключа (v133).
+- **Этап 3b (проверки владельца на черновике):** proxy открывает черновику папки `package-reviews`, `image-reviews`, `storyboards`,
+  `storyboard-settings`, `editorial-profile` (`DRAFT_OPEN_CHANNEL_ROUTES`; каждый маршрут сам проверяет `assertActiveChannel`). Одно правило
+  «доступен здесь» — `draft-channels.isChannelAvailableHere` (черновой id — только активный черновик реестра): порты image-reviews,
+  storyboards, проверки изменений пакета; `withActiveDraftIds` — семейства `package_reviews`, `image_reviews`, `storyboards`,
+  `editorial_profile`, задача отпечатков, писатель Inbox (`reviewNotifyChannels`); значки «ждут» спрашивают открытый черновик
+  (`channel-identity.withOpenDraft`). Проверка пакетов: `publishing.channelExpectationsFor` говорит `draft: true` — не применяются
+  `no_channel_baseline`, `language_differs`, `audio_language_differs`, причина субтитров `channel_disabled`; проверка владельцем на
+  черновике всегда включена (`package-reviews` `gateOf`, переключатель заблокирован, `package_review_required_for_draft`). MCP: открыты
+  `producer_image_review_*`, `producer_review_changes_check`, `producer_wait`, `factory_storyboard_*`, `factory_review_changes_check`,
+  `factory_wait` и копии `agent_*` у работника.
+- **Этап 4 (производство):** через то же `isChannelAvailableHere` — порты clip-reviews, generation-plans, gemini-media,
+  elevenlabs-speech, video-projects, video-costs, publishing-plans, ретранслятор media-jobs, маршруты media-generation и запуск GPU-сессии
+  фабрики; `channel-workspaces.getWorkspace` для неактивного чернового id отвечает «не настроено» (голоса, музыкальная библиотека,
+  сборка недели, выходы заданий); семейства `clip_reviews`, `publishing_plans` перечисляют черновики; открыты все draft-папки маршрутов;
+  YouTube-сторона переноса слота (`composition/publishing-plan-moves.ts`) отвечает `CHANNEL_NOT_BOUND`. MCP: инструменты планов, Gemini,
+  речи, голосов, GPU-сессий и заданий, номеров и затрат видео, плана и шаблона недели (Фабрика, копии работника, Продюсер), открытый
+  инструмент с удалённым/неизвестным черновиком — `CHANNEL_NOT_ACTIVE` (`draft-tools.assertOpenToolDraftActive`). Тики автозагрузки,
+  plan-schedule и трансляций явно пропускают черновой id; корень Inbox — по папкам подключённых каналов, а по папкам активных
+  черновиков только когда таких нет (`reviewNotifyWorkspaceRoot`, исправление ревью 5). Web UI: «Контент» для черновика — только «План».
+- **Исправления ревью (план §7.6):** план не переносится между черновиком и другим каналом (`generation-plans.movePlan`); шлюз чтения
+  отказывает id черновика и его агентскому пользователю, `channel-sync` / `video-metadata` — до учётных данных; `creative_assets` без
+  внешнего ключа на `channels` (v134); сбой чтения реестра не останавливает списки настоящих каналов (синхронизация, Inbox); проекция
+  пропускает испорченные записи пиров; ошибка базы при закрытии черновика на входе не роняет вход.
+- **Ещё нет:** редактор редакционного профиля черновика (маршрут `ai-localization/profile` — папка YouTube рядом с ИИ-переводом; до
+  привязки его никто не читает), исследование и «оценка ниши» (5), удаление (6), привязка (7).
+
 ### 2.15 Configuration / local state — **IMPLEMENTED**
 
 - **Ответственность:** переменные окружения и локальные файлы состояния.

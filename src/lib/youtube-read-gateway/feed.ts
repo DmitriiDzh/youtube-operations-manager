@@ -7,6 +7,7 @@
 // 30-day retention (`src/lib/youtube-data-policy`).
 // ---------------------------------------------------------------------------
 
+import { assertBoundChannel } from "@/lib/channel-identity";
 import { DomainError } from "@/lib/shared-domain";
 import { getYoutubeFeedReadsEnabled, recordGatewayCallOutcome } from "@/lib/db";
 
@@ -78,6 +79,8 @@ export async function listChannelFeedVideos(
   channelId: string,
   fetchImpl: typeof fetch = fetch
 ): Promise<ChannelFeedVideo[]> {
+  // BL-287 review fix 3: a draft id answers CHANNEL_NOT_BOUND like every other read-gateway function (not "invalid channel").
+  assertBoundChannel(channelId);
   if (!CHANNEL_ID_RE.test(channelId)) {
     throw new DomainError({ code: "youtube_feed_invalid_channel", message: `Not a YouTube channel id: ${channelId}` });
   }

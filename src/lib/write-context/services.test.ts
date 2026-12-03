@@ -293,3 +293,45 @@ test("selectWriteChannel persists requested selection and returns mismatch witho
   assert.equal(result.alignment.requiresReauth, true);
   assert.match(result.message, /does not match the active OAuth channel/i);
 });
+
+// BL-287 (DRAFT_CHANNEL_PLAN.md AC-DC-10, ADR 0079 §3): a draft channel id is refused with CHANNEL_NOT_BOUND before the live
+// identity read (`channels.list(mine)`) and before any selection is persisted -- whether it comes explicitly or from the stored
+// selection. Expected by hand from the plan.
+function draftGuardService(selected: string | null) {
+  const calls = { activeChannel: 0, setSelected: 0 };
+  const service = createWriteContextService({
+    youtubeApi: {
+      getActiveChannel: async () => {
+        calls.activeChannel += 1;
+        throw new Error("the live identity read must not run for a draft");
+      },
+    },
+    channelSelectionStore: {
+      getSelectedChannelId: async () => selected,
+      setSelectedChannelId: async () => {
+        calls.setSelected += 1;
+      },
+    },
+  });
+  return { service, calls };
+}
+
+test("AC-DC-10: an explicit draft expectedChannelId is refused with CHANNEL_NOT_BOUND and no network call", async () => {
+  for (const draft of ["ytmdraft-AbCdEfGhIjKlMnOpQrSt_-", " YTMDRAFT-malformed "]) {
+    const { service, calls } = draftGuardService("UC_STORED");
+    await assert.rejects(
+      service.assertWriteChannel({ credentialRef: { userId: "user-1" }, credentials: makeCredentials(), expectedChannelId: draft }),
+      (error: unknown) => error instanceof DomainError && error.code === "CHANNEL_NOT_BOUND"
+    );
+    assert.deepEqual(calls, { activeChannel: 0, setSelected: 0 });
+  }
+});
+
+test("AC-DC-10: a draft that is the stored selection (no explicit id) is refused the same way", async () => {
+  const { service, calls } = draftGuardService("ytmdraft-AbCdEfGhIjKlMnOpQrSt_-");
+  await assert.rejects(
+    service.assertWriteChannel({ credentialRef: { userId: "user-1" }, credentials: makeCredentials() }),
+    (error: unknown) => error instanceof DomainError && error.code === "CHANNEL_NOT_BOUND"
+  );
+  assert.deepEqual(calls, { activeChannel: 0, setSelected: 0 });
+});

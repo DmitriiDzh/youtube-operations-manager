@@ -16,6 +16,8 @@ export const errors: Record<keyof typeof en, string> = {
   "errors.WRITE_CHANNEL_MISMATCH": "Запись относится не к активному каналу. Ничего не записано.",
   "errors.WRITE_CHANNEL_UNRESOLVED": "Не удалось определить активный канал для этого входа.",
   "errors.CHANNEL_NOT_ACTIVE": "Этот канал не активен. Сначала переключитесь на него.",
+  "errors.CHANNEL_NOT_BOUND": "Это черновой канал: у него ещё нет канала на YouTube, поэтому здесь это недоступно.",
+  "errors.DRAFT_CHANNEL_NOT_FOUND": "Этого чернового канала больше нет.",
   "errors.live_stream_no_ready_segments": "Перед переключением на сегменты выберите хотя бы один сегмент, прошедший проверку.",
   "errors.live_stream_no_ready_videos": "Перед переключением на опубликованные видео добавьте в ротацию хотя бы одно видео, прошедшее проверку.",
   "errors.change_not_approvable": "Это изменение нельзя одобрить.",

@@ -2,6 +2,7 @@ import { getServerSession } from "next-auth";
 import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 import { createChannelConnectionsCore } from "@/lib/channel-connections";
+import { withOpenDraft } from "@/lib/channel-identity";
 import { createGenerationPlansCore } from "@/lib/generation-plans";
 import { activeChannelOf, planErrorResponse } from "../shared";
 
@@ -16,7 +17,8 @@ export async function GET() {
   if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const [activeChannelId, connected] = await Promise.all([activeChannelOf(userId), createChannelConnectionsCore().listConnectedChannels(userId)]);
-    return NextResponse.json(await createGenerationPlansCore().channelSummary({ activeChannelId, connectedChannelIds: connected.map((c) => c.channelId) }));
+    // BL-287 stage 4 (ADR 0079 §3.3): the owner's open draft counts like a connected channel (its plans are local to this computer).
+    return NextResponse.json(await createGenerationPlansCore().channelSummary({ activeChannelId, connectedChannelIds: withOpenDraft(connected.map((c) => c.channelId), activeChannelId) }));
   } catch (error) {
     return planErrorResponse(error);
   }

@@ -32,7 +32,9 @@ export type NavItem<T extends string> = {
 export function AppShell<T extends string>(props: {
   navItems: readonly NavItem<T>[];
   activeTab: T | null;
-  channel: Pick<ChannelInfo, "title" | "thumbnail" | "videoCount"> | null;
+  channel: Pick<ChannelInfo, "title" | "thumbnail" | "videoCount" | "draft"> | null;
+  /** BL-287 stage 3 (ADR 0079 §3.3): with a draft channel open, the header's «Закрыть черновик»; resolves whether it closed. */
+  onCloseDraft?: () => Promise<boolean>;
   /** The channel request failed (typically a stale Google sign-in): say so instead of "Loading..." forever. */
   channelUnavailable?: boolean;
   onSignOut: () => void;
@@ -131,12 +133,19 @@ export function AppShell<T extends string>(props: {
               <p className="text-xs text-muted max-md:hidden">{t("shell.activeChannel")}</p>
               <p className="text-sm font-medium max-md:truncate">
                 {props.channel?.title ?? (props.channelUnavailable ? t("shell.reconnectNeeded") : t("common.loading"))}
+                {/* BL-287 stage 3 (owner TG 5373): a draft channel is marked as a draft wherever it is the active channel. */}
+                {props.channel?.draft && (
+                  <span className="ml-2 rounded-full border border-amber-500/50 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-300" title={t("shell.draft.badgeHint")}>
+                    {t("shell.draft.badge")}
+                  </span>
+                )}
                 {props.channel?.videoCount && (
                   <span className="ml-2 text-xs text-muted max-md:hidden" title={t("shell.videoCountHint")}>{t("shell.videoCount", { count: Number(props.channel.videoCount) })}</span>
                 )}
               </p>
             </div>
-            <ChannelSwitcher channelWork={props.channelWork} />
+            <ChannelSwitcher channelWork={props.channelWork} draftOpen={props.channel?.draft === true} />
+            {props.onCloseDraft && <CloseDraftButton onClose={props.onCloseDraft} />}
           </div>
           <div className="flex items-center gap-3 max-md:shrink-0 max-md:gap-2">
             {/* BL-195 stage D: what runs in the background now (UI_FEEDBACK_CLARITY_PLAN.md §3). */}
@@ -299,5 +308,31 @@ function NavPendingMark({ forced }: { forced: boolean }) {
         pending || forced ? "opacity-100" : "opacity-0"
       }`}
     />
+  );
+}
+
+/** BL-287 stage 3: «Закрыть черновик» -- back to the stored real channel; an error is said next to the button (no native dialog). */
+function CloseDraftButton({ onClose }: { onClose: () => Promise<boolean> }) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return (
+    <span className="flex items-center gap-2">
+      <button
+        type="button"
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setFailed(false);
+          const ok = await onClose().catch(() => false);
+          setBusy(false);
+          setFailed(!ok);
+        }}
+        className="rounded-full border border-amber-500/50 px-3 py-1 text-xs font-medium text-amber-300 transition-colors hover:border-amber-400 hover:text-amber-200 disabled:opacity-60 max-md:px-2.5 max-md:whitespace-nowrap"
+      >
+        {t("shell.draft.close")}
+      </button>
+      {failed && <span className="text-xs text-red-400" role="alert">{t("shell.draft.closeFailed")}</span>}
+    </span>
   );
 }

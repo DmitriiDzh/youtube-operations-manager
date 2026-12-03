@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { rawSqlClient } from "@/lib/db";
+import { getOpenDraftChannel, rawSqlClient } from "@/lib/db";
 import { assertDeviceAvailableForMutation, assertNoOperationLock, waitForExportLockRelease } from "@/lib/device-mutation-gate";
 import { OperationLockError } from "@/lib/operation-lock";
 import { RecoveryModeError } from "@/lib/device-mutation-gate";
 import { recordActivity } from "@/lib/idle-shutdown";
 import { isRemoteRequest, remoteHttpsOrigin } from "@/lib/loopback-guard";
+import { draftChannelRouteDecision, openDraftRouteRefused } from "@/lib/channel-identity";
 
 // Next.js 16 renamed `middleware.ts` to `proxy.ts` (functionally identical) --
 // node_modules/next/dist/docs/01-app/03-api-reference/03-file-conventions/proxy.md. Proxy
@@ -178,6 +179,14 @@ async function remoteGate(request: NextRequest): Promise<NextResponse | null> {
   return null;
 }
 
+/** BL-287 stage 3: the draft channel the request's signed-in user has open (still active here), or null (no session: the route refuses). */
+async function openDraftOfRequest(request: NextRequest): Promise<string | null> {
+  const { getToken } = await import("next-auth/jwt");
+  const token = await getToken({ req: request, secret: process.env.NEXTAUTH_SECRET }).catch(() => null);
+  if (!token?.sub) return null;
+  return (await getOpenDraftChannel(token.sub))?.draftId ?? null;
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -191,6 +200,32 @@ export async function proxy(request: NextRequest) {
   // Every `/api/*` request counts as real use of this server process, regardless of method or which specific route -- see
   // idle-shutdown.ts's own doc comment for why this single choke point is sufficient (no separate heartbeat needed).
   recordActivity();
+  // BL-287 (ADR 0079 §3): a draft channel has no YouTube channel -- a draft id in `/api/channels/<id>/…` is refused here, for every
+  // method, unless its folder is a draft folder already open (none in stage 1). Before any route code runs; no network, no database.
+  const draftRoute = draftChannelRouteDecision(pathname);
+  if (draftRoute.refuse) {
+    return NextResponse.json(
+      draftRoute.code === "CHANNEL_NOT_BOUND"
+        ? { error: draftRoute.code, message: "This is a draft channel with no YouTube channel yet: this action is not available for it.", details: { channelId: draftRoute.channelId } }
+        : { error: draftRoute.code, message: "The channel id in the path cannot be read." },
+      { status: draftRoute.status }
+    );
+  }
+  // BL-287 stage 3 (ADR 0079 §3.3, AC-DC-22): while the signed-in user has a draft channel open, every route that would read or
+  // write YouTube with the session's Google credentials (or show the real channel's YouTube data) is refused -- otherwise it would
+  // show or change the real channel under the draft. Reads and writes alike; the database is read only for those paths.
+  if (openDraftRouteRefused(pathname)) {
+    const openDraft = await openDraftOfRequest(request).catch(() => "unreadable" as const);
+    if (openDraft === "unreadable") {
+      return NextResponse.json({ error: "device_unavailable", message: "Could not check whether a draft channel is open." }, { status: 503 });
+    }
+    if (openDraft !== null) {
+      return NextResponse.json(
+        { error: "CHANNEL_NOT_BOUND", message: "A draft channel is open: YouTube is not available until you switch to a real channel.", details: { channelId: openDraft } },
+        { status: 409 }
+      );
+    }
+  }
   if (!MUTATING_METHODS.has(request.method)) return NextResponse.next();
   if (pathname === "/api/mcp" || pathname.startsWith("/api/mcp/")) {
     return NextResponse.next();

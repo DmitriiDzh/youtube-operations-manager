@@ -11,6 +11,7 @@ import type { PackageScanResult, ScannedPackage } from "./package-scan";
 import { approvalNamesUpload, type SlotDecision } from "./slot-decision";
 import { isTriedPackage, mediaKeyOf, type TriedPackages } from "./owner-review-gate";
 import { AUTO_UPLOAD_WAIT_CODES } from "./upload-approval";
+import { looksLikeDraftChannelId } from "@/lib/channel-identity";
 
 /**
  * A package's video file as the workspace rule resolved it, with its stamp. BL-277: `ctimeMs`, `ino` and `dev` belong to the hash
@@ -229,6 +230,9 @@ export function createAutoPrivateUpload(deps: AutoUploadDeps) {
       const note = (entry: AutoUploadWaiting) => found.set(waitingKey(entry), entry);
       let stoppedEarly = false;
       channels: for (const channel of await deps.channels()) {
+        // BL-287 stage 4 (ADR 0079 §3.2, AC-DC-15): a draft channel is never scanned or queued -- it has no YouTube channel. Drafts are
+        // never in `channels`, so the list has none; this keeps the tick closed even if one ever reached it.
+        if (looksLikeDraftChannelId(channel.channelId)) continue;
         visited.add(`channel|${channel.channelId}`);
         // Review L4: one channel's failure (an unreadable workspace, a database error) never stops the other channels; it is a
         // waiting reason of that channel, recorded once per change.

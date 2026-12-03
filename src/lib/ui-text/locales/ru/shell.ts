@@ -119,6 +119,18 @@ export const shell: Record<keyof typeof en, string> = {
   "channelSwitcher.active": "Активен",
   "channelSwitcher.activating": "Переключаем…",
   "channelSwitcher.connectNew": "+ Подключить новый канал",
+  // BL-287 stage 3 (ADR 0079 §3.3): черновой канал в интерфейсе владельца.
+  "channelSwitcher.drafts": "Черновые каналы",
+  "channelSwitcher.openDraft": "Открыть",
+  "shell.draft.badge": "черновик",
+  "shell.draft.badgeHint": "Черновой канал: к нему ещё не привязан канал YouTube. Для него ничего не читается из YouTube и не пишется туда.",
+  "shell.draft.close": "Закрыть черновик",
+  "shell.draft.closeFailed": "Не удалось закрыть черновой канал.",
+  "shell.draft.openFailed": "Не удалось открыть черновой канал.",
+  "shell.draft.notBoundTitle": "Не привязан к YouTube",
+  "shell.draft.notBoundBody": "«{title}» — черновой канал: он ещё не привязан к каналу YouTube, поэтому этот раздел (он работает только с YouTube) для него недоступен.",
+  "shell.draft.toMedia": "Перейти в Медиа",
+  "startup.detail.draftChannel": "черновой канал — канал YouTube не привязан",
 
   "relogin.title": "Войдите через Google ещё раз",
   "relogin.titleExpiring": "Скоро истечёт вход через Google",

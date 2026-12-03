@@ -673,6 +673,7 @@ export const content = {
   "weekPlan.tile.scheduled": "Scheduled on YouTube",
   "weekPlan.tile.firstRelease": "First release",
   "weekPlan.none": "—",
+  "weekPlan.draftNote": "A draft channel: this plan and the week template are kept here only. Nothing is dated or uploaded on YouTube until the draft is bound to a channel.",
   "weekPlan.slotDay": "{weekday} {day}",
   "weekPlan.firstReleaseValue": "{weekday} {day}, {time}",
   "weekPlan.ownerTime": "({time})",

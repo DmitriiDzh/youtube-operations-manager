@@ -1215,6 +1215,52 @@ test("AC-MV-02: refused without a change -- closed plan, same channel, target no
   await assert.rejects(sameChannel.services.movePlan({ planId: "R-0001-S1-music", channelId: TARGET, extra: 1 }), refused("validation_failed"), "unknown field");
 });
 
+// BL-287 review fix 1 (ADR 0079 §3, DRAFT_CHANNEL_PLAN.md §7.6): a plan never moves between a draft channel and any other channel. A
+// draft's plan to a real channel would make the draft's work a YouTube channel's without the bind (stage 7); a real plan into a draft
+// the reverse. Refused in the core (CHANNEL_NOT_BOUND, details { channelId } of the draft side) before anything is checked or written,
+// checkOnly included -- whatever endpoint or tool calls it.
+const DRAFT_A = "ytmdraft-AbCdEfGhIjKlMnOpQrStUv";
+const DRAFT_B = "ytmdraft-ZyXwVuTsRqPoNmLkJiHgFe";
+
+test("BL-287 fix 1: a draft's plan never moves to a real channel or another draft, checkOnly included; nothing is checked or changed", async () => {
+  const checked: string[] = [];
+  const m = withMedia([running()], {
+    connected: [DRAFT_A, DRAFT_B, TARGET],
+    files: {
+      workspaceOf: async (channelId) => ({ [DRAFT_A]: "/ws/draft-a", [DRAFT_B]: "/ws/draft-b", [TARGET]: TARGET_WS })[channelId] ?? null,
+      async sentFileExists(_workspace, relativePath) {
+        checked.push(relativePath);
+        return true;
+      },
+    },
+  });
+  await m.services.createPlan({ ...basePlan(), channelId: DRAFT_A });
+  const revision = m.plans.get("R-0001-S1-music")!.revision;
+  const notBound = (channelId: string) => (e: unknown) => isDomainError(e) && e.code === "CHANNEL_NOT_BOUND" && (e.details as Record<string, unknown> | undefined)?.channelId === channelId;
+  for (const to of [TARGET, DRAFT_B]) {
+    await assert.rejects(m.services.movePlan({ planId: "R-0001-S1-music", channelId: to }), notBound(DRAFT_A), `to ${to}`);
+    await assert.rejects(m.services.movePlan({ planId: "R-0001-S1-music", channelId: to, checkOnly: true }), notBound(DRAFT_A), `checkOnly to ${to}`);
+  }
+  assert.equal(m.plans.get("R-0001-S1-music")!.channelId, DRAFT_A);
+  assert.equal(m.plans.get("R-0001-S1-music")!.revision, revision);
+  assert.deepEqual(checked, [], "no file was checked");
+  assert.equal(m.events.some((e) => e.kind === "plan_moved"), false);
+});
+
+test("BL-287 fix 1: a real channel's plan never moves into a draft (even an active one with a workspace), checkOnly included", async () => {
+  const m = await movablePlan(ALL_FILES, { connected: [CHANNEL, TARGET, DRAFT_A], workspaces: { [CHANNEL]: "/ws/plan", [TARGET]: TARGET_WS, [DRAFT_A]: "/ws/draft-a" } });
+  const checkedBefore = m.checkedFiles.length;
+  for (const checkOnly of [false, true]) {
+    await assert.rejects(
+      m.services.movePlan({ planId: "R-0001-S1-music", channelId: DRAFT_A, ...(checkOnly ? { checkOnly } : {}) }),
+      (e: unknown) => isDomainError(e) && e.code === "CHANNEL_NOT_BOUND" && (e.details as Record<string, unknown> | undefined)?.channelId === DRAFT_A
+    );
+  }
+  assert.equal(m.plans.get("R-0001-S1-music")!.channelId, CHANNEL);
+  assert.equal(m.checkedFiles.length, checkedBefore, "no file was checked");
+  assert.equal(m.events.some((e) => e.kind === "plan_moved"), false);
+});
+
 test("AC-MV-05: after the move, auditionFiles and references resolve in the new channel; a job's own output in the channel the job ran on", async () => {
   const m = await movablePlan(ALL_FILES);
   await m.services.movePlan({ planId: "R-0001-S1-music", channelId: TARGET });

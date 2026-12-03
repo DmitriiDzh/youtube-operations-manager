@@ -10,6 +10,7 @@ import {
   upsertReportingJob,
   upsertUserOAuthOnSignIn,
   upsertVideos,
+  replaceDraftChannelRows,
 } from "@/lib/db";
 import { REACH_BASIC_REPORT_TYPE_ID } from "@/lib/reach-reports";
 import { createProducerSessionDeps } from "./session-deps";
@@ -182,4 +183,30 @@ test("BL-278 AC-VQ-2.6 (real wiring): the session's vidiq entries reach the modu
   for (const run of [() => deps.vidiq.tools(), () => deps.vidiq.call({ tool: "vidiq_outliers", args: { keyword: "x" } }), () => deps.vidiq.balance({})]) {
     await assert.rejects(run(), (error: { code?: string }) => error.code === "vidiq_disabled");
   }
+});
+
+// BL-287 stage 2 (DRAFT_CHANNEL_PLAN.md §7.2, AC-DC-07 / 08), the real wiring: producer_list_channels' list is the connected channels and
+// then only the ACTIVE drafts (a deleted or bound draft is never listed and never active); the portfolio still walks connected channels.
+test("AC-DC-07 (real wiring): the Producer's channel list appends only active drafts; isActiveDraft follows the registry", async () => {
+  const row = (id: string, title: string, extra: Record<string, string | null> = {}) => ({
+    id, title, createdAt: "2026-12-03T00:00:00.000Z", createdVia: "web_ui", createdOn: null, researchTopicId: null, titleUpdatedAt: null, deletedAt: null, boundChannelId: null, boundAt: null, ...extra,
+  });
+  const ACTIVE = "ytmdraft-SdActiveSdActiveSdActi";
+  const DELETED = "ytmdraft-SdDeletedSdDeletedSdDe";
+  const BOUND = "ytmdraft-SdBoundSdBoundSdBoundS";
+  await replaceDraftChannelRows([
+    row(ACTIVE, "Pilot idea"),
+    row(DELETED, "Deleted idea", { deletedAt: "2026-12-03T01:00:00.000Z" }),
+    row(BOUND, "Bound idea", { boundChannelId: "UC_SD_SYNCED", boundAt: "2026-12-03T02:00:00.000Z" }),
+  ]);
+  const deps = createProducerSessionDeps({ tokenId: "producer-token", reverify: async () => {}, noteRecorded: () => {} });
+  const listed = await deps.listChannels();
+  const drafts = listed.filter((entry) => entry.channelId.startsWith("ytmdraft-"));
+  assert.deepEqual(drafts, [{ channelId: ACTIVE, title: "Pilot idea", workspace: null }]);
+  assert.ok(listed.findIndex((entry) => entry.channelId === ACTIVE) === listed.length - 1, "drafts follow the connected channels");
+  assert.equal(await deps.isActiveDraft?.(ACTIVE), true);
+  for (const gone of [DELETED, BOUND, "ytmdraft-NotInTheRegistryAtAll_x", "UC_SD_SYNCED"]) assert.equal(await deps.isActiveDraft?.(gone), false, gone);
+  assert.equal(await deps.resolveChannelUser(ACTIVE), null, "a draft never resolves to a Google user");
+  const overview = (await deps.portfolioOverview({ startDate: "2026-11-01", endDate: "2026-11-30" })) as { channels: Array<{ channelId: string }> };
+  assert.equal(overview.channels.some((channel) => channel.channelId.startsWith("ytmdraft-")), false, "the portfolio walks connected channels only");
 });

@@ -5,6 +5,7 @@ import { createAgentProposalSubmitCore } from "@/lib/agent-proposals";
 import { createChannelConnectionsCore, resolveConnectedChannelUser } from "@/lib/channel-connections";
 import { createVideoThumbnailsCore } from "@/lib/video-thumbnails";
 import { createChannelWorkspacesCore } from "@/lib/channel-workspaces";
+import { isActiveDraftChannel, listActiveDraftChannels } from "@/lib/draft-channels/active";
 import {
   getLatestChannelMetricCollectedAt,
   getStoredChannel,
@@ -37,6 +38,17 @@ async function listChannels(): Promise<Array<{ channelId: string; title: string;
   const [connected, workspaces] = await Promise.all([createChannelConnectionsCore().listConnectedChannels(), createChannelWorkspacesCore().listWorkspaces()]);
   const pathByChannel = new Map(workspaces.map((entry) => [entry.channelId, entry.path]));
   return connected.map((channel) => ({ channelId: channel.channelId, title: channel.title, workspace: pathByChannel.get(channel.channelId) ?? null }));
+}
+
+/**
+ * BL-287 stage 2 (ADR 0079 §9): `producer_list_channels` -- the connected channels, then the active draft channels with their folder
+ * here. Only the tool's list: the portfolio, the milestones and live analytics keep walking the connected channels (a draft has no
+ * YouTube data).
+ */
+async function listChannelsAndDrafts(): Promise<Array<{ channelId: string; title: string; workspace: string | null }>> {
+  const [channels, drafts, draftWorkspaces] = await Promise.all([listChannels(), listActiveDraftChannels(), createChannelWorkspacesCore().listDraftWorkspaces()]);
+  const pathByDraft = new Map(draftWorkspaces.map((entry) => [entry.channelId, entry.path]));
+  return [...channels, ...drafts.map((draft) => ({ channelId: draft.draftId, title: draft.title, workspace: pathByDraft.get(draft.draftId) ?? null }))];
 }
 
 /** BL-278 stage 2: the vidIQ module's one core, imported on first use. */
@@ -152,11 +164,12 @@ export function createProducerSessionDeps(
     tokenId: session.tokenId,
     reverify: () => session.reverify(),
     resolveChannelUser,
+    isActiveDraft: isActiveDraftChannel,
     async recordCall(entry) {
       session.noteRecorded(entry.tool, entry.channelId);
       await insertProducerCallLogEntry({ at: new Date(), ...entry });
     },
-    listChannels,
+    listChannels: listChannelsAndDrafts,
     portfolioOverview: async (input) => ({ ...(await portfolio.getOverview(input)) }),
     uploadMilestones: async (input) => ({ ...(await uploadMilestones.getUploadMilestones(input)) }),
     liveAnalytics: async (input) => ({ ...(await createLiveAnalyticsCore().portfolio(input, await listChannels())) }),

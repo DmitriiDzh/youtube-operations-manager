@@ -24,8 +24,8 @@ function make(options: { session?: { user: { id: string } } | null; refuse?: Dom
       if (channelId !== "UC_active") throw new DomainError({ code: "CHANNEL_NOT_ACTIVE", message: "not the active channel" });
     },
     service: () => ({
-      view: async (...args) => (calls.push(["view", ...args]), { channelId: "UC_active", required: true, requiredUpdatedAt: null, readable: true, packages: "ok", items: [], waiting: 0 }),
-      setRequired: async (...args) => (calls.push(["switch", ...args]), { channelId: "UC_active", required: true, requiredUpdatedAt: null, readable: true, packages: "ok", items: [], waiting: 0 }),
+      view: async (...args) => (calls.push(["view", ...args]), { channelId: "UC_active", required: true, requiredLocked: false, requiredUpdatedAt: null, readable: true, packages: "ok", items: [], waiting: 0 }),
+      setRequired: async (...args) => (calls.push(["switch", ...args]), { channelId: "UC_active", required: true, requiredLocked: false, requiredUpdatedAt: null, readable: true, packages: "ok", items: [], waiting: 0 }),
       decide: async (...args) => {
         calls.push(["decide", ...args]);
         if (options.refuse) throw options.refuse;
@@ -149,4 +149,23 @@ test("package-review alerts: 401 without a session; per connected channel the wa
     ],
   });
   assert.deepEqual(asked.sort(), ["UC_broken", "UC_other", "UC_quiet", "UC_wwe"]);
+});
+
+// BL-287 stage 3b (ADR 0079 §3.1): with the owner's draft channel open (the active scope), its waiting packages count for the Media
+// badge too; a draft that is not the active scope is never asked.
+test("BL-287: package-review alerts ask the open draft after the connected channels; nothing else changes", async () => {
+  const DRAFT = "ytmdraft-RespawnRespawnRespawn_";
+  const asked: string[] = [];
+  const make = (active: string) =>
+    createPackageReviewAlertsHandler({
+      getSession: async () => ({ user: { id: "owner" } }),
+      activeChannelId: async () => active,
+      connectedChannelIds: async () => ["UC_wwe"],
+      service: () => ({ waiting: async (channelId) => (asked.push(channelId), channelId === DRAFT ? 1 : 0) }),
+    });
+  assert.deepEqual(await (await make(DRAFT)()).json(), { activeChannelId: DRAFT, channels: [{ channelId: DRAFT, waiting: 1 }] });
+  assert.deepEqual(asked, ["UC_wwe", DRAFT]);
+  asked.length = 0;
+  await make("UC_wwe")();
+  assert.deepEqual(asked, ["UC_wwe"]);
 });

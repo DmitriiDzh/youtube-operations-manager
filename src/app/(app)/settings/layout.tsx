@@ -20,6 +20,7 @@ import { OperatorCliSettings } from "@/components/operator-cli-settings";
 import { ReadGatewaySettings } from "@/components/read-gateway-settings";
 import { CloudConnectionSettings } from "@/components/cloud-connection-settings";
 import { ChannelConnectionsSettings } from "@/components/channel-connections-settings";
+import { DraftChannelsSettings } from "@/components/draft-channels-settings";
 import { SyncFolderSettings } from "@/components/sync-folder-settings";
 import { RunpodConnectionSettings } from "@/components/media-generation-settings";
 import { GeminiMediaSettings } from "@/components/gemini-media-settings";
@@ -127,6 +128,10 @@ export default function SettingsLayout({ children }: { children: ReactNode }) {
       <div className={settingsSubTab === "channels" ? "space-y-6" : "hidden"}>
         <FeatureErrorBoundary label={section("settingsCard.channels")}>
           <ChannelConnectionsSettings />
+        </FeatureErrorBoundary>
+        {/* BL-287 (ADR 0079): the owner's draft channels (channel ideas before a YouTube channel exists); fails on its own. */}
+        <FeatureErrorBoundary label={section("settingsCards.draftChannels.title")}>
+          <DraftChannelsSettings />
         </FeatureErrorBoundary>
         {/* BL-252 (ADR 0068): each channel's social accounts for cross-posting; fails on its own. */}
         <FeatureErrorBoundary label={section("social.title")}>

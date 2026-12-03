@@ -12,6 +12,7 @@ import { createVideoProjectsServiceForProduction } from "@/lib/video-projects";
 import { createPlanStore } from "./adapters/store";
 import { PLAN_JOB_OUTPUT_SUBDIRS, type PlanPickRecord, type PlanVerdictHistoryRow } from "./contracts";
 import { createGenerationPlanServices } from "./services";
+import { isChannelAvailableHere } from "@/lib/draft-channels/active";
 
 // BL-143 (ADR 0029): the generation plans core. Stateless apart from the database, so a new instance per call is fine.
 // It depends on the media core (to run stages), never the reverse (AGENTS.md §M).
@@ -75,7 +76,8 @@ export function createGenerationPlansCore() {
   const channels = createChannelConnectionsCore();
   return createGenerationPlanServices({
     store: createPlanStore(),
-    channels: { isConnected: async (channelId) => (await channels.listConnectedChannels()).some((c) => c.channelId === channelId) },
+    // BL-287 stage 4 (ADR 0079 §3): a connected channel or an active draft of this computer.
+    channels: { isConnected: (channelId) => isChannelAvailableHere(channelId, async (id) => (await channels.listConnectedChannels()).some((c) => c.channelId === id)) },
     clock: { now: () => new Date() },
     generateId: () => randomUUID(),
     // BL-194 (ADR 0040): a plan's video is checked by the shared video-projects module.

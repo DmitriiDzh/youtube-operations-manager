@@ -8,6 +8,7 @@
 import type { StoredPublishingUpload } from "@/lib/db";
 import { approvalNamesUpload, mediaOfPackageJson, type SlotDecision } from "./slot-decision";
 import { captionsPassed, type UploadSteps } from "./upload-runner";
+import { looksLikeDraftChannelId } from "@/lib/channel-identity";
 
 /** video-details' rule: a date within 15 minutes is neither written nor removed (the video could publish meanwhile). */
 const MARGIN_MS = 15 * 60_000;
@@ -243,6 +244,8 @@ export function createPlanSchedule(deps: PlanScheduleDeps) {
       let changed = 0;
       for (const row of rows) {
         if (!row.slotId || !row.videoId || row.status !== "done") continue;
+        // BL-287 stage 4 (ADR 0079 §3.2, AC-DC-16): a draft's plan never sets a date on YouTube (a draft has no upload row; closed anyway).
+        if (looksLikeDraftChannelId(row.channelId)) continue;
         let decisions = byChannel.get(row.channelId);
         if (!decisions) {
           decisions = await deps.slotDecisions(row.channelId);

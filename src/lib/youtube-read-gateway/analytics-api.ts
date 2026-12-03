@@ -13,6 +13,7 @@ import type { youtubeAnalytics_v2 } from "googleapis";
 import { createGoogleOAuthClient } from "../auth";
 import { getAnalyticsReadsEnabled, getUserOAuthTokens, recordGatewayCallOutcome, saveUserOAuthTokens } from "../db";
 import { DomainError } from "../video-metadata/contracts";
+import { assertBoundChannel, assertNotDraftAgentUser } from "@/lib/channel-identity";
 import { wrapYoutubeClientForQuotaClassification } from "./error-classification";
 
 /**
@@ -131,6 +132,7 @@ export async function queryVideoAnalyticsReport(
     metricNames: readonly string[];
   }
 ): Promise<VideoAnalyticsMetricRow[]> {
+  assertBoundChannel(args.channelId);
   const res = await youtubeAnalytics.reports.query({
     ids: `channel==${args.channelId}`,
     startDate: args.startDate,
@@ -190,6 +192,7 @@ export async function queryChannelBreakdownReport(
     sort?: string;
   }
 ): Promise<ChannelBreakdownRow[]> {
+  assertBoundChannel(args.channelId);
   const res = await youtubeAnalytics.reports.query({
     ids: `channel==${args.channelId}`,
     startDate: args.startDate,
@@ -249,6 +252,7 @@ export async function queryChannelAnalyticsReport(
     metricNames: readonly string[];
   }
 ): Promise<VideoAnalyticsMetricRow[]> {
+  assertBoundChannel(args.channelId);
   const res = await youtubeAnalytics.reports.query({
     ids: `channel==${args.channelId}`,
     startDate: args.startDate,
@@ -291,6 +295,7 @@ export async function queryOwnVideoReport(
   youtubeAnalytics: youtubeAnalytics_v2.Youtubeanalytics,
   args: { channelId: string; videoId: string; startDate: string; endDate: string; metricNames: readonly string[]; dimensions?: string }
 ): Promise<NamedReportRow[]> {
+  assertBoundChannel(args.channelId);
   const res = await youtubeAnalytics.reports.query({
     ids: `channel==${args.channelId}`,
     startDate: args.startDate,
@@ -305,6 +310,8 @@ export async function queryOwnVideoReport(
 /** BL-212: an Analytics client under a stored Google user (a background read: no session), refreshed tokens saved back -- the
  * Analytics counterpart of `data-api.ts`'s `getAuthenticatedYoutube`. */
 export async function getAuthenticatedYoutubeAnalytics(userId: string): Promise<youtubeAnalytics_v2.Youtubeanalytics> {
+  // BL-287 review fix 3 (ADR 0079 §3): a draft channel's agent user never gets a client.
+  assertNotDraftAgentUser(userId);
   const user = await getUserOAuthTokens(userId);
   if (!user?.accessToken) throw new Error("User not authenticated");
   const oauth2 = createGoogleOAuthClient();

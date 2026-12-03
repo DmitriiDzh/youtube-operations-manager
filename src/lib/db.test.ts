@@ -261,7 +261,7 @@ test("initializeDatabaseSchema: a fresh database ends stamped at SCHEMA_CURRENT_
   }));
 
 // Phase 7 slice D (docs/AGENT_OPERATIONS_INTERFACE.md §4c).
-test("creative_assets: inserts and lists by channel, filtered by videoId/assetType, enforcing the channel/video foreign keys", () =>
+test("creative_assets: inserts and lists by channel, filtered by videoId/assetType, enforcing the video foreign key (no channel FK since schema 134)", () =>
   withMigratedClient(async (client) => {
     await initializeDatabaseSchema(client);
     const isolatedDb = createIsolatedDb(client);
@@ -303,15 +303,29 @@ test("creative_assets: inserts and lists by channel, filtered by videoId/assetTy
     assert.equal(fetched?.title, "Cover art v1");
     assert.equal(fetched?.description, null);
 
-    // A channel that was never synced must fail the FK, not silently create an orphaned row.
+    // BL-287 review fix 4 (ADR 0079 §5, schema 134): `channel_id` no longer references `channels(id)` -- a draft channel (never a
+    // `channels` row) registers its generated files here. The requirement changed; the old expectation (a channel with no `channels` row
+    // is refused) was replaced. The video foreign key stays: an unknown linked video is still refused.
+    await insertCreativeAsset(
+      {
+        id: "asset-3",
+        channelId: "ytmdraft-AbCdEfGhIjKlMnOpQrStUv",
+        assetType: "generated_image",
+        referenceKind: "local_path",
+        referenceValue: "/ws/05 Draft/99 Data Exchange/From YTM/gemini/j1/out.png",
+      },
+      isolatedDb
+    );
+    assert.equal((await getCreativeAssetById("asset-3", isolatedDb))?.channelId, "ytmdraft-AbCdEfGhIjKlMnOpQrStUv");
     await assert.rejects(() =>
       insertCreativeAsset(
         {
-          id: "asset-3",
-          channelId: "UC_NEVER_SYNCED",
+          id: "asset-4",
+          channelId: "UC_A",
           assetType: "other",
           referenceKind: "external_artifact_id",
           referenceValue: "artifact-123",
+          linkedVideoId: "vid-never-synced",
         },
         isolatedDb
       )
@@ -1114,7 +1128,8 @@ test("getSyncFamilyStatuses: every family (nineteen since BL-225) reports a neve
       // BL-241 (ADR 0061): + clip_reviews (the Producer's clips for review and the owner's decisions, one document per channel).
       // BL-257 (ADR 0070): + package_reviews (the owner's review of a channel's final release packages, one document per channel).
       // BL-272 (ADR 0076): + image_reviews (the Producer's master still images for review and the owner's decisions, one document per channel).
-      ["agent_tokens", "ai_connections", "change_drafts", "channel_language_settings", "channel_publishing_settings", "clip_reviews", "editorial_profile", "elevenlabs_settings", "elevenlabs_spend", "gemini_settings", "gemini_spend", "generation_plans", "image_reviews", "live_analytics", "live_streams", "media_jobs", "media_sessions", "media_settings", "package_reviews", "publishing_plans", "publishing_uploads", "storyboards", "video_costs", "video_reservations"]
+      // BL-287 (ADR 0079): + draft_channels (the registry of draft channels, one global document).
+      ["agent_tokens", "ai_connections", "change_drafts", "channel_language_settings", "channel_publishing_settings", "clip_reviews", "draft_channels", "editorial_profile", "elevenlabs_settings", "elevenlabs_spend", "gemini_settings", "gemini_spend", "generation_plans", "image_reviews", "live_analytics", "live_streams", "media_jobs", "media_sessions", "media_settings", "package_reviews", "publishing_plans", "publishing_uploads", "storyboards", "video_costs", "video_reservations"]
     );
     for (const s of statuses) {
       assert.equal(s.lastSyncedAt, null);

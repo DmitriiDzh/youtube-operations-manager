@@ -97,3 +97,33 @@ export async function activateStoredChannel(channelId: string): Promise<{ ok: bo
     return { ok: false };
   }
 }
+
+/**
+ * BL-287 stage 3 (ADR 0079 §3.3): the owner opens / closes a draft channel. Not a sign-in -- the Google session stays as it is; the
+ * server keeps the open draft as an overlay over the active channel. The (app) layout listens for this event and reads the active
+ * channel again. A switch to any real channel (a sign-in) closes the draft on the server by itself.
+ */
+export const DRAFT_VIEW_EVENT = "ytom:draft-view";
+
+export async function openDraftChannel(draftId: string): Promise<{ ok: boolean }> {
+  announceSwitch({ phase: "start", channelId: draftId });
+  try {
+    const res = await fetch("/api/draft-channels/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ draftId }) });
+    announceSwitch({ phase: res.ok ? "activated" : "failed", channelId: draftId });
+    if (res.ok && typeof window !== "undefined") window.dispatchEvent(new CustomEvent(DRAFT_VIEW_EVENT));
+    return { ok: res.ok };
+  } catch {
+    announceSwitch({ phase: "failed", channelId: draftId });
+    return { ok: false };
+  }
+}
+
+export async function closeDraftChannel(): Promise<{ ok: boolean }> {
+  try {
+    const res = await fetch("/api/draft-channels/open", { method: "DELETE" });
+    if (res.ok && typeof window !== "undefined") window.dispatchEvent(new CustomEvent(DRAFT_VIEW_EVENT));
+    return { ok: res.ok };
+  } catch {
+    return { ok: false };
+  }
+}

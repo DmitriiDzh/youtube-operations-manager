@@ -117,3 +117,13 @@ users who already ran `auth select-channel` are unaffected. Existing Web UI user
 channel-scoped views until their next dashboard load re-resolves `selectedChannelId` via
 `GET /api/youtube/channel-info` — a one-time, self-healing transition, not a persistent
 regression.
+
+## Amendment (BL-287, ADR 0079 §4, 2026-12-03 — Proposed, built on `feature/bl-287-draft-channel`)
+
+The active channel of a Web session becomes `users.open_draft_id ?? users.selected_channel_id` (schema 133): the owner may open a
+draft channel, which then is what the session sees. `selected_channel_id` and its `mine` write-backs are unchanged. While a draft is
+open, `assertActiveChannel` accepts the draft and still the stored selection (the same Google user's real-channel background work keeps
+running), and `src/proxy.ts` refuses every YouTube route for that user -- and, since the review fixes, every
+`/api/channels/<non-draft id>/…` route, production folders included -- so the real channel's data is not shown or changed under the
+draft over HTTP; the stored selection is accepted only on paths that never pass the proxy (ticks, fan-outs, CLI). Agent
+sessions are unaffected (their scope is their bound channel). Details: ADR 0079 §4.

@@ -30,3 +30,22 @@ test("waiting storyboards per channel; a failing channel is skipped; 401 without
     ],
   });
 });
+
+// BL-287 stage 3b (ADR 0079 §3.1): with the owner's draft channel open (the active scope), its waiting storyboards count for the Media
+// badge too; a draft that is not the active scope is never asked.
+test("BL-287: the open draft (the active scope) is asked after the connected channels; another draft id never is", async () => {
+  const DRAFT = "ytmdraft-RespawnRespawnRespawn_";
+  const asked: string[] = [];
+  const make = (active: string) =>
+    createStoryboardAlertsHandler({
+      getSession: async () => ({ user: { id: "owner" } }),
+      activeChannelId: async () => active,
+      connectedChannelIds: async () => ["UC_a"],
+      list: async (channelId) => (asked.push(channelId), channelId === DRAFT ? [row("sb1", "in_review")] : []),
+    });
+  assert.deepEqual(await (await make(DRAFT)()).json(), { activeChannelId: DRAFT, channels: [{ channelId: DRAFT, waiting: 1, storyboardId: "sb1" }] });
+  assert.deepEqual(asked, ["UC_a", DRAFT]);
+  asked.length = 0;
+  await make("UC_a")();
+  assert.deepEqual(asked, ["UC_a"]);
+});

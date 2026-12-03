@@ -1,4 +1,5 @@
 import { createChannelConnectionsCore } from "@/lib/channel-connections";
+import { isChannelAvailableHere, withActiveDraftIds } from "@/lib/draft-channels/active";
 import {
   getMediaFingerprintRows,
   getReviewChangeDiff,
@@ -94,7 +95,8 @@ function createProductionFingerprintJob(): Job {
     return found;
   };
   return createFingerprintJob({
-    channels: async () => (await createChannelConnectionsCore().listConnectedChannels()).map((c) => c.channelId),
+    // BL-287 stage 3b (ADR 0079 §3): the active draft channels too -- a draft package's new mp4 is compared like any other.
+    channels: async () => withActiveDraftIds((await createChannelConnectionsCore().listConnectedChannels()).map((c) => c.channelId)),
     gateOn: async (channelId) => (await ownerReviewStateFor(channelId)).required,
     packages: async (channelId) =>
       jobPackagesFromScan(await scan.scan(channelId), {
@@ -203,7 +205,8 @@ export function createProductionReviewChangesCheck(): ReviewChangesCheck {
   const scan = createPackageScanCore();
   const hashes = ((globalThis as GlobalWithHashes)[HASHES_KEY] ??= new Map());
   return createReviewChangesCheck({
-    channelConnected: async (channelId) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === channelId),
+    // BL-287 stage 3b: a connected channel or an active draft of this computer.
+    channelConnected: (channelId) => isChannelAvailableHere(channelId, async (id) => (await createChannelConnectionsCore().listConnectedChannels()).some((c) => c.channelId === id)),
     async packages(channelId) {
       const result = await scan.scan(channelId);
       if (result.status === "no_workspace") return "no_workspace";

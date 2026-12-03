@@ -3,6 +3,7 @@ import { createFactoryTokenCore } from "@/lib/factory-agent-tokens";
 import { createFactoryMcpServer } from "@/mcp/factory-server";
 import { createChannelConnectionsCore } from "@/lib/channel-connections";
 import { createChannelWorkspacesCore } from "@/lib/channel-workspaces";
+import { listActiveDraftChannels } from "@/lib/draft-channels/active";
 import { getMcpConnectionEnabled, rawSqlClient, recordGatewayCallOutcome } from "@/lib/db";
 import { assertDeviceAvailableForMutation } from "@/lib/device-mutation-gate";
 import { createLogicalPathsCore } from "@/lib/logical-paths";
@@ -25,19 +26,24 @@ function createFactoryToolDeps(): FactoryToolDeps {
     listLogicalPaths: () => logicalPaths.listReadable("factory"),
     // Only these keys leave the app: never `connectedEmail`, `connectedAt`, `thumbnailUrl` or any user id.
     listChannels: async () => {
-      const [connected, workspaces] = await Promise.all([
+      // BL-287 stage 2 (ADR 0079 §9): the active draft channels follow the connected ones (the tool adds `bound`).
+      const [connected, workspaces, drafts, draftWorkspaces] = await Promise.all([
         channelConnections.listConnectedChannels(),
         channelWorkspaces.listWorkspaces(),
+        listActiveDraftChannels(),
+        channelWorkspaces.listDraftWorkspaces(),
       ]);
-      const pathByChannel = new Map(workspaces.map((entry) => [entry.channelId, entry.path]));
-      return connected.map((channel) => {
-        const path = pathByChannel.get(channel.channelId);
-        return {
-          channelId: channel.channelId,
-          title: channel.title,
-          workspace: path ? { configured: true as const, path } : { configured: false as const },
-        };
-      });
+      const pathByChannel = new Map([...workspaces, ...draftWorkspaces].map((entry) => [entry.channelId, entry.path]));
+      return [...connected.map((channel) => ({ channelId: channel.channelId, title: channel.title })), ...drafts.map((draft) => ({ channelId: draft.draftId, title: draft.title }))].map(
+        (channel) => {
+          const path = pathByChannel.get(channel.channelId);
+          return {
+            channelId: channel.channelId,
+            title: channel.title,
+            workspace: path ? { configured: true as const, path } : { configured: false as const },
+          };
+        }
+      );
     },
     recordOutcome: (outcome) => recordGatewayCallOutcome("mcp_tool_calls", outcome),
     // BL-132 / BL-133: the media core's factory-facing actions, shared with the channel workers (BL-218, ./factory-media-deps.ts).

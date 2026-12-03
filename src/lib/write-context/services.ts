@@ -1,3 +1,4 @@
+import { assertBoundChannel } from "@/lib/channel-identity";
 import { DomainError, type CredentialRef, type ResolvedCredentials } from "@/lib/shared-domain";
 import type {
   AssertWriteChannelInput,
@@ -309,6 +310,14 @@ export function createWriteContextService(deps: WriteContextDependencies) {
   }
 
   async function assertWriteChannel(args: AssertWriteChannelInput): Promise<AssertWriteChannelOutput> {
+    // BL-287 (ADR 0079 §3): a draft channel has no YouTube channel -- refused first, from the local selection only, before the live
+    // identity read below (`getWriteChannelContext` starts `channels.list(mine)` alongside it) and before anything is persisted.
+    const expected = await resolveExpectedChannel({
+      credentialRef: args.credentialRef,
+      explicitExpectedChannelId: args.expectedChannelId,
+    });
+    assertBoundChannel(expected.expectedChannelId);
+
     const context = await getWriteChannelContext({
       credentialRef: args.credentialRef,
       credentials: args.credentials,

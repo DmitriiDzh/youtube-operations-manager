@@ -86,3 +86,101 @@ only writer of a channel's `brandingSettings` (`docs/WRITE_AUTHORIZATIONS.md`, P
   `POST .../apply`.
 - **Not yet verified against the real API:** whether YouTube keeps `bannerExternalUrl` exactly as sent, and how it formats keywords;
   the read-back reports either. The first real apply is the live acceptance.
+
+## BL-287 — draft channels, stage 1 (ADR 0079, Proposed)
+
+A draft channel is a channel idea with no YouTube channel. Plan: `docs/roadmap/plans/DRAFT_CHANNEL_PLAN.md` (§7.1 lists what
+stage 1 built).
+
+- **Identity rule, one place.** `src/lib/channel-identity/` is a pure leaf (the id generator in `new-id.ts` alone needs
+  `node:crypto`). `isDraftChannelId` is the strict shape; `assertBoundChannel` refuses anything with the `ytmdraft-` prefix in any
+  case, padded or malformed (`CHANNEL_NOT_BOUND`): fail closed.
+- **The write guard is extended, not copied.** `assertWriteChannel` resolves the expected channel from local state first and calls
+  `assertBoundChannel` before its live `channels.list(mine)` read; a test pins that every module importing a writing gateway function
+  calls `assertWriteChannel`.
+- **The proxy is the HTTP choke point.** `draftChannelRouteDecision` (pure, in `route-classes.ts`) runs in `src/proxy.ts` for every
+  `/api/*` request and method: a draft id in `/api/channels/<id>/…` is refused unless its folder is a `draft` folder already open.
+  Every folder is classified; an unclassified one is refused for a draft and fails the inventory test.
+- **Registry.** The truth is the `draft_channels` sync family (one global Automerge document, the image-reviews genesis pattern);
+  the `draft_channels` table (schema 132) is a one-way projection. Drafts are never rows of `channels`, so every YouTube loop over
+  channels cannot see them.
+- **Inventory.** `src/lib/draft-channels/inventory.ts` classifies every table (checked against a freshly migrated schema) and every
+  sync family; the set of places a draft's data can live is closed before delete and bind exist.
+- **Limits of stage 1.** No route is open for drafts; MCP, CLI, the Producer and the server ticks refuse drafts today only because
+  they walk connected channels (tested per surface in stage 4); the owner cannot open a draft yet (overlay, stage 3).
+
+### Stage 2 — agents and workspace (plan §7.2)
+
+- **No credential can exist for a draft session.** Agents on a draft run under `ytmdraft-user:<draft id>`; the one token lookup
+  (`db.getUserOAuthTokens`) answers null for it and the `users` writers refuse it -- a layer independent of every `CHANNEL_NOT_BOUND` check.
+- **Draft tokens without a Google owner.** `agent-tokens` gets the active-draft check as a port; a draft row verifies only with exactly
+  its sentinel user and while the draft is active (read from the local projection on every call). `resolveConnectedChannelUser` is not
+  changed: it is null for drafts, so the upload queue, playlists and every other core that resolves a channel's Google user stay closed.
+- **Default-deny draft gate, one file.** `src/mcp/draft-tools.ts` holds each endpoint's open list and `assertDraftToolOpen`; the three
+  MCP wrappers call it before any handler. A new tool is closed for drafts until a stage opens it deliberately.
+- **Drafts are listed apart.** `listWorkspaces` and the Producer's portfolio inputs stay "the connected channels"; drafts are appended
+  only where a draft belongs (`listDraftWorkspaces`, the two `list_channels` tools, a draft session's `channel_list`).
+
+### Stage 3a — the owner's draft view (plan §7.3)
+
+- **Overlay, not a session switch.** The Web session stays a real Google user; `users.open_draft_id` (schema 133) is read by
+  `channel-access` only (`getActiveChannelId` = open draft ?? selection). CLI and `write-context` read the selection directly and are
+  unchanged; an agent process never sees the overlay (`getOpenDraftChannel` answers null under an agent session). The open draft is
+  read through the registry, so a draft deleted or bound by the other computer stops being open by itself.
+- **Selection still in scope for asserts.** `assertActiveChannel` accepts the open draft and the stored selection: the server ticks and
+  the per-channel fan-outs assert a real channel with its connected user, often the owner's own Google user. These paths never pass the
+  proxy; over HTTP every `/api/channels/<non-draft id>/…` is refused while a draft is open (review fix 2).
+- **The proxy decides by path, the database only when needed.** `openDraftRouteRefused` (pure, `route-classes.ts`) names the YouTube
+  routes; only for those the proxy decodes the session JWT (`next-auth/jwt`) and reads the open draft. The inventory test ties every
+  credential-building route file to that list (or to an allowance with a reason; none so far).
+- **One owner of "which draft is open".** `draft-channels/open-draft.ts` (ports) with `/api/draft-channels/open`; every sign-in clears
+  the overlay in NextAuth's `jwt` callback, so a channel switch never needs a separate "close" call.
+- **Editorial profile without the FK.** Rebuilt in one transaction (copy, compare every row, drop, rename); the Drizzle definition and
+  the baseline `CREATE` no longer declare the reference.
+
+### Stage 3b — the owner's reviews on a draft (plan §7.4)
+
+- **One rule for "connected here".** `draft-channels.isChannelAvailableHere(channelId, isConnected)`: a draft-looking id is decided by
+  this computer's registry alone (active only), anything else by the caller's own connected-channel check. Injected as the existing
+  port of each module that opens (image-reviews, storyboards, the review-changes check and fingerprint job); the modules themselves
+  import nothing new. `withActiveDraftIds` gives the channel lists (four sync families, the Inbox writer).
+- **Draft package checks are explicit, not faked.** The scan's channel port says `draft: true`; `packages.ts` skips exactly the checks
+  that need a YouTube channel's settings (language baseline, captions switch). Nothing is written to `channels` or to the language /
+  publishing settings documents for a draft.
+- **The gate is always on in one place.** `package-reviews` `gateOf` forces `required` for a draft id on every reader (scan port,
+  changes check, fingerprint job, the owner's screen); the switch refuses to store anything for a draft.
+- **MCP opening follows the module.** Each tool opened in `src/mcp/draft-tools.ts` reaches only a local module (no Google client) that
+  already takes a draft through the rule above; the worker copies keep their channel pin (another draft or a real channel:
+  `CHANNEL_NOT_ACTIVE`).
+
+### Stage 4 — the remaining production surfaces, ticks and the Inbox root (plan §7.5)
+
+- **One rule, every production port.** The "connected here" port of each production module (clip-reviews, generation-plans,
+  gemini-media, elevenlabs-speech, video-projects, video-costs, publishing-plans, the media-jobs relay, the media-generation routes, the
+  factory's GPU session start) is `draft-channels.isChannelAvailableHere(id, isConnected)`; the runtime test keeps booking only a
+  connected channel. No module got a copy of the rule.
+- **A draft's folder only while it is active.** `channel-workspaces.getWorkspace` answers `{ configured: false }` for a draft-looking id
+  that is not an active draft here, even with its row still stored -- the modules that find a channel only through its folder (voices,
+  music library, weekly build, job outputs) refuse a deleted draft before anything is written or paid.
+- **MCP.** `src/mcp/draft-tools.ts` lists the stage-4 tools; `assertOpenToolDraftActive` (Factory and Producer-only wrappers) refuses an
+  open tool naming a deleted, bound or unknown draft with `CHANNEL_NOT_ACTIVE` before its handler. The worker needs no such check (its
+  token verifies only while the draft is active; its tools are pinned to its own channel).
+- **YouTube side.** The weekly plan's move port (`composition/publishing-plan-moves.ts`) asserts `assertBoundChannel` before its
+  precheck and write. The auto-upload tick, the plan-schedule pass and the live-streams tick skip a draft id (`looksLikeDraftChannelId`)
+  -- defence in depth over enumerators that never hold one (`channel-fanout.listChannelConnections`, `autoUploadChannels`, cross-posting's
+  `channels` row check, vidIQ's `UC…` argument rule).
+- **Inbox root.** `composition/review-notify.reviewNotifyWorkspaceRoot` derives the root from the connected channels' folders; the
+  active drafts' folders count only when no connected channel has one here (review fix 5: a draft folder elsewhere made the root
+  ambiguous and switched the Inbox off for every channel).
+
+### Review fixes (plan §7.6)
+
+- **Read side in the read gateway.** Every `@/lib/youtube-read-gateway` function that takes a channel id calls
+  `channel-identity.assertBoundChannel` before its client; `getAuthenticatedYoutube` / `getAuthenticatedYoutubeAnalytics` call
+  `assertNotDraftAgentUser`. `channel-sync.syncChannel` and `video-metadata.listVideos` refuse before resolving credentials.
+- **Plan move.** `generation-plans.movePlan` refuses a draft source or destination itself (the MCP gate sees only `…channelId`).
+- **Registry reads in unions vs gates.** `draft-channels.listActiveDraftChannelsOrNone` (failure → no drafts, logged once) serves only
+  lists that also carry real channels (`withActiveDraftIds`, `reviewNotifyChannels`); `isActiveDraftChannel` / `getActiveDraftChannel` /
+  `isChannelAvailableHere` still throw. The projection (`sync-gateway/draft-channels.projectDraftChannels`) skips untrustworthy peer
+  records; `isActiveRow` requires a well-formed id.
+- **`creative_assets` (schema 134)** rebuilt without its `channels(id)` FK (`rebuildCreativeAssetsWithoutChannelForeignKey`).
