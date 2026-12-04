@@ -77,6 +77,7 @@ export type DomainErrorCode =
   | "wikipedia_unavailable"
   | "reporting_reads_disabled"
   | "reporting_report_malformed"
+  | "reporting_job_not_found"
   | "reporting_download_rejected"
   | "analytics_reads_disabled"
   | "analytics_data_current"

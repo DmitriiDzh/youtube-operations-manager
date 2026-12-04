@@ -124,6 +124,42 @@ test("mapBasicRows refuses the whole file: a missing required column, another ch
   }
 });
 
+// BL-288: YouTube reports a taken-back like (or dislike, or a deleted comment) on a later day as a negative day value -- the real
+// `channel_basic_a3` files of all three channels carried `likes = -1` and were refused whole, so they were downloaded again on every
+// sync. Those are net changes and are kept as they are; the sums below are worked out by hand.
+test("mapBasicRows accepts a negative likes / dislikes / comments value as a net change and sums it", () => {
+  const csv =
+    `${BASIC_HEADER}\n` +
+    // vidA likes: 2 + (-1) = 1; dislikes: 0 + (-1) = -1; comments: (-2) + 1 = -1.
+    "20261010,UC_X,vidA,onDemand,subscribed,US,5,5,0,2,0,2,0,-2,0,0,0,0,0,0\n" +
+    "20261010,UC_X,vidA,onDemand,unsubscribed,ZZ,1,1,0,1,0,-1,-1,1,0,0,0,0,0,0\n" +
+    // vidB: a day with only a taken-back like.
+    "20261010,UC_X,vidB,onDemand,unsubscribed,US,0,0,0,0,0,-1,0,0,0,0,0,0,0,0\n";
+  const rows = mapBasicRows(parseReportingCsv(csv), "UC_X");
+  assert.deepEqual(
+    rows.map((r) => ({ videoId: r.videoId, views: r.views, likes: r.likes, dislikes: r.dislikes, comments: r.comments })),
+    [
+      { videoId: "vidA", views: 6, likes: 1, dislikes: -1, comments: -1 },
+      { videoId: "vidB", views: 0, likes: -1, dislikes: 0, comments: 0 },
+    ]
+  );
+});
+
+test("mapBasicRows still refuses a negative value in a column that cannot go down (views, watch time, shares, gained/lost counters)", () => {
+  // Column positions in BASIC_HEADER after the six dimensions: views, engaged_views, red_views, watch_time_minutes,
+  // red_watch_time_minutes, likes, dislikes, comments, shares, subscribers_gained, subscribers_lost, videos_added, videos_removed.
+  const zeros = Array(13).fill("0");
+  for (const [index, column] of [[0, "views"], [3, "watch_time_minutes"], [8, "shares"], [9, "subscribers_gained"], [10, "subscribers_lost"], [11, "videos_added_to_playlists"]] as const) {
+    const values = [...zeros];
+    values[index] = "-1";
+    const csv = `${BASIC_HEADER}\n20261010,UC_X,vidA,onDemand,subscribed,US,${values.join(",")},0\n`;
+    assert.throws(() => mapBasicRows(parseReportingCsv(csv), "UC_X"), isMalformed, column);
+  }
+  // A negative that is not a number is still refused in a net-change column.
+  const csv = `${BASIC_HEADER}\n20261010,UC_X,vidA,onDemand,subscribed,US,1,1,0,1,0,-abc,0,0,0,0,0,0,0,0\n`;
+  assert.throws(() => mapBasicRows(parseReportingCsv(csv), "UC_X"), isMalformed);
+});
+
 const TRAFFIC_HEADER =
   "date,channel_id,video_id,live_or_on_demand,subscribed_status,country_code,traffic_source_type,traffic_source_detail,engaged_views," +
   "views,watch_time_minutes,average_view_duration_seconds,average_view_duration_percentage,red_views,red_watch_time_minutes";

@@ -40,7 +40,7 @@ export async function assertReportingReadsAuthorized(): Promise<void> {
  * from a `googleapis` OAuth2 client (kept narrow so tests can fake it without a real credential).
  */
 export type ReportingAuth = {
-  request(options: { url: string; responseType: "text"; maxContentLength?: number }): Promise<{ data: unknown }>;
+  request(options: { url: string; responseType: "text"; maxContentLength?: number; timeout?: number }): Promise<{ data: unknown }>;
 };
 
 export type ReportingClient = {
@@ -89,6 +89,14 @@ export type ReportingReport = {
 };
 
 const MAX_PAGES = 50;
+/**
+ * BL-288: every Reporting request ends within this time (googleapis has no timeout of its own). The server's unattended daily sync
+ * would otherwise hang on one stuck request and hold its channel until a restart.
+ */
+export const REPORTING_REQUEST_TIMEOUT_MS = 2 * 60_000;
+/** A report file can be large (a year of a busy channel's basic report); its download gets longer. */
+export const REPORTING_DOWNLOAD_TIMEOUT_MS = 10 * 60_000;
+const REQUEST_OPTIONS = { timeout: REPORTING_REQUEST_TIMEOUT_MS };
 
 export async function listReportingReportTypes(client: ReportingClient): Promise<ReportingReportType[]> {
   const found: ReportingReportType[] = [];
@@ -119,7 +127,7 @@ export async function listReportingJobs(client: ReportingClient): Promise<Report
   const found: ReportingJob[] = [];
   let pageToken: string | undefined;
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const res = await callYoutubeApi(() => client.api.jobs.list({ pageToken }));
+    const res = await callYoutubeApi(() => client.api.jobs.list({ pageToken }, REQUEST_OPTIONS));
     for (const job of res.data.jobs ?? []) {
       const mapped = mapJob(job);
       if (mapped) found.push(mapped);
@@ -147,7 +155,7 @@ export async function ensureReportingJob(
   if (existing) return { job: existing, created: false };
 
   const res = await callYoutubeApi(() =>
-    client.api.jobs.create({ requestBody: { reportTypeId: args.reportTypeId, name: args.name } })
+    client.api.jobs.create({ requestBody: { reportTypeId: args.reportTypeId, name: args.name } }, REQUEST_OPTIONS)
   );
   const created = mapJob(res.data);
   if (!created) {
@@ -159,10 +167,28 @@ export async function ensureReportingJob(
   return { job: created, created: true };
 }
 
+/** Google's error reasons that mean "this job is not (or no longer) yours to read" on `jobs.reports.list`. */
+const JOB_GONE_REASONS = new Set(["notFound", "forbidden"]);
+
+/**
+ * BL-288: whether a `jobs.reports.list` failure means the job is gone: HTTP 404, or a 400 / 403 whose reason is `notFound` /
+ * `forbidden` (a job deleted or made under other credentials). Any other 400 / 403 (a missing scope, the API disabled, quota) is not.
+ */
+function isJobGone(error: unknown): boolean {
+  const response = typeof error === "object" && error !== null ? (error as { response?: { status?: unknown; data?: unknown } }).response : undefined;
+  if (response?.status === 404) return true;
+  if (response?.status !== 400 && response?.status !== 403) return false;
+  const body = response.data as { error?: { errors?: Array<{ reason?: unknown }>; status?: unknown } } | undefined;
+  const reasons = (body?.error?.errors ?? []).map((entry) => entry?.reason).filter((reason): reason is string => typeof reason === "string");
+  if (body?.error?.status === "NOT_FOUND") return true;
+  return reasons.some((reason) => JOB_GONE_REASONS.has(reason));
+}
+
 /**
  * Lists the report files Google has generated for a job. `createdAfter` (RFC 3339) narrows to files
  * generated after a point in time -- the incremental-download cursor. Newest-first ordering is not
- * assumed; callers dedupe by (period, createTime) themselves.
+ * assumed; callers dedupe by (period, createTime) themselves. A job that no longer exists (HTTP 404, or 400 / 403 with a
+ * `notFound` / `forbidden` reason) is `reporting_job_not_found`.
  */
 export async function listJobReports(
   client: ReportingClient,
@@ -172,8 +198,15 @@ export async function listJobReports(
   let pageToken: string | undefined;
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const res = await callYoutubeApi(() =>
-      client.api.jobs.reports.list({ jobId: args.jobId, createdAfter: args.createdAfter, pageToken })
-    );
+      client.api.jobs.reports.list({ jobId: args.jobId, createdAfter: args.createdAfter, pageToken }, REQUEST_OPTIONS)
+    ).catch((error: unknown) => {
+      // BL-288: a caller that reuses a stored job id (instead of `jobs.list` on every sync) must learn that the job is gone
+      // (deleted on Google's side, another app's credentials) to fall back to `ensureReportingJob`. Every other error unchanged.
+      if (isJobGone(error)) {
+        throw new DomainError({ code: "reporting_job_not_found", message: `The Reporting API job ${args.jobId} no longer exists.` });
+      }
+      throw error;
+    });
     for (const report of res.data.reports ?? []) {
       if (!report.id || !report.downloadUrl || !report.startTime || !report.endTime || !report.createTime) continue;
       found.push({
@@ -223,7 +256,7 @@ export function assertTrustedReportDownloadUrl(downloadUrl: string): void {
 export async function downloadReportCsv(client: ReportingClient, downloadUrl: string): Promise<string> {
   assertTrustedReportDownloadUrl(downloadUrl);
   const res = await callYoutubeApi(() =>
-    client.auth.request({ url: downloadUrl, responseType: "text", maxContentLength: MAX_REPORT_BYTES })
+    client.auth.request({ url: downloadUrl, responseType: "text", maxContentLength: MAX_REPORT_BYTES, timeout: REPORTING_DOWNLOAD_TIMEOUT_MS })
   );
   if (typeof res.data !== "string") {
     throw new DomainError({

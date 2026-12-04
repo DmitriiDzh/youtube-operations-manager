@@ -71,6 +71,7 @@ export const errors: Record<keyof typeof en, string> = {
   "errors.wikipedia_unavailable": "Сервис статистики Wikipedia недоступен.",
   "errors.reporting_reads_disabled": "Чтение отчётов YouTube Reporting API выключено в Настройках.",
   "errors.reporting_report_malformed": "YouTube вернул отчёт в неожиданном виде.",
+  "errors.reporting_job_not_found": "Подписка на отчёты YouTube больше не существует; она будет создана заново при следующей синхронизации.",
   "errors.reporting_download_rejected": "Адрес загрузки отчёта не принят.",
   "errors.analytics_reads_disabled": "Чтение из YouTube Analytics API выключено в Настройках.",
   "errors.analytics_data_current": "Данные аналитики на сегодня уже актуальны.",

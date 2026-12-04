@@ -929,6 +929,51 @@ async function startServerSession() {
     setTimeout(() => void serverCollectionLoop(), 4 * 60_000).unref();
   }
 
+  // BL-288 (owner TG 5391/5394): the Reporting API sync (Reach, basic user activity, traffic sources) of every connected channel is
+  // the server's once-a-day job; the web start no longer waits for it. Due per channel and report type at 06:00 UTC, one retry at
+  // 18:00 UTC for a type whose morning run brought no new report day, and a catch-up for a slot the server missed (down or asleep):
+  // all decided from the stored attempt rows (`src/lib/reach-reports/schedule.ts`). The loop ticks just after each slot (plus this computer's
+  // own offset under 15 min), at least every 5 min (macOS timers skip sleep: a wake catches up within 5 min), first 5 min after start (BL-196
+  // startup). Nothing due -> no import, no Google call. Off with Settings → "Reporting reads"; paused during an import / migration
+  // and in recovery mode like the other loops. Every computer that runs the server syncs for itself, as the dashboard did (Reach rows
+  // and check times are shared, BL-151). Production servers only: a worktree `npm run dev` must never sync with the owner's tokens.
+  // Nothing of it is imported during the start (BL-196): the first timer callback loads it.
+  if (process.env.NODE_ENV === "production") {
+    let reachSync: { tick(): Promise<void> } | null = null;
+    let reachSyncInFlight = false;
+    // This computer's own delay of each slot's tick (under 15 minutes, from its device id), so two computers do not download at once.
+    let reachSlotOffsetMs: number | null = null;
+    const reachSyncLoop = async () => {
+      const { deviceSlotOffsetMs, insideDeviceDelay, msUntilNextReachTick } = await import("@/lib/reach-reports/schedule");
+      if (reachSlotOffsetMs === null) {
+        try {
+          const { createBootstrapConfigStore } = await import("@/lib/bootstrap-config");
+          const { getProductionAppPaths } = await import("@/lib/platform-paths");
+          reachSlotOffsetMs = deviceSlotOffsetMs((await createBootstrapConfigStore(getProductionAppPaths().bootstrapConfigPath).ensureExists()).deviceId);
+        } catch {
+          reachSlotOffsetMs = 0;
+        }
+      }
+      // From a second ahead: a timer that fires a hair early arms the next slot, not this one again.
+      setTimeout(() => void reachSyncLoop(), 1_000 + msUntilNextReachTick(new Date(Date.now() + 1_000), reachSlotOffsetMs)).unref();
+      // Inside this computer's delay after a slot: wait for its own tick, so the other computer's rows can arrive first.
+      if (reachSyncInFlight || insideDeviceDelay(new Date(), reachSlotOffsetMs)) return;
+      reachSyncInFlight = true;
+      try {
+        if (!reachSync) reachSync = (await import("@/composition/server-reach-sync-core")).createServerReachSyncCore();
+        await assertDeviceAvailableForMutation(rawSqlClient);
+        await reachSync.tick();
+      } catch (error) {
+        const paused = error instanceof Error && (error.name === "OperationLockError" || error.name === "RecoveryModeError");
+        if (!paused) console.warn(`[reach-sync] ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        reachSyncInFlight = false;
+      }
+    };
+    // REACH_FIRST_TICK_MS (5 minutes), written out so the start imports nothing of the module.
+    setTimeout(() => void reachSyncLoop(), 5 * 60_000).unref();
+  }
+
   // BL-248 (ADR 0066, REVIEW_NOTIFY_PLAN.md §9): the owner's review decisions wake the Producer -- every 30 s (first 45 s after the
   // start) the writer puts one file per new owner decision into the Producer's Inbox, when «Будить Продюсера» is on here. An owner
   // decision on this server nudges it (2 s later). Production servers only: a worktree's `next dev` on the same database must never

@@ -125,7 +125,6 @@ export const API_TOP_LEVEL_ROUTE_CLASSES: Readonly<Record<string, ApiTopLevelRou
   publishing: "youtube",
   "publishing-alerts": "local",
   quota: "local",
-  reach: "youtube",
   "remote-access": "local",
   "restart-when-idle": "local",
   "review-notify": "local",
@@ -188,7 +187,6 @@ export const OPEN_DRAFT_REFUSED_ROUTES: readonly string[] = Object.freeze([
   "/api/channels/sync",
   "/api/analytics/auto-collect-all", // the dashboard's collection: the session's active channel with the session's credentials
   "/api/analytics/evening-collect",
-  "/api/reach/sync-all",
   "/api/publishing/refresh-stale",
   // Research collection with the session's credentials (public data of other channels). AC-DC-22 as written: refused while a draft
   // is open; the research tab's local reads stay available (plan §6, stage 5 decides whether collection should run under a draft).

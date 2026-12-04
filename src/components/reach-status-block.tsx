@@ -12,7 +12,8 @@ export type ReachStatusData = {
     error: string | null;
     filesListed: number;
     filesImported: number;
-    failures: Array<{ reportId: string; error: string }>;
+    /** BL-288: `givenUp` -- failed to parse 3 times; the daily sync no longer downloads it. */
+    failures: Array<{ reportId: string; error: string; givenUp?: boolean }>;
   } | null;
   nextAutoCheckAt: string | null;
   importedFiles: number;
@@ -103,12 +104,13 @@ export function ReachStatusBlock({ status }: { status: ReachStatusData }) {
           </>
         )}
 
-        <dt className="text-zinc-500">{t("reach.status.nextCheck")}</dt>
-        <dd>
-          {status.nextAutoCheckAt
-            ? t("reach.status.nextCheckAt", { date: fmt(status.nextAutoCheckAt) })
-            : t("reach.status.nextCheckOnOpen")}
-        </dd>
+        {/* BL-288: always set by the server's schedule; an older server's null shows no line. */}
+        {status.nextAutoCheckAt && (
+          <>
+            <dt className="text-zinc-500">{t("reach.status.nextCheck")}</dt>
+            <dd>{t("reach.status.nextCheckAt", { date: fmt(status.nextAutoCheckAt) })}</dd>
+          </>
+        )}
 
         <dt className="text-zinc-500">{t("reach.status.importedFiles")}</dt>
         <dd>{status.importedFiles}</dd>
@@ -121,6 +123,7 @@ export function ReachStatusBlock({ status }: { status: ReachStatusData }) {
             {lastAttempt.failures.map((f) => (
               <li key={f.reportId} className="break-words text-amber-400">
                 <span className="font-mono">{f.reportId}</span> &mdash; {f.error}
+                {f.givenUp && <span className="text-zinc-500"> ({t("reach.status.givenUp")})</span>}
               </li>
             ))}
           </ul>

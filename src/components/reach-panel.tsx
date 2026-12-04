@@ -32,7 +32,7 @@ type ReachData = {
 };
 
 type SyncOutcome =
-  | { skipped: true }
+  | { skipped: true; reason?: string }
   | { skipped: false; jobCreated: boolean; filesImported: number; failures: Array<{ reportId: string; error: string }> };
 
 /**
@@ -182,7 +182,7 @@ export function ReachPanel({ channelId, periodDays, view }: { channelId: string;
           return { res, body: (await res.json()) as SyncOutcome & { message?: string } };
         },
         failureOf: ({ res, body }) => (res.ok ? null : (errorText(t, body, t("reach.syncFailed"), { showErrorField: false }))),
-        summarize: ({ body }) => (body.skipped ? t("reach.nothingNew") : t("reach.filesImported", { count: body.filesImported })),
+        summarize: ({ body }) => (body.skipped ? (body.reason === "in_progress" ? t("reach.syncInProgress") : t("reach.nothingNew")) : t("reach.filesImported", { count: body.filesImported })),
       });
       if (!res.ok) {
         setError(errorText(t, body, t("reach.syncFailed"), { showErrorField: false }));
@@ -223,6 +223,17 @@ export function ReachPanel({ channelId, periodDays, view }: { channelId: string;
         </button>
       </div>
 
+      {/* BL-288: the server updates these reports once a day by itself -- one quiet line says when, so nobody waits for a load. */}
+      {status && (
+        <p className="-mt-2 mb-3 text-xs text-zinc-500" title={t("reach.freshness.hint")}>
+          {!status.lastAttempt
+            ? t("reach.freshness.never")
+            : status.lastAttempt.outcome === "failed"
+              ? t("reach.freshness.failed", { date: formatDisplayDateTime(status.lastAttempt.at) })
+              : t("reach.freshness.updated", { date: formatDisplayDateTime(status.lastAttempt.at) })}
+          {status.nextAutoCheckAt && <> · {t("reach.freshness.next", { date: formatDisplayDateTime(status.nextAutoCheckAt) })}</>}
+        </p>
+      )}
       {error && <p className="mb-2 text-sm text-red-400">{error}</p>}
       {notice && <p className="mb-2 text-xs text-emerald-400">{notice}</p>}
 

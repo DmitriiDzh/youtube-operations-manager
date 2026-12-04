@@ -8,6 +8,8 @@ import {
   listReportingReportFiles,
   recordReportingSyncAttempt,
   getReportingJob,
+  getNewestReportingDays,
+  getNewestReportingFileCreateTime,
   importBasicReport,
   importReachReport,
   importTrafficSourceReport,
@@ -26,8 +28,10 @@ export function createReachReportsStoreAdapter(): ReachReportsDependencies["stor
     upsertJob: (args) => upsertReportingJob(args),
     async getJob(channelId, reportTypeId) {
       const job = await getReportingJob(channelId, reportTypeId);
-      return job ? { jobId: job.jobId, jobCreatedAt: job.jobCreatedAt, lastCheckedAt: job.lastCheckedAt } : null;
+      return job ? { jobId: job.jobId, jobName: job.jobName, jobCreatedAt: job.jobCreatedAt, lastCheckedAt: job.lastCheckedAt } : null;
     },
+    newestSeenCreateTime: (channelId, reportTypeId) => getNewestReportingFileCreateTime(channelId, reportTypeId),
+    newestReportDays: (channelId, reportTypeId, splitAt) => getNewestReportingDays(channelId, reportTypeId, splitAt),
     listSeenReportIds: (channelId, reportTypeId) => listSeenReportingReportIds(channelId, reportTypeId),
     importReport: (args) => importReachReport(args),
     async listDaily(channelId, range) {

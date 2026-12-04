@@ -37,7 +37,9 @@ test("AC-DC-22: the YouTube-only sections are hidden for a draft and answer «н
 
 test("AC-DC-22: the dashboard's YouTube collections do not start for a draft", () => {
   assert.match(layout, /if \(!channel\?\.id \|\| channel\.draft \|\| autoCollectTriggeredRef\.current\) return;/);
-  assert.match(layout, /if \(!channel\?\.id \|\| channel\.draft \|\| reachSyncTriggeredRef\.current\) return;/);
+  // BL-288: the Reach reports are the server's daily job now -- the layout starts no Reach sync for any channel, draft or not.
+  assert.doesNotMatch(layout, /\/api\/reach\//);
+  assert.doesNotMatch(layout, /reach\/sync/);
   assert.match(layout, /if \(!channel\?\.id \|\| draftOpen\) return;\s*const timer = setInterval/);
 });
 

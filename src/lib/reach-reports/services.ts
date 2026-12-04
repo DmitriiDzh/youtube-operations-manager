@@ -1,6 +1,7 @@
 import { CONTENT_FORMAT_BUCKETS, bucketOf, matchesContentFormat, splitReachByFormat, type ContentFormat } from "@/lib/content-format";
 import type { ChannelAccessService } from "@/lib/channel-access";
-import { credentialUserIdFor, errorCodeOf } from "@/lib/channel-fanout/policy";
+import { errorCodeOf } from "@/lib/channel-fanout/policy";
+import { looksLikeDraftChannelId } from "@/lib/channel-identity";
 import type { ReportingJob, ReportingReport } from "@/lib/youtube-read-gateway";
 import type { ParsedReportingCsv } from "@/lib/youtube-read-gateway";
 import {
@@ -26,6 +27,10 @@ import {
   type SyncReachReportsResult,
   type SyncReachReportsSkipped,
   FAILED_ACTIVE_RETRY_AFTER_MINUTES,
+  CREATED_AFTER_MARGIN_DAYS,
+  GIVEN_UP_FILE_MAX_AGE_DAYS,
+  MAX_FILE_PARSE_ATTEMPTS,
+  REPORT_PARSE_VERSION,
   MIN_SYNC_INTERVAL_HOURS,
   FIRST_REPORT_EXPECTED_WITHIN_HOURS,
   STATUS_FILES_LIMIT,
@@ -33,6 +38,7 @@ import {
 } from "./contracts";
 import { aggregateReach, weightedCtr } from "./reach-aggregate";
 import { mapReachBasicRows } from "./reach-csv";
+import { latestDailySlot, nextReachRun, reachRunDue, type ReachTypeScheduleState } from "./schedule";
 import {
   getChannelReachInputSchema,
   getReachStatusInputSchema,
@@ -168,12 +174,17 @@ export type ReachReportsDependencies = {
   /** Wraps the Reporting API gateway child; every method authenticates with the given credentials. */
   reportingApi: {
     ensureJob(args: { credentials: ResolvedCredentials; reportTypeId: string; name: string }): Promise<{ job: ReportingJob; created: boolean }>;
-    listReports(args: { credentials: ResolvedCredentials; jobId: string }): Promise<ReportingReport[]>;
+    /** BL-288: `createdAfter` (RFC 3339) lists only files Google created after it; a job that is gone throws `reporting_job_not_found`. */
+    listReports(args: { credentials: ResolvedCredentials; jobId: string; createdAfter?: string }): Promise<ReportingReport[]>;
     downloadAndParse(args: { credentials: ResolvedCredentials; downloadUrl: string }): Promise<ParsedReportingCsv>;
   };
   store: {
     upsertJob(args: { channelId: string; reportTypeId: string; jobId: string; jobName: string; jobCreatedAt: string | null }): Promise<void>;
-    getJob(channelId: string, reportTypeId: string): Promise<{ jobId: string; jobCreatedAt: string | null; lastCheckedAt: Date | null } | null>;
+    getJob(channelId: string, reportTypeId: string): Promise<{ jobId: string; jobName?: string; jobCreatedAt: string | null; lastCheckedAt: Date | null } | null>;
+    /** BL-288: the newest `createTime` already in the ledger (the `createdAfter` cursor); absent = always list every file. */
+    newestSeenCreateTime?(channelId: string, reportTypeId: string): Promise<string | null>;
+    /** BL-288: the newest report day stored before `splitAt` and overall (the 18:00 retry rule); absent = no new day known. */
+    newestReportDays?(channelId: string, reportTypeId: string, splitAt: Date): Promise<{ before: string | null; overall: string | null }>;
     listSeenReportIds(channelId: string, reportTypeId: string): Promise<Set<string>>;
     importReport(args: {
       channelId: string;
@@ -241,17 +252,31 @@ export type ReachReportsDependencies = {
 };
 
 /**
- * Channels with an automatic (`onlyIfDue`) sync running in this process; shared by every core instance. Kept on
- * `globalThis` (like the operation registry): Next can load a module once per route bundle, and every copy must see
- * the same set.
+ * Channels with a sync running in this process, each with the token of the run that claimed it; shared by every core instance. Kept
+ * on `globalThis` (like the operation registry): Next can load a module once per route bundle, and every copy must see the same map.
+ * BL-288: every sync claims its channel -- the server's scheduled run, the automatic `onlyIfDue` call and a sync by hand -- so two
+ * never download the same files side by side. A run releases only its own token, so a run given up at its deadline (its entry freed
+ * early) can never remove the claim of a newer run when it finally ends.
  */
-const inFlightAutoSyncs: Set<string> = ((globalThis as unknown as Record<symbol, Set<string> | undefined>)[
-  Symbol.for("youtube-operations-manager.reach-in-flight-auto-syncs")
-] ??= new Set<string>());
+const inFlightSyncs: Map<string, object> = ((globalThis as unknown as Record<symbol, Map<string, object> | undefined>)[
+  Symbol.for("youtube-operations-manager.reach-in-flight-syncs")
+] ??= new Map<string, object>());
 
-export type SyncAllReachChannelOutcome =
-  | { channelId: string; outcome: "synced"; filesImported: number }
-  | { channelId: string; outcome: "skipped"; reason: "no_connected_user" | "checked_recently" | "in_progress" }
+function claimChannel(channelId: string): object | null {
+  if (inFlightSyncs.has(channelId)) return null;
+  const token = {};
+  inFlightSyncs.set(channelId, token);
+  return token;
+}
+
+function releaseChannel(channelId: string, token: object): void {
+  if (inFlightSyncs.get(channelId) === token) inFlightSyncs.delete(channelId);
+}
+
+/** BL-288: one channel's part of the server's scheduled sync. `types`: the report types that were due and synced. */
+export type ScheduledReachChannelOutcome =
+  | { channelId: string; outcome: "synced"; types: string[]; filesImported: number }
+  | { channelId: string; outcome: "skipped"; reason: "draft" | "not_due" | "no_connected_user" | "in_progress" }
   | { channelId: string; outcome: "failed"; error: string; code?: string };
 
 function getCredentialUserId(credentialRef: unknown): string | null {
@@ -265,7 +290,7 @@ function getCredentialUserId(credentialRef: unknown): string | null {
 
 export function createReachReportsServices(deps: ReachReportsDependencies) {
   /**
-   * The `onlyIfDue` rule of `syncReachReports` for one channel (BL-196: shared with `isAnyReachSyncDue`): when Reach was last checked
+   * The `onlyIfDue` rule of `syncReachReports` for one channel (the per-channel API option): when Reach was last checked
    * within MIN_SYNC_INTERVAL_HOURS (null = due), and which other report types are due. Read only.
    */
   async function dueState(channelId: string, throttleFailed: boolean): Promise<{ reachCheckedAt: Date | null; dueOtherTypes: NonNullable<ReachReportsDependencies["otherReportTypes"]> }> {
@@ -319,23 +344,74 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
   }
 
   /**
-   * Makes sure the channel's job of one report type exists (reusing an existing one) and imports every file not seen before,
-   * oldest generation first. One bad file does not stop the others; it is reported in `failures` and retried on the next call.
+   * BL-288: records a sync of one type that stopped before importing (`failed`), keeping the previous attempt's per-file failures so
+   * their parse counts survive a failed day (otherwise a file given up would be downloaded again after any listing error).
+   */
+  async function recordStoppedAttempt(channelId: string, reportTypeId: string, error: string): Promise<void> {
+    try {
+      const previous = await deps.store.getAttempt(channelId, reportTypeId).catch(() => null);
+      await deps.store.recordAttempt({ channelId, reportTypeId, outcome: "failed", error, filesListed: 0, filesImported: 0, failures: previous?.failures ?? [] });
+    } catch {
+      // Recording is informational; never mask the original error.
+    }
+  }
+
+  /**
+   * Imports every file of one report type not seen before, oldest generation first. One bad file does not stop the others; it is
+   * reported in `failures` and retried on the next call.
+   *
+   * BL-288: the stored job id is reused (no `jobs.list` per sync); only when none is stored, or Google says it is gone, the job is
+   * looked up or created (`ensureJob`). After a clean sync, only files created after the newest one in the ledger are listed
+   * (`createdAfter`); whenever a failed file is still to be retried, everything is listed, so it is found again. A file whose parse
+   * failed `MAX_FILE_PARSE_ATTEMPTS` times is not downloaded again by the automatic sync (`ignoreParseLimit`: a sync by hand).
    */
   async function syncFilesOfType(
     credentials: ResolvedCredentials,
     channelId: string,
     reportTypeId: string,
     jobName: string,
-    importOne: (meta: ReportFileMeta, csv: ParsedReportingCsv) => Promise<{ outcome: ReachImportOutcome; rowCount: number }>
+    importOne: (meta: ReportFileMeta, csv: ParsedReportingCsv) => Promise<{ outcome: ReachImportOutcome; rowCount: number }>,
+    options: { ignoreParseLimit: boolean }
   ): Promise<{ result: Omit<SyncReachReportsResult, "skipped"> }> {
-    const { job, created } = await deps.reportingApi.ensureJob({ credentials, reportTypeId, name: jobName });
+    const now = deps.clock.now().getTime();
+    const [known, previous] = await Promise.all([deps.store.getJob(channelId, reportTypeId), deps.store.getAttempt(channelId, reportTypeId)]);
+    const isGivenUp = (failure: SyncReachFailure) =>
+      !options.ignoreParseLimit && failure.parseVersion === REPORT_PARSE_VERSION && (failure.attempts ?? 0) >= MAX_FILE_PARSE_ATTEMPTS;
+    const carried = new Map((previous?.failures ?? []).map((failure) => [failure.reportId, failure]));
+    // The cursor only after a clean sync, or a partial one whose every failure is given up with a known createTime. A "partial" row
+    // with no failure list (written before BL-288, or its list unreadable) leaves its failed files unknown: list everything.
+    const cursorAllowed =
+      previous !== null &&
+      (previous.outcome === "ok" || (previous.outcome === "partial" && carried.size > 0)) &&
+      [...carried.values()].every((failure) => isGivenUp(failure) && failure.createTime !== undefined);
+    // A margin behind the newest seen file: a file Google created a little earlier but made listable late is still found; the
+    // ledger's seen ids skip the overlap without downloading it.
+    const newestSeen = cursorAllowed && deps.store.newestSeenCreateTime ? await deps.store.newestSeenCreateTime(channelId, reportTypeId) : null;
+    const newestSeenMs = newestSeen ? Date.parse(newestSeen) : NaN;
+    const createdAfter = Number.isNaN(newestSeenMs) ? undefined : new Date(newestSeenMs - CREATED_AFTER_MARGIN_DAYS * 24 * 3_600_000).toISOString();
+
+    let job: { id: string; name: string; createTime: string | null } | null = null;
+    let created = false;
+    let listed: ReportingReport[] | null = null;
+    if (known) {
+      try {
+        listed = await deps.reportingApi.listReports({ credentials, jobId: known.jobId, ...(createdAfter ? { createdAfter } : {}) });
+        job = { id: known.jobId, name: known.jobName ?? jobName, createTime: known.jobCreatedAt };
+      } catch (error) {
+        if (errorCodeOf(error) !== "reporting_job_not_found") throw error;
+        // The stored job is gone on Google's side: look it up or create it, and list everything once.
+      }
+    }
+    if (!job || !listed) {
+      const ensured = await deps.reportingApi.ensureJob({ credentials, reportTypeId, name: jobName });
+      job = { id: ensured.job.id, name: ensured.job.name, createTime: ensured.job.createTime };
+      created = ensured.created;
+      listed = await deps.reportingApi.listReports({ credentials, jobId: job.id });
+    }
+    // Also bumps `lastCheckedAt`: the "last checked" time shown in the status and shared with the other computer (BL-151).
     await deps.store.upsertJob({ channelId, reportTypeId, jobId: job.id, jobName: job.name, jobCreatedAt: job.createTime });
 
-    const [listed, seen] = await Promise.all([
-      deps.reportingApi.listReports({ credentials, jobId: job.id }),
-      deps.store.listSeenReportIds(channelId, reportTypeId),
-    ]);
+    const seen = await deps.store.listSeenReportIds(channelId, reportTypeId);
     // Oldest generation first, so a regenerated file is always applied after the one it replaces.
     const pending = listed
       .filter((report) => !seen.has(report.id))
@@ -352,7 +428,16 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
       failures: [],
     };
 
+    const listedIds = new Set(listed.map((report) => report.id));
     for (const report of pending) {
+      const before = carried.get(report.id);
+      if (before && isGivenUp(before)) {
+        result.failures.push(before);
+        result.filesGivenUp = (result.filesGivenUp ?? 0) + 1;
+        continue;
+      }
+      // A failure from an older parser version starts counting afresh.
+      const priorAttempts = before && before.parseVersion === REPORT_PARSE_VERSION ? (before.attempts ?? 0) : 0;
       try {
         const csv = await deps.reportingApi.downloadAndParse({ credentials, downloadUrl: report.downloadUrl });
         const imported = await importOne(
@@ -374,16 +459,35 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
           result.filesSuperseded += 1;
         }
       } catch (error) {
-        result.failures.push({ reportId: report.id, error: error instanceof Error ? error.message : String(error) });
+        // Only a file that was read but could not be understood counts toward the limit; a download, network or quota error does not.
+        const parseFailed = errorCodeOf(error) === "reporting_report_malformed";
+        const attempts = parseFailed ? priorAttempts + 1 : priorAttempts;
+        result.failures.push({
+          reportId: report.id,
+          error: error instanceof Error ? error.message : String(error),
+          attempts,
+          createTime: report.createTime,
+          parseVersion: REPORT_PARSE_VERSION,
+          ...(attempts >= MAX_FILE_PARSE_ATTEMPTS ? { givenUp: true } : {}),
+        });
       }
+    }
+    // A given-up file that this (narrowed) listing did not return is still carried, so the cursor keeps skipping it; until it is old.
+    const maxAgeMs = GIVEN_UP_FILE_MAX_AGE_DAYS * 24 * 3_600_000;
+    for (const failure of carried.values()) {
+      if (listedIds.has(failure.reportId) || seen.has(failure.reportId) || !isGivenUp(failure)) continue;
+      const createdMs = failure.createTime ? Date.parse(failure.createTime) : NaN;
+      if (!Number.isNaN(createdMs) && now - createdMs > maxAgeMs) continue;
+      result.failures.push(failure);
+      result.filesGivenUp = (result.filesGivenUp ?? 0) + 1;
     }
     return { result };
   }
 
   /** BL-181: one other report type's sync, with its own attempt row; never throws. */
-  async function syncOtherType(credentials: ResolvedCredentials, channelId: string, type: OtherReportType): Promise<OtherReportSyncResult> {
+  async function syncOtherType(credentials: ResolvedCredentials, channelId: string, type: OtherReportType, options: { ignoreParseLimit: boolean }): Promise<OtherReportSyncResult> {
     try {
-      const { result } = await syncFilesOfType(credentials, channelId, type.reportTypeId, type.jobName, (meta, csv) => type.importFile({ meta, csv }));
+      const { result } = await syncFilesOfType(credentials, channelId, type.reportTypeId, type.jobName, (meta, csv) => type.importFile({ meta, csv }), options);
       const outcome = result.failures.length > 0 ? "partial" : "ok";
       try {
         await deps.store.recordAttempt({
@@ -411,11 +515,7 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      try {
-        await deps.store.recordAttempt({ channelId, reportTypeId: type.reportTypeId, outcome: "failed", error: message, filesListed: 0, filesImported: 0, failures: [] });
-      } catch {
-        // Informational only.
-      }
+      await recordStoppedAttempt(channelId, type.reportTypeId, message);
       return {
         reportTypeId: type.reportTypeId,
         outcome: "failed",
@@ -428,6 +528,71 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
         failures: [],
       };
     }
+  }
+
+  /** Reach's part of a sync: its files and its attempt row (a stop is recorded by the caller). Throws when it stopped before importing. */
+  async function syncReachType(credentials: ResolvedCredentials, channelId: string, options: { ignoreParseLimit: boolean }): Promise<SyncReachReportsResult> {
+    const synced = await syncFilesOfType(
+      credentials,
+      channelId,
+      REACH_BASIC_REPORT_TYPE_ID,
+      REACH_JOB_NAME,
+      async (meta, csv) => {
+        const rows = mapReachBasicRows(csv, channelId);
+        return { outcome: await deps.store.importReport({ ...meta, rows }), rowCount: rows.length };
+      },
+      options
+    );
+    const reach: SyncReachReportsResult = { skipped: false, ...synced.result };
+    await deps.store.recordAttempt({
+      channelId,
+      reportTypeId: REACH_BASIC_REPORT_TYPE_ID,
+      outcome: reach.failures.length > 0 ? "partial" : "ok",
+      error: null,
+      filesListed: reach.filesListed,
+      filesImported: reach.filesImported,
+      failures: reach.failures,
+    });
+    return reach;
+  }
+
+  /**
+   * BL-288: Reach and the other types of one channel side by side (separate jobs; Reporting API calls cost no Data API quota). Each
+   * type keeps its own attempt row, so one failing never changes another (AGENTS.md §M). Files within a type stay one at a time,
+   * oldest generation first.
+   */
+  async function syncTypes(
+    credentials: ResolvedCredentials,
+    channelId: string,
+    reachDue: boolean,
+    otherTypes: readonly OtherReportType[],
+    options: { ignoreParseLimit: boolean }
+  ): Promise<{ reach: SyncReachReportsResult | null; reachError: unknown; otherReports: OtherReportSyncResult[] }> {
+    const [reachPart, otherReports] = await Promise.all([
+      reachDue
+        ? syncReachType(credentials, channelId, options).then(
+            (reach) => ({ reach, reachError: null as unknown }),
+            (reachError: unknown) => ({ reach: null, reachError: reachError ?? new Error("Reach sync failed") })
+          )
+        : Promise.resolve({ reach: null, reachError: null as unknown }),
+      Promise.all(otherTypes.map((type) => syncOtherType(credentials, channelId, type, options))),
+    ]);
+    return { ...reachPart, otherReports };
+  }
+
+  /** BL-288: what the schedule needs of one channel's type: its last attempt and whether a new report day arrived since 06:00 UTC. */
+  async function scheduleStateOf(channelId: string, reportTypeId: string): Promise<ReachTypeScheduleState> {
+    const now = deps.clock.now();
+    const [known, attempt, days] = await Promise.all([
+      deps.store.getJob(channelId, reportTypeId),
+      deps.store.getAttempt(channelId, reportTypeId),
+      deps.store.newestReportDays ? deps.store.newestReportDays(channelId, reportTypeId, latestDailySlot(now)) : Promise.resolve({ before: null, overall: null }),
+    ]);
+    const times = [known?.lastCheckedAt ?? null, attempt?.attemptedAt ?? null].filter((d): d is Date => d !== null).map((d) => d.getTime());
+    return {
+      lastAttemptAt: times.length > 0 ? new Date(Math.max(...times)) : null,
+      newDaySinceDailySlot: days.overall !== null && (days.before === null || days.overall > days.before),
+    };
   }
 
   /** BL-181: a non-Reach type's status block -- local data only. */
@@ -478,12 +643,10 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
       }
       const reachDue = reachCheckedAt === null;
 
-      // BL-141: two automatic syncs of one channel (two tabs, two dashboards) must not run side by side -- both would
-      // pass the due check above, create the job twice on a first run and import the same files twice.
-      if (parsed.onlyIfDue) {
-        if (inFlightAutoSyncs.has(parsed.channelId)) return { skipped: true, reason: "in_progress" };
-        inFlightAutoSyncs.add(parsed.channelId);
-      }
+      // BL-141: two syncs of one channel must not run side by side -- both would pass the due check above, create the job twice on
+      // a first run and import the same files twice. BL-288: a sync by hand shares the claim with the server's scheduled run.
+      const claim = claimChannel(parsed.channelId);
+      if (!claim) return { skipped: true, reason: "in_progress" };
       let othersRecorded = false;
       try {
         const credentials = await deps.authResolver.resolve({
@@ -491,33 +654,10 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
           requiredScopes: [deps.requiredScope],
         });
 
-        let reach: SyncReachReportsResult | null = null;
-        let reachError: unknown = null;
-        if (reachDue) {
-          try {
-            const synced = await syncFilesOfType(credentials, parsed.channelId, REACH_BASIC_REPORT_TYPE_ID, REACH_JOB_NAME, async (meta, csv) => {
-              const rows = mapReachBasicRows(csv, parsed.channelId);
-              return { outcome: await deps.store.importReport({ ...meta, rows }), rowCount: rows.length };
-            });
-            reach = { skipped: false, ...synced.result };
-            await deps.store.recordAttempt({
-              channelId: parsed.channelId,
-              reportTypeId: REACH_BASIC_REPORT_TYPE_ID,
-              outcome: reach.failures.length > 0 ? "partial" : "ok",
-              error: null,
-              filesListed: reach.filesListed,
-              filesImported: reach.filesImported,
-              failures: reach.failures,
-            });
-          } catch (error) {
-            reachError = error;
-          }
-        }
-
-        // BL-181: each other type after Reach, on its own (AGENTS.md §M) -- its failure is recorded in its own attempt row and
-        // never changes Reach's outcome; Reach failing does not stop them either.
-        const otherReports: OtherReportSyncResult[] = [];
-        for (const type of dueOtherTypes) otherReports.push(await syncOtherType(credentials, parsed.channelId, type));
+        // BL-288: the types side by side; a sync started by hand also retries files given up after the parse limit.
+        const { reach, reachError, otherReports } = await syncTypes(credentials, parsed.channelId, reachDue, dueOtherTypes, {
+          ignoreParseLimit: !parsed.onlyIfDue,
+        });
         othersRecorded = true;
 
         if (reachCheckedAt) return { skipped: true, reason: "checked_recently", lastCheckedAt: reachCheckedAt.toISOString(), otherReports };
@@ -530,13 +670,7 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
         if (!reachDue && reachCheckedAt) {
           // Only the other types were due (re-check finding): Reach was not attempted, so its outcome stays "checked recently";
           // their failure is in their own attempt rows.
-          for (const type of othersRecorded ? [] : dueOtherTypes) {
-            try {
-              await deps.store.recordAttempt({ channelId: parsed.channelId, reportTypeId: type.reportTypeId, outcome: "failed", error: message, filesListed: 0, filesImported: 0, failures: [] });
-            } catch {
-              // Informational only.
-            }
-          }
+          for (const type of othersRecorded ? [] : dueOtherTypes) await recordStoppedAttempt(parsed.channelId, type.reportTypeId, message);
           return {
             skipped: true,
             reason: "checked_recently",
@@ -555,24 +689,10 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
           };
         }
         const attempted = [...(reachDue ? [REACH_BASIC_REPORT_TYPE_ID] : []), ...(othersRecorded ? [] : dueOtherTypes.map((type) => type.reportTypeId))];
-        for (const reportTypeId of attempted) {
-          try {
-            await deps.store.recordAttempt({
-              channelId: parsed.channelId,
-              reportTypeId,
-              outcome: "failed",
-              error: message,
-              filesListed: 0,
-              filesImported: 0,
-              failures: [],
-            });
-          } catch {
-            // Recording is informational; never mask the original error.
-          }
-        }
+        for (const reportTypeId of attempted) await recordStoppedAttempt(parsed.channelId, reportTypeId, message);
         throw error;
       } finally {
-        if (parsed.onlyIfDue) inFlightAutoSyncs.delete(parsed.channelId);
+        releaseChannel(parsed.channelId, claim);
       }
     },
 
@@ -727,18 +847,8 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
 
       const createdMs = job?.jobCreatedAt ? Date.parse(job.jobCreatedAt) : NaN;
       const expectedMs = Number.isNaN(createdMs) ? null : createdMs + FIRST_REPORT_EXPECTED_WITHIN_HOURS * 3_600_000;
-      const lastChecked = [job?.lastCheckedAt ?? null, attempt && attempt.outcome !== "failed" ? attempt.attemptedAt : null]
-        .filter((d): d is Date => d !== null)
-        .sort((a, b) => b.getTime() - a.getTime())[0];
-
-      // BL-197: a failed attempt holds the dashboard's own automatic retry for FAILED_ACTIVE_RETRY_AFTER_MINUTES -- the later of the two,
-      // that hold counted only while it lasts (once over, the next open retries, as before).
-      const failedHoldEnd = attempt && attempt.outcome === "failed" ? attempt.attemptedAt.getTime() + FAILED_ACTIVE_RETRY_AFTER_MINUTES * 60_000 : null;
-      const holds = [
-        lastChecked ? lastChecked.getTime() + MIN_SYNC_INTERVAL_HOURS * 3_600_000 : null,
-        failedHoldEnd !== null && failedHoldEnd > deps.clock.now().getTime() ? failedHoldEnd : null,
-      ].filter((ms): ms is number => ms !== null);
-      const nextAutoCheckAt = holds.length > 0 ? Math.max(...holds) : null;
+      // BL-288: when the server's daily job next looks at Reach (06:00 UTC, the 18:00 retry, or now when a slot is unserved).
+      const nextAutoCheckAt = nextReachRun(deps.clock.now(), await scheduleStateOf(parsed.channelId, REACH_BASIC_REPORT_TYPE_ID)).getTime();
 
       return {
         channelId: parsed.channelId,
@@ -755,7 +865,7 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
               failures: attempt.failures,
             }
           : null,
-        nextAutoCheckAt: nextAutoCheckAt === null ? null : new Date(nextAutoCheckAt).toISOString(),
+        nextAutoCheckAt: new Date(nextAutoCheckAt).toISOString(),
         importedFiles: coverage.importedFiles,
         files: files.map(fileView),
         firstFileLag: firstFileLagOf(files, job?.jobCreatedAt ?? null),
@@ -768,91 +878,92 @@ export function createReachReportsServices(deps: ReachReportsDependencies) {
     ...services,
 
     /**
-     * BL-141 (owner, Telegram 2026-10-06, msgs 1864/1865): the dashboard's automatic check, for EVERY connected channel,
-     * not only the active one. The session's own active channel is synced with the session's credentials, exactly as
-     * the single-channel automatic call always was. Every other channel goes through the same syncReachReports with
-     * its OWN Google user's credentials (`connectedUserId`), so its active-channel check still applies: a user who has
-     * since switched to another channel fails closed for this one rather than syncing it with a token that is no
-     * longer its own. No extra live identity call -- the same posture as the single-channel path; a file whose rows
-     * carry another channel's id is still rejected whole (reach-csv.ts). For those background channels a failed
-     * attempt also throttles (6 h), so broken auth is not retried on every load, and a "not synced" reason is
-     * recorded in the channel's own attempt row, so its Analytics status block says why. Channels run concurrently;
-     * one failing never stops the others (AGENTS.md §M).
+     * BL-288: whether the server's daily job has anything to do now -- some connected, non-draft channel with a report type the
+     * schedule finds due (`reachRunDue`). Local reads only; lets the tick skip the other computer's import when nothing is due.
      */
-    /**
-     * BL-196 (FAST_STARTUP_PLAN.md §2 D): whether `syncAllReachReports({ onlyIfDue: true })` would find any connected channel due --
-     * the same per-channel rule (a failed attempt throttles only a channel that is not the active one), read only. Lets the dashboard
-     * skip the other computer's import when nothing is due.
-     */
-    async isAnyReachSyncDue(input: { sessionUserId: string }): Promise<boolean> {
-      const [connections, activeChannelId] = await Promise.all([
-        deps.store.listChannelConnections(),
-        deps.channelAccess.getActiveChannelId(input.sessionUserId),
-      ]);
-      for (const { channelId } of connections) {
-        const { reachCheckedAt, dueOtherTypes } = await dueState(channelId, channelId !== activeChannelId);
-        if (reachCheckedAt === null || dueOtherTypes.length > 0) return true;
+    async isAnyScheduledSyncDue(): Promise<boolean> {
+      const now = deps.clock.now();
+      const typeIds = [REACH_BASIC_REPORT_TYPE_ID, ...(deps.otherReportTypes ?? []).map((type) => type.reportTypeId)];
+      for (const { channelId } of await deps.store.listChannelConnections()) {
+        if (looksLikeDraftChannelId(channelId)) continue;
+        for (const typeId of typeIds) if (reachRunDue(now, await scheduleStateOf(channelId, typeId)) !== null) return true;
       }
       return false;
     },
 
-    async syncAllReachReports(input: { onlyIfDue: boolean; sessionUserId: string }): Promise<{ channels: SyncAllReachChannelOutcome[] }> {
-      const [connections, activeChannelId] = await Promise.all([
-        deps.store.listChannelConnections(),
-        deps.channelAccess.getActiveChannelId(input.sessionUserId),
-      ]);
+    /**
+     * BL-288 (owner TG 5391/5394): the server's once-a-day Reporting sync of EVERY connected channel, with no browser and no session
+     * (it replaces BL-141's dashboard-load `syncAllReachReports`). Per channel and report type the schedule decides (`schedule.ts`:
+     * 06:00 UTC, the 18:00 retry when no new day came, a catch-up for a missed slot); only due types are synced, side by side.
+     *
+     * Each channel is synced with its OWN connected Google user (`channels.connected_user_id`), through the same active-channel check
+     * as every Reach call: a user who has since selected another channel fails closed for this one, and the reason is recorded in that
+     * channel's attempt rows (so its status block says why, and the slot counts as served -- the retry or the next day tries again).
+     * Draft channels (BL-287) have no YouTube channel and are skipped before anything is recorded. Channels run concurrently; one
+     * failing never stops the others (AGENTS.md §M). A channel whose sync is already running in this process is skipped.
+     */
+    async syncScheduledReachReports(options: { signal?: AbortSignal } = {}): Promise<{ channels: ScheduledReachChannelOutcome[] }> {
+      const now = deps.clock.now();
+      // BL-288: the server gives a hung pass up at its deadline (`signal`). Its channels' claims are freed then, so the next run (or a
+      // sync by hand) is not locked out until a restart; a channel not yet started is not started any more.
+      const claims = new Map<string, object>();
+      const releaseAll = () => {
+        for (const [channelId, token] of claims) releaseChannel(channelId, token);
+      };
+      options.signal?.addEventListener("abort", releaseAll, { once: true });
+      const otherTypes = deps.otherReportTypes ?? [];
+      const connections = await deps.store.listChannelConnections();
 
-      async function recordNotSynced(channelId: string, error: string) {
-        try {
-          await deps.store.recordAttempt({
-            channelId,
-            reportTypeId: REACH_BASIC_REPORT_TYPE_ID,
-            outcome: "failed",
-            error,
-            filesListed: 0,
-            filesImported: 0,
-            failures: [],
-          });
-        } catch {
-          // Informational only.
-        }
-      }
-
-      async function syncOne({ channelId, connectedUserId }: { channelId: string; connectedUserId: string | null }): Promise<SyncAllReachChannelOutcome> {
-        const isActive = channelId === activeChannelId;
-        const userId = credentialUserIdFor({ channelId, connectedUserId }, { activeChannelId, sessionUserId: input.sessionUserId });
-        if (!userId) {
-          await recordNotSynced(channelId, "Not checked automatically: no Google account is connected for this channel.");
+      async function syncOne({ channelId, connectedUserId }: { channelId: string; connectedUserId: string | null }): Promise<ScheduledReachChannelOutcome> {
+        if (looksLikeDraftChannelId(channelId)) return { channelId, outcome: "skipped", reason: "draft" };
+        const reachRun = reachRunDue(now, await scheduleStateOf(channelId, REACH_BASIC_REPORT_TYPE_ID));
+        const otherRuns = await Promise.all(otherTypes.map(async (type) => reachRunDue(now, await scheduleStateOf(channelId, type.reportTypeId))));
+        const dueOthers = otherTypes.filter((_, index) => otherRuns[index] !== null);
+        const dueTypeIds = [...(reachRun ? [REACH_BASIC_REPORT_TYPE_ID] : []), ...dueOthers.map((type) => type.reportTypeId)];
+        if (dueTypeIds.length === 0) return { channelId, outcome: "skipped", reason: "not_due" };
+        const recordAll = async (message: string) => {
+          for (const typeId of dueTypeIds) await recordStoppedAttempt(channelId, typeId, message);
+        };
+        if (!connectedUserId) {
+          await recordAll("Not checked automatically: no Google account is connected for this channel.");
           return { channelId, outcome: "skipped", reason: "no_connected_user" };
         }
+        if (options.signal?.aborted) return { channelId, outcome: "skipped", reason: "in_progress" };
+        const claim = claimChannel(channelId);
+        if (!claim) return { channelId, outcome: "skipped", reason: "in_progress" };
+        claims.set(channelId, claim);
         try {
-          const result = await services.syncReachReports({
-            credentialRef: { userId },
-            channelId,
-            ...(input.onlyIfDue ? { onlyIfDue: true, throttleFailed: !isActive } : {}),
-          });
-          return result.skipped
-            ? { channelId, outcome: "skipped", reason: result.reason }
-            : { channelId, outcome: "synced", filesImported: result.filesImported };
+          await assertChannel({ userId: connectedUserId }, channelId);
+          const credentials = await deps.authResolver.resolve({ credentialRef: { userId: connectedUserId }, requiredScopes: [deps.requiredScope] });
+          const { reach, reachError, otherReports } = await syncTypes(credentials, channelId, reachRun !== null, dueOthers, { ignoreParseLimit: false });
+          if (reachError !== null) {
+            await recordStoppedAttempt(channelId, REACH_BASIC_REPORT_TYPE_ID, reachError instanceof Error ? reachError.message : String(reachError));
+          }
+          const filesImported = (reach?.filesImported ?? 0) + otherReports.reduce((sum, other) => sum + other.filesImported, 0);
+          const failed = [...(reachError !== null ? [reachError instanceof Error ? reachError.message : String(reachError)] : []), ...otherReports.filter((o) => o.outcome === "failed").map((o) => o.error ?? "failed")];
+          return failed.length > 0 && failed.length === dueTypeIds.length
+            ? { channelId, outcome: "failed", error: failed[0] }
+            : { channelId, outcome: "synced", types: dueTypeIds, filesImported };
         } catch (error) {
           const code = errorCodeOf(error);
-          // Thrown by the active-channel check, before syncReachReports records anything itself.
-          if (code === "CHANNEL_NOT_ACTIVE") {
-            await recordNotSynced(
-              channelId,
-              "Not checked automatically: this channel's Google account now has another channel selected. Open the dashboard with this channel to update its reports."
-            );
-          }
-          return {
-            channelId,
-            outcome: "failed",
-            error: error instanceof Error ? error.message : String(error),
-            ...(code ? { code } : {}),
-          };
+          await recordAll(
+            code === "CHANNEL_NOT_ACTIVE"
+              ? "Not checked automatically: this channel's Google account now has another channel selected. Open the dashboard with this channel to update its reports."
+              : error instanceof Error
+                ? error.message
+                : String(error)
+          );
+          return { channelId, outcome: "failed", error: error instanceof Error ? error.message : String(error), ...(code ? { code } : {}) };
+        } finally {
+          releaseChannel(channelId, claim);
         }
       }
 
-      return { channels: await Promise.all(connections.map(syncOne)) };
+      try {
+        return { channels: await Promise.all(connections.map(syncOne)) };
+      } finally {
+        options.signal?.removeEventListener("abort", releaseAll);
+      }
     },
   };
 }

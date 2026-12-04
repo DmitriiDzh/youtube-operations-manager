@@ -180,6 +180,51 @@ test("listJobReports passes jobId/createdAfter, paginates, and drops reports mis
   assert.equal((calls.reportsList[0] as { createdAfter?: string }).createdAfter, "2026-10-01T00:00:00Z");
 });
 
+// BL-288: a caller that reuses a stored job id must be able to tell "the job is gone" (Google answers 404) from any other failure.
+test("listJobReports: a 404 for the job is reporting_job_not_found; any other error is passed through unchanged", async () => {
+  const failing = (error: unknown) =>
+    ({ api: { jobs: { reports: { list: async () => Promise.reject(error) } } }, auth: { request: async () => ({ data: "" }) } }) as unknown as ReportingClient;
+  await assert.rejects(
+    () => listJobReports(failing({ response: { status: 404, data: {} } }), { jobId: "job-gone" }),
+    (error: unknown) => error instanceof DomainError && error.code === "reporting_job_not_found"
+  );
+  const serverError = Object.assign(new Error("backend error"), { response: { status: 500, data: {} } });
+  await assert.rejects(() => listJobReports(failing(serverError), { jobId: "job-1" }), (error: unknown) => error === serverError);
+  // Review of BL-288: a 403 / 400 whose reason says the job is not found / not ours is a gone job too.
+  const gone = (error: unknown) => error instanceof DomainError && error.code === "reporting_job_not_found";
+  for (const [status, reason] of [[403, "forbidden"], [400, "notFound"], [403, "notFound"]] as const) {
+    await assert.rejects(() => listJobReports(failing({ response: { status, data: { error: { errors: [{ reason }] } } } }), { jobId: "j" }), gone, `${status} ${reason}`);
+  }
+  // A missing scope, a disabled API or a bad argument is NOT a gone job: passed through, so it is recorded instead of looping on jobs.create.
+  for (const [status, reason] of [[403, "insufficientPermissions"], [403, "accessNotConfigured"], [400, "invalidArgument"]] as const) {
+    const error = Object.assign(new Error(reason), { response: { status, data: { error: { errors: [{ reason }] } } } });
+    await assert.rejects(() => listJobReports(failing(error), { jobId: "j" }), (thrown: unknown) => thrown === error, `${status} ${reason}`);
+  }
+});
+
+// Review of BL-288: every Reporting request carries a timeout, so the server's unattended sync never hangs on one stuck call.
+test("every Reporting request is sent with a timeout (jobs, reports, download)", async () => {
+  const options: unknown[] = [];
+  const page = async (_params: unknown, opts: unknown) => {
+    options.push(opts);
+    return { data: {} };
+  };
+  const client = {
+    api: { jobs: { list: page, create: async (_p: unknown, opts: unknown) => (options.push(opts), { data: { id: "j", reportTypeId: "t" } }), reports: { list: page } } },
+    auth: {
+      request: async (opts: { timeout?: number }) => {
+        options.push({ timeout: opts.timeout });
+        return { data: "a,b\n" };
+      },
+    },
+  } as unknown as ReportingClient;
+  await ensureReportingJob(client, { reportTypeId: "t", name: "n" });
+  await listJobReports(client, { jobId: "j" });
+  await downloadReportCsv(client, "https://youtubereporting.googleapis.com/v1/media/x");
+  assert.equal(options.length, 4);
+  for (const opts of options) assert.ok(typeof (opts as { timeout?: unknown }).timeout === "number" && (opts as { timeout: number }).timeout > 0);
+});
+
 // The bearer token must only ever go to Google's own Reporting host: the URL comes from an API response.
 test("assertTrustedReportDownloadUrl accepts only https on youtubereporting.googleapis.com", () => {
   assertTrustedReportDownloadUrl("https://youtubereporting.googleapis.com/v1/media/CHANNEL/x?alt=media");

@@ -4,7 +4,12 @@
 
 import type { UiMessage, UiTextKey } from "@/lib/ui-text";
 
-export type StartupStepKey = "channel" | "analytics" | "research" | "reach";
+/**
+ * BL-288: the steps the first screen waits for. Reach reports left this list -- they are the server's once-a-day job now, listed in
+ * `BACKGROUND_TASKS` instead. Moving another step to the server later (e.g. the daily Analytics collection, a separate decision of the
+ * owner) is the same move: take its key out of here and its start request out of the layout, and add a line to `BACKGROUND_TASKS`.
+ */
+export type StartupStepKey = "channel" | "analytics" | "research";
 export type StepState = "waiting" | "running" | "done" | "skipped" | "failed";
 export type StepStatus = { state: StepState; detail: UiMessage | null };
 export type StartupProgress = Record<StartupStepKey, StepStatus>;
@@ -13,8 +18,10 @@ export const STARTUP_STEPS: ReadonlyArray<{ key: StartupStepKey; labelKey: UiTex
   { key: "channel", labelKey: "startup.step.channel" },
   { key: "analytics", labelKey: "startup.step.analytics" },
   { key: "research", labelKey: "startup.step.research" },
-  { key: "reach", labelKey: "startup.step.reach" },
 ];
+
+/** BL-288: work the server does on its own schedule; the loading window names it so nobody waits for it. Never blocks. */
+export const BACKGROUND_TASKS: ReadonlyArray<{ key: string; labelKey: UiTextKey }> = [{ key: "reach", labelKey: "startup.background.reach" }];
 
 const text = (value: string | null | undefined): UiMessage | null => (value ? { text: value } : null);
 
@@ -22,7 +29,6 @@ export const INITIAL_STARTUP: StartupProgress = {
   channel: { state: "running", detail: null },
   analytics: { state: "waiting", detail: null },
   research: { state: "waiting", detail: null },
-  reach: { state: "waiting", detail: null },
 };
 
 /** The overlay stays while a step is still waiting or running. */
@@ -36,7 +42,7 @@ export function startupInProgress(progress: StartupProgress): boolean {
  */
 export function channelUnavailable(progress: StartupProgress, detail: UiMessage = { key: "startup.detail.reconnectNeeded" }, state: "failed" | "skipped" = "failed"): StartupProgress {
   const skip = (s: StepStatus): StepStatus => (s.state === "waiting" ? { state: "skipped", detail: { key: "startup.detail.needsChannel" } } : s);
-  return { channel: { state, detail }, analytics: skip(progress.analytics), research: skip(progress.research), reach: skip(progress.reach) };
+  return { channel: { state, detail }, analytics: skip(progress.analytics), research: skip(progress.research) };
 }
 
 /** `POST /api/analytics/auto-collect-all` → its step (the active channel is collected before the response; the rest continue in the background). */
@@ -62,13 +68,6 @@ export function researchOutcome(ok: boolean, body: unknown): StepStatus {
   if (!ok) return { state: "failed", detail: null };
   const b = (body ?? {}) as { skipped?: boolean; reason?: string };
   if (b.skipped) return { state: "skipped", detail: text(b.reason) };
-  return { state: "done", detail: null };
-}
-
-/** `POST /api/reach/sync-all` → its step. */
-export function reachOutcome(ok: boolean, body?: unknown): StepStatus {
-  if (!ok) return { state: "failed", detail: null };
-  if ((body as { importPending?: boolean } | null)?.importPending) return { state: "skipped", detail: { key: "startup.detail.reachImportPending" } };
   return { state: "done", detail: null };
 }
 

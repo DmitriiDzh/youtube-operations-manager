@@ -70,4 +70,5 @@ export type {
   SyncReachReportsResult,
   SyncReachReportsSkipped,
 } from "./contracts";
-export type { SyncAllReachChannelOutcome } from "./services";
+export type { ScheduledReachChannelOutcome } from "./services";
+export { REACH_DAILY_HOUR_UTC, REACH_FIRST_TICK_MS, REACH_RETRY_HOUR_UTC, msUntilNextReachTick } from "./schedule";
