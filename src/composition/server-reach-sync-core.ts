@@ -24,7 +24,7 @@ export function createServerReachSyncCore() {
     reportingReadsEnabled: () => getReportingReadsEnabled(),
     isAnyDue: () => reach.isAnyScheduledSyncDue(),
     importPeers: importPeersFirst,
-    sync: () => reach.syncScheduledReachReports(),
+    sync: (signal) => reach.syncScheduledReachReports({ signal }),
     publishLocal: () => getAnalyticsDataSync().publishLocal(),
     trackPass: (work, abandoned) => track(work, abandoned),
   });

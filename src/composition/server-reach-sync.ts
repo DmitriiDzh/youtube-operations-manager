@@ -24,7 +24,8 @@ export type ServerReachTickDeps = {
   reportingReadsEnabled(): Promise<boolean>;
   isAnyDue(): Promise<boolean>;
   importPeers?(): Promise<{ imported: number; pending: boolean }>;
-  sync(): Promise<{ channels: ScheduledReachChannelOutcome[] }>;
+  /** `signal` fires when the pass is given up at its deadline: the sync frees its channels then (`syncScheduledReachReports`). */
+  sync(signal: AbortSignal): Promise<{ channels: ScheduledReachChannelOutcome[] }>;
   publishLocal?(): Promise<unknown>;
   /** Runs the sync as a registered operation; absent = run directly. `abandoned` fires at the deadline: the operation must end then. */
   trackPass?<T>(work: () => Promise<T>, abandoned: AbortSignal): Promise<T>;
@@ -44,7 +45,7 @@ export function createServerReachTick(deps: ServerReachTickDeps) {
       if (!(await deps.isAnyDue().catch(() => true))) return { skipped: "nothing_due" };
       if (deps.importPeers && (await deps.importPeers()).pending) return { skipped: "import_pending" };
       const abandon = new AbortController();
-      const work = deps.trackPass ? deps.trackPass(() => deps.sync(), abandon.signal) : deps.sync();
+      const work = deps.trackPass ? deps.trackPass(() => deps.sync(abandon.signal), abandon.signal) : deps.sync(abandon.signal);
       let timer: ReturnType<typeof setTimeout> | undefined;
       const expired = new Promise<"expired">((resolve) => {
         timer = setTimeout(() => resolve("expired"), deps.passDeadlineMs ?? REACH_PASS_DEADLINE_MS);

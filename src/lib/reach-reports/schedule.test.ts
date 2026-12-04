@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { latestDailySlot, msUntilNextReachTick, nextReachRun, reachRunDue } from "./schedule";
+import { REACH_DEVICE_OFFSET_MAX_MS, deviceSlotOffsetMs, insideDeviceDelay, latestDailySlot, msUntilNextReachTick, nextReachRun, reachRunDue } from "./schedule";
 
 // BL-288 (owner TG 5391/5394), expected values written by hand from the requirement: the server syncs every channel once a day at
 // 06:00 UTC; one retry at 18:00 UTC only when the morning run brought no new report day; a server that was down or asleep at the
@@ -53,13 +53,41 @@ test("the next run: now when due, 18:00 while the morning brought no new day, el
   assert.equal(nextReachRun(at("2026-10-03T03:00:00Z"), state("2026-10-02T18:00:10Z")).toISOString(), "2026-10-03T06:00:00.000Z");
 });
 
-test("the tick timer: 30 s after the next 06:00 / 18:00 slot, never more than an hour away", () => {
-  const minutes = (ms: number) => ms / 60_000;
-  assert.equal(minutes(msUntilNextReachTick(at("2026-10-03T05:30:00Z"))), 30.5);
-  assert.equal(minutes(msUntilNextReachTick(at("2026-10-03T05:00:00Z"))), 60, "capped at an hour");
-  assert.equal(msUntilNextReachTick(at("2026-10-03T06:00:10Z")), 20_000, "inside the slot's grace: this slot's tick");
-  assert.equal(msUntilNextReachTick(at("2026-10-03T17:59:00Z")), 90_000);
-  assert.equal(minutes(msUntilNextReachTick(at("2026-10-03T18:00:31Z"))), 60);
-  assert.equal(minutes(msUntilNextReachTick(at("2026-10-03T23:30:00Z"))), 60);
-  assert.equal(msUntilNextReachTick(at("2026-10-04T05:59:45Z")), 45_000);
+// Review of BL-288: the timer never waits more than 5 minutes (macOS timers do not count sleep, so a wake catches up within 5
+// minutes), and each computer delays a slot's tick by its own offset (under 15 minutes) so two computers do not download at once.
+test("the tick timer: 30 s after the next 06:00 / 18:00 slot plus the computer's offset, never more than 5 minutes away", () => {
+  const seconds = (ms: number) => ms / 1_000;
+  assert.equal(seconds(msUntilNextReachTick(at("2026-10-03T05:58:00Z"))), 150);
+  assert.equal(seconds(msUntilNextReachTick(at("2026-10-03T05:00:00Z"))), 300, "capped at 5 minutes");
+  assert.equal(seconds(msUntilNextReachTick(at("2026-10-03T06:00:10Z"))), 20, "inside the slot's grace: this slot's tick");
+  assert.equal(seconds(msUntilNextReachTick(at("2026-10-03T17:59:00Z"))), 90);
+  assert.equal(seconds(msUntilNextReachTick(at("2026-10-03T18:00:31Z"))), 300);
+  assert.equal(seconds(msUntilNextReachTick(at("2026-10-04T05:59:45Z"))), 45);
+  // With a 7-minute offset the slot's tick is at 06:07:30.
+  const seven = 7 * 60_000;
+  assert.equal(seconds(msUntilNextReachTick(at("2026-10-03T06:05:00Z"), seven)), 150);
+  assert.equal(seconds(msUntilNextReachTick(at("2026-10-03T06:07:20Z"), seven)), 10);
+  assert.equal(seconds(msUntilNextReachTick(at("2026-10-03T06:07:31Z"), seven)), 300);
+});
+
+test("each computer's slot offset is stable for its id, under 15 minutes, and differs between ids", () => {
+  const ids = ["mac-studio", "macbook", "windows-pc", "d6f0c1e2-1111-4a2b-9c3d-000000000001", ""];
+  for (const id of ids) {
+    const offset = deviceSlotOffsetMs(id);
+    assert.equal(offset, deviceSlotOffsetMs(id), "stable");
+    assert.ok(offset >= 0 && offset < REACH_DEVICE_OFFSET_MAX_MS, `${id}: ${offset}`);
+    assert.equal(offset % 1_000, 0, "whole seconds");
+  }
+  assert.ok(new Set(ids.map(deviceSlotOffsetMs)).size > 1);
+  assert.equal(REACH_DEVICE_OFFSET_MAX_MS, 15 * 60_000);
+});
+
+test("a computer's ticks inside its delay after a slot are held back; a zero offset never holds", () => {
+  const seven = 7 * 60_000;
+  assert.equal(insideDeviceDelay(at("2026-10-03T06:00:30Z"), seven), true);
+  assert.equal(insideDeviceDelay(at("2026-10-03T06:06:59Z"), seven), true);
+  assert.equal(insideDeviceDelay(at("2026-10-03T06:07:00Z"), seven), false);
+  assert.equal(insideDeviceDelay(at("2026-10-03T18:03:00Z"), seven), true, "after the retry slot too");
+  assert.equal(insideDeviceDelay(at("2026-10-03T12:00:00Z"), seven), false);
+  assert.equal(insideDeviceDelay(at("2026-10-03T06:00:00Z"), 0), false);
 });

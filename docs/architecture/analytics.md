@@ -679,9 +679,14 @@ Decision record: `docs/decisions/0014-youtube-reporting-api-gateway-child.md`.
     (`reach-reports/schedule.ts`): the last attempt is older than the latest 06:00 UTC slot (this also catches up a missed slot), or
     it is past 18:00 UTC and the morning run brought no new report day (one retry). Draft channels are skipped before anything is
     recorded; every other channel uses its own `connected_user_id` with no session, through the same `assertActiveChannel`.
-    `syncFilesOfType` reuses the stored job id (a 404 is `reporting_job_not_found` -> `ensureReportingJob` and a full listing), lists
-    with `createdAfter` = the ledger's newest `createTime` after a clean attempt (a full listing while a failed file is still to be
-    retried, after `failed`, and after a peer's `partial` row with no file list), and runs a channel's three types side by side.
+    `syncFilesOfType` reuses the stored job id (a 404, or a 400 / 403 with a `notFound` / `forbidden` reason, is
+    `reporting_job_not_found` -> one `ensureReportingJob` and a full listing), lists with `createdAfter` = the ledger's newest
+    `createTime` minus 3 days after a clean attempt (the seen ids skip the overlap; a full listing while a failed file is still to be
+    retried, after `failed`, and after a `partial` row with no file list, i.e. written before BL-288 -- the peer import takes only `ok`
+    rows), and runs a channel's three types side by side. Every Reporting request has a timeout (2 min; a download 10 min). A sync by
+    hand, the `onlyIfDue` call and the scheduled run share one per-channel claim (a token map: a run given up at the 1 h deadline frees
+    its channels at once and can never release a newer run's claim). The tick comes 30 s after each slot plus the computer's own offset
+    (under 15 min, from its device id), at least every 5 min (macOS timers skip sleep), and holds back inside that offset.
     A file that fails to **parse** carries `attempts` / `createTime` / `parseVersion` in the attempt's `failures_json`; from 3
     (`MAX_FILE_PARSE_ATTEMPTS`) the automatic sync stops downloading it (`givenUp`) until a sync by hand or a newer
     `REPORT_PARSE_VERSION`; download errors do not count; a stopped attempt keeps the previous counts. `channel_basic_a3`'s

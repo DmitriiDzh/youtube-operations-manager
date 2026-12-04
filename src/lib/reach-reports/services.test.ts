@@ -47,6 +47,8 @@ function createFixture(opts: {
   newestSeenCreateTime?: string | null;
   newestReportDays?: { before: string | null; overall: string | null };
   listReportsErrorForJob?: Record<string, Error>;
+  /** BL-288 review: listReports waits for this before answering (a hung or slow Reporting call). */
+  listReportsGate?: Promise<void>;
 } = {}) {
   const calls = {
     resolve: 0,
@@ -83,6 +85,7 @@ function createFixture(opts: {
         calls.listReports += 1;
         calls.listReportsArgs.push({ jobId, ...(createdAfter ? { createdAfter } : {}) });
         if (opts.listReportsErrorForJob?.[jobId]) throw opts.listReportsErrorForJob[jobId];
+        if (opts.listReportsGate) await opts.listReportsGate;
         return opts.reports ?? [];
       },
       async downloadAndParse({ downloadUrl }) {
@@ -731,7 +734,8 @@ test("BL-288: the stored job is reused (no jobs.list) and, after a clean sync, o
   });
   await services.syncReachReports(SYNC);
   assert.equal(calls.ensureJob, 0);
-  assert.deepEqual(calls.listReportsArgs, [{ jobId: "job-1", createdAfter: "2026-10-02T09:15:00Z" }]);
+  // Review of BL-288: listed from 3 days behind the newest seen file, so a file made listable late is still found.
+  assert.deepEqual(calls.listReportsArgs, [{ jobId: "job-1", createdAfter: "2026-09-29T09:15:00.000Z" }]);
   // `lastCheckedAt` is still bumped (the status and the other computer read it).
   assert.equal(calls.upsertJob.length, 1);
 });
@@ -779,7 +783,7 @@ test("BL-288: a stored job that Google no longer has falls back to jobs.list / c
   const result = await services.syncReachReports(SYNC);
   assert.equal(result.skipped, false);
   assert.equal(calls.ensureJob, 1);
-  assert.deepEqual(calls.listReportsArgs, [{ jobId: "job-gone", createdAfter: "2026-10-02T09:15:00Z" }, { jobId: "job-1" }]);
+  assert.deepEqual(calls.listReportsArgs, [{ jobId: "job-gone", createdAfter: "2026-09-29T09:15:00.000Z" }, { jobId: "job-1" }]);
   assert.equal((calls.upsertJob[0] as { jobId: string }).jobId, "job-1");
 });
 
@@ -884,4 +888,72 @@ test("getReachStatus: the next update follows the server schedule (06:00 UTC, th
   assert.equal(newDay.nextAutoCheckAt, "2026-10-04T06:00:00.000Z");
   const unserved = await createFixture({ storedAttempt: attemptAt("2026-10-02T06:01:00Z"), now: new Date("2026-10-03T10:00:00Z") }).services.getReachStatus(SYNC);
   assert.equal(unserved.nextAutoCheckAt, "2026-10-03T10:00:00.000Z");
+});
+
+// Review of BL-288: the cursor keeps a 3-day margin; a file inside it that is already in the ledger is not downloaded again, a file
+// inside it that is not (made listable late) is imported.
+test("BL-288: inside the createdAfter margin a seen file is skipped and a late-listed one is imported", async () => {
+  const { services, calls } = createFixture({
+    storedJob: { jobId: "job-1", jobCreatedAt: null },
+    storedAttempt: attemptAt("2026-10-02T06:01:00Z", "ok"),
+    newestSeenCreateTime: "2026-10-02T09:15:00Z",
+    seen: ["seen-1"],
+    reports: [reportFile("seen-1", "2026-10-02T09:15:00Z", "2026-10-01"), reportFile("late-1", "2026-10-01T08:00:00Z", "2026-09-30")],
+    files: { "late-1": csvFor("UC_X", ["2026-09-30,{c},vidA,5,0.1"]) },
+  });
+  const result = await services.syncReachReports(SYNC);
+  assert.deepEqual(calls.listReportsArgs, [{ jobId: "job-1", createdAfter: "2026-09-29T09:15:00.000Z" }]);
+  assert.equal(calls.downloaded.length, 1);
+  assert.match(calls.downloaded[0], /late-1$/);
+  assert.equal(result.skipped === false && result.filesImported, 1);
+});
+
+// Review of BL-288: a sync by hand and the server's scheduled run share one claim per channel, so they never download the same files
+// side by side.
+test("BL-288: a sync by hand while the scheduled run holds the channel is skipped as in progress, and the other way round", async () => {
+  let open: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => (open = resolve));
+  const { services } = createFixture({
+    connections: [{ channelId: "UC_X", connectedUserId: "u1" }],
+    activeChannelByUser: { u1: "UC_X" },
+    now: new Date("2026-10-03T06:01:00Z"),
+    listReportsGate: gate,
+  });
+  const scheduled = services.syncScheduledReachReports();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(await services.syncReachReports(SYNC), { skipped: true, reason: "in_progress" });
+  open();
+  assert.equal((await scheduled).channels[0].outcome, "synced");
+
+  let openManual: () => void = () => undefined;
+  const manualGate = new Promise<void>((resolve) => (openManual = resolve));
+  const second = createFixture({
+    connections: [{ channelId: "UC_X", connectedUserId: "u1" }],
+    activeChannelByUser: { u1: "UC_X" },
+    now: new Date("2026-10-03T06:01:00Z"),
+    listReportsGate: manualGate,
+  });
+  const manual = second.services.syncReachReports(SYNC);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual((await second.services.syncScheduledReachReports()).channels, [{ channelId: "UC_X", outcome: "skipped", reason: "in_progress" }]);
+  openManual();
+  assert.equal((await manual).skipped, false);
+});
+
+// Review of BL-288: a scheduled run given up at the server's deadline frees its channels at once; a hung call no longer locks the
+// channel out of every later run until a restart.
+test("BL-288: an abandoned scheduled run frees its channel, so the next run syncs it", async () => {
+  const hung = createFixture({
+    connections: [{ channelId: "UC_X", connectedUserId: "u1" }],
+    activeChannelByUser: { u1: "UC_X" },
+    now: new Date("2026-10-03T06:01:00Z"),
+    listReportsGate: new Promise<void>(() => undefined),
+  });
+  const abandon = new AbortController();
+  void hung.services.syncScheduledReachReports({ signal: abandon.signal });
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(await hung.services.syncReachReports(SYNC), { skipped: true, reason: "in_progress" }, "held while running");
+  abandon.abort();
+  const next = createFixture({ connections: [{ channelId: "UC_X", connectedUserId: "u1" }], activeChannelByUser: { u1: "UC_X" }, now: new Date("2026-10-03T06:01:00Z") });
+  assert.equal((await next.services.syncScheduledReachReports()).channels[0].outcome, "synced");
 });

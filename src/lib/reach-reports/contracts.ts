@@ -129,8 +129,10 @@ export const MAX_FILE_PARSE_ATTEMPTS = 3;
  * refused before (2 = negative likes / dislikes / comments), so files given up under an older version are tried again.
  */
 export const REPORT_PARSE_VERSION = 2;
-/** BL-288: a given-up file older than this (by its `createTime`) is no longer carried; Google keeps report files for far less. */
-export const GIVEN_UP_FILE_MAX_AGE_DAYS = 120;
+/** BL-288: a given-up file older than this (by its `createTime`) is no longer carried; Google keeps regular report files 60 days. */
+export const GIVEN_UP_FILE_MAX_AGE_DAYS = 60;
+/** BL-288: `createdAfter` lists from this far behind the newest seen file, so a file made listable late is not skipped for good. */
+export const CREATED_AFTER_MARGIN_DAYS = 3;
 
 export type SyncReachReportsResult = {
   skipped: false;

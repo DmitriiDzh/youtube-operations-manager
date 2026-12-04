@@ -104,12 +104,13 @@ export function ReachStatusBlock({ status }: { status: ReachStatusData }) {
           </>
         )}
 
-        <dt className="text-zinc-500">{t("reach.status.nextCheck")}</dt>
-        <dd>
-          {status.nextAutoCheckAt
-            ? t("reach.status.nextCheckAt", { date: fmt(status.nextAutoCheckAt) })
-            : t("reach.status.nextCheckOnOpen")}
-        </dd>
+        {/* BL-288: always set by the server's schedule; an older server's null shows no line. */}
+        {status.nextAutoCheckAt && (
+          <>
+            <dt className="text-zinc-500">{t("reach.status.nextCheck")}</dt>
+            <dd>{t("reach.status.nextCheckAt", { date: fmt(status.nextAutoCheckAt) })}</dd>
+          </>
+        )}
 
         <dt className="text-zinc-500">{t("reach.status.importedFiles")}</dt>
         <dd>{status.importedFiles}</dd>

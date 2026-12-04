@@ -12,8 +12,14 @@
 
 export const REACH_DAILY_HOUR_UTC = 6;
 export const REACH_RETRY_HOUR_UTC = 18;
-/** The server ticks at each slot and at least this often, so a Mac that slept through a slot catches up within the hour. */
-export const REACH_TICK_MAX_GAP_MS = 60 * 60_000;
+/**
+ * The server ticks at each slot and at least this often. macOS timers do not count the time asleep, so after a wake the next tick
+ * comes at most this long later (review of BL-288: an hour was too long for the catch-up); a tick with nothing due reads only a few
+ * local rows.
+ */
+export const REACH_TICK_MAX_GAP_MS = 5 * 60_000;
+/** The largest per-computer delay of a slot's tick (`deviceSlotOffsetMs`); well before 07:00 UTC. */
+export const REACH_DEVICE_OFFSET_MAX_MS = 15 * 60_000;
 /** The first tick after the server starts: past the BL-196 startup window, so the first page load is never slowed. */
 export const REACH_FIRST_TICK_MS = 5 * 60_000;
 /** A tick is armed this long after a slot's exact time, so a timer firing a hair early still lands inside the slot. */
@@ -67,10 +73,39 @@ export function nextReachRun(now: Date, state: ReachTypeScheduleState): Date {
   return new Date(daily.getTime() + DAY_MS);
 }
 
-/** Milliseconds until the next tick: just after the next slot (06:00 or 18:00 UTC), and never more than `REACH_TICK_MAX_GAP_MS`. */
-export function msUntilNextReachTick(now: Date): number {
+/**
+ * BL-288 review: a computer's own delay of each slot's tick, 0 up to (not including) `REACH_DEVICE_OFFSET_MAX_MS`, stable for its
+ * device id (FNV-1a), so two computers do not both download at 06:00:30 -- the later one first imports the earlier one's Reach rows
+ * and check times (BL-151) and finds Reach already served. Only the tick moves; the due rule keeps the 06:00 / 18:00 slots.
+ */
+export function deviceSlotOffsetMs(deviceId: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < deviceId.length; i += 1) {
+    hash ^= deviceId.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return (hash % (REACH_DEVICE_OFFSET_MAX_MS / 1_000)) * 1_000;
+}
+
+/**
+ * Milliseconds until the next tick: just after the next slot (06:00 or 18:00 UTC) plus this computer's `offsetMs`, and never more
+ * than `REACH_TICK_MAX_GAP_MS`.
+ */
+export function msUntilNextReachTick(now: Date, offsetMs = 0): number {
   const daily = latestDailySlot(now);
-  const slots = [daily.getTime(), retrySlotOf(daily).getTime(), daily.getTime() + DAY_MS];
-  const next = slots.find((slot) => slot + SLOT_GRACE_MS > now.getTime()) as number;
-  return Math.min(next + SLOT_GRACE_MS - now.getTime(), REACH_TICK_MAX_GAP_MS);
+  const slots = [daily.getTime(), retrySlotOf(daily).getTime(), daily.getTime() + DAY_MS].map((slot) => slot + offsetMs + SLOT_GRACE_MS);
+  const next = slots.find((tick) => tick > now.getTime()) as number;
+  return Math.min(next - now.getTime(), REACH_TICK_MAX_GAP_MS);
+}
+
+/**
+ * BL-288 review: whether `now` is still inside this computer's delay after the latest slot (06:00 or 18:00 UTC). The server skips such
+ * a tick (the 5-minute timer can fire right after a slot), so the computer with the larger offset runs after the other one's rows
+ * have had time to arrive.
+ */
+export function insideDeviceDelay(now: Date, offsetMs: number): boolean {
+  const daily = latestDailySlot(now);
+  const retry = retrySlotOf(daily);
+  const latestSlot = now.getTime() >= retry.getTime() ? retry : daily;
+  return now.getTime() - latestSlot.getTime() < offsetMs;
 }

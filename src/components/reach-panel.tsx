@@ -32,7 +32,7 @@ type ReachData = {
 };
 
 type SyncOutcome =
-  | { skipped: true }
+  | { skipped: true; reason?: string }
   | { skipped: false; jobCreated: boolean; filesImported: number; failures: Array<{ reportId: string; error: string }> };
 
 /**
@@ -182,7 +182,7 @@ export function ReachPanel({ channelId, periodDays, view }: { channelId: string;
           return { res, body: (await res.json()) as SyncOutcome & { message?: string } };
         },
         failureOf: ({ res, body }) => (res.ok ? null : (errorText(t, body, t("reach.syncFailed"), { showErrorField: false }))),
-        summarize: ({ body }) => (body.skipped ? t("reach.nothingNew") : t("reach.filesImported", { count: body.filesImported })),
+        summarize: ({ body }) => (body.skipped ? (body.reason === "in_progress" ? t("reach.syncInProgress") : t("reach.nothingNew")) : t("reach.filesImported", { count: body.filesImported })),
       });
       if (!res.ok) {
         setError(errorText(t, body, t("reach.syncFailed"), { showErrorField: false }));
