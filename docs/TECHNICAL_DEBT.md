@@ -2659,3 +2659,35 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
 - **Gate(s):** none for YouTube writes (a draft never writes; bind writes nothing to YouTube). **Re-evaluate:** at each
   stage's review; when a new channel-scoped table, family or review surface lands (it must be classified); before the
   first real bind.
+
+## RISK-167 — The Producer mints draft keys and the server writes them to disk — PROPOSED (plan only, BL-290), 2026-12-06
+
+- **Affected components (planned):** `src/lib/draft-channel-provisioning/`, `src/lib/agent-token-files/`, the Producer tools
+  `producer_draft_channel_create` / `producer_draft_channel_rotate_key` — BL-290, PRD-REQ-0220, ADR 0079 Amendment 1,
+  `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md`.
+- **What changes:** until now only a person in the owner's Web UI could create a draft, set its folder and issue its key
+  (DRAFT_CHANNEL_PLAN §3.2). The Producer (an agent role) will do all three, and the server will write the plaintext key to
+  `~/.config/yt-factory/tokens/<folder>.token`.
+- **Risk (not a real secrecy boundary):** "the key never appears in tool output" keeps the key out of agent transcripts and
+  logs. But the Producer runs as the same OS user and can read the file it asked for. So the Producer can in effect give
+  itself, or a worker it starts, a draft worker's powers on any draft it creates or rotates. Those powers are local
+  production plus paid jobs (Gemini, ElevenLabs, GPU) within the owner's existing switches, keys and limits. They never
+  include YouTube, a real channel or another draft.
+- **Risk (plaintext on disk):** the server now writes a plaintext key file. It is the same exposure as the files the
+  owner keeps today (RISK-07 family): mode 0600 in a 0700 folder, never over an unrelated file.
+- **Risk (records only the owner can remove):** an agent can create persistent draft records and key rows. Removing them
+  needs the owner's delete (BL-287 stage 6, not built yet).
+- **Bounded by (planned, plan §3):**
+  - draft-only key scope: sentinel user with no credentials, default-deny MCP gate, valid only while the draft is active
+    (AC-DC-23 / 24);
+  - the orchestrator refuses any non-draft id before key or folder work;
+  - Producer endpoint only (loopback, Mac-only under ADR 0067);
+  - the device mutation gate;
+  - at most 10 active Producer-created drafts;
+  - idempotency without a second key;
+  - the creator recorded on the synced draft record and shown in Settings, plus the Producer call log;
+  - the "ours" check before any file replace;
+  - fs errors reported by code only.
+- **Gate(s):** none for YouTube writes (no YouTube write is added). **Re-evaluate:** when a second agent role asks for the
+  same, when draft keys gain any YouTube-reaching tool, or if a Producer-created draft is seen spending outside what the
+  owner expected.
