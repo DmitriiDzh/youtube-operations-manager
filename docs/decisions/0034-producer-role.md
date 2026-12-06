@@ -164,8 +164,7 @@ every channel's reads without a worker per channel, and nothing else.
   `producer_draft_channel_rotate_key { draftId }`, the permission `DRAFT_CHANNEL_CREATE` and `draftChannelTools` in
   `producer_get_capabilities`. `producer_list_channels`' draft entries gain `createdBy` / `language`. Contract: `docs/interfaces.md`
   «Producer-created draft channels»; plan `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md`.
-- **This is the Producer's first act on registry records and agent keys** (earlier amendments gave it proposals, review submissions and the
-  upload queue). It may add a draft record (`createdBy: "producer"`), set that draft's folder on this computer (a direct
+- **What it may do.** It may add a draft record (`createdBy: "producer"`), set that draft's folder on this computer (a direct
   child of the YouTube root, never nested, never reserved) and mint the draft's key, which the server writes to
   `~/.config/yt-factory/tokens/<folder>.token` and never returns. It may rotate the key of an active draft. Both go through the
   Producer's one device mutation gate, one process lock, a limit of 10 active Producer-created drafts, and the call log
@@ -173,5 +172,5 @@ every channel's reads without a worker per channel, and nothing else.
 - **Not changed:** the Producer never binds, deletes, renames or opens a draft, never touches a real `UC…` channel's key or folder, and
   makes no YouTube read or write through these tools; the draft key's scope is ADR 0079's (draft-only, sentinel user, default-deny). The
   owner package review stays forced on for a Producer-created draft (AC-PD-04, AC-DC-54). The owner sees the creator in Settings →
-  Каналы → «Черновые каналы» («Создан Продюсером · <computer> · <date>») and the Producer-issued key as «выпущен Продюсером». Channel
+  Каналы → «Черновые каналы» («Создан Продюсером · <computer> · <date>») and the Producer-issued key as «выдан Продюсером». Channel
   agents, draft workers and the Factory Operator get neither tool. The residual is RISK-167: the Producer can read the file it asked for.

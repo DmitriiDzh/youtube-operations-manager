@@ -113,7 +113,7 @@ export const settingsCards: Record<keyof typeof en, string> = {
   "settingsCards.token.revokeFailed": "Не удалось отозвать токен",
   "settingsCards.token.copyFailed": "Не удалось скопировать — выделите токен и скопируйте его вручную.",
   "settingsCards.token.activeSince": "активен с {date}",
-  "settingsCards.token.activeSinceByProducer": "активен с {date} · выпущен Продюсером",
+  "settingsCards.token.activeSinceByProducer": "активен с {date} · выдан Продюсером",
   "settingsCards.token.noneIssued": "не выдан",
   "settingsCards.token.issuing": "Выдача…",
   "settingsCards.token.issue": "Выдать токен",

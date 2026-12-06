@@ -2686,7 +2686,7 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
   - at most 10 active Producer-created drafts;
   - idempotency without a second key;
   - the creator recorded on the synced draft record and shown in Settings → Каналы → «Черновые каналы» («Создан Продюсером ·
-    <computer> · <date>»), the Producer-issued key shown as «выпущен Продюсером» (key label `Producer`), plus the Producer call log
+    <computer> · <date>»), the Producer-issued key shown as «выдан Продюсером» (key label `Producer`), plus the Producer call log
     (`target` = draft id, no key);
   - the owner package review forced on for every draft, whoever created it (AC-PD-04 / AC-DC-54);
   - the "ours" check before any file replace;

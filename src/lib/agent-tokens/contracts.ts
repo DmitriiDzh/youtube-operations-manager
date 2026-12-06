@@ -22,7 +22,7 @@ export const AGENT_TOKEN_PREFIX = "ytom_ch_";
 
 /**
  * BL-290 (PRODUCER_DRAFT_CREATE_PLAN.md D8, ADR 0079 Amendment 1): the label of a draft key the Producer's path issued (create or
- * rotate). It says who issued that key row, not who created the draft. Settings' key field shows it as «выпущен Продюсером».
+ * rotate). It says who issued that key row, not who created the draft. Settings' key field shows it as «выдан Продюсером».
  */
 export const PRODUCER_DRAFT_KEY_LABEL = "Producer";
 

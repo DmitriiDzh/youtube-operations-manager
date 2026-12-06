@@ -50,6 +50,6 @@ test("D9 boundary: a well-formed tag the runtime has no name for is shown as the
 test("the key field marks only the key the Producer's path issued (label «Producer»); the owner's key or another label is not marked", () => {
   assert.equal(isProducerIssuedKey("Producer"), true);
   for (const label of [null, undefined, "", "producer", "Owner", "Producer "]) assert.equal(isProducerIssuedKey(label), false, JSON.stringify(label));
-  assert.equal(translate("ru", "settingsCards.token.activeSinceByProducer", { date: DATE }), "активен с 06.12.2026, 10:15 · выпущен Продюсером");
+  assert.equal(translate("ru", "settingsCards.token.activeSinceByProducer", { date: DATE }), "активен с 06.12.2026, 10:15 · выдан Продюсером");
   assert.equal(translate("en", "settingsCards.token.activeSinceByProducer", { date: DATE }), "active since 06.12.2026, 10:15 · issued by the Producer");
 });

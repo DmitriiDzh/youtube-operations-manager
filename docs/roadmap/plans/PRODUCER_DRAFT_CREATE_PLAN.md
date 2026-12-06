@@ -244,7 +244,7 @@ Settings → Каналы → «Черновые каналы» reads the docume
 through `draft-channels.list` and shows «создан Продюсером · <host> · <date>», with UI text keys in English and Russian
 (`AGENTS.md` §H). Built in stage 3 as «Создан Продюсером · <host> · <date>» (without a known host «Создан Продюсером · <date>»),
 followed by «· язык: японский (ja)» when the Producer gave a language (question 2's default: remembered and shown). The key row the
-Producer's path issues (create or rotate) carries the label `Producer`, and the key field shows it as «активен с <date> · выпущен
+Producer's path issues (create or rotate) carries the label `Producer`, and the key field shows it as «активен с <date> · выдан
 Продюсером»; the label belongs to the key row, so an owner's rotation drops it. There is **no schema change**: the projection table does not need these fields. An older-build peer
 keeps them in the document and ignores them (its projection checks only the required fields). In addition, the Producer
 call log row gets `target = draftId` and `details = { workspace, tokenPath, created, tokenState }`; it never holds the key.
