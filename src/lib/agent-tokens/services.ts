@@ -223,6 +223,17 @@ export function createAgentTokenServices(deps: ServiceDependencies) {
       return { revoked: await deps.store.revokeForChannel(parsed.channelId) };
     },
 
+    /**
+     * BL-290 (PRODUCER_DRAFT_CREATE_PLAN.md D3): which channel a token hash belongs to and whether that token is still active, or null
+     * for an unknown hash -- the token file writer's "is this file ours" check. Takes a hash, never a token, and answers no token,
+     * hash or user.
+     */
+    async findChannelOfHash(tokenHash: string): Promise<{ channelId: string; active: boolean } | null> {
+      if (!/^[0-9a-f]{64}$/.test(tokenHash)) return null;
+      const row = await deps.store.findByHash(tokenHash);
+      return row ? { channelId: row.channelId, active: row.revokedAt === null } : null;
+    },
+
     /** Operator-only listing -- metadata only, never the token or its hash. */
     async listActiveTokens(): Promise<AgentTokenSummary[]> {
       return (await deps.store.listActive()).map(toSummary);

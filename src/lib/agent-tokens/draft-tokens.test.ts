@@ -141,3 +141,14 @@ test("AC-DC-09: a draft token issued on one computer imports on another while th
   const inactive = setup({ activeDrafts: new Set() });
   await assertCode(inactive.services.importToken({ channelId: DRAFT, token: issued.token }), "DRAFT_CHANNEL_NOT_FOUND");
 });
+
+test("BL-290 D3: findChannelOfHash names the channel of a hash and whether its token is active -- never a token, hash or user", async () => {
+  const { services } = setup();
+  const first = await services.issueToken({ channelId: DRAFT });
+  const second = await services.issueToken({ channelId: DRAFT }); // revokes the first
+  assert.deepEqual(await services.findChannelOfHash(hashAgentToken(second.token)), { channelId: DRAFT, active: true });
+  assert.deepEqual(await services.findChannelOfHash(hashAgentToken(first.token)), { channelId: DRAFT, active: false });
+  assert.equal(await services.findChannelOfHash(hashAgentToken("ytom_ch_unknown.x")), null);
+  assert.equal(await services.findChannelOfHash(second.token), null, "a token instead of a hash finds nothing");
+  assert.equal(await services.findChannelOfHash("ABC"), null);
+});

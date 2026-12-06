@@ -106,12 +106,10 @@ export async function isDirectory(absolutePath: string): Promise<boolean> {
 
 /**
  * The workspace root (REVIEW_NOTIFY_PLAN.md §8): the one parent folder of every channel workspace set on this computer; null when
- * none is set or they have different parents (the owner then sets the Inbox folder himself).
+ * none is set or they have different parents (the owner then sets the Inbox folder himself). BL-290: owned by `channel-workspaces`
+ * (its pure `root.ts`), re-exported here unchanged.
  */
-export function workspaceRootOf(channelWorkspaces: readonly string[]): string | null {
-  const parents = [...new Set(channelWorkspaces.filter((p) => path.isAbsolute(p)).map((p) => path.dirname(path.resolve(p))))];
-  return parents.length === 1 ? parents[0] : null;
-}
+export { workspaceRootOf } from "@/lib/channel-workspaces/root";
 
 export const producerFolderOf = (root: string) => path.join(root, PRODUCER_FOLDER_NAME);
 export const defaultInboxOf = (root: string) => path.join(root, PRODUCER_FOLDER_NAME, PRODUCER_INBOX_NAME);

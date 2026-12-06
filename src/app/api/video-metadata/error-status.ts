@@ -463,6 +463,18 @@ const DOMAIN_ERROR_STATUS = {
   // BL-271: MCP-only codes (the wait tools); never answered by an HTTP route, mapped for completeness.
   target_unavailable: 503,
   no_restart_request: 404,
+  // BL-290: MCP-only codes (the Producer's draft-create tools); never answered by an HTTP route, mapped for completeness.
+  DRAFT_WORKSPACE_PATH_INVALID: 400,
+  DRAFT_WORKSPACE_OUTSIDE_ROOT: 400,
+  DRAFT_WORKSPACE_ROOT_UNKNOWN: 409,
+  DRAFT_WORKSPACE_RESERVED: 400,
+  DRAFT_CHANNEL_TITLE_TAKEN: 409,
+  DRAFT_CHANNEL_LIMIT: 409,
+  DRAFT_TOKEN_DIR_UNSAFE: 409,
+  DRAFT_TOKEN_FILE_NAME_INVALID: 400,
+  DRAFT_TOKEN_FILE_CONFLICT: 409,
+  DRAFT_TOKEN_FILE_WRITE_FAILED: 500,
+  DRAFT_CREATE_INCOMPLETE: 409,
 } as const satisfies Partial<Record<DomainErrorCode, number>>;
 
 export function getVideoMetadataErrorStatus(code: DomainErrorCode) {

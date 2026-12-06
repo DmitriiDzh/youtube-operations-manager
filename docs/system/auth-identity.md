@@ -81,6 +81,23 @@
 - **Ещё нет:** редактор редакционного профиля черновика (маршрут `ai-localization/profile` — папка YouTube рядом с ИИ-переводом; до
   привязки его никто не читает), исследование и «оценка ниши» (5), удаление (6), привязка (7).
 
+### 2.9bz Продюсер создаёт черновые каналы (BL-290, ADR 0079 Amendment 1 Proposed, `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md`) — **этап 1 IMPLEMENTED на ветке `feature/bl-290-producer-draft-create`**
+
+- **Что (этап 1):** два модуля без поверхности для агентов. `src/lib/agent-token-files/` (лист): папка
+  `<home>/.config/yt-factory/tokens` (0700; не симлинк, своя), имя `<папка>.token` (не `.`, без управляющих символов, ≤ 200 байт,
+  не `producer` / `operator` / `hub`), проверка «наш файл» через внедрённый поиск хэша, создание без перезаписи (временный файл +
+  `link`), замена «нашего» (`rename`); ошибка — только код fs. `src/lib/draft-channel-provisioning/` (оркестратор на портах
+  `draft-channels`, `channel-workspaces`, `agent-tokens`, `agent-token-files`): проверка папки (прямо в корне YouTube — общем родителе
+  папок подключённых каналов, не симлинк, не `00 …` / `99 …` / `!…`, без вложения в папки любых каналов и активных черновиков),
+  поиск существующего черновика (по папке здесь, по имени папки Продюсера, отказ по названию), предел 10, запись → папка → ключ → файл,
+  смена ключа; один замок на процесс.
+- **Попутно:** запись реестра черновиков получила необязательные `createdBy` / `workspaceFolder` / `language` (`DraftChannel` их
+  отдаёт; проекция-таблица их не хранит, схема не менялась); `channel-workspaces.listStoredWorkspaces`, `agent-tokens.findChannelOfHash`;
+  `workspaceRootOf` перенесён в `channel-workspaces/root.ts` (review-notify его реэкспортирует); новые коды ошибок `DRAFT_WORKSPACE_*`,
+  `DRAFT_TOKEN_*`, `DRAFT_CHANNEL_TITLE_TAKEN`, `DRAFT_CHANNEL_LIMIT`, `DRAFT_CREATE_INCOMPLETE`.
+- **Ещё нет:** инструменты Продюсера и разрешение `DRAFT_CHANNEL_CREATE`, проводка в `producer-mcp-endpoint`, Producer API 1.43.0
+  (этап 2); подпись создателя в Настройках и документы ADR / WRITE_AUTHORIZATIONS (этап 3). Ключ пока никто не выпускает этим путём.
+
 ### 2.15 Configuration / local state — **IMPLEMENTED**
 
 - **Ответственность:** переменные окружения и локальные файлы состояния.

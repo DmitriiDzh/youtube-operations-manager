@@ -15,8 +15,24 @@ export type DraftChannel = {
   researchTopicId: string | null;
   state: "active" | "deleted" | "bound";
   boundChannelId: string | null;
+  /** BL-290 (PRODUCER_DRAFT_CREATE_PLAN.md D8): who created it; a record without the field was created by the owner. */
+  createdBy: DraftChannelCreator;
+  /** BL-290: the workspace folder's name the Producer created it for, or null (the owner's drafts). */
+  workspaceFolder: string | null;
+  /** BL-290 (D9): a BCP-47 tag, stored and shown only -- never sent to YouTube, never a default language at bind. */
+  language: string | null;
 };
 
-export type DraftChannelOrigin = { createdVia: CreatedVia };
+export type DraftChannelCreator = "owner" | "producer";
+
+/**
+ * How a draft is created. `createdBy`, `workspaceFolder` and `language` are set only by the Producer's path
+ * (`draft-channel-provisioning`, BL-290); the owner's Web route passes only `createdVia`, and its body schema stays `{ title }`.
+ */
+export type DraftChannelOrigin = { createdVia: CreatedVia; createdBy?: DraftChannelCreator; workspaceFolder?: string; language?: string };
+
+/** BL-290 (D9): a language tag -- BCP-47 shaped, at most 35 characters. */
+export const DRAFT_CHANNEL_LANGUAGE_PATTERN = /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/;
+export const DRAFT_CHANNEL_LANGUAGE_MAX = 35;
 
 export const DRAFT_CHANNEL_TITLE_MAX = 100;

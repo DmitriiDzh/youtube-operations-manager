@@ -45,10 +45,45 @@ test("negatives: renaming an unknown draft, a non-draft id, or with a bad title 
 test("AC-DC-01: a created draft carries the new id, the trimmed title, the time, who and where; it is listed as active", async () => {
   const { service, gateCalls } = fake([ID]);
   const created = await service.create({ title: "  Respawn  " }, { createdVia: "web_ui" });
-  const expected = { draftId: ID, title: "Respawn", createdAt: "2026-12-03T10:00:00.000Z", createdVia: "web_ui", createdOn: "mac", researchTopicId: null, state: "active", boundChannelId: null };
+  // BL-290 (PRODUCER_DRAFT_CREATE_PLAN.md D8) adds createdBy / workspaceFolder / language to every draft; an owner's draft is "owner".
+  const expected = { draftId: ID, title: "Respawn", createdAt: "2026-12-03T10:00:00.000Z", createdVia: "web_ui", createdOn: "mac", researchTopicId: null, state: "active", boundChannelId: null, createdBy: "owner", workspaceFolder: null, language: null };
   assert.deepEqual(created, expected);
   assert.deepEqual(await service.list(), [expected]);
   assert.equal(gateCalls(), 1);
+});
+
+test("BL-290 D8: an owner's record stores no new field; the Producer's origin stores createdBy, workspaceFolder and language", async () => {
+  const { service, drafts } = fake([ID, "ytmdraft-BBBBBBBBBBBBBBBBBBBBBB"]);
+  await service.create({ title: "Owner" }, { createdVia: "web_ui" });
+  assert.deepEqual(Object.keys(drafts[ID]).sort(), ["boundAt", "boundChannelId", "createdAt", "createdOn", "createdVia", "deletedAt", "id", "researchTopicId", "title", "titleUpdatedAt"]);
+  const producer = await service.create({ title: "WWE Japan" }, { createdVia: "mcp", createdBy: "producer", workspaceFolder: "06 WWE ja", language: "ja" });
+  assert.deepEqual([producer.createdBy, producer.workspaceFolder, producer.language], ["producer", "06 WWE ja", "ja"]);
+  assert.equal(drafts["ytmdraft-BBBBBBBBBBBBBBBBBBBBBB"].createdBy, "producer");
+  assert.equal(drafts["ytmdraft-BBBBBBBBBBBBBBBBBBBBBB"].workspaceFolder, "06 WWE ja");
+  assert.equal(drafts["ytmdraft-BBBBBBBBBBBBBBBBBBBBBB"].language, "ja");
+});
+
+test("BL-290 D8/D9: an origin with a bad language, a folder with a separator, an unknown creator or an extra field is refused, nothing stored", async () => {
+  const { service, drafts, gateCalls } = fake([ID]);
+  for (const origin of [
+    { createdVia: "mcp", language: "English" },
+    { createdVia: "mcp", language: "en_US" },
+    { createdVia: "mcp", workspaceFolder: "a/b" },
+    { createdVia: "mcp", createdBy: "operator" },
+    { createdVia: "mcp", extra: 1 },
+  ]) {
+    await assert.rejects(service.create({ title: "x" }, origin as never), (e: unknown) => isDomainError(e) && e.code === "validation_failed", JSON.stringify(origin));
+  }
+  assert.deepEqual(drafts, {});
+  assert.equal(gateCalls(), 0);
+});
+
+test("BL-290 D8: a record without createdBy (older ones) reads as the owner's; unknown values never read as the Producer's", async () => {
+  const { service, drafts } = fake([]);
+  const base = { title: "Old", createdAt: "2026-12-01T00:00:00.000Z", createdVia: "web_ui", createdOn: null, researchTopicId: null, titleUpdatedAt: null, deletedAt: null, boundChannelId: null, boundAt: null };
+  drafts[ID] = { id: ID, ...base };
+  drafts["ytmdraft-CCCCCCCCCCCCCCCCCCCCCC"] = { id: "ytmdraft-CCCCCCCCCCCCCCCCCCCCCC", ...base, createdBy: "someone" as never };
+  assert.deepEqual((await service.list()).map((d) => [d.createdBy, d.workspaceFolder, d.language]), [["owner", null, null], ["owner", null, null]]);
 });
 
 test("rename changes the title only; deleted and bound drafts are not listed and cannot be renamed", async () => {

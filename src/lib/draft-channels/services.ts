@@ -1,7 +1,7 @@
 import { DomainError, parseWithSchema } from "@/lib/shared-domain";
 import type { DraftChannelRecord, DraftChannelsSnapshot } from "@/lib/sync-gateway";
 import type { DraftChannel, DraftChannelOrigin } from "./contracts";
-import { createDraftChannelInputSchema, renameDraftChannelInputSchema } from "./schemas";
+import { createDraftChannelInputSchema, draftChannelOriginSchema, renameDraftChannelInputSchema } from "./schemas";
 
 /** The registry operations this module uses (the `draft_channels` sync family core). */
 export type DraftChannelsRegistryPort = {
@@ -31,6 +31,9 @@ export function toDraftChannel(record: DraftChannelRecord): DraftChannel {
     researchTopicId: record.researchTopicId ?? null,
     state,
     boundChannelId: record.boundChannelId ?? null,
+    createdBy: record.createdBy === "producer" ? "producer" : "owner",
+    workspaceFolder: typeof record.workspaceFolder === "string" ? record.workspaceFolder : null,
+    language: typeof record.language === "string" ? record.language : null,
   };
 }
 
@@ -57,6 +60,7 @@ export function createDraftChannelsService(deps: DraftChannelsDependencies) {
     /** A new draft with a fresh `ytmdraft-…` id. Nothing is written anywhere but the registry; nothing reaches YouTube. */
     async create(input: unknown, origin: DraftChannelOrigin): Promise<DraftChannel> {
       const { title } = parseWithSchema(createDraftChannelInputSchema, input, "draft channel");
+      const extra = parseWithSchema(draftChannelOriginSchema, origin, "draft channel origin");
       await deps.assertDeviceAvailable();
       const record: DraftChannelRecord = {
         id: deps.newId(),
@@ -69,6 +73,10 @@ export function createDraftChannelsService(deps: DraftChannelsDependencies) {
         deletedAt: null,
         boundChannelId: null,
         boundAt: null,
+        // BL-290 (D8): only present keys are stored (Automerge keeps no `undefined`); an owner-made record stays as it always was.
+        ...(extra.createdBy ? { createdBy: extra.createdBy } : {}),
+        ...(extra.workspaceFolder ? { workspaceFolder: extra.workspaceFolder } : {}),
+        ...(extra.language ? { language: extra.language } : {}),
       };
       await deps.registry.addDraft(record);
       return toDraftChannel(record);

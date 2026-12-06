@@ -184,3 +184,24 @@ stage 1 built).
   `isChannelAvailableHere` still throw. The projection (`sync-gateway/draft-channels.projectDraftChannels`) skips untrustworthy peer
   records; `isActiveRow` requires a well-formed id.
 - **`creative_assets` (schema 134)** rebuilt without its `channels(id)` FK (`rebuildCreativeAssetsWithoutChannelForeignKey`).
+
+## BL-290 — the Producer creates draft channels, stage 1 (ADR 0079 Amendment 1, Proposed)
+
+Plan: `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md` (D3–D7, D12, D13). Stage 1 adds two modules and no agent surface yet.
+
+- **`src/lib/agent-token-files/`** (leaf; knows no drafts, channels or database). `createAgentTokenFiles({ tokenDir, fs, getuid })`:
+  `pathFor(name)`, `ensureDir()` (creates 0700; refuses a symlink, a non-folder or another user's folder), `inspect(name, lookup)` →
+  `free` / `ours` (regular file ≤ 200 bytes whose trimmed SHA-256 the caller's lookup recognizes) / `conflict`, `writeNew` (temp file
+  `wx` 0600 + fsync, then `link` — EEXIST is a conflict, never an overwrite), `replaceOurs` (temp + `rename`). It throws only
+  `AgentTokenFileError { kind, errno }` with a fixed message; temp files are removed on every failure. `createAgentTokenFilesCore(home)`
+  reads `os.homedir()` only there.
+- **`src/lib/draft-channel-provisioning/`** (orchestrator over ports shaped like the real services: `draft-channels` list/get/create,
+  `channel-workspaces` validatePath/listWorkspaces/listStoredWorkspaces/setWorkspace, `agent-tokens`
+  issueToken/revokeToken/listActiveTokens/findChannelOfHash, `agent-token-files`, fs realpath/isSymlink, the device gate, a lock).
+  `create`: validation (D4) → find existing (D5) → nesting → token name and file state → limit (D12) → record → folder → key → file;
+  `rotateKey` (D7). Every create and rotate runs under one lock per process (`processProvisioningLock`, keyed on `globalThis`). Only a
+  well-formed draft id ever reaches `setWorkspace` / `issueToken`. Token-file errors map to `DRAFT_TOKEN_*`; nothing carries a key.
+- **Supporting changes.** `DraftChannelRecord` / `DraftChannel` gain optional `createdBy` / `workspaceFolder` / `language` (set from
+  `DraftChannelOrigin`, validated by `draftChannelOriginSchema`; the Web route's body schema is unchanged; the projection table keeps
+  its columns). `workspaceRootOf` moved to the pure `channel-workspaces/root.ts`; `review-notify/adapters/fs.ts` re-exports it.
+- **Wiring (stage 2):** the Producer tools, `DRAFT_CHANNEL_CREATE`, `producer-mcp-endpoint/session-deps.ts` and Producer API 1.43.0.

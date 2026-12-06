@@ -190,6 +190,18 @@ export type DomainErrorCode =
   | "CHANNEL_WORKSPACE_CHANNEL_NOT_CONNECTED"
   // BL-272 (review): the path is inside, equal to or around another connected channel's workspace folder on this device.
   | "CHANNEL_WORKSPACE_NESTED"
+  // BL-290 (PRODUCER_DRAFT_CREATE_PLAN.md §4, ADR 0079 Amendment 1): the Producer creates a draft channel and its key file.
+  | "DRAFT_WORKSPACE_PATH_INVALID"
+  | "DRAFT_WORKSPACE_OUTSIDE_ROOT"
+  | "DRAFT_WORKSPACE_ROOT_UNKNOWN"
+  | "DRAFT_WORKSPACE_RESERVED"
+  | "DRAFT_CHANNEL_TITLE_TAKEN"
+  | "DRAFT_CHANNEL_LIMIT"
+  | "DRAFT_TOKEN_DIR_UNSAFE"
+  | "DRAFT_TOKEN_FILE_NAME_INVALID"
+  | "DRAFT_TOKEN_FILE_CONFLICT"
+  | "DRAFT_TOKEN_FILE_WRITE_FAILED"
+  | "DRAFT_CREATE_INCOMPLETE"
   // Phase 14 (docs/roadmap/plans/PHASE_14_PLAN.md) -- remote media generation on RunPod/ComfyUI.
   // NOT_CONFIGURED: no credentials/settings on this device (the feature is simply off, AC-P14-01).
   // GATEWAY_DISABLED: the operator's "Media gateway" toggle is off. CREDENTIALS_INVALID: RunPod or
