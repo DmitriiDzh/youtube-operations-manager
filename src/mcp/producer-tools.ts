@@ -124,7 +124,12 @@
 // producer_publishing_plan_get / _list, producer_week_template_get / _propose and agent_list/get_generation_plan(s); every other tool
 // (producer_publishing_plan_move_slot included) answers CHANNEL_NOT_BOUND
 // before it runs; an unknown, deleted or bound draft id is CHANNEL_NOT_ACTIVE on those tools. Additive.
-export const PRODUCER_API_VERSION = "1.42.0";
+// 1.43.0 (BL-290, PRD-REQ-0220, ADR 0079 Amendment 1, PRODUCER_DRAFT_CREATE_PLAN.md §4): producer_draft_channel_create { workspace,
+// title, language? } -- a draft channel for an existing folder directly in the YouTube root, its folder set on this computer and its
+// draft key written by the server into ~/.config/yt-factory/tokens/<folder>.token (0600; the key is never in an answer); idempotent per
+// folder -- and producer_draft_channel_rotate_key { draftId }; permission DRAFT_CHANNEL_CREATE and draftChannelTools in
+// producer_get_capabilities; producer_list_channels' draft entries gain createdBy and language. Additive.
+export const PRODUCER_API_VERSION = "1.43.0";
 
 /** The channel agent's READ tools the Producer gets; each call names its channel and runs in that channel's agent scope. */
 export const PRODUCER_CHANNEL_TOOLS: Readonly<Record<string, { capability: string }>> = Object.freeze({
@@ -251,7 +256,21 @@ export const PRODUCER_ONLY_TOOLS = [
   "producer_vidiq_balance",
   // BL-281 stage 3 (ADR 0078 §6): a package's changes since the owner's last decision (a read; it decides and writes nothing).
   "producer_review_changes_check",
+  // BL-290 (ADR 0079 Amendment 1): create a draft channel for a folder and write its key file; rotate a draft's key (DRAFT_CHANNEL_CREATE).
+  "producer_draft_channel_create",
+  "producer_draft_channel_rotate_key",
 ] as const;
+
+/**
+ * BL-290 (PRODUCER_DRAFT_CREATE_PLAN.md D10, ADR 0079 Amendment 1; PRD-REQ-0220): the Producer's draft channel tools -- exactly these
+ * two, the test pins the list (permission DRAFT_CHANNEL_CREATE: they act at once, so they are not DRAFT proposals). Create makes a draft
+ * channel for an existing folder directly in the YouTube root, sets that folder on this computer and has the server write the draft's
+ * key into its token file; rotate issues a new key for an active draft and writes it the same way. Through
+ * `src/lib/draft-channel-provisioning/` only (`session-deps.ts` wires it). Neither binds, deletes, renames or opens a draft, touches a
+ * real channel's key or folder, or reaches YouTube; the key is never in an answer, an error or the call log. Channel agents and the
+ * factory get neither.
+ */
+export const PRODUCER_DRAFT_CHANNEL_CREATE_TOOLS = ["producer_draft_channel_create", "producer_draft_channel_rotate_key"] as const;
 
 /**
  * BL-278 stage 2 (VIDIQ_INTEGRATION_PLAN.md §5 "Producer tools", ADR 0077 decision 8): the Producer's vidIQ tools -- exactly these

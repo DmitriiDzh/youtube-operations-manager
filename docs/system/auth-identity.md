@@ -81,7 +81,7 @@
 - **Ещё нет:** редактор редакционного профиля черновика (маршрут `ai-localization/profile` — папка YouTube рядом с ИИ-переводом; до
   привязки его никто не читает), исследование и «оценка ниши» (5), удаление (6), привязка (7).
 
-### 2.9bz Продюсер создаёт черновые каналы (BL-290, ADR 0079 Amendment 1 Proposed, `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md`) — **этап 1 IMPLEMENTED на ветке `feature/bl-290-producer-draft-create`**
+### 2.9bz Продюсер создаёт черновые каналы (BL-290, ADR 0079 Amendment 1 Proposed, `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md`) — **этапы 1–2 IMPLEMENTED на ветке `feature/bl-290-producer-draft-create`**
 
 - **Что (этап 1):** два модуля без поверхности для агентов. `src/lib/agent-token-files/` (лист): папка
   `<home>/.config/yt-factory/tokens` (0700; не симлинк, своя), имя `<папка>.token` (не `.`, без управляющих символов, ≤ 200 байт,
@@ -95,8 +95,16 @@
   отдаёт; проекция-таблица их не хранит, схема не менялась); `channel-workspaces.listStoredWorkspaces`, `agent-tokens.findChannelOfHash`;
   `workspaceRootOf` перенесён в `channel-workspaces/root.ts` (review-notify его реэкспортирует); новые коды ошибок `DRAFT_WORKSPACE_*`,
   `DRAFT_TOKEN_*`, `DRAFT_CHANNEL_TITLE_TAKEN`, `DRAFT_CHANNEL_LIMIT`, `DRAFT_CREATE_INCOMPLETE`.
-- **Ещё нет:** инструменты Продюсера и разрешение `DRAFT_CHANNEL_CREATE`, проводка в `producer-mcp-endpoint`, Producer API 1.43.0
-  (этап 2); подпись создателя в Настройках и документы ADR / WRITE_AUTHORIZATIONS (этап 3). Ключ пока никто не выпускает этим путём.
+- **Этап 2 (Producer API 1.43.0):** инструменты `producer_draft_channel_create` / `producer_draft_channel_rotate_key` только на
+  эндпоинте Продюсера (`producer-only`; канальный и фабричный эндпоинты — «tool not found»; ни CLI, ни Web-маршрута), разрешение
+  `DRAFT_CHANNEL_CREATE` и `draftChannelTools` в `producer_get_capabilities`. Проводка: `producer-mcp-endpoint/draft-provisioning.ts`
+  (ядра `draft-channels`, `channel-workspaces`, `agent-tokens`; метка ключа `Producer`; `draftChannelHostLabel` — одно определение
+  хоста), загружается лениво из `session-deps.ts`; папку ключей передаёт маршрут (`draftChannelTokenFiles`), без неё оба инструмента
+  отвечают `target_unavailable`. Шлюз устройства — тот же `assertDeviceAvailableForMutation`. Строка журнала вызовов: `target` = id
+  черновика, `details` = `{ workspace, tokenPath, created?, tokenState }`, без ключа. `producer_list_channels`: у черновиков
+  `createdBy` / `language` из документа реестра (список черновиков — по-прежнему из таблицы). Неверно сформированный `draftId` больше
+  не повторяется в отказе. Контракт — `docs/interfaces.md` «Producer-created draft channels».
+- **Ещё нет:** подпись создателя в Настройках и документы ADR / WRITE_AUTHORIZATIONS / RISK-167 (этап 3).
 
 ### 2.15 Configuration / local state — **IMPLEMENTED**
 

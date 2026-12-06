@@ -104,9 +104,12 @@ export function createDraftChannelProvisioningService(deps: DraftChannelProvisio
     }
   }
 
-  /** D2/D11: only a well-formed draft id ever reaches a port that writes. */
+  /**
+   * D2/D11: only a well-formed draft id ever reaches a port that writes. A malformed id is not echoed in the refusal (stage 2, AC-PD-05):
+   * it is the caller's free text (up to 200 characters, room for a pasted key), and the refusal reaches the answer.
+   */
   function requireDraftId(draftId: string): void {
-    if (!isDraftChannelId(draftId)) fail("DRAFT_CHANNEL_NOT_FOUND", "no active draft channel with this id", { draftId });
+    if (!isDraftChannelId(draftId)) fail("DRAFT_CHANNEL_NOT_FOUND", "no active draft channel with this id");
   }
 
   /** Issues the draft's key and writes it (new file, or over an "ours" one). A failed write revokes the just-issued key (D6). */
@@ -177,7 +180,8 @@ export function createDraftChannelProvisioningService(deps: DraftChannelProvisio
     const activeIds = new Set(active.map((draft) => draft.draftId));
     for (const row of rows) {
       if (row.channelId === ownDraftId) continue;
-      if (looksLikeDraftChannelId(row.channelId) && !activeIds.has(row.channelId)) continue;      const other = await comparable(row.path);
+      if (looksLikeDraftChannelId(row.channelId) && !activeIds.has(row.channelId)) continue;
+      const other = await comparable(row.path);
       if (isPathInsideOrEqual(other, real) || isPathInsideOrEqual(real, other)) {
         fail("CHANNEL_WORKSPACE_NESTED", `workspace path rejected: it is inside, equal to, or contains the workspace folder of channel ${row.channelId}`, {
           otherChannelId: row.channelId,

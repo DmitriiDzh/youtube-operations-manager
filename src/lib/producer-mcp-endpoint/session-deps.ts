@@ -26,6 +26,7 @@ import { createPackageCaptionsCore, createPackageCategoryCore, createPackageLoca
 import { createVideoPlaylistMembershipCore } from "@/lib/video-playlist-membership";
 import { createClipReviewsProducerCore } from "@/lib/clip-reviews";
 import { createImageReviewsProducerCore } from "@/lib/image-reviews";
+import type { AgentTokenFiles } from "@/lib/agent-token-files";
 import type { ProducerMcpSession } from "./index";
 import type { PublishingPlansProducerSurface } from "@/lib/publishing-plans";
 
@@ -45,10 +46,42 @@ async function listChannels(): Promise<Array<{ channelId: string; title: string;
  * here. Only the tool's list: the portfolio, the milestones and live analytics keep walking the connected channels (a draft has no
  * YouTube data).
  */
-async function listChannelsAndDrafts(): Promise<Array<{ channelId: string; title: string; workspace: string | null }>> {
-  const [channels, drafts, draftWorkspaces] = await Promise.all([listChannels(), listActiveDraftChannels(), createChannelWorkspacesCore().listDraftWorkspaces()]);
+async function listChannelsAndDrafts(): Promise<Array<{ channelId: string; title: string; workspace: string | null; createdBy?: string | null; language?: string | null }>> {
+  const [channels, drafts, draftWorkspaces, records] = await Promise.all([
+    listChannels(),
+    listActiveDraftChannels(),
+    createChannelWorkspacesCore().listDraftWorkspaces(),
+    draftRecordsById(),
+  ]);
   const pathByDraft = new Map(draftWorkspaces.map((entry) => [entry.channelId, entry.path]));
-  return [...channels, ...drafts.map((draft) => ({ channelId: draft.draftId, title: draft.title, workspace: pathByDraft.get(draft.draftId) ?? null }))];
+  return [
+    ...channels,
+    ...drafts.map((draft) => {
+      const record = records === null ? undefined : records.get(draft.draftId);
+      return {
+        channelId: draft.draftId,
+        title: draft.title,
+        workspace: pathByDraft.get(draft.draftId) ?? null,
+        // BL-290 (1.43.0): who created it and its language, from the registry document (the table carries neither). A record the document
+        // does not have (not merged yet) is the owner's with no language; an unreadable document says null for who created it.
+        createdBy: records === null ? null : (record?.createdBy ?? "owner"),
+        language: record?.language ?? null,
+      };
+    }),
+  ];
+}
+
+/**
+ * BL-290: the draft records of the registry document by id, or null when the document cannot be read (the list then still answers, the
+ * drafts' `createdBy` null). The listed drafts stay the local table's active ones -- the same set the draft gate uses.
+ */
+async function draftRecordsById(): Promise<Map<string, { createdBy: string; language: string | null }> | null> {
+  try {
+    const { createDraftChannelsCore } = await import("@/lib/draft-channels");
+    return new Map((await createDraftChannelsCore().list()).map((draft) => [draft.draftId, { createdBy: draft.createdBy, language: draft.language }]));
+  } catch {
+    return null;
+  }
 }
 
 /** BL-278 stage 2: the vidIQ module's one core, imported on first use. */
@@ -73,6 +106,11 @@ export function createProducerSessionDeps(
     wait?: () => ProducerSession["wait"];
     /** BL-281 stage 3: the changes check (the route passes `@/composition/review-changes-production`'s check). */
     reviewChanges?: () => NonNullable<ProducerSession["reviewChanges"]>;
+    /**
+     * BL-290 (PRODUCER_DRAFT_CREATE_PLAN.md D3): the token files the draft channel tools write -- the route passes this server user's own
+     * folder (`createAgentTokenFilesCore`), a test a temporary one. Absent: the two draft channel tools answer target_unavailable.
+     */
+    draftChannelTokenFiles?: () => AgentTokenFiles;
   } = {}
 ): ProducerSession {
   const portfolio = createPortfolioOverviewServices({
@@ -155,6 +193,13 @@ export function createProducerSessionDeps(
     const { rawSqlClient } = await import("@/lib/db");
     const { assertDeviceAvailableForMutation } = await import("@/lib/device-mutation-gate");
     await assertDeviceAvailableForMutation(rawSqlClient);
+  };
+  // BL-290 (ADR 0079 Amendment 1, D13): the draft channel orchestrator, loaded when one of its two tools is called; its device gate is
+  // the Producer's one mutation gate above.
+  const draftTokenFiles = options.draftChannelTokenFiles;
+  const draftProvisioning = async () => {
+    const { createProductionDraftProvisioning } = await import("./draft-provisioning");
+    return createProductionDraftProvisioning({ tokenFiles: draftTokenFiles!(), assertDeviceAvailable: mutationGate });
   };
   const plansOf = (): PublishingPlansProducerSurface => {
     if (!options.publishingPlans) throw new Error("The weekly plan is not wired to this Producer session.");
@@ -302,5 +347,15 @@ export function createProducerSessionDeps(
       call: async (input) => ({ ...(await (await vidiqCore()).producerCall(input)) }),
       balance: async (input) => ({ ...(await (await vidiqCore()).producerBalance(input)) }),
     },
+    // BL-290 (PRODUCER_DRAFT_CREATE_PLAN.md §4, D10): create a draft channel for a folder and write its key file; rotate a draft's key --
+    // the only wiring of `draft-channel-provisioning` to any surface (no CLI command, no Web route).
+    ...(draftTokenFiles
+      ? {
+          draftChannels: {
+            create: async (input: unknown) => ({ ...(await (await draftProvisioning()).create(input)) }),
+            rotateKey: async (input: unknown) => ({ ...(await (await draftProvisioning()).rotateKey(input)) }),
+          },
+        }
+      : {}),
   };
 }

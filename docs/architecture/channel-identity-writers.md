@@ -185,7 +185,7 @@ stage 1 built).
   records; `isActiveRow` requires a well-formed id.
 - **`creative_assets` (schema 134)** rebuilt without its `channels(id)` FK (`rebuildCreativeAssetsWithoutChannelForeignKey`).
 
-## BL-290 — the Producer creates draft channels, stage 1 (ADR 0079 Amendment 1, Proposed)
+## BL-290 — the Producer creates draft channels, stages 1-2 (ADR 0079 Amendment 1, Proposed)
 
 Plan: `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md` (D3–D7, D12, D13). Stage 1 adds two modules and no agent surface yet.
 
@@ -204,4 +204,14 @@ Plan: `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md` (D3–D7, D12, D13). St
 - **Supporting changes.** `DraftChannelRecord` / `DraftChannel` gain optional `createdBy` / `workspaceFolder` / `language` (set from
   `DraftChannelOrigin`, validated by `draftChannelOriginSchema`; the Web route's body schema is unchanged; the projection table keeps
   its columns). `workspaceRootOf` moved to the pure `channel-workspaces/root.ts`; `review-notify/adapters/fs.ts` re-exports it.
-- **Wiring (stage 2):** the Producer tools, `DRAFT_CHANNEL_CREATE`, `producer-mcp-endpoint/session-deps.ts` and Producer API 1.43.0.
+- **Wiring (stage 2, Producer API 1.43.0).** `src/mcp/producer-tools.ts` `PRODUCER_DRAFT_CHANNEL_CREATE_TOOLS` (pinned; in
+  `PRODUCER_ONLY_TOOLS`, not in `PRODUCER_DRAFT_TOOLS`), classified `producer-only`; `src/mcp/server.ts` registers
+  `producer_draft_channel_create` / `producer_draft_channel_rotate_key` over `ProducerSession.draftChannels` (optional: absent →
+  `target_unavailable`), with strict plain-string inputs so the orchestrator's own codes surface, and an unexpected non-domain failure
+  answered with a fixed message. `producerRegistration`'s call-log row for them: `target` = a well-formed draft id from the answer or
+  refusal, `details` built by `describeDraftChannelCall` (valid JSON within 500 characters). `producer-mcp-endpoint/draft-provisioning.ts`
+  builds the orchestrator from the real cores (key label `Producer`, `draftChannelHostLabel` shared with `draft-channels`, the process
+  lock, the Producer's one device mutation gate); `session-deps.ts` loads it on first call and only when the route passes
+  `draftChannelTokenFiles` (`createAgentTokenFilesCore()`), so tests always inject a temporary HOME. `producer_list_channels` keeps the
+  table's active drafts and adds `createdBy` / `language` from the registry document (null `createdBy` if the document cannot be read).
+  `src/lib/producer-mcp-endpoint/draft-channel-tools.test.ts` drives both tools end to end through the real endpoint and wiring.

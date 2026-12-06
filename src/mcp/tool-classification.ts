@@ -223,4 +223,7 @@ export const MCP_TOOL_CLASSIFICATION: Readonly<Record<string, McpToolClass>> = O
   producer_vidiq_balance: "producer-only",
   // BL-281 stage 3 (ADR 0078 §6): a package's changes check for any of the Producer's channels -- a read on its endpoint.
   producer_review_changes_check: "producer-only",
+  // BL-290 (ADR 0079 Amendment 1): the Producer creates draft channels and rotates their keys (never on a channel or factory endpoint).
+  producer_draft_channel_create: "producer-only",
+  producer_draft_channel_rotate_key: "producer-only",
 });
