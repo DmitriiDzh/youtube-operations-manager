@@ -110,6 +110,9 @@ async function harness(options: { enabled?: boolean; withKey?: boolean; settings
     }),
   };
   const order: string[] = [];
+  /** BL-291 (review): file names whose write throws (a full or gone disk), and the catalog entries made. */
+  const faults = { failWrites: new Set<string>() };
+  const registered: Array<{ localPath: string; folder: string[] }> = [];
   const clock = { at: options.now ?? new Date(2026, 9, 29, 15, 0, 0) };
   let id = 0;
   const deps: ElevenlabsSpeechDeps = {
@@ -155,16 +158,30 @@ async function harness(options: { enabled?: boolean; withKey?: boolean; settings
     files: {
       async writeOutput(p, data) {
         order.push(`write ${path.basename(p)}`);
+        if (faults.failWrites.has(path.basename(p))) throw new Error("ENOSPC: no space left on device");
         await mkdir(path.dirname(p), { recursive: true });
         await (await import("node:fs/promises")).writeFile(p, data);
         return { bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") };
       },
       async writeManifest(p, manifest) {
         order.push(path.basename(p) === "manifest.json" ? "manifest" : `json ${path.basename(p)}`);
+        if (faults.failWrites.has(path.basename(p))) throw new Error("EACCES: permission denied");
+        await mkdir(path.dirname(p), { recursive: true });
         await (await import("node:fs/promises")).writeFile(p, JSON.stringify(manifest));
       },
+      async removeOutput(p) {
+        order.push(`remove ${path.basename(p)}`);
+        await rm(p, { force: true });
+      },
     },
-    assets: { register: async () => ({ assetId: "asset-1" }), findByLocalPath: async () => null },
+    assets: {
+      register: async (input) => {
+        // What the folder holds at the moment of registering (the catalog must never point at a take without its sidecar).
+        registered.push({ localPath: input.referenceValue, folder: (await readdir(path.dirname(input.referenceValue))).sort() });
+        return { assetId: "asset-1" };
+      },
+      findByLocalPath: async () => null,
+    },
     device: async () => ({ deviceId: "dev-1", hostname: "mac" }),
     isChannelConnected: async (channelId) => channelId !== "UC_GONE",
     isGatewayEnabled: async () => true,
@@ -185,7 +202,7 @@ async function harness(options: { enabled?: boolean; withKey?: boolean; settings
   calls.length = 0;
   subscriptionCalls.length = 0; // the key save's own read is set-up, not part of a test
   await services.updateSettings({ enabled: options.enabled ?? true, ...(options.settings ?? {}) });
-  return { root, fromYtm, store, calls, subscriptionCalls, account, behaviour, order, clock, services, worker, runTick: async () => Promise.all(await worker.tick()), keyFileText: () => keyFileText, cleanup: () => rm(root, { recursive: true, force: true }) };
+  return { root, fromYtm, store, calls, subscriptionCalls, account, behaviour, order, faults, registered, clock, services, worker, runTick: async () => Promise.all(await worker.tick()), keyFileText: () => keyFileText, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 
 async function expectCode(promise: Promise<unknown>, code: string): Promise<Record<string, unknown>> {
@@ -783,12 +800,14 @@ test("BL-253 review 1/2: an automatic-length sfx in the default mp3 is counted f
 
 // BL-291 (FO-REQ-0067, ADR 0057 Amendment 3): `timestamps: true` on a take -- the take comes from `/with-timestamps` and its timing is
 // saved next to it as `<take file name>.alignment.json` = { format: "elevenlabs-alignment/1", take, take_sha256, voice_id, model_id,
-// alignment, normalized_alignment } (ElevenLabs' snake_case arrays), written after the take and before the manifest; the job names
-// it. Same characters and money. Without the flag: the old endpoint, no sidecar, the same params / outputs / files as before.
+// alignment, normalized_alignment } (ElevenLabs' snake_case arrays). Order (review finding, owner rule "no take without its sidecar"):
+// the sidecar first (its take_sha256 is the bytes about to be saved), then the take, then the catalog entry, then the manifest; a take
+// that cannot be written takes its sidecar away. The job names it. Same characters and money. Without the flag: the old endpoint, no
+// sidecar, the same params / outputs / files / order as before.
 
 const sha256Of = (data: Buffer) => createHash("sha256").update(data).digest("hex");
 
-test("BL-291 AC-1: timestamps -- /with-timestamps with the same request; take, then take-1.mp3.alignment.json, then the manifest; the sidecar as specified, its sha the saved take's", async () => {
+test("BL-291 AC-1: timestamps -- /with-timestamps with the same request; take-1.mp3.alignment.json, then the take, then the catalog, then the manifest; the sidecar as specified, its sha the saved take's", async () => {
   const h = await harness();
   try {
     const { job } = (await h.services.createJob(take({ timestamps: true }), "factory")) as { job: { jobId: string; params: Record<string, unknown> } };
@@ -796,7 +815,8 @@ test("BL-291 AC-1: timestamps -- /with-timestamps with the same request; take, t
     await h.runTick();
     assert.deepEqual(h.calls.map((c) => c.method), ["textToSpeechWithTimestamps"]);
     assert.deepEqual(h.calls[0].request, { voiceId: "el_voice_sumire", text: "a".repeat(100), modelId: "eleven_v4", outputFormat: "mp3_44100_128" });
-    assert.deepEqual(h.order, ["write take-1.mp3", "json take-1.mp3.alignment.json", "manifest"]);
+    assert.deepEqual(h.order, ["json take-1.mp3.alignment.json", "write take-1.mp3", "manifest"]);
+    assert.deepEqual(h.registered.map((r) => r.folder), [["take-1.mp3", "take-1.mp3.alignment.json"]], "registered only once both files exist");
     const dir = path.join(h.fromYtm, "elevenlabs", job.jobId);
     assert.deepEqual((await readdir(dir)).sort(), ["manifest.json", "take-1.mp3", "take-1.mp3.alignment.json"]);
     const takeBytes = await readFile(path.join(dir, "take-1.mp3"));
@@ -837,6 +857,7 @@ test("BL-291 AC-2: without the flag (or false) -- the old endpoint, no sidecar, 
       const dir = path.join(h.fromYtm, "elevenlabs", job.jobId);
       assert.deepEqual((await readdir(dir)).sort(), ["manifest.json", "take-1.mp3"]);
       assert.deepEqual(h.order, ["write take-1.mp3", "manifest"]);
+      assert.deepEqual(h.registered.map((r) => r.folder), [["take-1.mp3"]], "the catalog entry after the take, as before");
       const output = JSON.parse(row.outputsJson!)[0];
       assert.equal("alignmentPath" in output || "alignmentLocalPath" in output, false);
       const manifest = JSON.parse(await readFile(path.join(dir, "manifest.json"), "utf8"));
@@ -891,6 +912,57 @@ test("BL-291 AC-5: a requestId used for a take without timing is not replayed fo
     await expectCode(h.services.createJob(take({ requestId: "r-1", timestamps: true }), "factory"), "elevenlabs_request_exists");
     const replay = (await h.services.createJob(take({ requestId: "r-1", timestamps: false }), "factory")) as { replayed?: boolean };
     assert.equal(replay.replayed, true, "false asks nothing new");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("BL-291 AC-6: the sidecar cannot be written (disk full / no permission) -- no take on disk, no catalog entry, no manifest; failed elevenlabs_output_failed, charged", async () => {
+  const h = await harness();
+  try {
+    h.faults.failWrites.add("take-1.mp3.alignment.json");
+    const { job } = (await h.services.createJob(take({ timestamps: true }), "factory")) as { job: { jobId: string } };
+    await h.runTick();
+    assert.deepEqual(h.order, ["json take-1.mp3.alignment.json"], "the take is never written");
+    assert.deepEqual(await readdir(path.join(h.fromYtm, "elevenlabs", job.jobId)).catch(() => []), []);
+    assert.deepEqual(h.registered, []);
+    const row = h.store.jobs.get(job.jobId)!;
+    assert.deepEqual([row.status, row.errorCode, row.costBasis, row.costUsd, row.chargedChars], ["failed", "elevenlabs_output_failed", "list_price", 0.0096, 120], "generated, so charged");
+    assert.equal(row.outputsJson, null, "the job names no file");
+    assert.match(row.error ?? "", /take-1\.mp3\.alignment\.json/);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("BL-291 AC-7: the take cannot be written after its sidecar -- the sidecar is taken away; nothing on disk, no catalog entry; failed elevenlabs_output_failed", async () => {
+  const h = await harness();
+  try {
+    h.faults.failWrites.add("take-1.mp3");
+    const { job } = (await h.services.createJob(take({ timestamps: true }), "factory")) as { job: { jobId: string } };
+    await h.runTick();
+    assert.deepEqual(h.order, ["json take-1.mp3.alignment.json", "write take-1.mp3", "remove take-1.mp3.alignment.json"]);
+    assert.deepEqual(await readdir(path.join(h.fromYtm, "elevenlabs", job.jobId)).catch(() => []), [], "no sidecar left behind");
+    assert.deepEqual(h.registered, []);
+    const row = h.store.jobs.get(job.jobId)!;
+    assert.deepEqual([row.status, row.errorCode, row.costBasis, row.chargedChars], ["failed", "elevenlabs_output_failed", "list_price", 120]);
+    assert.equal(row.outputsJson, null);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("BL-291 AC-8: without timing a take that cannot be written fails as before -- nothing removed, no catalog entry", async () => {
+  const h = await harness();
+  try {
+    h.faults.failWrites.add("take-1.mp3");
+    const { job } = (await h.services.createJob(take(), "factory")) as { job: { jobId: string } };
+    await h.runTick();
+    assert.deepEqual(h.order, ["write take-1.mp3"]);
+    assert.deepEqual(h.registered, []);
+    const row = h.store.jobs.get(job.jobId)!;
+    assert.deepEqual([row.status, row.errorCode, row.costBasis, row.chargedChars], ["failed", "elevenlabs_output_failed", "list_price", 120]);
+    assert.match(row.error ?? "", /^The speech was generated \(and charged\) but could not be written: ENOSPC/);
   } finally {
     await h.cleanup();
   }

@@ -70,7 +70,12 @@ export type ElevenlabsSpeechDeps = {
   /** The ElevenLabs key's slot in this computer's shared secret store (hint: its last 4 characters). */
   secret: DeviceSecretSlot;
   workspace: { resolveOutputRoot(channelId: string): Promise<string> };
-  files: { writeOutput(filePath: string, data: Buffer): Promise<{ bytes: number; sha256: string }>; writeManifest(filePath: string, manifest: unknown): Promise<void> };
+  files: {
+    writeOutput(filePath: string, data: Buffer): Promise<{ bytes: number; sha256: string }>;
+    writeManifest(filePath: string, manifest: unknown): Promise<void>;
+    /** BL-291 (review): takes a timing sidecar away again when its take could not be written (a missing file is no error). */
+    removeOutput(filePath: string): Promise<void>;
+  };
   assets: {
     register(input: { channelId: string; assetType: "generated_audio"; referenceKind: "local_path"; referenceValue: string; title: string; provenance: Record<string, unknown> }): Promise<{ assetId: string }>;
     findByLocalPath(channelId: string, localPath: string): Promise<{ assetId: string } | null>;

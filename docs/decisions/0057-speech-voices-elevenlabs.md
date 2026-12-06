@@ -110,7 +110,10 @@ An ElevenLabs take may be asked with `timestamps: true` (`factory_speech_create_
 is then fetched from `POST /v1/text-to-speech/{voice_id}/with-timestamps` (same text, model, output format) through the same media
 gateway child and toggle, at the same characters and limits, and its per-character timing is saved next to the take as
 `<take file name>.alignment.json` (format `elevenlabs-alignment/1`: take, `take_sha256` of the saved file, `voice_id`, `model_id`,
-`alignment`, `normalized_alignment` or null), written atomically after the take and before the manifest; the job names it
-(`alignmentPath`). An answer that cannot be used whole is refused before anything is saved and counted as possibly charged (never
+`alignment`, `normalized_alignment` or null), written atomically. Order: the sidecar first (`take_sha256` is computed from the
+exact bytes about to be saved, the WAV for pcm, so it equals the saved file's), then the take, then the asset-catalog entry, then the
+manifest last; a sidecar that cannot be written fails the job (`elevenlabs_output_failed`, charged) before the take is written, and a
+take that cannot be written after its sidecar removes the sidecar again, so no take is ever on disk or in the catalog without its
+sidecar. The job names it (`alignmentPath`). An answer that cannot be used whole is refused before anything is saved and counted as possibly charged (never
 retried). Without the flag nothing changes. No voice cloning, no new provider. Unverified until the first paid call: the field names
 and whether this endpoint sends `character-cost`.

@@ -1499,8 +1499,10 @@ A second agent role, separate from the channel agents. Technical contract only (
       field `timestamps`) }` → `{ provider, job }` | dry run `{ provider, dryRun, estimateUsd, allowed, refusal, spend |
       chars + usage }`. Output `From YTM/<provider>/<jobId>/take-1.<wav|mp3>` + `manifest.json` (written last, kind `speech`).
       With `timestamps: true` the take is fetched from ElevenLabs' `POST /v1/text-to-speech/{voice_id}/with-timestamps` (same text,
-      model, output format, characters and limits; UNVERIFIED until the first paid call) and, after the take and before the manifest,
-      `take-1.<mp3|wav>.alignment.json` is written atomically next to it: `{ "format": "elevenlabs-alignment/1", "take": "take-1.mp3",
+      model, output format, characters and limits; UNVERIFIED until the first paid call) and
+      `take-1.<mp3|wav>.alignment.json` is written atomically next to it, BEFORE the take (order: sidecar, take, asset-catalog entry,
+      manifest last; a sidecar write failure fails the job `elevenlabs_output_failed` with no take saved, a take write failure removes the
+      sidecar, so a take never exists without its sidecar): `{ "format": "elevenlabs-alignment/1", "take": "take-1.mp3",
       "take_sha256": <sha-256 of the saved take>, "voice_id": <ElevenLabs voice id>, "model_id", "alignment": { "characters": [],
       "character_start_times_seconds": [], "character_end_times_seconds": [] }, "normalized_alignment": <same shape> | null }` (seconds from
       the take's start; never the key). The job's `params` gain `timestamps: true`, its output and the manifest's output `alignmentPath`

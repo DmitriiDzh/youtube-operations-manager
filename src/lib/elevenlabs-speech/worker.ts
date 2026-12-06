@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
 import type { StoredElevenlabsSpeechJob } from "@/lib/db";
 import { ELEVENLABS_SPEECH_TIMEOUT_MS } from "@/lib/media-gateway";
@@ -141,44 +142,36 @@ export function createElevenlabsWorker(deps: ElevenlabsSpeechDeps) {
     const stem = job.kind === "sfx" ? "sfx-1" : job.kind === "music" ? "music-1" : "take-1";
     const name = `${stem}.${file.extension}`;
     const localPath = path.join(dir, name);
-    let output: ElevenlabsJobOutput;
-    try {
-      const written = await deps.files.writeOutput(localPath, file.data);
-      let assetId: string | null = null;
-      let note: string | null = null;
-      try {
-        assetId =
-          (await deps.assets.findByLocalPath(job.channelId, localPath))?.assetId ??
-          (
-            await deps.assets.register({
-              channelId: job.channelId,
-              assetType: "generated_audio",
-              referenceKind: "local_path",
-              referenceValue: localPath,
-              title: `${job.model} ${job.kind === "speech" ? "speech" : job.kind} ${job.jobId}`,
-              provenance:
-                job.kind === "speech"
-                  ? { source: "elevenlabs_speech", jobId: job.jobId, model: job.model, voice: params.voice, outputFormat: params.outputFormat, text: job.text.slice(0, 2000), sha256: written.sha256, bytes: written.bytes }
-                  : { source: `elevenlabs_${job.kind}`, jobId: job.jobId, model: job.model, params, prompt: job.text.slice(0, 2000), sha256: written.sha256, bytes: written.bytes },
-            })
-          ).assetId;
-      } catch (error) {
-        note = `not registered in the asset catalog: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300);
-      }
-      output = {
-        path: `${ELEVENLABS_OUTPUT_SUBDIR}/${job.jobId}/${name}`,
-        localPath,
-        kind: "audio",
-        mimeType: file.mimeType,
-        bytes: written.bytes,
-        sha256: written.sha256,
-        // An mp3's rate is the format's (ElevenLabs encodes at it); a WAV's is read from its header.
-        sampleRateHz: file.sampleRateHz ?? rateOfFormat(params.outputFormat),
-        durationSeconds: file.durationSeconds,
-        assetId,
-        note,
+    // BL-291 (review): with timing, the sidecar first (its `take_sha256` is the answer's bytes as they will be saved: the WAV for pcm),
+    // then the take, and only then the catalog entry -- never a take on disk or in the catalog without its sidecar. A take that cannot
+    // be written takes its sidecar away again. Without timing: the take, the catalog entry, the manifest, as before.
+    let sidecarLocal: string | null = null;
+    let sidecarName: string | null = null;
+    if (timing) {
+      sidecarName = `${name}${ELEVENLABS_ALIGNMENT_SUFFIX}`;
+      sidecarLocal = path.join(dir, sidecarName);
+      const arrays = (a: NonNullable<typeof timing.normalizedAlignment>) => ({ characters: a.characters, character_start_times_seconds: a.characterStartTimesSeconds, character_end_times_seconds: a.characterEndTimesSeconds });
+      const sidecar: ElevenlabsAlignmentSidecar = {
+        format: ELEVENLABS_ALIGNMENT_FORMAT,
+        take: name,
+        take_sha256: createHash("sha256").update(file.data).digest("hex"),
+        voice_id: params.voice.providerVoiceId,
+        model_id: job.model,
+        alignment: arrays(timing.alignment),
+        normalized_alignment: timing.normalizedAlignment ? arrays(timing.normalizedAlignment) : null,
       };
+      try {
+        await deps.files.writeManifest(sidecarLocal, sidecar);
+      } catch (error) {
+        await deps.store.updateJob(job.jobId, "submitting", { status: "failed", errorCode: "elevenlabs_output_failed", error: `The speech was generated (and charged) but ${sidecarName} could not be written, so the take was not saved: ${error instanceof Error ? error.message : String(error)}`.slice(0, 2000), costUsd, costBasis, chargedChars, finishedAt: now(), updatedAt: now() });
+        return;
+      }
+    }
+    let written: { bytes: number; sha256: string };
+    try {
+      written = await deps.files.writeOutput(localPath, file.data);
     } catch (error) {
+      if (sidecarLocal) await deps.files.removeOutput(sidecarLocal).catch(() => undefined);
       await deps.store.updateJob(job.jobId, "submitting", {
         status: "failed",
         errorCode: "elevenlabs_output_failed",
@@ -191,28 +184,41 @@ export function createElevenlabsWorker(deps: ElevenlabsSpeechDeps) {
       });
       return;
     }
-    if (timing) {
-      // BL-291: the timing sidecar after the take (its sha is the saved file's) and before the manifest, written atomically.
-      const sidecarName = `${name}${ELEVENLABS_ALIGNMENT_SUFFIX}`;
-      const sidecarLocal = path.join(dir, sidecarName);
-      const arrays = (a: NonNullable<typeof timing.normalizedAlignment>) => ({ characters: a.characters, character_start_times_seconds: a.characterStartTimesSeconds, character_end_times_seconds: a.characterEndTimesSeconds });
-      const sidecar: ElevenlabsAlignmentSidecar = {
-        format: ELEVENLABS_ALIGNMENT_FORMAT,
-        take: name,
-        take_sha256: output.sha256,
-        voice_id: params.voice.providerVoiceId,
-        model_id: job.model,
-        alignment: arrays(timing.alignment),
-        normalized_alignment: timing.normalizedAlignment ? arrays(timing.normalizedAlignment) : null,
-      };
-      try {
-        await deps.files.writeManifest(sidecarLocal, sidecar);
-      } catch (error) {
-        await deps.store.updateJob(job.jobId, "submitting", { status: "failed", errorCode: "elevenlabs_output_failed", error: `The take was written but ${sidecarName} was not: ${error instanceof Error ? error.message : String(error)}`.slice(0, 2000), outputsJson: JSON.stringify([output]), costUsd, costBasis, chargedChars, finishedAt: now(), updatedAt: now() });
-        return;
-      }
-      output = { ...output, alignmentPath: `${ELEVENLABS_OUTPUT_SUBDIR}/${job.jobId}/${sidecarName}`, alignmentLocalPath: sidecarLocal };
+    let assetId: string | null = null;
+    let note: string | null = null;
+    try {
+      assetId =
+        (await deps.assets.findByLocalPath(job.channelId, localPath))?.assetId ??
+        (
+          await deps.assets.register({
+            channelId: job.channelId,
+            assetType: "generated_audio",
+            referenceKind: "local_path",
+            referenceValue: localPath,
+            title: `${job.model} ${job.kind === "speech" ? "speech" : job.kind} ${job.jobId}`,
+            provenance:
+              job.kind === "speech"
+                ? { source: "elevenlabs_speech", jobId: job.jobId, model: job.model, voice: params.voice, outputFormat: params.outputFormat, text: job.text.slice(0, 2000), sha256: written.sha256, bytes: written.bytes }
+                : { source: `elevenlabs_${job.kind}`, jobId: job.jobId, model: job.model, params, prompt: job.text.slice(0, 2000), sha256: written.sha256, bytes: written.bytes },
+          })
+        ).assetId;
+    } catch (error) {
+      note = `not registered in the asset catalog: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300);
     }
+    let output: ElevenlabsJobOutput = {
+      path: `${ELEVENLABS_OUTPUT_SUBDIR}/${job.jobId}/${name}`,
+      localPath,
+      kind: "audio",
+      mimeType: file.mimeType,
+      bytes: written.bytes,
+      sha256: written.sha256,
+      // An mp3's rate is the format's (ElevenLabs encodes at it); a WAV's is read from its header.
+      sampleRateHz: file.sampleRateHz ?? rateOfFormat(params.outputFormat),
+      durationSeconds: file.durationSeconds,
+      assetId,
+      note,
+    };
+    if (sidecarLocal && sidecarName) output = { ...output, alignmentPath: `${ELEVENLABS_OUTPUT_SUBDIR}/${job.jobId}/${sidecarName}`, alignmentLocalPath: sidecarLocal };
     const finishedAt = now();
     const manifest: ElevenlabsJobManifest = {
       schema: "ytm.elevenlabs-job-manifest",
