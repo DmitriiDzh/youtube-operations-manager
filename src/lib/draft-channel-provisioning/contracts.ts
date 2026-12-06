@@ -1,6 +1,8 @@
+import type { AgentTokenFiles } from "@/lib/agent-token-files/contracts";
 import type { DraftChannel, DraftChannelOrigin } from "@/lib/draft-channels/contracts";
-import type { WorkspacePathValidationResult } from "@/lib/local-path-validation/services";
-import type { AgentTokenFiles } from "@/lib/agent-token-files/services";
+
+/** `local-path-validation`'s result shape (its barrel wires the app-data folder from the database, so it is not imported here). */
+export type WorkspacePathValidationResult = { ok: true } | { ok: false; reason: string };
 
 // BL-290 (PRODUCER_DRAFT_CREATE_PLAN.md D4-D7, D12, D13; ADR 0079 Amendment 1; RISK-167): the Producer creates a draft channel for an
 // existing folder, sets that folder on this computer and gets the draft's key written to its token file -- in one serialized,

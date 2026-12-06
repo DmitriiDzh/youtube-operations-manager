@@ -6,6 +6,7 @@ import {
   TOKEN_FILE_MAX_BYTES,
   TOKEN_FILE_NAME_MAX_BYTES,
   TOKEN_FILE_SUFFIX,
+  type AgentTokenFiles,
   type TokenFileFsOps,
   type TokenFileState,
 } from "./contracts";
@@ -47,7 +48,7 @@ export function tokenFileNameProblem(name: string): string | null {
   return null;
 }
 
-export function createAgentTokenFiles(deps: AgentTokenFilesDependencies) {
+export function createAgentTokenFiles(deps: AgentTokenFilesDependencies): AgentTokenFiles {
   const dir = deps.tokenDir;
 
   function checkName(name: string): string {
@@ -164,5 +165,3 @@ export function createAgentTokenFiles(deps: AgentTokenFilesDependencies) {
     },
   };
 }
-
-export type AgentTokenFiles = ReturnType<typeof createAgentTokenFiles>;

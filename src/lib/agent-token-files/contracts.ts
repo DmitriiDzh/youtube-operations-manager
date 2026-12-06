@@ -70,3 +70,13 @@ export type TokenFileFsOps = {
 
 /** What is at a token path now. `ours` carries what the caller's lookup answered for the file's hash. */
 export type TokenFileState<T> = { state: "free" } | { state: "ours"; match: T } | { state: "conflict" };
+
+/** The module's operations (`createAgentTokenFiles`); see `./services.ts` for each one's rules. */
+export type AgentTokenFiles = {
+  readonly dir: string;
+  pathFor(name: string): string;
+  ensureDir(): Promise<void>;
+  inspect<T>(name: string, lookup: (contentSha256: string) => Promise<T | null>): Promise<TokenFileState<T>>;
+  writeNew(name: string, key: string): Promise<string>;
+  replaceOurs(name: string, key: string): Promise<string>;
+};

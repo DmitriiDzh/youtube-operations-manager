@@ -18,6 +18,10 @@ const ALLOWED = new Map<string, string>([
     "lib/channel-workspaces/services.ts -> @/lib/local-path-validation/services",
     "type-only import of the validation result, same reason as above",
   ],
+  [
+    "lib/draft-channel-provisioning/services.ts -> @/lib/local-path-validation/services",
+    "BL-290: the pure isPathInsideOrEqual for the nesting rule; same reason as operations-instructions above (the barrel imports db.ts)",
+  ],
 ]);
 
 async function sourceFiles(dir: string): Promise<string[]> {
