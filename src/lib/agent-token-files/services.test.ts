@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -30,6 +30,7 @@ async function setup(fs: TokenFileFsOps = nodeTokenFileFsOps, getuid: () => numb
   return { home, dir, files: createAgentTokenFiles({ tokenDir: dir, fs, getuid }) };
 }
 
+const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 const kindOf = (kind: string) => (error: unknown) => isAgentTokenFileError(error) && error.kind === kind;
 
 /** No key, no path: an error's message and fields only carry the fixed kind and an fs code. */
@@ -96,7 +97,7 @@ test("inspect: free when nothing is there; ours only for a regular file whose tr
   assert.deepEqual(seen, []);
 
   await writeFile(path.join(dir, "06 WWE ja.token"), `  ${KEY}\n\n`);
-  assert.deepEqual(await files.inspect("06 WWE ja", lookup), { state: "ours", match: { draft: "mine" } });
+  assert.deepEqual(await files.inspect("06 WWE ja", lookup), { state: "ours", match: { draft: "mine" }, contentSha256: sha(KEY) });
   assert.equal(seen[0], createHash("sha256").update(KEY, "utf8").digest("hex"), "the hash is SHA-256 of the trimmed content, as agent-tokens stores it");
 });
 
@@ -198,13 +199,13 @@ test("replaceOurs: the file holds the new key, stays 0600, no temp left; a faile
   await files.ensureDir();
   const file = await files.writeNew("06 WWE ja", "ytom_ch_old.key");
   const NEW = `${KEY.slice(0, -1)}H`;
-  assert.equal(await files.replaceOurs("06 WWE ja", NEW), file);
+  assert.equal(await files.replaceOurs("06 WWE ja", NEW, sha("ytom_ch_old.key")), file);
   assert.equal(await readFile(file, "utf8"), `${NEW}\n`);
   if (POSIX) assert.equal((await lstat(file)).mode & 0o777, 0o600);
   assert.deepEqual(await readdir(dir), ["06 WWE ja.token"]);
 
   const broken = createAgentTokenFiles({ tokenDir: dir, fs: failing("rename"), getuid: () => uid });
-  const error = await broken.replaceOurs("06 WWE ja", KEY).then(() => null, (e: unknown) => e);
+  const error = await broken.replaceOurs("06 WWE ja", KEY, sha(NEW)).then(() => null, (e: unknown) => e);
   assert.ok(error instanceof AgentTokenFileError && error.kind === "write_failed" && error.errno === "ENOSPC");
   assertClean(error, KEY.slice(-20), dir);
   assert.equal(await readFile(file, "utf8"), `${NEW}\n`);
@@ -223,4 +224,108 @@ test("an fs error without a code is reported as EUNKNOWN, never by its message",
   const error = await files.writeNew("x", KEY).then(() => null, (e: unknown) => e);
   assert.ok(error instanceof AgentTokenFileError && error.errno === "EUNKNOWN");
   assertClean(error, KEY.slice(-20), "weird");
+});
+
+// ---- BL-290 security review (findings 2-4). Expected behaviour from the review's requirement, written before the change. ----------
+
+test("review 4: checkDir only reads -- a missing folder is fine and stays missing; a folder wider than 0700 is dir_unsafe, never tightened", async () => {
+  const { dir, files } = await setup();
+  await files.checkDir();
+  await assert.rejects(stat(dir), "checkDir creates nothing");
+  if (!POSIX || uid === null) return;
+  for (const mode of [0o755, 0o750, 0o701, 0o777]) {
+    const wide = await setup();
+    await mkdir(wide.dir, { recursive: true });
+    await chmod(wide.dir, mode);
+    for (const run of [() => wide.files.checkDir(), () => wide.files.ensureDir(), () => wide.files.inspect("06 WWE ja", async () => true)]) {
+      await assert.rejects(run(), kindOf("dir_unsafe"), mode.toString(8));
+    }
+    assert.equal((await stat(wide.dir)).mode & 0o777, mode, "the folder's mode is left as it was");
+  }
+  const tight = await setup();
+  await mkdir(tight.dir, { recursive: true });
+  await chmod(tight.dir, 0o700);
+  await tight.files.checkDir();
+});
+
+test("review 4: inspect never reads through a symlinked token folder -- dir_unsafe, the file behind it never read", async () => {
+  const linked = await setup();
+  const real = path.join(linked.home, "elsewhere");
+  await mkdir(real, { mode: 0o700 });
+  await writeFile(path.join(real, "06 WWE ja.token"), `${KEY}\n`);
+  await mkdir(path.dirname(linked.dir), { recursive: true });
+  await symlink(real, linked.dir);
+  let asked = 0;
+  await assert.rejects(linked.files.inspect("06 WWE ja", async () => (asked++, true)), kindOf("dir_unsafe"));
+  assert.equal(asked, 0);
+});
+
+test("review 2: replaceOurs re-checks the file right before the rename -- a file swapped in after inspect is a conflict and stays as it is", async () => {
+  let swap: (() => Promise<unknown>) | null = null;
+  const swapping: TokenFileFsOps = {
+    ...nodeTokenFileFsOps,
+    async writeExclusive(target, content, mode) {
+      await nodeTokenFileFsOps.writeExclusive(target, content, mode);
+      if (swap) await swap();
+    },
+  };
+  const { home, dir, files } = await setup(swapping);
+  await files.ensureDir();
+  const file = path.join(dir, "06 WWE ja.token");
+  await writeFile(file, "ytom_ch_old.key\n", { mode: 0o600 });
+  const seen = await files.inspect("06 WWE ja", async (hash) => (hash === sha("ytom_ch_old.key") ? true : null));
+  assert.equal(seen.state, "ours");
+  const expected = seen.state === "ours" ? seen.contentSha256 : "";
+
+  const target = path.join(home, "target.txt");
+  await writeFile(target, "target\n");
+  const swaps: Array<[string, () => Promise<unknown>]> = [
+    ["another file's content", () => writeFile(file, "someone else's key\n")],
+    ["a symlink", async () => (await rm(file), symlink(target, file))],
+  ];
+  for (const [label, replace] of swaps) {
+    swap = replace;
+    const error = await files.replaceOurs("06 WWE ja", KEY, expected).then(() => null, (e: unknown) => e);
+    swap = null;
+    assert.ok(kindOf("conflict")(error), label);
+    assertClean(error, KEY.slice(-20), dir);
+    assert.deepEqual(await readdir(dir), ["06 WWE ja.token"], `${label}: no temp file left`);
+  }
+  assert.ok((await lstat(file)).isSymbolicLink(), "the swapped-in symlink is still there");
+  assert.equal(await readFile(target, "utf8"), "target\n");
+
+  // The file disappeared after inspect: written as a new file (never over anything).
+  await rm(file);
+  await writeFile(file, "ytom_ch_old.key\n", { mode: 0o600 });
+  swap = () => rm(file);
+  assert.equal(await files.replaceOurs("06 WWE ja", KEY, expected), file);
+  swap = null;
+  assert.equal(await readFile(file, "utf8"), `${KEY}\n`);
+  assert.deepEqual(await readdir(dir), ["06 WWE ja.token"]);
+});
+
+test("review 3: ensureDir removes this module's temp files older than 10 minutes, keeps fresh ones and every other file", async () => {
+  const NOW = Date.parse("2026-12-06T12:00:00.000Z");
+  const home = await tempHome();
+  const dir = tokenDirOf(home);
+  const files = createAgentTokenFiles({ tokenDir: dir, fs: nodeTokenFileFsOps, getuid: () => uid, now: () => NOW });
+  await files.ensureDir();
+  const old = new Date(NOW - 11 * 60 * 1000);
+  const fresh = new Date(NOW - 60 * 1000);
+  const entries: Array<[string, Date]> = [
+    [".06 WWE ja.token.0123456789abcdef.tmp", old], // a crashed write's leftover: removed
+    [".07 WWE ko.token.fedcba9876543210.tmp", fresh], // possibly being written now: kept
+    [".notes.tmp", old], // not this module's name: kept
+    [".08 WWE es.token.0123.tmp", old], // not the module's format (4 hex characters, not 16): kept
+    ["06 WWE ja.token", old], // a key file: kept
+  ];
+  for (const [name, at] of entries) {
+    await writeFile(path.join(dir, name), "ytom_ch_x.y\n", { mode: 0o600 });
+    await utimes(path.join(dir, name), at, at);
+  }
+  await files.checkDir();
+  await files.inspect("06 WWE ja", async () => true);
+  assert.equal((await readdir(dir)).length, 5, "checkDir and inspect remove nothing");
+  await files.ensureDir();
+  assert.deepEqual((await readdir(dir)).sort(), [".07 WWE ko.token.fedcba9876543210.tmp", ".08 WWE es.token.0123.tmp", ".notes.tmp", "06 WWE ja.token"]);
 });

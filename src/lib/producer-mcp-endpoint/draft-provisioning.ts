@@ -2,13 +2,13 @@ import { lstat, realpath } from "node:fs/promises";
 import type { AgentTokenFiles } from "@/lib/agent-token-files";
 import { createAgentTokenCore, PRODUCER_DRAFT_KEY_LABEL } from "@/lib/agent-tokens";
 import { createChannelWorkspacesCore } from "@/lib/channel-workspaces";
-import { createDraftChannelsCore, draftChannelHostLabel } from "@/lib/draft-channels";
+import { createDraftChannelsCore, readThisDeviceId } from "@/lib/draft-channels";
 import { createDraftChannelProvisioningService, processProvisioningLock, type DraftChannelProvisioningService } from "@/lib/draft-channel-provisioning";
 import { validateOperatorDirectoryPath } from "@/lib/local-path-validation";
 
 // BL-290 (PRODUCER_DRAFT_CREATE_PLAN.md D13, ADR 0079 Amendment 1): the production wiring of `draft-channel-provisioning` for the
 // Producer endpoint -- the cores of `draft-channels` (the registry document), `channel-workspaces`, `agent-tokens` and the token files
-// the caller hands in, the device mutation gate, this computer's host label as `draft-channels` records it, and the process's one lock.
+// the caller hands in, the device mutation gate, this computer's device id as `draft-channels` records it, and the process's one lock.
 // Loaded by `session-deps.ts` only when one of the two draft channel tools is called, so a failing module never takes another Producer
 // tool down (AGENTS.md §M). The token files are always injected: the route passes this server user's own folder, a test a temporary one.
 
@@ -49,7 +49,7 @@ export function createProductionDraftProvisioning(options: {
         }
       },
     },
-    hostLabel: draftChannelHostLabel,
+    deviceId: readThisDeviceId,
     now: () => new Date(),
     assertDeviceAvailable: options.assertDeviceAvailable,
     lock: processProvisioningLock(),

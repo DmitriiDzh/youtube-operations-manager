@@ -35,6 +35,12 @@ export type DraftChannelRecord = {
   createdBy?: "owner" | "producer";
   workspaceFolder?: string;
   language?: string;
+  /**
+   * BL-290 review: the stable device id (bootstrap config `deviceId`, the one `channel-workspaces` keys folder rows by) of the computer
+   * that created it, set once at creation when known. "Made on this computer" compares this, never the host name (two computers can
+   * share a host name); a record without it is never "made here". `createdOn` stays the host name, for display only.
+   */
+  createdOnDevice?: string;
 };
 
 export type DraftChannelsDocument = {

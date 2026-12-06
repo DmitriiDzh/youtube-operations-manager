@@ -17,8 +17,17 @@ export const TOKEN_FILE_NAME_MAX_BYTES = 200;
 
 export const TOKEN_FILE_SUFFIX = ".token";
 
+/**
+ * BL-290 review: a temp file of this module (`.<name>.token.<16 hex>.tmp`) older than this is a leftover of a crashed write -- it may
+ * hold a key -- and `ensureDir` removes it. A write takes milliseconds, so a temp file this old is never one still being written.
+ */
+export const STALE_TEMP_FILE_MS = 10 * 60 * 1000;
+
 export type AgentTokenFileErrorKind =
-  /** The token folder is a symlink, not a directory, or (POSIX) another user's. */
+  /**
+   * The token folder is a symlink, not a directory, or (POSIX) another user's or open to the group or others (mode wider than 0700:
+   * refused, never tightened -- the owner decides who may read the role keys there).
+   */
   | "dir_unsafe"
   /** The name is empty, starts with `.`, has a control character or a separator, is too long, or is a reserved role name. */
   | "name_invalid"
@@ -50,6 +59,9 @@ export type TokenFileEntry = {
   isFile(): boolean;
   size: number;
   uid: number;
+  /** The type and permission bits (as `fs.Stats.mode`). */
+  mode: number;
+  mtimeMs: number;
 };
 
 /** The file operations the module uses (injectable: a test makes any one of them fail). */
@@ -58,6 +70,8 @@ export type TokenFileFsOps = {
   /** Creates the folder and its missing parents with this mode. */
   mkdir(target: string, mode: number): Promise<void>;
   readFile(target: string): Promise<Buffer>;
+  /** The entry names in a folder. */
+  readdir(target: string): Promise<string[]>;
   /** Creates `target` only if nothing has its name (`wx`), with `mode`, writes `content` and flushes it to disk. */
   writeExclusive(target: string, content: string, mode: number): Promise<void>;
   /** A hard link: fails with EEXIST when the name is taken, so it can never replace a file. */
@@ -68,15 +82,20 @@ export type TokenFileFsOps = {
   syncDir(target: string): Promise<void>;
 };
 
-/** What is at a token path now. `ours` carries what the caller's lookup answered for the file's hash. */
-export type TokenFileState<T> = { state: "free" } | { state: "ours"; match: T } | { state: "conflict" };
+/**
+ * What is at a token path now. `ours` carries what the caller's lookup answered for the file's hash, and that hash (SHA-256 of the
+ * trimmed content, the same hash `agent-tokens` stores for a key -- never the content): `replaceOurs` checks it again right before it
+ * replaces the file.
+ */
+export type TokenFileState<T> = { state: "free" } | { state: "ours"; match: T; contentSha256: string } | { state: "conflict" };
 
 /** The module's operations (`createAgentTokenFiles`); see `./services.ts` for each one's rules. */
 export type AgentTokenFiles = {
   readonly dir: string;
   pathFor(name: string): string;
+  checkDir(): Promise<void>;
   ensureDir(): Promise<void>;
   inspect<T>(name: string, lookup: (contentSha256: string) => Promise<T | null>): Promise<TokenFileState<T>>;
   writeNew(name: string, key: string): Promise<string>;
-  replaceOurs(name: string, key: string): Promise<string>;
+  replaceOurs(name: string, key: string, expectedContentSha256: string): Promise<string>;
 };

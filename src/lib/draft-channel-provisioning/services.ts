@@ -59,7 +59,7 @@ function tokenFileError(error: unknown, draftId: string | null): unknown {
   if (!isAgentTokenFileError(error)) return error;
   switch (error.kind) {
     case "dir_unsafe":
-      return new DomainError({ code: "DRAFT_TOKEN_DIR_UNSAFE", message: "the token folder is a symlink, not a folder, or another user's" });
+      return new DomainError({ code: "DRAFT_TOKEN_DIR_UNSAFE", message: "the token folder is a symlink, not a folder, another user's, or open to the group or others (wider than 0700); it was left as it is" });
     case "name_invalid":
       return new DomainError({ code: "DRAFT_TOKEN_FILE_NAME_INVALID", message: "the workspace folder's name cannot be a token file name" });
     case "conflict":
@@ -88,13 +88,28 @@ export function createDraftChannelProvisioningService(deps: DraftChannelProvisio
     }
   }
 
-  /** "Ours" = a key row of this same draft, active or revoked. */
-  const inspectFor = (name: string, draftId: string | null): Promise<TokenFileState<{ active: boolean }>> =>
+  /**
+   * "Ours" = a key row of this same draft, active or revoked (`own`), or -- BL-290 review -- a leftover: a key of another draft whose
+   * record says it is deleted or bound (`own: false`), left behind when that draft ended; it may be replaced, never reported as this
+   * draft's key. A key of an active draft, of a YouTube channel, a role key, a key whose draft has no record here (it may not have
+   * synced yet) or any other text is not ours: a conflict.
+   */
+  const inspectFor = (name: string, draftId: string | null): Promise<TokenFileState<{ own: boolean; active: boolean }>> =>
     deps.tokenFiles.inspect(name, async (hash) => {
-      if (draftId === null) return null;
       const row = await deps.tokens.findChannelOfHash(hash);
-      return row && row.channelId === draftId ? { active: row.active } : null;
+      if (!row) return null;
+      if (draftId !== null && row.channelId === draftId) return { own: true, active: row.active };
+      if (!isDraftChannelId(row.channelId)) return null;
+      const other = await deps.drafts.get(row.channelId);
+      return other !== null && other.state !== "active" ? { own: false, active: false } : null;
     });
+
+  /** The token file's state before any write: a conflict is refused (nothing written). */
+  async function inspectOrRefuse(folder: string, draftId: string | null): Promise<TokenFileState<{ own: boolean; active: boolean }>> {
+    const fileState = await withTokenFileErrors(draftId, () => inspectFor(folder, draftId));
+    if (fileState.state === "conflict") throw tokenFileError(new AgentTokenFileError("conflict"), draftId);
+    return fileState;
+  }
 
   async function withTokenFileErrors<T>(draftId: string | null, run: () => Promise<T>): Promise<T> {
     try {
@@ -112,12 +127,17 @@ export function createDraftChannelProvisioningService(deps: DraftChannelProvisio
     if (!isDraftChannelId(draftId)) fail("DRAFT_CHANNEL_NOT_FOUND", "no active draft channel with this id");
   }
 
-  /** Issues the draft's key and writes it (new file, or over an "ours" one). A failed write revokes the just-issued key (D6). */
-  async function issueAndWrite(draftId: string, folder: string, replace: boolean): Promise<string> {
+  /**
+   * Issues the draft's key and writes it: a new file, or over the "ours" one -- only if it still has the hash `inspect` saw. A failed
+   * write (a conflict included) revokes the just-issued key (D6).
+   */
+  async function issueAndWrite(draftId: string, folder: string, fileState: TokenFileState<unknown>): Promise<string> {
     requireDraftId(draftId);
     const { token } = await deps.tokens.issueToken({ channelId: draftId });
     try {
-      return await (replace ? deps.tokenFiles.replaceOurs(folder, token) : deps.tokenFiles.writeNew(folder, token));
+      return await (fileState.state === "ours"
+        ? deps.tokenFiles.replaceOurs(folder, token, fileState.contentSha256)
+        : deps.tokenFiles.writeNew(folder, token));
     } catch (error) {
       await deps.tokens.revokeToken({ channelId: draftId }).catch(() => undefined);
       throw tokenFileError(error, draftId);
@@ -200,23 +220,21 @@ export function createDraftChannelProvisioningService(deps: DraftChannelProvisio
     await assertNotNested(real, existing?.draft.draftId ?? null, active, rows);
 
     const existingId = existing?.draft.draftId ?? null;
-    const tokenPath = await withTokenFileErrors(existingId, async () => {
-      const file = deps.tokenFiles.pathFor(folder);
-      await deps.tokenFiles.ensureDir();
-      return file;
-    });
-    const fileState = await withTokenFileErrors(existingId, () => inspectFor(folder, existingId));
-    if (fileState.state === "conflict") throw tokenFileError(new AgentTokenFileError("conflict"), existingId);
+    // Every refusal comes before the first change (BL-290 review): the name, the token folder's safety (read only), the file at the
+    // path, the limit (D12: only a new draft counts). Only then is the token folder created and its stale temp files removed.
+    const tokenPath = await withTokenFileErrors(existingId, async () => deps.tokenFiles.pathFor(folder));
+    const fileState = await inspectOrRefuse(folder, existingId);
+    if (!existing && active.filter((d) => d.createdBy === "producer").length >= limit) {
+      fail("DRAFT_CHANNEL_LIMIT", `at most ${limit} active draft channels created by the Producer at a time`, { limit });
+    }
+    await withTokenFileErrors(existingId, () => deps.tokenFiles.ensureDir());
 
-    // Step 1: the registry record (D12: only a new draft counts against the limit).
+    // Step 1: the registry record.
     let draft: DraftChannel;
     let created = false;
     if (existing) {
       draft = existing.draft;
     } else {
-      if (active.filter((d) => d.createdBy === "producer").length >= limit) {
-        fail("DRAFT_CHANNEL_LIMIT", `at most ${limit} active draft channels created by the Producer at a time`, { limit });
-      }
       try {
         draft = await deps.drafts.create({ title }, { createdVia: "mcp", createdBy: "producer", workspaceFolder: folder, ...(language ? { language } : {}) });
       } catch (error) {
@@ -248,18 +266,22 @@ export function createDraftChannelProvisioningService(deps: DraftChannelProvisio
 
     // Steps 3-4: the key and its file (D5 table).
     const hasActiveKey = (await deps.tokens.listActiveTokens()).some((row) => row.channelId === draftId);
-    const host = deps.hostLabel();
-    const madeHere = created || (host !== null && draft.createdOn !== null && draft.createdOn === host);
+    // "Made on this computer" (BL-290 review): the record's device id equals this computer's -- never the host name, which two
+    // computers can share. A record without a device id (older, or made where none existed yet) is never made here: no key is minted.
+    const device = await deps.deviceId();
+    const madeHere = created || (device !== null && draft.createdOnDevice !== null && draft.createdOnDevice === device);
+    // "Own": the file holds a key of this draft. A leftover of a deleted or bound draft is "ours" to replace, but not this draft's key.
+    const own = fileState.state === "ours" && fileState.match.own;
     let state: TokenFileStateName;
-    if (fileState.state === "ours" && fileState.match.active) {
+    if (own && fileState.state === "ours" && fileState.match.active) {
       state = "present";
     } else if (hasActiveKey) {
-      state = fileState.state === "ours" ? "stale" : "missing";
+      state = own ? "stale" : "missing";
     } else if (madeHere) {
-      await issueAndWrite(draftId, folder, fileState.state === "ours");
+      await issueAndWrite(draftId, folder, fileState);
       state = "written";
     } else {
-      state = fileState.state === "ours" ? "stale" : "missing";
+      state = own ? "stale" : "missing";
     }
 
     return {
@@ -288,15 +310,11 @@ export function createDraftChannelProvisioningService(deps: DraftChannelProvisio
     const real = await comparable((row as { path: string }).path);
     const folder = path.basename(real);
 
-    const tokenPath = await withTokenFileErrors(draftId, async () => {
-      const file = deps.tokenFiles.pathFor(folder);
-      await deps.tokenFiles.ensureDir();
-      return file;
-    });
-    const fileState = await withTokenFileErrors(draftId, () => inspectFor(folder, draftId));
-    if (fileState.state === "conflict") throw tokenFileError(new AgentTokenFileError("conflict"), draftId);
+    const tokenPath = await withTokenFileErrors(draftId, async () => deps.tokenFiles.pathFor(folder));
+    const fileState = await inspectOrRefuse(folder, draftId);
+    await withTokenFileErrors(draftId, () => deps.tokenFiles.ensureDir());
     const revokedPrevious = (await deps.tokens.listActiveTokens()).filter((t) => t.channelId === draftId).length;
-    await issueAndWrite(draftId, folder, fileState.state === "ours");
+    await issueAndWrite(draftId, folder, fileState);
     return { draftId, workspace: real, tokenFile: { path: tokenPath, state: "written" }, rotatedAt: deps.now().toISOString(), revokedPrevious };
   }
 

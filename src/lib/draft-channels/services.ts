@@ -14,8 +14,10 @@ export type DraftChannelsDependencies = {
   registry: DraftChannelsRegistryPort;
   newId(): string;
   now(): Date;
-  /** This computer's host name, or null. */
+  /** This computer's host name, or null (`createdOn`, display only). */
   hostLabel(): string | null;
+  /** BL-290 review: this computer's stable device id, or null when it has none yet (`createdOnDevice`). Never creates one. */
+  deviceId(): Promise<string | null>;
   /** The device mutation gate (recovery mode, operation lock) before a change. */
   assertDeviceAvailable(): Promise<void>;
 };
@@ -34,6 +36,7 @@ export function toDraftChannel(record: DraftChannelRecord): DraftChannel {
     createdBy: record.createdBy === "producer" ? "producer" : "owner",
     workspaceFolder: typeof record.workspaceFolder === "string" ? record.workspaceFolder : null,
     language: typeof record.language === "string" ? record.language : null,
+    createdOnDevice: typeof record.createdOnDevice === "string" && record.createdOnDevice.length > 0 ? record.createdOnDevice : null,
   };
 }
 
@@ -62,6 +65,7 @@ export function createDraftChannelsService(deps: DraftChannelsDependencies) {
       const { title } = parseWithSchema(createDraftChannelInputSchema, input, "draft channel");
       const extra = parseWithSchema(draftChannelOriginSchema, origin, "draft channel origin");
       await deps.assertDeviceAvailable();
+      const deviceId = await deps.deviceId();
       const record: DraftChannelRecord = {
         id: deps.newId(),
         title,
@@ -77,6 +81,8 @@ export function createDraftChannelsService(deps: DraftChannelsDependencies) {
         ...(extra.createdBy ? { createdBy: extra.createdBy } : {}),
         ...(extra.workspaceFolder ? { workspaceFolder: extra.workspaceFolder } : {}),
         ...(extra.language ? { language: extra.language } : {}),
+        // BL-290 review: every new draft (the owner's too) records the computer it was made on, when this computer has a device id.
+        ...(deviceId ? { createdOnDevice: deviceId } : {}),
       };
       await deps.registry.addDraft(record);
       return toDraftChannel(record);

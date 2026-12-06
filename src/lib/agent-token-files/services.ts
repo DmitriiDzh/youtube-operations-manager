@@ -3,10 +3,12 @@ import path from "node:path";
 import {
   AgentTokenFileError,
   RESERVED_TOKEN_FILE_NAMES,
+  STALE_TEMP_FILE_MS,
   TOKEN_FILE_MAX_BYTES,
   TOKEN_FILE_NAME_MAX_BYTES,
   TOKEN_FILE_SUFFIX,
   type AgentTokenFiles,
+  type TokenFileEntry,
   type TokenFileFsOps,
   type TokenFileState,
 } from "./contracts";
@@ -17,9 +19,14 @@ export type AgentTokenFilesDependencies = {
   /** The token folder, absolute (production: `<homedir>/.config/yt-factory/tokens`). Injected, so a test never touches the real HOME. */
   tokenDir: string;
   fs: TokenFileFsOps;
-  /** This process's user id, or null where the platform has none (Windows): the folder must belong to it. */
+  /** This process's user id, or null where the platform has none (Windows): the folder must belong to it and be closed to others. */
   getuid(): number | null;
+  /** Milliseconds since the epoch (stale temp files); defaults to `Date.now`. */
+  now?(): number;
 };
+
+/** A temp file name this module makes (`tempNameIn`): `.<name>.token.<16 hex>.tmp`. */
+const TEMP_FILE_PATTERN = /^\..+\.token\.[0-9a-f]{16}\.tmp$/;
 
 /** The token folder below a home folder. */
 export function tokenDirOf(home: string): string {
@@ -80,6 +87,60 @@ export function createAgentTokenFiles(deps: AgentTokenFilesDependencies): AgentT
     return temp;
   }
 
+  /** An existing folder that is a symlink, not a directory, another user's or (POSIX) open to the group or others is `dir_unsafe`. */
+  function assertSafeDir(entry: TokenFileEntry): void {
+    if (entry.isSymbolicLink() || !entry.isDirectory()) throw new AgentTokenFileError("dir_unsafe");
+    const uid = deps.getuid();
+    if (uid !== null && (entry.uid !== uid || (entry.mode & 0o077) !== 0)) throw new AgentTokenFileError("dir_unsafe");
+  }
+
+  /** The folder as it is now, checked; null when it does not exist. Reads only. */
+  async function checkedDir(): Promise<TokenFileEntry | null> {
+    const entry = await lstatOrNull(dir);
+    if (entry) assertSafeDir(entry);
+    return entry;
+  }
+
+  /** Removes this module's temp files older than STALE_TEMP_FILE_MS (a crashed write's leftovers may hold a key). Best effort. */
+  async function removeStaleTemps(): Promise<void> {
+    const now = (deps.now ?? Date.now)();
+    let names: string[];
+    try {
+      names = await deps.fs.readdir(dir);
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      if (!TEMP_FILE_PATTERN.test(name)) continue;
+      const target = path.join(dir, name);
+      try {
+        const entry = await deps.fs.lstat(target);
+        if (entry.isFile() && !entry.isSymbolicLink() && now - entry.mtimeMs > STALE_TEMP_FILE_MS) await deps.fs.unlink(target);
+      } catch {
+        // gone already, or not removable: left for the next write
+      }
+    }
+  }
+
+  /** The file at `target` as `inspect` judges it ("ours" = the lookup recognizes its hash). The content never leaves this function. */
+  async function judge<T>(target: string, lookup: (contentSha256: string) => Promise<T | null>): Promise<TokenFileState<T>> {
+    const entry = await lstatOrNull(target);
+    if (!entry) return { state: "free" };
+    if (entry.isSymbolicLink() || !entry.isFile() || entry.size > TOKEN_FILE_MAX_BYTES) return { state: "conflict" };
+    let content: string;
+    try {
+      content = (await deps.fs.readFile(target)).toString("utf8");
+    } catch (error) {
+      if (errnoOf(error) === "ENOENT") return { state: "free" };
+      throw new AgentTokenFileError("write_failed", errnoOf(error));
+    }
+    const trimmed = content.trim();
+    if (trimmed.length === 0) return { state: "conflict" };
+    const contentSha256 = contentHash(trimmed);
+    const match = await lookup(contentSha256);
+    return match === null ? { state: "conflict" } : { state: "ours", match, contentSha256 };
+  }
+
   return {
     /** The token folder. */
     dir,
@@ -88,11 +149,21 @@ export function createAgentTokenFiles(deps: AgentTokenFilesDependencies): AgentT
     pathFor: checkName,
 
     /**
-     * The folder, created with mode 0700 (parents included) when missing. It must then not be a symlink, must be a directory and
-     * must belong to this process's user (POSIX) -- otherwise `dir_unsafe`.
+     * Reads only: a missing folder is fine; an existing one must not be a symlink, must be a directory and (POSIX) must belong to this
+     * process's user with no group or other permission bits (mode at most 0700) -- otherwise `dir_unsafe`. A wider folder is refused,
+     * never tightened.
+     */
+    async checkDir(): Promise<void> {
+      await checkedDir();
+    },
+
+    /**
+     * The folder, created with mode 0700 (parents included) when missing, then checked as `checkDir`. Then this module's temp files
+     * older than STALE_TEMP_FILE_MS are removed. The only operation besides the two writes that changes anything: a caller runs it
+     * after its refusals.
      */
     async ensureDir(): Promise<void> {
-      let entry = await lstatOrNull(dir);
+      let entry = await checkedDir();
       if (!entry) {
         try {
           await deps.fs.mkdir(dir, 0o700);
@@ -101,32 +172,20 @@ export function createAgentTokenFiles(deps: AgentTokenFilesDependencies): AgentT
         }
         entry = await lstatOrNull(dir);
         if (!entry) throw new AgentTokenFileError("write_failed", "ENOENT");
+        assertSafeDir(entry);
       }
-      if (entry.isSymbolicLink() || !entry.isDirectory()) throw new AgentTokenFileError("dir_unsafe");
-      const uid = deps.getuid();
-      if (uid !== null && entry.uid !== uid) throw new AgentTokenFileError("dir_unsafe");
+      await removeStaleTemps();
     },
 
     /**
-     * What is at `<name>.token`. "Ours" only when it is a regular file (not a symlink) of at most 200 bytes whose trimmed content's
-     * SHA-256 the caller's `lookup` recognizes (non-null); anything else there is a `conflict`. The content never leaves this function.
+     * What is at `<name>.token`, after `checkDir` (never read through an unsafe folder). "Ours" only when it is a regular file (not a
+     * symlink) of at most 200 bytes whose trimmed content's SHA-256 the caller's `lookup` recognizes (non-null); anything else there is
+     * a `conflict`. The content never leaves this function.
      */
     async inspect<T>(name: string, lookup: (contentSha256: string) => Promise<T | null>): Promise<TokenFileState<T>> {
       const target = checkName(name);
-      const entry = await lstatOrNull(target);
-      if (!entry) return { state: "free" };
-      if (entry.isSymbolicLink() || !entry.isFile() || entry.size > TOKEN_FILE_MAX_BYTES) return { state: "conflict" };
-      let content: string;
-      try {
-        content = (await deps.fs.readFile(target)).toString("utf8");
-      } catch (error) {
-        if (errnoOf(error) === "ENOENT") return { state: "free" };
-        throw new AgentTokenFileError("write_failed", errnoOf(error));
-      }
-      const trimmed = content.trim();
-      if (trimmed.length === 0) return { state: "conflict" };
-      const match = await lookup(contentHash(trimmed));
-      return match === null ? { state: "conflict" } : { state: "ours", match };
+      await checkedDir();
+      return judge(target, lookup);
     },
 
     /**
@@ -148,17 +207,27 @@ export function createAgentTokenFiles(deps: AgentTokenFilesDependencies): AgentT
     },
 
     /**
-     * Replaces the file at `<name>.token` -- the caller has just found it "ours" (`inspect`) -- with `<key>\n` (0600): a temp file,
-     * then an atomic rename over it. Returns the path.
+     * Replaces the file at `<name>.token` -- the caller has found it "ours" (`inspect`), with `expectedContentSha256` its hash -- with
+     * `<key>\n` (0600): a temp file, then the file is judged again (BL-290 review: something may have been swapped in since `inspect`);
+     * only when it is still a regular file of at most 200 bytes with that same hash is the temp file renamed over it. Anything else there
+     * is a `conflict` and stays untouched; a file that disappeared is written as `writeNew` would (never over anything). The window
+     * between this last check and the rename is a few system calls (RISK-167). Returns the path.
      */
-    async replaceOurs(name: string, key: string): Promise<string> {
+    async replaceOurs(name: string, key: string, expectedContentSha256: string): Promise<string> {
       const target = checkName(name);
       const temp = await writeTemp(name, key);
       try {
-        await deps.fs.rename(temp, target);
-      } catch (error) {
+        const now = await judge(target, async (hash) => (hash === expectedContentSha256 ? true : null));
+        if (now.state === "conflict") throw new AgentTokenFileError("conflict");
+        try {
+          if (now.state === "free") await deps.fs.link(temp, target);
+          else await deps.fs.rename(temp, target);
+        } catch (error) {
+          throw now.state === "free" && errnoOf(error) === "EEXIST" ? new AgentTokenFileError("conflict") : new AgentTokenFileError("write_failed", errnoOf(error));
+        }
+      } finally {
+        // After a rename the temp name is gone (ENOENT, ignored); after a link or a refusal it is removed here.
         await deps.fs.unlink(temp).catch(() => undefined);
-        throw new AgentTokenFileError("write_failed", errnoOf(error));
       }
       await deps.fs.syncDir(dir);
       return target;

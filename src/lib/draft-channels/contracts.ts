@@ -21,6 +21,11 @@ export type DraftChannel = {
   workspaceFolder: string | null;
   /** BL-290 (D9): a BCP-47 tag, stored and shown only -- never sent to YouTube, never a default language at bind. */
   language: string | null;
+  /**
+   * BL-290 review: the device id of the computer that created it (a random id, not a secret), or null for older records and a computer
+   * without one. `draft-channel-provisioning`'s "made on this computer" compares it; `createdOn` (the host name) is for display only.
+   */
+  createdOnDevice: string | null;
 };
 
 export type DraftChannelCreator = "owner" | "producer";

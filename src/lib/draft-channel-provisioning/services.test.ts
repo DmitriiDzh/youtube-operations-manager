@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, afterEach, beforeEach, test } from "node:test";
@@ -118,6 +118,8 @@ type EnvOptions = {
   shared?: Shared;
   host?: string | null;
   device?: string;
+  /** This computer cannot read its device id (`deviceId()` answers null); its folder rows still use `device`. */
+  noDeviceId?: boolean;
   tokenStore?: ReturnType<typeof memoryTokenStore>;
   workspaceStore?: ReturnType<typeof memoryWorkspaceStore>;
   fsOps?: TokenFileFsOps;
@@ -170,6 +172,7 @@ async function makeEnv(options: EnvOptions = {}) {
     newId: () => newDraftChannelId(),
     now: () => new Date("2026-12-06T10:00:00.000Z"),
     hostLabel: () => host,
+    deviceId: async () => (options.noDeviceId ? null : device),
     assertDeviceAvailable: async () => undefined,
   });
   const workspaces = createChannelWorkspacesServices({
@@ -223,7 +226,7 @@ async function makeEnv(options: EnvOptions = {}) {
         }
       },
     },
-    hostLabel: () => host,
+    deviceId: async () => (options.noDeviceId ? null : device),
     now: () => new Date("2026-12-06T12:00:00.000Z"),
     assertDeviceAvailable: async () => {
       gateCalls++;
@@ -480,14 +483,69 @@ test("AC-PD-11a: the record arrived before the key row -- 'missing' and no key h
   assert.equal((await b.tokens.verifyToken(keyA)).channelId, created.draftId);
 });
 
-test("D5: a host label that cannot be read never counts as 'made on this computer' (null is not equal to null)", async () => {
-  const a = await makeEnv({ host: null });
+// ---- BL-290 security review, finding 1: "made on this computer" is the device id, never the host name ----------------------------
+
+test("review 1: another computer with the same host name but its own device id -- 'missing', no key minted (the first computer's key survives)", async () => {
+  const a = await makeEnv({ host: "mac" });
   const created = await a.service.create({ workspace: a.at("06 WWE ja"), title: "WWE Japan" });
+  const keyA = (await readFile(a.tokenPath("06 WWE ja"), "utf8")).trim();
+  const b = await makeEnv({ shared: a.shared, host: "mac", device: "device-mac-2" }); // its own token store: the key row has not arrived
+  const answer = await b.service.create({ workspace: b.at("06 WWE ja"), title: "WWE Japan" });
+  assert.equal(answer.draftId, created.draftId);
+  assert.equal(answer.tokenFile.state, "missing");
+  assert.equal(b.calls.issue, 0, "no key minted on the second computer");
+  assert.equal(b.tokenStore.rows.length, 0);
+  assert.equal(await exists(b.tokenPath("06 WWE ja")), false);
+  assert.equal((await a.tokens.verifyToken(keyA)).channelId, created.draftId);
+});
+
+test("review 1: the same device id -- the computer that made the draft (the owner's draft too) gets a key written when none is active", async () => {
+  const env = await makeEnv({ host: "mac" });
+  const owner = await env.drafts.create({ title: "Owner idea" }, { createdVia: "web_ui" });
+  assert.equal(env.shared.drafts[owner.draftId].createdOnDevice, "device-mac");
+  await env.workspaces.setWorkspace({ channelId: owner.draftId, path: env.at("07 WWE ko") });
+  const answer = await env.service.create({ workspace: env.at("07 WWE ko"), title: "Owner idea" });
+  assert.equal(answer.created, false);
+  assert.equal(answer.tokenFile.state, "written");
+  assert.equal((await env.tokens.verifyToken((await readFile(env.tokenPath("07 WWE ko"), "utf8")).trim())).channelId, owner.draftId);
+
+  // A computer whose host name differs but whose device id is the same (the host was renamed) is still this computer.
+  const renamed = await makeEnv({ sameComputerAs: env, shared: env.shared, host: "mac-renamed" });
+  await env.tokens.revokeToken({ channelId: owner.draftId });
+  await rm(env.tokenPath("07 WWE ko"));
+  assert.equal((await renamed.service.create({ workspace: env.at("07 WWE ko"), title: "Owner idea" })).tokenFile.state, "written");
+});
+
+test("review 1: a record without a device id (older, same host name) or a computer that cannot read its own -- never made here, no key minted", async () => {
+  const env = await makeEnv({ host: "mac" });
+  const OLD = newDraftChannelId();
+  env.shared.drafts[OLD] = {
+    id: OLD,
+    title: "Old draft",
+    createdAt: "2026-12-01T00:00:00.000Z",
+    createdVia: "web_ui",
+    createdOn: "mac",
+    researchTopicId: null,
+    titleUpdatedAt: null,
+    deletedAt: null,
+    boundChannelId: null,
+    boundAt: null,
+  };
+  env.shared.table.add(OLD);
+  await env.workspaces.setWorkspace({ channelId: OLD, path: env.at("07 WWE ko") });
+  const answer = await env.service.create({ workspace: env.at("07 WWE ko"), title: "Old draft" });
+  assert.equal(answer.tokenFile.state, "missing");
+  assert.equal(env.calls.issue, 0);
+
+  // This computer cannot read its device id: a draft it made earlier (recorded with "device-mac") is not "made here" now.
+  const created = await env.service.create({ workspace: env.at("06 WWE ja"), title: "WWE Japan" });
   assert.equal(created.tokenFile.state, "written", "made in this call: written");
-  await a.tokens.revokeToken({ channelId: created.draftId });
-  await rm(a.tokenPath("06 WWE ja"));
-  const again = await a.service.create({ workspace: a.at("06 WWE ja"), title: "WWE Japan" });
+  await env.tokens.revokeToken({ channelId: created.draftId });
+  await rm(env.tokenPath("06 WWE ja"));
+  const blind = await makeEnv({ sameComputerAs: env, shared: env.shared, noDeviceId: true });
+  const again = await blind.service.create({ workspace: env.at("06 WWE ja"), title: "WWE Japan" });
   assert.equal(again.tokenFile.state, "missing");
+  assert.equal(blind.calls.issue, 0);
 });
 
 test("AC-PD-12: two concurrent creates of the same new workspace (two service instances, one process lock) make one draft and one key", async () => {
@@ -548,7 +606,7 @@ function providerDepsWithAppData(env: Env, appData: string) {
     tokens: env.tokens,
     tokenFiles: createAgentTokenFiles({ tokenDir: env.tokenDir, fs: nodeTokenFileFsOps, getuid: () => uid }),
     fs: { realpath: (target: string) => realpath(target), isSymlink: async (target: string) => (await lstat(target)).isSymbolicLink() },
-    hostLabel: () => "mac",
+    deviceId: async () => env.device,
     now: () => new Date(),
     assertDeviceAvailable: async () => undefined,
     lock: createProvisioningLock(),
@@ -692,7 +750,7 @@ test("AC-PD-22: the token path is a symlink -- CONFLICT, target unchanged; the f
 
   if (uid !== null) {
     const foreign = await makeEnv({ getuid: () => uid + 1 });
-    await mkdir(foreign.tokenDir, { recursive: true });
+    await mkdir(foreign.tokenDir, { recursive: true, mode: 0o700 }); // closed to others: only the owner check refuses it
     const foreignError = await errorOf(foreign.service.create({ workspace: foreign.at("06 WWE ja"), title: "WWE Japan" }));
     assert.ok(isDomainError(foreignError) && foreignError.code === "DRAFT_TOKEN_DIR_UNSAFE");
     await assertNothingWritten(foreign);
@@ -942,6 +1000,114 @@ test("AC-PD-34: the rotate write fails after the issue -- WRITE_FAILED; a retry 
   assert.equal((await env.tokens.verifyToken((await readFile(env.tokenPath("06 WWE ja"), "utf8")).trim())).channelId, created.draftId);
 });
 
+// ---- BL-290 security review, findings 2, 4 and 6 ---------------------------------------------------------------------------------
+
+test("review 4: a refusal writes nothing, not even the token folder -- the limit, a bad path, a reserved name", async () => {
+  const env = await makeEnv({ limit: 0 });
+  const limit = await errorOf(env.service.create({ workspace: env.at("06 WWE ja"), title: "WWE Japan" }));
+  assert.ok(isDomainError(limit) && limit.code === "DRAFT_CHANNEL_LIMIT", limit.code);
+  const badPath = await errorOf(env.service.create({ workspace: "relative/06 WWE ja", title: "WWE Japan" }));
+  assert.ok(isDomainError(badPath) && badPath.code === "DRAFT_WORKSPACE_PATH_INVALID");
+  const reserved = await errorOf(env.service.create({ workspace: env.at("00 Tools"), title: "Tools" }));
+  assert.ok(isDomainError(reserved) && reserved.code === "DRAFT_WORKSPACE_RESERVED");
+  await assertNothingWritten(env);
+  assert.equal(await exists(env.tokenDir), false, "no token folder");
+  assert.equal(await exists(path.dirname(env.tokenDir)), false, "nor its parent");
+});
+
+test("review 4: a token folder open to the group or others (0755) -- DRAFT_TOKEN_DIR_UNSAFE for create and rotate, nothing written, the mode left as it was", async () => {
+  if (!POSIX || uid === null) return;
+  const env = await makeEnv();
+  const created = await env.service.create({ workspace: env.at("06 WWE ja"), title: "WWE Japan" });
+  const before = await readFile(env.tokenPath("06 WWE ja"), "utf8");
+  await chmod(env.tokenDir, 0o755);
+  const rotate = await errorOf(env.service.rotateKey({ draftId: created.draftId }));
+  assert.ok(isDomainError(rotate) && rotate.code === "DRAFT_TOKEN_DIR_UNSAFE", rotate.code);
+  const create = await errorOf(env.service.create({ workspace: env.at("07 WWE ko"), title: "WWE Korea" }));
+  assert.ok(isDomainError(create) && create.code === "DRAFT_TOKEN_DIR_UNSAFE", create.code);
+  assert.deepEqual(Object.keys(env.shared.drafts), [created.draftId], "no second draft");
+  assert.equal(env.tokenStore.rows.length, 1, "no key issued");
+  assert.equal(await readFile(env.tokenPath("06 WWE ja"), "utf8"), before);
+  assert.equal((await stat(env.tokenDir)).mode & 0o777, 0o755);
+});
+
+test("review 2: a file swapped in at the token path during the rotate write -- CONFLICT, the swapped-in file untouched, the issued key revoked", async () => {
+  const env = await makeEnv();
+  const created = await env.service.create({ workspace: env.at("06 WWE ja"), title: "WWE Japan" });
+  const swapping: TokenFileFsOps = {
+    ...nodeTokenFileFsOps,
+    async writeExclusive(target, content, mode) {
+      await nodeTokenFileFsOps.writeExclusive(target, content, mode);
+      await writeFile(env.tokenPath("06 WWE ja"), "the owner's notes\n");
+    },
+  };
+  const racing = await makeEnv({ sameComputerAs: env, shared: env.shared, fsOps: swapping });
+  const error = await errorOf(racing.service.rotateKey({ draftId: created.draftId }));
+  assert.ok(isDomainError(error) && error.code === "DRAFT_TOKEN_FILE_CONFLICT", error.code);
+  assert.equal(await readFile(env.tokenPath("06 WWE ja"), "utf8"), "the owner's notes\n");
+  assert.deepEqual(await readdir(env.tokenDir), ["06 WWE ja.token"], "no temp file left");
+  assert.equal(env.activeKeysOf(created.draftId).length, 0, "the key issued for the failed write is revoked");
+  assertNoKey(env, error);
+});
+
+test("review 6: the file left by a deleted or a bound draft is replaced by the new draft's key -- written, no permanent conflict", async () => {
+  for (const ending of ["deleted", "bound"] as const) {
+    const env = await makeEnv();
+    const first = await env.service.create({ workspace: env.at("06 WWE ja"), title: "WWE Japan" });
+    const leftover = await readFile(env.tokenPath("06 WWE ja"), "utf8");
+    // The draft ends (its record keeps a tombstone); its key row may stay active, its file stays in the token folder.
+    Object.assign(env.shared.drafts[first.draftId], ending === "deleted" ? { deletedAt: "2026-12-06T11:00:00.000Z" } : { boundChannelId: CHANNEL_OLD, boundAt: "2026-12-06T11:00:00.000Z" });
+    env.shared.table.delete(first.draftId);
+
+    const again = await env.service.create({ workspace: env.at("06 WWE ja"), title: "WWE Japan again" });
+    assert.notEqual(again.draftId, first.draftId, ending);
+    assert.equal(again.created, true);
+    assert.equal(again.tokenFile.state, "written", ending);
+    const key = (await readFile(env.tokenPath("06 WWE ja"), "utf8")).trim();
+    assert.notEqual(`${key}\n`, leftover);
+    assert.equal((await env.tokens.verifyToken(key)).channelId, again.draftId);
+    assert.deepEqual(await readdir(env.tokenDir), ["06 WWE ja.token"]);
+    assertNoKey(env, again);
+  }
+});
+
+test("review 6: a leftover with an active key of the new draft elsewhere is 'missing' (rotate replaces it); an active draft's key or a key without a record stays a CONFLICT", async () => {
+  const env = await makeEnv();
+  const first = await env.service.create({ workspace: env.at("06 WWE ja"), title: "WWE Japan" });
+  // Another active draft's key at another folder's path: a conflict, byte-identical.
+  const firstKey = await readFile(env.tokenPath("06 WWE ja"), "utf8");
+  await writeFile(env.tokenPath("07 WWE ko"), firstKey);
+  const taken = await errorOf(env.service.create({ workspace: env.at("07 WWE ko"), title: "WWE Korea" }));
+  assert.ok(isDomainError(taken) && taken.code === "DRAFT_TOKEN_FILE_CONFLICT", taken.code);
+  assert.equal(await readFile(env.tokenPath("07 WWE ko"), "utf8"), firstKey);
+
+  // A key of a draft id with no record here (its record may not have synced yet): a conflict.
+  const ghost = newDraftChannelId();
+  env.shared.table.add(ghost);
+  const ghostKey = await env.tokens.issueToken({ channelId: ghost });
+  issuedKeys.push(ghostKey.token);
+  env.shared.table.delete(ghost);
+  await writeFile(env.tokenPath("08 WWE es"), `${ghostKey.token}\n`);
+  const unknown = await errorOf(env.service.create({ workspace: env.at("08 WWE es"), title: "WWE Latam" }));
+  assert.ok(isDomainError(unknown) && unknown.code === "DRAFT_TOKEN_FILE_CONFLICT", unknown.code);
+  assert.equal(await readFile(env.tokenPath("08 WWE es"), "utf8"), `${ghostKey.token}\n`);
+  assert.equal(Object.keys(env.shared.drafts).length, 1, "no draft created by the refusals");
+
+  // The first draft is deleted; a draft made on another computer for the same folder name, its key active there, is resumed here.
+  Object.assign(env.shared.drafts[first.draftId], { deletedAt: "2026-12-06T11:00:00.000Z" });
+  env.shared.table.delete(first.draftId);
+  const other = await makeEnv({ shared: env.shared, tokenStore: env.tokenStore, host: "win", device: "device-win" });
+  const elsewhere = await other.service.create({ workspace: other.at("06 WWE ja"), title: "WWE Japan" });
+  assert.equal(elsewhere.tokenFile.state, "written", "its key is active, in the other computer's file");
+  const resumed = await env.service.create({ workspace: env.at("06 WWE ja"), title: "WWE Japan" });
+  assert.equal(resumed.draftId, elsewhere.draftId);
+  assert.equal(resumed.tokenFile.state, "missing", "a leftover is never this draft's key");
+  assert.equal(await readFile(env.tokenPath("06 WWE ja"), "utf8"), firstKey, "left until a rotate");
+  const rotated = await env.service.rotateKey({ draftId: elsewhere.draftId });
+  assert.equal(rotated.tokenFile.state, "written");
+  assert.equal((await env.tokens.verifyToken((await readFile(env.tokenPath("06 WWE ja"), "utf8")).trim())).channelId, elsewhere.draftId);
+});
+
 // ---- scope (D2, D11; AC-PD-29) ---------------------------------------------------------------------------------------------------
 
 test("AC-PD-29: a port that hands back a UC id is never passed to setWorkspace or issueToken", async () => {
@@ -958,6 +1124,7 @@ test("AC-PD-29: a port that hands back a UC id is never passed to setWorkspace o
     createdBy: "producer" as const,
     workspaceFolder: "06 WWE ja",
     language: null,
+    createdOnDevice: "device-mac",
   };
   const calls: string[] = [];
   const service = createDraftChannelProvisioningService({

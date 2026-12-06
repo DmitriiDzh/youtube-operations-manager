@@ -6,7 +6,7 @@ import { createDraftChannelsService } from "./services";
 
 // BL-287 (DRAFT_CHANNEL_PLAN.md AC-DC-01, stage 1): creating, renaming and listing drafts. Expected values by hand.
 
-function fake(ids: string[]) {
+function fake(ids: string[], device: string | null = "device-mac") {
   const drafts: Record<string, DraftChannelRecord> = {};
   let gateCalls = 0;
   const service = createDraftChannelsService({
@@ -18,6 +18,7 @@ function fake(ids: string[]) {
     newId: () => ids.shift()!,
     now: () => new Date("2026-12-03T10:00:00.000Z"),
     hostLabel: () => "mac",
+    deviceId: async () => device,
     assertDeviceAvailable: async () => void (gateCalls += 1),
   });
   return { service, drafts, gateCalls: () => gateCalls };
@@ -46,16 +47,20 @@ test("AC-DC-01: a created draft carries the new id, the trimmed title, the time,
   const { service, gateCalls } = fake([ID]);
   const created = await service.create({ title: "  Respawn  " }, { createdVia: "web_ui" });
   // BL-290 (PRODUCER_DRAFT_CREATE_PLAN.md D8) adds createdBy / workspaceFolder / language to every draft; an owner's draft is "owner".
-  const expected = { draftId: ID, title: "Respawn", createdAt: "2026-12-03T10:00:00.000Z", createdVia: "web_ui", createdOn: "mac", researchTopicId: null, state: "active", boundChannelId: null, createdBy: "owner", workspaceFolder: null, language: null };
+  // BL-290 review: and the device id of the computer it was made on (createdOnDevice).
+  const expected = { draftId: ID, title: "Respawn", createdAt: "2026-12-03T10:00:00.000Z", createdVia: "web_ui", createdOn: "mac", researchTopicId: null, state: "active", boundChannelId: null, createdBy: "owner", workspaceFolder: null, language: null, createdOnDevice: "device-mac" };
   assert.deepEqual(created, expected);
   assert.deepEqual(await service.list(), [expected]);
   assert.equal(gateCalls(), 1);
 });
 
-test("BL-290 D8: an owner's record stores no new field; the Producer's origin stores createdBy, workspaceFolder and language", async () => {
+test("BL-290 D8: an owner's record stores no Producer field (only, since the review, its device id); the Producer's origin stores createdBy, workspaceFolder and language", async () => {
+  // Changed by the BL-290 security review (finding 1): "made on this computer" compares a stable device id, which every new draft
+  // records -- the owner's too (plan D5: "the draft was created ... on this computer" covers the owner's drafts).
   const { service, drafts } = fake([ID, "ytmdraft-BBBBBBBBBBBBBBBBBBBBBB"]);
   await service.create({ title: "Owner" }, { createdVia: "web_ui" });
-  assert.deepEqual(Object.keys(drafts[ID]).sort(), ["boundAt", "boundChannelId", "createdAt", "createdOn", "createdVia", "deletedAt", "id", "researchTopicId", "title", "titleUpdatedAt"]);
+  assert.deepEqual(Object.keys(drafts[ID]).sort(), ["boundAt", "boundChannelId", "createdAt", "createdOn", "createdOnDevice", "createdVia", "deletedAt", "id", "researchTopicId", "title", "titleUpdatedAt"]);
+  assert.equal(drafts[ID].createdOnDevice, "device-mac");
   const producer = await service.create({ title: "WWE Japan" }, { createdVia: "mcp", createdBy: "producer", workspaceFolder: "06 WWE ja", language: "ja" });
   assert.deepEqual([producer.createdBy, producer.workspaceFolder, producer.language], ["producer", "06 WWE ja", "ja"]);
   assert.equal(drafts["ytmdraft-BBBBBBBBBBBBBBBBBBBBBB"].createdBy, "producer");
@@ -83,7 +88,18 @@ test("BL-290 D8: a record without createdBy (older ones) reads as the owner's; u
   const base = { title: "Old", createdAt: "2026-12-01T00:00:00.000Z", createdVia: "web_ui", createdOn: null, researchTopicId: null, titleUpdatedAt: null, deletedAt: null, boundChannelId: null, boundAt: null };
   drafts[ID] = { id: ID, ...base };
   drafts["ytmdraft-CCCCCCCCCCCCCCCCCCCCCC"] = { id: "ytmdraft-CCCCCCCCCCCCCCCCCCCCCC", ...base, createdBy: "someone" as never };
-  assert.deepEqual((await service.list()).map((d) => [d.createdBy, d.workspaceFolder, d.language]), [["owner", null, null], ["owner", null, null]]);
+  assert.deepEqual((await service.list()).map((d) => [d.createdBy, d.workspaceFolder, d.language, d.createdOnDevice]), [["owner", null, null, null], ["owner", null, null, null]]);
+});
+
+test("BL-290 review: a computer without a device id stores no createdOnDevice; an empty or non-text one reads as null", async () => {
+  const { service, drafts } = fake([ID], null);
+  const created = await service.create({ title: "No device" }, { createdVia: "web_ui" });
+  assert.equal(created.createdOnDevice, null);
+  assert.equal("createdOnDevice" in drafts[ID], false);
+  const base = { title: "Odd", createdAt: "2026-12-01T00:00:00.000Z", createdVia: "web_ui", createdOn: null, researchTopicId: null, titleUpdatedAt: null, deletedAt: null, boundChannelId: null, boundAt: null };
+  drafts["ytmdraft-CCCCCCCCCCCCCCCCCCCCCC"] = { id: "ytmdraft-CCCCCCCCCCCCCCCCCCCCCC", ...base, createdOnDevice: "" };
+  drafts["ytmdraft-DDDDDDDDDDDDDDDDDDDDDD"] = { id: "ytmdraft-DDDDDDDDDDDDDDDDDDDDDD", ...base, createdOnDevice: 7 as never };
+  assert.deepEqual((await service.list()).map((d) => d.createdOnDevice), [null, null, null]);
 });
 
 test("rename changes the title only; deleted and bound drafts are not listed and cannot be renamed", async () => {

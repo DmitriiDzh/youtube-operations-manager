@@ -12,7 +12,10 @@ export type WorkspacePathValidationResult = { ok: true } | { ok: false; reason: 
 // never appears in an answer, an error, a log line or the registry. If this module is removed or throws, drafts, the owner's own
 // three-step flow, keys and every other tool work unchanged (AGENTS.md §M).
 
-/** D12: at most this many active drafts created by the Producer at a time (the owner's drafts do not count). */
+/**
+ * D12: at most this many active drafts created by the Producer at a time (the owner's drafts do not count). Counted on this computer
+ * under its lock: two computers creating at the same moment can exceed it until the documents merge (RISK-167).
+ */
 export const PRODUCER_DRAFT_LIMIT = 10;
 
 /** D4 step 1: the longest workspace path accepted. */
@@ -85,8 +88,11 @@ export type DraftChannelProvisioningDependencies = {
   tokens: ProvisioningTokensPort;
   tokenFiles: AgentTokenFiles;
   fs: ProvisioningFsPort;
-  /** This computer's host name (as `draft-channels` records it in `createdOn`), or null. */
-  hostLabel(): string | null;
+  /**
+   * BL-290 review: this computer's stable device id (as `draft-channels` records it in `createdOnDevice`), or null. "Made on this
+   * computer" compares it, never the host name: two computers with one host name would each mint a key and revoke the other's.
+   */
+  deviceId(): Promise<string | null>;
   now(): Date;
   /** The device mutation gate (recovery mode, operation lock) before any change. */
   assertDeviceAvailable(): Promise<void>;
