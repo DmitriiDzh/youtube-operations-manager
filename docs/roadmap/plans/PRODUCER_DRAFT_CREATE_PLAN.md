@@ -2,7 +2,7 @@
 
 Status: **PROPOSED — plan only, no code.** Branch `feature/bl-290-producer-draft-create`. Backlog BL-290. Amends ADR 0079
 (proposed Amendment 1, written in that file) and needs an ADR 0034 amendment at build time. Acceptance criteria §9
-(AC-PD-01..36), written from the request before any code (`AGENTS.md` §L). New risk RISK-167 (`docs/TECHNICAL_DEBT.md`).
+(AC-PD-01..36, plus 11a), written from the request before any code (`AGENTS.md` §L). New risk RISK-167 (`docs/TECHNICAL_DEBT.md`).
 
 ## 0. Requirement
 
@@ -90,6 +90,17 @@ non-Producer caller.
   - `channel-workspaces.setWorkspace`'s comment: "Operator-only write -- never reachable from an agent surface".
 
   Both are overridden **only** through the new orchestrator, **only** for drafts, by ADR 0079 Amendment 1 (§7).
+- **Tests already pinning what this plan touches** (stage 2 updates them; no behaviour of theirs changes):
+  - `src/lib/channel-workspaces/{services,draft-workspaces}.test.ts` and `src/app/api/channel-workspaces/route.test.ts`;
+  - `src/lib/agent-tokens/{services,draft-tokens,import}.test.ts` and `src/app/api/agent-tokens/route.test.ts`;
+  - `src/lib/agent-token-sync/services.test.ts`;
+  - `src/mcp/draft-channels*.test.ts` (which compare the Producer-only list with the draft open lists);
+  - `src/lib/producer-mcp-endpoint/producer-mcp-endpoint.test.ts`;
+  - `src/lib/publishing/no-agent-upload-tool.test.ts`;
+  - `src/lib/review-notify/boundaries.test.ts` (`workspaceRootOf` moves).
+- **The draft gate does not catch `draftId`.** `channel-identity.findDraftChannelArgument` matches only keys ending in
+  `channelId` (case-insensitive), so `rotate_key { draftId }` is not gated and needs no entry in the draft open lists. The
+  tool checks the draft itself (D7).
 - **Doc drift found, not fixed here.** DRAFT_CHANNEL_PLAN's header and ADR 0079's status still say "Proposed / not merged",
   although stages 1–4 were merged into `dev` at `d1566dde` (BACKLOG BL-287). The status change belongs to the owner's
   acceptance of BL-287 and is reported, not made, in this slice.
@@ -155,7 +166,10 @@ Producer's own key (`ytom_pr_`) is not a channel key, and nothing in this plan l
    - A null root (no connected channel has a folder here, or they disagree) refuses with `DRAFT_WORKSPACE_ROOT_UNKNOWN`.
      It fails closed.
 4. The folder is not the Producer folder (`00 YT Producer`), compared without case. Folders whose name starts with `00 `
-   are refused too (`DRAFT_WORKSPACE_RESERVED`; question 3).
+   or `99 `, or with `!`, are refused too (`DRAFT_WORKSPACE_RESERVED`; question 3). The root on the Mac today holds
+   `!Temporary`, `00 Tools`, `00 YT Operator`, `00 YT Producer`, `01`–`08 …` and `99 YT Manager Data`. The three WWE
+   mirror folders `06 WWE ja`, `07 WWE ko` and `08 WWE es` already exist there as direct children (listed read-only
+   2026-12-06).
 5. Nesting: the candidate is not inside, equal to or around any folder stored on this device for a YouTube channel
    (connected or not: a disconnected channel's stored folder counts here, stricter than BL-272) or for an active draft
    (`CHANNEL_WORKSPACE_NESTED`, with `otherChannelId`). The one exception is the idempotent match in D5.
@@ -183,7 +197,8 @@ Then the key and file states:
 | any | not "ours" and not free (conflict) | `DRAFT_TOKEN_FILE_CONFLICT`. Nothing written; for a new draft nothing at all (checked in D4 step 6). |
 | an active key | holds that active key | `tokenFile.state: "present"`. No new key. |
 | an active key | missing, or holds a revoked key of this draft | `tokenFile.state: "missing"` / `"stale"`. **No new key**, because a new one would revoke the key in use elsewhere (an owner-issued key, or the file on the other computer). The answer says to use rotate. |
-| no active key | missing, or holds a revoked key of this draft | issue a key and write the file → `"written"`. |
+| no active key, and the draft was created in this call or its record's `createdOn` is this computer | missing, or holds a revoked key of this draft | issue a key and write the file → `"written"`. |
+| no active key here, and the draft was created on **another** computer | missing | `"missing"`. **No new key.** The draft record and the key row travel in different sync families (`draft_channels`, `agent-tokens`), so the other computer's key row may simply not have arrived yet. A key minted here would race it: `agent-token-sync` rule 3 keeps the newest `createdAt` per channel and revokes the other, so one computer's file would die silently. Rotation is the explicit way. |
 
 **D6. Order of steps and recovery.** Everything in D4 runs first. Then:
 1. registry record;
@@ -218,7 +233,14 @@ document:
 | `workspaceFolder` | the folder's basename, set by the Producer path only |
 | `language` | see D9 |
 
-`createdVia` is `"mcp"` and `createdOn` is the host, as today. Settings → Каналы → «Черновые каналы» reads the document
+`createdVia` is `"mcp"` and `createdOn` is the host, as today.
+
+`registry.read()` returns the document as stored (`snapshotOf`), so the new fields reach `draft-channels`. There
+`toDraftChannel` must map them, and today it picks fields one by one. The local `draft_channels` table is built by
+`trustedRow`, which keeps only the known columns, so it does **not** carry them. D5 step 2 and D12 therefore read the
+registry document, never the table.
+
+Settings → Каналы → «Черновые каналы» reads the document
 through `draft-channels.list` and shows «создан Продюсером · <host> · <date>», with UI text keys in English and Russian
 (`AGENTS.md` §H). There is **no schema change**: the projection table does not need these fields. An older-build peer
 keeps them in the document and ignores them (its projection checks only the required fields). In addition, the Producer
@@ -300,7 +322,14 @@ New error codes (`shared-domain`, HTTP status only where a route exists; none he
 - A draft is created on computer A, where the Producer runs. Computer B receives the record (registry family) and the key
   row (hash only), but **no file and no folder row**.
 - On B, a create with B's path to the same synced folder resumes the draft (D5 step 2): the folder is set on B and the
-  answer is `tokenFile.state: "missing"`. That is the honest state, because the plaintext exists only on A.
+  answer is `tokenFile.state: "missing"`. That is the honest state, because the plaintext exists only on A. This holds
+  even when A's key row has not reached B yet: the draft was created on another computer, so B never mints (D5 table, last
+  row).
+- **Folder names can differ per computer.** The token README shows `01 Tropico Jazz` on the Mac and `01 Tropico` on
+  Windows. If B's folder has a different name, D5 step 2 does not match. The call then falls to the title check (step 3,
+  `DRAFT_CHANNEL_TITLE_TAKEN` with the draft id) or creates a second draft if the title differs too. The Producer is
+  expected to create drafts on the computer it runs on (the Mac); on another computer the owner sets the draft's folder in
+  Settings.
 - To get a key file on B, the owner copies A's file there (as today), or the Producer rotates on B. Rotating **revokes A's
   key**: rotation is one key per draft, `store.replace`.
 - One key per draft for both computers stays as it is (ADR 0079 / BL-160). Two keys per draft would be a token-model change
@@ -388,6 +417,9 @@ secret, which the test reads from the file it wrote.
 - **AC-PD-11** Resume on the other computer (simulated: same record and key rows, no folder row, no file): create with that
   computer's path to a folder of the same name returns the same draft, sets the folder there and answers `"missing"`. No
   key row is added or revoked.
+- **AC-PD-11a** Record before key row: on a computer that has the record of a draft created on another computer but no key
+  row for it yet, a create with that folder answers `"missing"` and issues no key. After the other computer's key row
+  arrives, that key still verifies (no key minted here revoked it).
 - **AC-PD-12** Two concurrent creates with the same new workspace create exactly one draft and one key.
 
 **Workspace refusals (nothing written: no record, no folder row, no key, no file)**
@@ -399,7 +431,7 @@ secret, which the test reads from the file it wrote.
   another folder under the root → `DRAFT_WORKSPACE_OUTSIDE_ROOT`.
 - **AC-PD-17** The root cannot be derived (no connected channel has a folder here, or two different parents) →
   `DRAFT_WORKSPACE_ROOT_UNKNOWN`.
-- **AC-PD-18** `00 YT Producer` (any case) and `00 Tools` → `DRAFT_WORKSPACE_RESERVED`.
+- **AC-PD-18** `00 YT Producer` (any case), `00 Tools`, `99 YT Manager Data` and `!Temporary` → `DRAFT_WORKSPACE_RESERVED`.
 - **AC-PD-19** Nested → `CHANNEL_WORKSPACE_NESTED` with `otherChannelId`, in each of these cases:
   - the folder equals a connected channel's folder;
   - it is inside one;
@@ -465,7 +497,7 @@ All stages on this branch; one merge into `dev` after the owner's «да, мер
 | 3 | Settings card creator label (en + ru), AC-DC-54 check for a Producer draft, docs (ADR 0079 / 0034 amendments, WRITE_AUTHORIZATIONS, interfaces, system/architecture, RISK-167) | S | 03, 04 |
 | 4 | Independent review and fixes, full validation | S | all |
 
-Total about 4–5 agent days. That is tight against the PRD's "live ~10.12"; a realistic date is 11–12.12 with review.
+Stage 2 also adapts the existing tests listed in §2. Total about 4–5 agent days. That is tight against the PRD's "live ~10.12"; a realistic date is 11–12.12 with review.
 
 ## 11. Questions for the owner (plain words, each with a default)
 
@@ -474,8 +506,9 @@ Total about 4–5 agent days. That is tight against the PRD's "live ~10.12"; a r
    там, где работает Продюсер; на другой компьютер вы при необходимости копируете файл сами, как сейчас.*
 2. **Язык черновика.** Продюсер может указать язык (ja, ko, es). Программа его только запоминает и показывает, на YouTube
    ничего не отправляет. *По умолчанию: да, запоминать и показывать.*
-3. **Служебные папки.** Не давать делать черновик из папок, имя которых начинается с «00 » (Продюсер, инструменты).
-   *По умолчанию: да, запретить.*
+3. **Какие папки можно брать.** Черновик можно сделать только из папки, которая лежит прямо в папке YouTube (как
+   «06 WWE ja»), а не глубже. Служебные папки, имя которых начинается с «00 », «99 » или «!», брать нельзя.
+   *По умолчанию: да, так.*
 4. **Замена ключа.** Продюсер может сам выпустить новый ключ черновика (старый сразу перестаёт работать), в том числе для
    черновика, который создали вы. *По умолчанию: да, для любого черновика; для каналов YouTube нельзя.*
 5. **Предел.** Сколько черновиков Продюсер может держать одновременно. *По умолчанию: 10. Ваши черновики не считаются.*

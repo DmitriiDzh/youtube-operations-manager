@@ -115,7 +115,7 @@ a live connected Google identity. A draft has none of these.
 
 ## Amendment 1 — the Producer may create a draft and mint its key (BL-290, PRD-REQ-0220, owner TG 3045) — PROPOSED
 
-Plan: `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md` (AC-PD-01..36). Risk: RISK-167.
+Plan: `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md` (AC-PD-01..36, plus 11a). Risk: RISK-167.
 
 1. **Who.** One agent role, **the Producer**, may create a draft channel with `producer_draft_channel_create`. Its own
    Producer key authorizes the call, on the Producer endpoint only. No channel worker, draft worker or Factory Operator may
@@ -146,8 +146,10 @@ Plan: `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md` (AC-PD-01..36). Risk: R
 6. **Still owner-only:** bind (§6), delete (§7), rename, opening a draft in the Web UI (§4), and every YouTube write.
    The owner package review stays forced on for every draft (§8), whoever created it.
 7. **Two computers.** Key rows sync as hashes (BL-160), but files and folder rows are per computer. A create on the
-   second computer for the same synced folder resumes the draft and reports the key file missing. It never mints a second
-   key, which would revoke the first (one key per draft, unchanged).
+   second computer for the same synced folder resumes the draft and reports the key file missing. A create mints a key
+   only for a draft made in that call, or made on that computer with no active key. So a draft from the other computer
+   never gets a key here, even before its key row has arrived: a key minted here would revoke the other computer's key
+   through `agent-token-sync` rule 3 (one key per draft, unchanged). Only an explicit rotation replaces a key.
 8. **Interface.** Producer API 1.43.0 (additive): the two tools, the permission `DRAFT_CHANNEL_CREATE`, and `createdBy` /
    `language` on the draft entries of `producer_list_channels`. `language` is stored and shown only and is never sent to
    YouTube.
