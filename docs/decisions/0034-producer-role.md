@@ -157,3 +157,21 @@ every channel's reads without a worker per channel, and nothing else.
 - Stage 2 (same versions): `producer_portfolio_overview` and `producer_upload_milestones` gain per-format blocks (`byFormat`) from the
   same stored data; `producer_upload_milestones` an optional `contentFormat` filter. Still local reads only.
 - **Not changed:** no new tool, writer, gateway, role or permission; the closed list of channel tools and the per-call channel scope.
+
+## Amendment 12 — the Producer creates draft channels (BL-290, PRD-REQ-0220, owner TG 3045 via the Producer, 2026-12-06; ADR 0079 Amendment 1) — Proposed, accepted on the owner's merge
+
+- Producer API 1.43.0 adds two `producer-only` tools: `producer_draft_channel_create { workspace, title, language? }` and
+  `producer_draft_channel_rotate_key { draftId }`, the permission `DRAFT_CHANNEL_CREATE` and `draftChannelTools` in
+  `producer_get_capabilities`. `producer_list_channels`' draft entries gain `createdBy` / `language`. Contract: `docs/interfaces.md`
+  «Producer-created draft channels»; plan `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md`.
+- **This is the Producer's first act on registry records and agent keys** (earlier amendments gave it proposals, review submissions and the
+  upload queue). It may add a draft record (`createdBy: "producer"`), set that draft's folder on this computer (a direct
+  child of the YouTube root, never nested, never reserved) and mint the draft's key, which the server writes to
+  `~/.config/yt-factory/tokens/<folder>.token` and never returns. It may rotate the key of an active draft. Both go through the
+  Producer's one device mutation gate, one process lock, a limit of 10 active Producer-created drafts, and the call log
+  (`target` = the draft id, `details` without the key).
+- **Not changed:** the Producer never binds, deletes, renames or opens a draft, never touches a real `UC…` channel's key or folder, and
+  makes no YouTube read or write through these tools; the draft key's scope is ADR 0079's (draft-only, sentinel user, default-deny). The
+  owner package review stays forced on for a Producer-created draft (AC-PD-04, AC-DC-54). The owner sees the creator in Settings →
+  Каналы → «Черновые каналы» («Создан Продюсером · <computer> · <date>») and the Producer-issued key as «выпущен Продюсером». Channel
+  agents, draft workers and the Factory Operator get neither tool. The residual is RISK-167: the Producer can read the file it asked for.

@@ -185,7 +185,7 @@ stage 1 built).
   records; `isActiveRow` requires a well-formed id.
 - **`creative_assets` (schema 134)** rebuilt without its `channels(id)` FK (`rebuildCreativeAssetsWithoutChannelForeignKey`).
 
-## BL-290 — the Producer creates draft channels, stages 1-2 (ADR 0079 Amendment 1, Proposed)
+## BL-290 — the Producer creates draft channels, stages 1-3 (ADR 0079 Amendment 1, Proposed)
 
 Plan: `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md` (D3–D7, D12, D13). Stage 1 adds two modules and no agent surface yet.
 
@@ -215,3 +215,10 @@ Plan: `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md` (D3–D7, D12, D13). St
   `draftChannelTokenFiles` (`createAgentTokenFilesCore()`), so tests always inject a temporary HOME. `producer_list_channels` keeps the
   table's active drafts and adds `createdBy` / `language` from the registry document (null `createdBy` if the document cannot be read).
   `src/lib/producer-mcp-endpoint/draft-channel-tools.test.ts` drives both tools end to end through the real endpoint and wiring.
+- **Settings (stage 3).** `src/components/draft-channels-settings-model.ts` (pure) picks the draft card's second line from the
+  listed `createdBy` / `createdOn` (`settingsCards.draftChannels.createdByProducerOn` / `createdByProducer`; the owner's drafts keep
+  `createdOn`) and names the language in the interface language (`Intl.DisplayNames`, the tag alone when it has no name). The key
+  label constant `PRODUCER_DRAFT_KEY_LABEL` lives in `agent-tokens/contracts.ts` (client-safe), used by the Producer wiring at issue
+  and by `channel-agent-token-field.tsx` (`settingsCards.token.activeSinceByProducer`). The label is per key row: it says who issued
+  that key, so an owner's rotation of a Producer draft's key drops the mark. The AC-PD-36 pin also lists the two Settings readers of
+  `language` (they fetch `GET /api/draft-channels` and never send it). AC-PD-04 is tested end to end on a tool-created draft.

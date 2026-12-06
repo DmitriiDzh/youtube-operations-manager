@@ -81,7 +81,7 @@
 - **Ещё нет:** редактор редакционного профиля черновика (маршрут `ai-localization/profile` — папка YouTube рядом с ИИ-переводом; до
   привязки его никто не читает), исследование и «оценка ниши» (5), удаление (6), привязка (7).
 
-### 2.9bz Продюсер создаёт черновые каналы (BL-290, ADR 0079 Amendment 1 Proposed, `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md`) — **этапы 1–2 IMPLEMENTED на ветке `feature/bl-290-producer-draft-create`**
+### 2.9bz Продюсер создаёт черновые каналы (BL-290, ADR 0079 Amendment 1 Proposed, `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md`) — **этапы 1–3 IMPLEMENTED на ветке `feature/bl-290-producer-draft-create`**
 
 - **Что (этап 1):** два модуля без поверхности для агентов. `src/lib/agent-token-files/` (лист): папка
   `<home>/.config/yt-factory/tokens` (0700; не симлинк, своя), имя `<папка>.token` (не `.`, без управляющих символов, ≤ 200 байт,
@@ -104,7 +104,14 @@
   черновика, `details` = `{ workspace, tokenPath, created?, tokenState }`, без ключа. `producer_list_channels`: у черновиков
   `createdBy` / `language` из документа реестра (список черновиков — по-прежнему из таблицы). Неверно сформированный `draftId` больше
   не повторяется в отказе. Контракт — `docs/interfaces.md` «Producer-created draft channels».
-- **Ещё нет:** подпись создателя в Настройках и документы ADR / WRITE_AUTHORIZATIONS / RISK-167 (этап 3).
+- **Этап 3 (Настройки):** в «Настройки → Каналы → Черновые каналы» у черновика Продюсера вторая строка «Создан Продюсером · <компьютер> ·
+  <дата>» (без компьютера — «Создан Продюсером · <дата>»; черновики владельца — как раньше «Создан <дата>») и, если Продюсер указал язык,
+  «· язык: японский (ja)» (только показ; по умолчанию вопроса 2 плана). Выбор текста — чистая `src/components/draft-channels-settings-model.ts`.
+  В поле ключа агента ключ с меткой `Producer` (`PRODUCER_DRAFT_KEY_LABEL` в `agent-tokens/contracts.ts`; ставится при создании и смене
+  ключа Продюсером) показан «активен с <дата> · выпущен Продюсером». Тексты — ключи en + ru. AC-PD-04: у черновика, созданного
+  инструментом, проверка пакета владельцем включена и не выключается (тест в `draft-channel-tools.test.ts`). Документы: ADR 0034
+  Amendment 12, строка `docs/WRITE_AUTHORIZATIONS.md`, RISK-167.
+- **Ещё нет:** независимая проверка и полная валидация (этап 4); ADR 0079 Amendment 1 принимается при слиянии владельцем.
 
 ### 2.15 Configuration / local state — **IMPLEMENTED**
 

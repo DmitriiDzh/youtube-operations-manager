@@ -1,6 +1,6 @@
 # 0079. Draft channels: a synthetic `ytmdraft-…` id outside `channels`, fail-closed for YouTube, bound once to a new empty channel
 
-Status: Proposed (BL-287 stage 0, 2026-12-03; stages 1–4 built on the branch, plan §7.1–§7.5). Becomes Accepted when the owner
+Status: Proposed (BL-287 stage 0, 2026-12-03; stages 1–4, plan §7.1–§7.5, merged into `dev` at `d1566dde`). Becomes Accepted when the owner
 approves the merge of `feature/bl-287-draft-channel` into `dev`.
 
 **Date:** 2026-12-03.
@@ -113,7 +113,7 @@ a live connected Google identity. A draft has none of these.
 - Bind is a multi-step local operation on two computers; risk recorded as RISK-166.
 - «Оценка ниши» shows raw observations and the Producer's words, not computed growth of other channels (Phase 13 D1).
 
-## Amendment 1 — the Producer may create a draft and mint its key (BL-290, PRD-REQ-0220, owner TG 3045) — PROPOSED
+## Amendment 1 — the Producer may create a draft and mint its key (BL-290, PRD-REQ-0220, owner TG 3045) — Proposed, accepted on the owner's merge
 
 Plan: `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md` (AC-PD-01..36, plus 11a). Risk: RISK-167.
 
