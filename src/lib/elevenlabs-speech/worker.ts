@@ -3,6 +3,8 @@ import type { StoredElevenlabsSpeechJob } from "@/lib/db";
 import { ELEVENLABS_SPEECH_TIMEOUT_MS } from "@/lib/media-gateway";
 import {
   ELEVENLABS_ACTIVE_STATUSES,
+  ELEVENLABS_ALIGNMENT_FORMAT,
+  ELEVENLABS_ALIGNMENT_SUFFIX,
   ELEVENLABS_LIMITS,
   ELEVENLABS_MANIFEST_FILE,
   ELEVENLABS_MUSIC_MODEL,
@@ -15,6 +17,7 @@ import {
   sfxCredits,
   isDomainError,
   ownEntry,
+  type ElevenlabsAlignmentSidecar,
   type ElevenlabsCostBasis,
   type ElevenlabsJobManifest,
   type ElevenlabsJobOutput,
@@ -100,11 +103,16 @@ export function createElevenlabsWorker(deps: ElevenlabsSpeechDeps) {
     }
     const params = JSON.parse(job.paramsJson) as ElevenlabsSpeechParams & Partial<ElevenlabsSfxParams> & Partial<ElevenlabsMusicParams>;
     let result: Awaited<ReturnType<ElevenlabsSpeechDeps["api"]["textToSpeech"]>>;
+    // BL-291: a take asked with its timing goes to `/with-timestamps`; the gateway refuses an unusable answer whole (nothing to save).
+    let timing: Awaited<ReturnType<ElevenlabsSpeechDeps["api"]["textToSpeechWithTimestamps"]>> | null = null;
     try {
       if (job.kind === "sfx") {
         result = await deps.api.soundGeneration(apiKey, { text: job.text, modelId: job.model, outputFormat: params.outputFormat, durationSeconds: params.durationSeconds ?? null, promptInfluence: params.promptInfluence ?? null, loop: params.loop ?? false });
       } else if (job.kind === "music") {
         result = await deps.api.composeMusic(apiKey, { prompt: job.text, modelId: job.model, outputFormat: params.outputFormat, durationMs: Math.round((params.durationSeconds ?? 0) * 1000), forceInstrumental: params.forceInstrumental ?? true });
+      } else if (params.timestamps === true) {
+        timing = await deps.api.textToSpeechWithTimestamps(apiKey, { voiceId: params.voice.providerVoiceId, text: job.text, modelId: job.model, outputFormat: params.outputFormat });
+        result = timing;
       } else {
         result = await deps.api.textToSpeech(apiKey, { voiceId: params.voice.providerVoiceId, text: job.text, modelId: job.model, outputFormat: params.outputFormat });
       }
@@ -183,6 +191,28 @@ export function createElevenlabsWorker(deps: ElevenlabsSpeechDeps) {
       });
       return;
     }
+    if (timing) {
+      // BL-291: the timing sidecar after the take (its sha is the saved file's) and before the manifest, written atomically.
+      const sidecarName = `${name}${ELEVENLABS_ALIGNMENT_SUFFIX}`;
+      const sidecarLocal = path.join(dir, sidecarName);
+      const arrays = (a: NonNullable<typeof timing.normalizedAlignment>) => ({ characters: a.characters, character_start_times_seconds: a.characterStartTimesSeconds, character_end_times_seconds: a.characterEndTimesSeconds });
+      const sidecar: ElevenlabsAlignmentSidecar = {
+        format: ELEVENLABS_ALIGNMENT_FORMAT,
+        take: name,
+        take_sha256: output.sha256,
+        voice_id: params.voice.providerVoiceId,
+        model_id: job.model,
+        alignment: arrays(timing.alignment),
+        normalized_alignment: timing.normalizedAlignment ? arrays(timing.normalizedAlignment) : null,
+      };
+      try {
+        await deps.files.writeManifest(sidecarLocal, sidecar);
+      } catch (error) {
+        await deps.store.updateJob(job.jobId, "submitting", { status: "failed", errorCode: "elevenlabs_output_failed", error: `The take was written but ${sidecarName} was not: ${error instanceof Error ? error.message : String(error)}`.slice(0, 2000), outputsJson: JSON.stringify([output]), costUsd, costBasis, chargedChars, finishedAt: now(), updatedAt: now() });
+        return;
+      }
+      output = { ...output, alignmentPath: `${ELEVENLABS_OUTPUT_SUBDIR}/${job.jobId}/${sidecarName}`, alignmentLocalPath: sidecarLocal };
+    }
     const finishedAt = now();
     const manifest: ElevenlabsJobManifest = {
       schema: "ytm.elevenlabs-job-manifest",
@@ -206,7 +236,7 @@ export function createElevenlabsWorker(deps: ElevenlabsSpeechDeps) {
       finishedAt: finishedAt.toISOString(),
       device: await deps.device(),
       video: job.video ?? null,
-      outputs: [{ path: output.path, kind: "audio", mimeType: output.mimeType, bytes: output.bytes, sha256: output.sha256, sampleRateHz: output.sampleRateHz, durationSeconds: output.durationSeconds, assetId: output.assetId, note: output.note }],
+      outputs: [{ path: output.path, kind: "audio", mimeType: output.mimeType, bytes: output.bytes, sha256: output.sha256, sampleRateHz: output.sampleRateHz, durationSeconds: output.durationSeconds, assetId: output.assetId, note: output.note, ...(output.alignmentPath ? { alignmentPath: output.alignmentPath } : {}) }],
     };
     try {
       // The manifest last: a folder with a manifest is complete.

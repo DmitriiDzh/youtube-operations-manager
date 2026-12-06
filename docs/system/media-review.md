@@ -95,6 +95,11 @@
   цикл 30 с в `instrumentation.ts`). Переключатель и формат файла — свои у каждого компьютера.
 - **MCP:** `factory_speech_*`, `factory_voice_*` (Factory API 1.40.0), `agent_speech_*`, `agent_voice_list` (Agent API 4.14.0).
 - **Звуковые эффекты и музыка (BL-253, ADR 0057 поправка 2, `ELEVENLABS_SFX_MUSIC_PLAN.md`):** виды заданий `sfx` (`/v1/sound-generation`) и `music` (`/v1/music`, `music_v2_5`) в `elevenlabs-speech`; `factory_sfx_create_job` / `factory_music_create_job` (Factory API 1.45.0), результат через `factory_speech_get_job`; тот же выключатель и лимиты, в кредитах (эффект 40/с, музыка ≈900/мин); файлы `sfx-1.*` / `music-1.*`. Воркерам каналов не выдано. **Влито в `dev` (a74e6280), live 14.11.**
+- **Дубль с таймингом (BL-291, ADR 0057 поправка 3, FO-REQ-0067):** `timestamps: true` в `factory_speech_create_job` (Factory API
+  1.60.0) / `agent_speech_create_job` (Agent API 4.35.0), только ElevenLabs: шлюз `textToSpeechWithTimestamps`
+  (`/v1/text-to-speech/{voice_id}/with-timestamps`, проверка ответа целиком: иначе ничего не сохраняется, задание `elevenlabs_unavailable`
+  как «возможно списано», без повтора); рядом с дублем атомарно `take-1.<ext>.alignment.json` (`elevenlabs-alignment/1`, sha дубля),
+  путь — `alignmentPath` у выхода задания и в manifest. Без флага всё как раньше.
 - **Web:** Настройки → Облачные API → ElevenLabs; Медиа → Музыка → «Голоса»; `/api/elevenlabs-speech*`, `/api/channels/[channelId]/voices*`.
 - **Риски:** RISK-142, RISK-143, RISK-144.
 

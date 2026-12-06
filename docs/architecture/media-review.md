@@ -261,6 +261,11 @@ On branch `feature/bl-229-music-library`. No schema change; no YouTube call; not
 - **Flow (ElevenLabs):** the same surface → `elevenlabs-speech.createJob` (character limits per job / day / month + active jobs on this
   computer) → its worker → `elevenlabs-api.textToSpeech` (binary answer, `character-cost` header) → `take-1.mp3` (or `.wav` for
   `pcm_*`) → manifest last → `done`, cost = charged characters × list price.
+- **Timed take (BL-291, ADR 0057 amendment 3):** `timestamps: true` is stored in the job's params (and its request hash) only when
+  asked; the worker then calls `elevenlabs-api.textToSpeechWithTimestamps` (JSON answer; the gateway decodes `audio_base64` and checks
+  both alignments with `parseElevenlabsAlignment`, refusing an unusable answer whole as `elevenlabs_unavailable` / outcome `unknown`, so
+  the worker never retries or saves it) → take → `take-1.<ext>.alignment.json` (`writeManifest`, atomic; `take_sha256` = the saved
+  file's) → manifest last with the output's `alignmentPath`. Gemini's port refuses the flag.
 - **Voices:** `factory_voice_design` → `voice-registry.design` (name check first) → provider port `design` (each paid call recorded as
   a `voice_design` job by the provider module) → preview files → draft row. The owner's pick (Web `POST …/voices/[voiceId]/approve`,
   or `factory_voice_pick`) → provider port `save` (ElevenLabs `POST /v1/text-to-voice`; Gemini: the preview's id) → `approved`.

@@ -103,3 +103,14 @@ header is what is counted, 40/s stays the reservation (an upper bound). Music (`
 account delta (2 885 → 10 544 = 7 659 for 26 sfx + 6 × 90 s) gives ≈ 825 credits per minute, so the 900/min estimate
 over-counts music by ~8 % locally; kept on purpose (never under-counted), and the monthly check re-bases on the account's own
 count at every read (BL-250).
+
+## Amendment 3 (2026-12-06, BL-291, FO-REQ-0067; WWE ja/ko/es dub pilot)
+
+An ElevenLabs take may be asked with `timestamps: true` (`factory_speech_create_job` 1.60.0 / `agent_speech_create_job` 4.35.0). It
+is then fetched from `POST /v1/text-to-speech/{voice_id}/with-timestamps` (same text, model, output format) through the same media
+gateway child and toggle, at the same characters and limits, and its per-character timing is saved next to the take as
+`<take file name>.alignment.json` (format `elevenlabs-alignment/1`: take, `take_sha256` of the saved file, `voice_id`, `model_id`,
+`alignment`, `normalized_alignment` or null), written atomically after the take and before the manifest; the job names it
+(`alignmentPath`). An answer that cannot be used whole is refused before anything is saved and counted as possibly charged (never
+retried). Without the flag nothing changes. No voice cloning, no new provider. Unverified until the first paid call: the field names
+and whether this endpoint sends `character-cost`.
