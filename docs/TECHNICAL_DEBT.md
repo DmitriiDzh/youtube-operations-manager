@@ -2215,7 +2215,8 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
 
 - **What:** BL-236 was built without any call to Gemini or ElevenLabs. Unverified: Gemini's `speech_config` / `response_format` audio
   fields, `POST /v1beta/voices` and its answer, the TTS prices; ElevenLabs' `eleven_v4` id, the `character-cost` header, the design and
-  save fields, which output formats the Starter plan allows.
+  save fields, which output formats the Starter plan allows. BL-291: `/with-timestamps` (`audio_base64`, `alignment`,
+  `normalized_alignment` and their arrays) and whether it sends `character-cost` (without it a timed take counts its text's characters).
 - **Bounds:** parsers are tolerant (documented shapes and twins); an answer without audio or a voice id is never guessed (failed,
   counted at the estimate when it may have been charged); cost never below a saved file's length (Gemini).
 - **Re-evaluate:** at the owner's first paid calls; fix field names from the real answers.

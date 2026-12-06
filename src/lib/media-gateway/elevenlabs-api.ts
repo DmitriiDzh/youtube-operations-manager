@@ -22,7 +22,7 @@ import { asNumber, asRecord, asString } from "./json";
 // (same `text`, `model_id`, `?output_format=`) answers JSON `{ audio_base64, alignment, normalized_alignment }`, each alignment
 // `{ characters[], character_start_times_seconds[], character_end_times_seconds[] }` (public API reference, read 2026-12-06: both
 // alignments optional and nullable). Here `alignment` is required (the timing is the point) and `normalized_alignment` may be absent
-// (null); either one present but malformed (arrays missing, of other lengths, non-finite or negative times, end before start) refuses
+// (null); either one present but malformed (arrays missing, of other lengths, a character not a string, a time not a finite number) refuses
 // the whole answer -- nothing is returned, so nothing is saved -- as `elevenlabs_unavailable` with outcome "unknown" (it was charged:
 // never retried).
 //
@@ -77,7 +77,8 @@ export const ELEVENLABS_MAX_TIMED_ANSWER_BYTES = Math.ceil((ELEVENLABS_MAX_AUDIO
 
 /**
  * BL-291: one alignment of a `/with-timestamps` answer (snake_case or camelCase), or a reason it is unusable. `undefined` / `null` in
- * = `{ absent: true }`. Every array must be there with the same length; times finite, >= 0, and end >= start per character.
+ * = `{ absent: true }`. Every array must be there with the same length, characters strings, times finite numbers. Deliberately no
+ * ordering or sign check (the reference says only "list of doubles"): a charged take is not thrown away over a rounding quirk.
  */
 export function parseElevenlabsAlignment(value: unknown): { alignment: ElevenlabsCharacterAlignment } | { absent: true } | { invalid: string } {
   if (value === undefined || value === null) return { absent: true };
@@ -89,10 +90,9 @@ export function parseElevenlabsAlignment(value: unknown): { alignment: Elevenlab
   if (!Array.isArray(characters) || !Array.isArray(starts) || !Array.isArray(ends)) return { invalid: "characters, character_start_times_seconds and character_end_times_seconds must all be arrays" };
   if (starts.length !== characters.length || ends.length !== characters.length) return { invalid: `array lengths differ (characters ${characters.length}, starts ${starts.length}, ends ${ends.length})` };
   if (!characters.every((c) => typeof c === "string")) return { invalid: "a character is not a string" };
-  const time = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n >= 0;
+  const time = (n: unknown) => typeof n === "number" && Number.isFinite(n);
   for (let i = 0; i < characters.length; i++) {
     if (!time(starts[i]) || !time(ends[i])) return { invalid: `character ${i} has no valid time` };
-    if ((ends[i] as number) < (starts[i] as number)) return { invalid: `character ${i} ends before it starts` };
   }
   return { alignment: { characters: [...(characters as string[])], characterStartTimesSeconds: [...(starts as number[])], characterEndTimesSeconds: [...(ends as number[])] } };
 }

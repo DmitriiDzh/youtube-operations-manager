@@ -1505,7 +1505,7 @@ A second agent role, separate from the channel agents. Technical contract only (
       "character_start_times_seconds": [], "character_end_times_seconds": [] }, "normalized_alignment": <same shape> | null }` (seconds from
       the take's start; never the key). The job's `params` gain `timestamps: true`, its output and the manifest's output `alignmentPath`
       (relative to From YTM; the job also `alignmentLocalPath`). A timed answer without a valid `alignment` (arrays missing or of other
-      lengths, bad times, no or bad `audio_base64`) or with a malformed `normalized_alignment` is refused whole before anything is saved:
+      lengths, a character not a string or a time not a finite number, no or bad `audio_base64`) or with a malformed `normalized_alignment` is refused whole before anything is saved:
       the job fails `elevenlabs_unavailable`, counted at its characters (it may have been charged), not retried. Without the flag the
       request, the files and the job are exactly as before. Refusals:
       `voice_not_approved` (details.reason not_found | draft | archived | other_provider), `gemini_disabled` / `elevenlabs_disabled`,
