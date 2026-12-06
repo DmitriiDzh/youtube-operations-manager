@@ -7,6 +7,7 @@ import { AgentTokenImportForm } from "./agent-token-import-form";
 import { ConfirmDialog } from "./confirm-dialog";
 import { InfoTooltip } from "./info-tooltip";
 import { useT } from "./ui-text-provider";
+import { isProducerIssuedKey } from "./draft-channels-settings-model";
 
 type TokenSummary = { tokenId: string; channelId: string; label: string | null; createdAt: string };
 
@@ -130,7 +131,9 @@ export function ChannelAgentTokenField({ channelId }: { channelId: string }) {
           {active === undefined
             ? t("common.loading")
             : active
-              ? t("settingsCards.token.activeSince", { date: formatDisplayDateTime(active.createdAt) })
+              ? isProducerIssuedKey(active.label)
+                ? t("settingsCards.token.activeSinceByProducer", { date: formatDisplayDateTime(active.createdAt) })
+                : t("settingsCards.token.activeSince", { date: formatDisplayDateTime(active.createdAt) })
               : t("settingsCards.token.noneIssued")}
         </span>
         <span className="flex-1" />

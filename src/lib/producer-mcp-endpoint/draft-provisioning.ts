@@ -1,6 +1,6 @@
 import { lstat, realpath } from "node:fs/promises";
 import type { AgentTokenFiles } from "@/lib/agent-token-files";
-import { createAgentTokenCore } from "@/lib/agent-tokens";
+import { createAgentTokenCore, PRODUCER_DRAFT_KEY_LABEL } from "@/lib/agent-tokens";
 import { createChannelWorkspacesCore } from "@/lib/channel-workspaces";
 import { createDraftChannelsCore, draftChannelHostLabel } from "@/lib/draft-channels";
 import { createDraftChannelProvisioningService, processProvisioningLock, type DraftChannelProvisioningService } from "@/lib/draft-channel-provisioning";
@@ -11,9 +11,6 @@ import { validateOperatorDirectoryPath } from "@/lib/local-path-validation";
 // the caller hands in, the device mutation gate, this computer's host label as `draft-channels` records it, and the process's one lock.
 // Loaded by `session-deps.ts` only when one of the two draft channel tools is called, so a failing module never takes another Producer
 // tool down (AGENTS.md §M). The token files are always injected: the route passes this server user's own folder, a test a temporary one.
-
-/** The label of a key the Producer's path issues (shown in Settings' key list; never token-like). */
-export const PRODUCER_DRAFT_KEY_LABEL = "Producer";
 
 export function createProductionDraftProvisioning(options: {
   tokenFiles: AgentTokenFiles;

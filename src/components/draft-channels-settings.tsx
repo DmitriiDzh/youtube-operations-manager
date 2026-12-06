@@ -11,14 +11,14 @@ import { LoadingIndicator } from "./operation-progress";
 import { useT } from "./ui-text-provider";
 import { useAppChannel } from "./app-channel";
 import { openDraftChannel } from "./use-connected-channels";
-
-type DraftChannelView = { draftId: string; title: string; createdAt: string; createdOn: string | null; state?: string };
+import { draftLanguageLabel, draftOriginLine, type DraftChannelView } from "./draft-channels-settings-model";
 
 /**
  * BL-287 (ADR 0079, DRAFT_CHANNEL_PLAN.md stage 1): Settings → Каналы, the owner's draft channels -- list, create, rename. A draft is
  * a channel idea with no YouTube channel; it is marked «черновик» everywhere it is shown. Stage 2: each draft row has the same
  * workspace folder and agent key fields as a channel row (each in its own error boundary). Stage 3: «Открыть» opens the draft as the
- * app's active channel (ADR 0079 §3.3); binding and deleting come in later stages.
+ * app's active channel (ADR 0079 §3.3); binding and deleting come in later stages. BL-290 stage 3: a draft the Producer made says
+ * «Создан Продюсером · <computer> · <date>» and, when the Producer gave one, its language (shown only, never sent to YouTube).
  */
 export function DraftChannelsSettings() {
   const t = useT();
@@ -145,7 +145,14 @@ export function DraftChannelsSettings() {
                         <span className="truncate">{d.title}</span>
                         <span className="shrink-0 rounded-full bg-amber-950/60 px-2 py-0.5 text-[11px] font-medium text-amber-400">{t("settingsCards.draftChannels.badge")}</span>
                       </p>
-                      <p className="truncate text-xs text-zinc-500">{t("settingsCards.draftChannels.createdOn", { date: formatDisplayDateTime(d.createdAt) })}</p>
+                      <p className="truncate text-xs text-zinc-500">
+                        {(() => {
+                          const origin = draftOriginLine(d, formatDisplayDateTime(d.createdAt));
+                          const language = draftLanguageLabel(d.language, t.language);
+                          const line = t(origin.key, origin.values);
+                          return language ? `${line} · ${t("settingsCards.draftChannels.language", { language })}` : line;
+                        })()}
+                      </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       {channel?.draft && channel.id === d.draftId ? (

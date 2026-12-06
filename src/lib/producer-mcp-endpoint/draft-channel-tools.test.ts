@@ -13,6 +13,8 @@ import { createDraftChannelsCore } from "@/lib/draft-channels";
 import { createFactoryTokenServices } from "@/lib/factory-agent-tokens/services";
 import { createFactoryMcpEndpoint } from "@/lib/factory-mcp-endpoint";
 import { acquireOperationLock, releaseOperationLock } from "@/lib/operation-lock";
+import { createPackageReviewsOwnerCore, readOwnerReviewState } from "@/lib/package-reviews";
+import { ownerReviewGateFor } from "@/lib/publishing";
 import { createProducerTokenServices } from "@/lib/producer-agent-tokens/services";
 import type { RoleTokenStore } from "@/lib/role-agent-tokens";
 import { createDraftChannelsRegistryCoreForProduction } from "@/lib/sync-gateway";
@@ -206,6 +208,8 @@ test("AC-PD-01/02/03/05: the Producer creates the '06 WWE ja' draft through the 
   assert.deepEqual(await createAgentTokenCore().verifyToken(key), { tokenId: (await createAgentTokenCore().verifyToken(key)).tokenId, channelId: draftId, userId: `ytmdraft-user:${draftId}` });
   secrets.push(secret);
   created = { draftId, key, secret };
+  // Stage 3 (D8, Settings' key field): the key row the Producer's path issued is labelled «Producer» -- the only label it ever gets.
+  assert.deepEqual((await createAgentTokenCore().listActiveTokens()).filter((row) => row.channelId === draftId).map((row) => row.label), ["Producer"]);
 
   // AC-PD-03: the owner's list (GET /api/draft-channels) and producer_list_channels (bound: false, its folder, createdBy, language).
   const ownerList = await (await createDraftChannelRouteHandlers({ getSession: async () => ({ user: { id: USER } }), core: () => createDraftChannelsCore() }).list()).json();
@@ -272,6 +276,8 @@ test("AC-PD-31/05 (through the tool): rotate writes a new key over the file, the
   const row = (await listProducerCallLogEntries(10)).find((r) => r.tool === "producer_draft_channel_rotate_key");
   assert.deepEqual([row?.outcome, row?.channelId, row?.target, JSON.parse(String(row?.detailsJson))], ["ok", null, created.draftId, { workspace: await realpath(e.at("06 WWE ja")), tokenPath, tokenState: "written" }]);
   created = { draftId: created.draftId, ...next };
+  // Stage 3: a rotated key is issued by the Producer's path too, so its row is labelled «Producer» as well.
+  assert.deepEqual((await createAgentTokenCore().listActiveTokens()).filter((row) => row.channelId === created!.draftId).map((row) => row.label), ["Producer"]);
 
   // AC-PD-32 + AC-PD-05: a UC id, a malformed id and a pasted key as draftId -- DRAFT_CHANNEL_NOT_FOUND, no key change, the input not echoed.
   for (const draftId of [REAL, "ytmdraft-short", `ytom_ch_${created.draftId}.${"x".repeat(43)}`]) {
@@ -284,6 +290,26 @@ test("AC-PD-31/05 (through the tool): rotate writes a new key over the file, the
   assert.equal(await activeKeysOf(created.draftId), 1);
   assert.equal((await createAgentTokenCore().verifyToken(created.key)).channelId, created.draftId, "the rotated key still verifies");
   await assertNoKey(secrets, consoleLines);
+});
+
+// ---- AC-PD-04: the owner package review is forced on for a Producer-created draft (AC-DC-54) --------------------------------------
+
+test("AC-PD-04: the tool-created draft's package review is on and locked -- the owner cannot switch it off, a package waits for him", async () => {
+  assert.ok(created, "runs after the create test");
+  const draftId = created.draftId;
+  // The owner's own surface: switching it off (or "on", which would store something) is refused; the view says required and locked.
+  const owner = createPackageReviewsOwnerCore({ packages: async () => ({ status: "ok", packages: [] }), resolveFile: async () => null, afterChange: () => undefined });
+  for (const required of [false, true]) {
+    await assert.rejects(owner.setRequired(draftId, { required }), (error: unknown) => (error as { code?: string }).code === "package_review_required_for_draft", String(required));
+  }
+  const view = await owner.view(draftId);
+  assert.deepEqual([view.required, view.requiredLocked], [true, true]);
+  // The gate every reader passes through: required, and a package without the owner's decision is held.
+  assert.equal((await readOwnerReviewState(draftId)).required, true);
+  const gate = await ownerReviewGateFor(draftId);
+  assert.deepEqual(gate.problemOf({ manifestSha256: "c".repeat(64), video: "V1", videoSha256: "d".repeat(64), videoSizeBytes: 1000 }), { code: "owner_review_pending" });
+  // No Producer tool can switch it: the Producer has no package-review tool at all (the review is the owner's, in the Web UI).
+  assert.deepEqual(PRODUCER_TOOL_NAMES.filter((name) => /package_review|review_required/.test(name)), []);
 });
 
 // ---- refusals through the tool (AC-PD-05 refusals, 13, 18, 23, 36) ---------------------------------------------------------------
@@ -567,6 +593,28 @@ test("AC-PD-36: the draft's language is read only by the record, the create answ
   for (const rel of Object.keys(LANGUAGE_READERS)) {
     if (rel.endsWith("session-deps.ts")) continue; // the Producer's wiring file imports YouTube-facing cores for other tools; its draft lines are pinned above
     assert.equal(/youtube-(read|write)-gateway|googleapis/.test(await readFile(path.join(REPO, rel), "utf8")), false, rel);
+  }
+
+  // Stage 3 (owner question 2's default, «запоминать и показывать»): Settings → Каналы → «Черновые каналы» SHOWS the language. The
+  // Web UI does not import the draft modules (it fetches GET /api/draft-channels), so its readers are pinned here by what they fetch or
+  // import: they show it and never send it anywhere.
+  const SETTINGS_READERS: Record<string, string> = {
+    "src/components/draft-channels-settings.tsx": "the card: shows «язык: <name> (<tag>)» next to the creator",
+    "src/components/draft-channels-settings-model.ts": "the field of the listed draft, the shown name",
+  };
+  const UI_UNRELATED: Record<string, string> = { "src/app/(app)/layout.tsx": "the language alerts of YouTube channels; it fetches /api/draft-channels/open" };
+  const uiReaders: string[] = [];
+  for (const file of await sources(path.join(REPO, "src"))) {
+    const rel = path.relative(REPO, file).split(path.sep).join("/");
+    if (!rel.startsWith("src/components/") && !rel.startsWith("src/app/")) continue;
+    const text = await readFile(file, "utf8");
+    if (/\/api\/draft-channels|draft-channels-settings-model/.test(text) && /\blanguage\b/.test(text) && !(rel in UI_UNRELATED)) uiReaders.push(rel);
+  }
+  assert.deepEqual(uiReaders.sort(), Object.keys(SETTINGS_READERS).sort());
+  for (const rel of Object.keys(SETTINGS_READERS)) {
+    const text = await readFile(path.join(REPO, rel), "utf8");
+    assert.equal(/JSON\.stringify\(\{[^}]*language/.test(text), false, `${rel} never sends the language in a request body`);
+    assert.equal(/youtube-(read|write)-gateway|googleapis/.test(text), false, rel);
   }
 });
 

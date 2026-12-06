@@ -26,5 +26,5 @@ export function createAgentTokenCore() {
 
 export type AgentTokenCore = ReturnType<typeof createAgentTokenCore>;
 export type { AgentTokenBinding, AgentTokenSummary, IssuedAgentToken } from "./contracts";
-export { AGENT_TOKEN_PREFIX } from "./contracts";
+export { AGENT_TOKEN_PREFIX, PRODUCER_DRAFT_KEY_LABEL } from "./contracts";
 export { hashAgentToken } from "./services";
