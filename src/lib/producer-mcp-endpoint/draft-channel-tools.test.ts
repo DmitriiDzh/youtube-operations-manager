@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { createAgentTokenFilesCore } from "@/lib/agent-token-files";
+import { createAgentTokenFiles, createAgentTokenFilesCore, nodeTokenFileFsOps, tokenDirOf } from "@/lib/agent-token-files";
 import { createAgentTokenCore } from "@/lib/agent-tokens";
 import { createAgentMcpEndpoint } from "@/lib/agent-mcp-endpoint";
 import { createChannelWorkspacesCore } from "@/lib/channel-workspaces";
@@ -304,7 +304,7 @@ test("AC-PD-13/18/23/36 (through the tool): each refusal has its code, is logged
     // AC-PD-36: an invalid language is validation_failed (not the transport's INVALID_PARAMS), and nothing is created.
     [{ workspace: e.at("07 WWE ko"), title: "WWE ko", language: "English" }, "validation_failed"],
     [{ workspace: e.at("07 WWE ko"), title: "WWE ko", language: "en_US" }, "validation_failed"],
-    [{ workspace: e.at("07 WWE ko"), title: "WWE ko", language: `en-${"a".repeat(33)}` }, "validation_failed"],
+    [{ workspace: e.at("07 WWE ko"), title: "WWE ko", language: "en-abcdefgh-abcdefgh-abcdefgh-abcdef" }, "validation_failed"],
     [{ workspace: e.at("07 WWE ko"), title: "two\nlines" }, "validation_failed"],
     [{ workspace: e.at("07 WWE ko"), title: "" }, "validation_failed"],
   ];
@@ -365,7 +365,7 @@ test("AC-PD-06: the Producer-minted key acts only for its draft -- a YouTube too
   const realCall = await send(created.key, "list", { channelId: REAL });
   const realResult = realCall.body.result as { isError?: boolean; content: Array<{ text: string }> };
   assert.equal(realResult.isError, true);
-  assert.ok(["CHANNEL_NOT_BOUND", "CHANNEL_NOT_ACTIVE"].includes((JSON.parse(realResult.content[0].text) as { error: { code: string } }).error.code));
+  assert.equal((JSON.parse(realResult.content[0].text) as { error: { code: string } }).error.code, "CHANNEL_NOT_BOUND", "a draft session is refused before any channel check");
   // The same secret presented for another draft or a UC channel: the token itself is refused (401 AGENT_TOKEN_INVALID).
   for (const other of [`ytom_ch_ytmdraft-ZzZzZzZzZzZzZzZzZzZzZz.${created.secret}`, `ytom_ch_${REAL}.${created.secret}`]) {
     const { status, body } = await send(other, "list", { channelId: created.draftId });
@@ -613,4 +613,86 @@ test("D8 boundary: the call-log detail stays valid JSON within 500 characters; t
   assert.deepEqual(describeDraftChannelCall(refusal({ draftId, errno: "ENOSPC" })), { target: draftId, details: null });
   assert.deepEqual(describeDraftChannelCall(refusal({ draftId: "ytom_ch_x.secret" })), { target: null, details: null });
   assert.equal(describeDraftChannelCall(ok({ draftId: "UC_not_a_draft", workspace: "/r/x", tokenFile: { path: "/h/x.token", state: "written" } })).target, null);
+});
+
+// ---- the error paths after a key exists (AC-PD-05 with AC-PD-21 / 24, through the tool) ------------------------------------------
+
+/** A Producer endpoint whose token files fail `link` with ENOSPC and hand the written content to `seenKeys`. */
+async function failingLinkEndpoint(seenKeys: string[]) {
+  const { home } = await env();
+  let n = 0;
+  const tokens = createProducerTokenServices({ store: memoryRoleTokenStore(), generateSecret: () => `failing${String(++n)}`.padEnd(43, "f") });
+  const tokenFiles = () =>
+    createAgentTokenFiles({
+      tokenDir: tokenDirOf(home),
+      fs: {
+        ...nodeTokenFileFsOps,
+        async writeExclusive(target, content, mode) {
+          seenKeys.push(content.trim());
+          await nodeTokenFileFsOps.writeExclusive(target, content, mode);
+        },
+        async link() {
+          throw Object.assign(new Error(`ENOSPC: no space left on device, link '${home}/secret-path'`), { code: "ENOSPC" });
+        },
+      },
+      getuid: () => (typeof process.getuid === "function" ? process.getuid() : null),
+    });
+  const endpoint = createProducerMcpEndpoint({
+    isConnectionEnabled: async () => true,
+    verifyToken: (token) => tokens.verifyToken(token),
+    isProducerTool: (name) => PRODUCER_TOOL_NAMES.includes(name),
+    recordRefusedCall: async () => {},
+    createServer: ({ session }) => createMcpServer(undefined, { connectionEnabled: true, producerSession: createProducerSessionDeps(session, { draftChannelTokenFiles: tokenFiles }) }),
+  });
+  return { endpoint, token: (await tokens.issueToken({})).token };
+}
+
+test("AC-PD-24/05 (through the tool): the file write fails after the key is issued -- WRITE_FAILED with errno only, key revoked, no key anywhere", async () => {
+  const e = await env();
+  await mkdir(e.at("11 Disk full"));
+  const issued: string[] = [];
+  const { endpoint, token } = await failingLinkEndpoint(issued);
+  const consoleLines: string[] = [];
+  const failed = await withConsole(consoleLines, () => tool(endpoint, token, "producer_draft_channel_create", { workspace: e.at("11 Disk full"), title: "Disk full" }));
+  assert.equal(failed.code, "DRAFT_TOKEN_FILE_WRITE_FAILED");
+  const details = (failed.payload.error as { details: { draftId: string; errno: string } }).details;
+  assert.match(details.draftId, DRAFT_ID);
+  assert.equal(details.errno, "ENOSPC");
+  assert.equal(JSON.stringify(failed.payload).includes("secret-path"), false, "the fs message (a path) does not travel");
+  assert.equal(issued.length, 1, "a key was issued and handed to the writer");
+  assert.ok(issued[0].startsWith(`ytom_ch_${details.draftId}.`));
+  secrets.push(issued[0].slice(issued[0].lastIndexOf(".") + 1));
+  // The just-issued key is revoked, no temp file or token file is left, and the row names the draft without details.
+  assert.equal(await activeKeysOf(details.draftId), 0);
+  await assert.rejects(createAgentTokenCore().verifyToken(issued[0]), (error: unknown) => (error as { code?: string }).code === "AGENT_TOKEN_INVALID");
+  assert.deepEqual((await readdir(e.tokenDir)).filter((name) => name.includes("Disk full") || name.startsWith(".")), []);
+  const row = (await listProducerCallLogEntries(1))[0];
+  assert.deepEqual([row.tool, row.outcome, row.errorCode, row.target, row.detailsJson], ["producer_draft_channel_create", "error", "DRAFT_TOKEN_FILE_WRITE_FAILED", details.draftId, null]);
+  // A retry with a working disk writes the file (no active key, made here: AC-PD-10).
+  const { endpoint: good, tokens } = await producerEndpoint();
+  const retry = await withConsole(consoleLines, async () => tool(good, (await tokens.issueToken({})).token, "producer_draft_channel_create", { workspace: e.at("11 Disk full"), title: "Disk full" }));
+  assert.deepEqual([retry.payload.draftId, retry.payload.created, (retry.payload.tokenFile as { state: string }).state], [details.draftId, false, "written"]);
+  secrets.push((await readKey(path.join(e.tokenDir, "11 Disk full.token"))).secret);
+  await assertNoKey(secrets, consoleLines);
+});
+
+test("AC-PD-21/05 (through the tool): a key-looking file not this draft's is a conflict -- left byte-identical, its content nowhere", async () => {
+  const e = await env();
+  await mkdir(e.at("12 Taken"));
+  assert.ok(created);
+  // Another draft's real key text (the current 06 key) put at this folder's token path.
+  const foreign = `${created.key}\n`;
+  const { writeFile } = await import("node:fs/promises");
+  const target = path.join(e.tokenDir, "12 Taken.token");
+  await writeFile(target, foreign, { mode: 0o600 });
+  const { endpoint, tokens } = await producerEndpoint();
+  const token = (await tokens.issueToken({})).token;
+  const draftsBefore = (await createDraftChannelsCore().list()).length;
+  const consoleLines: string[] = [];
+  const refused = await withConsole(consoleLines, () => tool(endpoint, token, "producer_draft_channel_create", { workspace: e.at("12 Taken"), title: "Taken" }));
+  assert.equal(refused.code, "DRAFT_TOKEN_FILE_CONFLICT");
+  assert.equal(await readFile(target, "utf8"), foreign);
+  assert.equal((await createDraftChannelsCore().list()).length, draftsBefore, "nothing created");
+  assert.equal((await createDraftChannelsCore().list()).some((d) => d.workspaceFolder === "12 Taken"), false);
+  await assertNoKey(secrets, consoleLines);
 });
