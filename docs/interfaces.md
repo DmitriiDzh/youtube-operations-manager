@@ -2313,10 +2313,12 @@ at a time per server process. A session the route did not wire them for answers 
   file; the previous key is revoked everywhere at once. A `UC…` id or an unknown, deleted, bound or malformed draft id is
   `DRAFT_CHANNEL_NOT_FOUND` (a malformed id is not echoed), with no key work; no folder here is `DRAFT_CREATE_INCOMPLETE { step: workspace }`.
 - **Token file contract.** The file at the path is replaced only when it is "ours": a regular file (not a symlink), at most 200 bytes,
-  whose trimmed content hashes to a key row of this same draft (active or revoked). Anything else is `DRAFT_TOKEN_FILE_CONFLICT`, left
-  byte-identical and never read into an answer. The folder name may not be `producer`, `operator` or `hub` (any case; the role keys live
+  whose trimmed content hashes to a key row of this same draft (active or revoked) or of another draft whose record is deleted or bound
+  (a leftover; never reported as this draft's key); it is checked again right before the replace. Anything else is
+  `DRAFT_TOKEN_FILE_CONFLICT`, left byte-identical and never read into an answer. The folder name may not be `producer`, `operator` or `hub` (any case; the role keys live
   in the same folder), start with `.`, hold a control character or exceed 200 UTF-8 bytes (`DRAFT_TOKEN_FILE_NAME_INVALID`). An unsafe
-  token folder (a symlink, not a folder, another user's) is `DRAFT_TOKEN_DIR_UNSAFE`. A failed write is
+  token folder (a symlink, not a folder, another user's, or open to the group or others -- wider than 0700, refused and never
+  tightened) is `DRAFT_TOKEN_DIR_UNSAFE`. A refusal writes nothing, not even the token folder. A failed write is
   `DRAFT_TOKEN_FILE_WRITE_FAILED { draftId, errno }` (the fs code only) and the key just issued is revoked.
 - **Errors** (`details` in parentheses): `validation_failed`, `DRAFT_WORKSPACE_PATH_INVALID (reason)`, `DRAFT_WORKSPACE_OUTSIDE_ROOT`,
   `DRAFT_WORKSPACE_ROOT_UNKNOWN`, `DRAFT_WORKSPACE_RESERVED`, `CHANNEL_WORKSPACE_NESTED (otherChannelId)`, `DRAFT_CHANNEL_TITLE_TAKEN

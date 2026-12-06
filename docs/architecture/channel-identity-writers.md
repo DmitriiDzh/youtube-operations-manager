@@ -190,27 +190,35 @@ stage 1 built).
 Plan: `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md` (D3–D7, D12, D13). Stage 1 adds two modules and no agent surface yet.
 
 - **`src/lib/agent-token-files/`** (leaf; knows no drafts, channels or database). `createAgentTokenFiles({ tokenDir, fs, getuid })`:
-  `pathFor(name)`, `ensureDir()` (creates 0700; refuses a symlink, a non-folder or another user's folder), `inspect(name, lookup)` →
-  `free` / `ours` (regular file ≤ 200 bytes whose trimmed SHA-256 the caller's lookup recognizes) / `conflict`, `writeNew` (temp file
-  `wx` 0600 + fsync, then `link` — EEXIST is a conflict, never an overwrite), `replaceOurs` (temp + `rename`). It throws only
+  `pathFor(name)`, `checkDir()` (reads only: a missing folder is fine; refuses a symlink, a non-folder, another user's folder or, on
+  POSIX, one with any group/other bit — wider than 0700 is refused, never tightened), `ensureDir()` (creates 0700, the same checks,
+  then removes the module's own temp files older than 10 minutes — `STALE_TEMP_FILE_MS`), `inspect(name, lookup)` (after `checkDir`) →
+  `free` / `ours` (regular file ≤ 200 bytes whose trimmed SHA-256 the caller's lookup recognizes; carries that `contentSha256`) /
+  `conflict`, `writeNew` (temp file `wx` 0600 + fsync, then `link` — EEXIST is a conflict, never an overwrite),
+  `replaceOurs(name, key, expectedContentSha256)` (temp, then the file is judged again and must still have that hash — else
+  `conflict`, untouched; a vanished file is linked as new — then `rename`). It throws only
   `AgentTokenFileError { kind, errno }` with a fixed message; temp files are removed on every failure. `createAgentTokenFilesCore(home)`
   reads `os.homedir()` only there.
 - **`src/lib/draft-channel-provisioning/`** (orchestrator over ports shaped like the real services: `draft-channels` list/get/create,
   `channel-workspaces` validatePath/listWorkspaces/listStoredWorkspaces/setWorkspace, `agent-tokens`
   issueToken/revokeToken/listActiveTokens/findChannelOfHash, `agent-token-files`, fs realpath/isSymlink, the device gate, a lock).
-  `create`: validation (D4) → find existing (D5) → nesting → token name and file state → limit (D12) → record → folder → key → file;
-  `rotateKey` (D7). Every create and rotate runs under one lock per process (`processProvisioningLock`, keyed on `globalThis`). Only a
+  `create`: validation (D4) → find existing (D5) → nesting → token name and file state (folder checked read-only) → limit (D12) →
+  `ensureDir` (the first change: every refusal comes before it) → record → folder → key → file; `rotateKey` (D7), likewise refusals
+  before `ensureDir`. "Ours" is this draft's key (`own`) or a leftover key of a draft whose record is deleted or bound (replaceable,
+  never `present` / `stale`). "Made on this computer" compares `DraftChannel.createdOnDevice` with the `deviceId` port (the
+  bootstrap config's id via `draft-channels.readThisDeviceId`), never the host name; null on either side is never a match. Every create and rotate runs under one lock per process (`processProvisioningLock`, keyed on `globalThis`). Only a
   well-formed draft id ever reaches `setWorkspace` / `issueToken`. Token-file errors map to `DRAFT_TOKEN_*`; nothing carries a key.
 - **Supporting changes.** `DraftChannelRecord` / `DraftChannel` gain optional `createdBy` / `workspaceFolder` / `language` (set from
   `DraftChannelOrigin`, validated by `draftChannelOriginSchema`; the Web route's body schema is unchanged; the projection table keeps
-  its columns). `workspaceRootOf` moved to the pure `channel-workspaces/root.ts`; `review-notify/adapters/fs.ts` re-exports it.
+  its columns) and `createdOnDevice` (every new draft, from the `deviceId` dependency of `draft-channels`, omitted when the computer
+  has no device id; `createdOn`, the host name, is display only). `workspaceRootOf` moved to the pure `channel-workspaces/root.ts`; `review-notify/adapters/fs.ts` re-exports it.
 - **Wiring (stage 2, Producer API 1.43.0).** `src/mcp/producer-tools.ts` `PRODUCER_DRAFT_CHANNEL_CREATE_TOOLS` (pinned; in
   `PRODUCER_ONLY_TOOLS`, not in `PRODUCER_DRAFT_TOOLS`), classified `producer-only`; `src/mcp/server.ts` registers
   `producer_draft_channel_create` / `producer_draft_channel_rotate_key` over `ProducerSession.draftChannels` (optional: absent →
   `target_unavailable`), with strict plain-string inputs so the orchestrator's own codes surface, and an unexpected non-domain failure
   answered with a fixed message. `producerRegistration`'s call-log row for them: `target` = a well-formed draft id from the answer or
   refusal, `details` built by `describeDraftChannelCall` (valid JSON within 500 characters). `producer-mcp-endpoint/draft-provisioning.ts`
-  builds the orchestrator from the real cores (key label `Producer`, `draftChannelHostLabel` shared with `draft-channels`, the process
+  builds the orchestrator from the real cores (key label `Producer`, `readThisDeviceId` shared with `draft-channels`, the process
   lock, the Producer's one device mutation gate); `session-deps.ts` loads it on first call and only when the route passes
   `draftChannelTokenFiles` (`createAgentTokenFilesCore()`), so tests always inject a temporary HOME. `producer_list_channels` keeps the
   table's active drafts and adds `createdBy` / `language` from the registry document (null `createdBy` if the document cannot be read).

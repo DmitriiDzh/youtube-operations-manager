@@ -138,8 +138,11 @@ Plan: `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md` (AC-PD-01..36, plus 11a
 5. **The key is written, not shown.** The server writes it to `~/.config/yt-factory/tokens/<folder>.token`:
    - mode 0600, in a 0700 folder;
    - written atomically and exclusively;
-   - a file is replaced only when it already holds a key of the same draft;
-   - never under the reserved role names.
+   - a file is replaced only when it already holds a key of the same draft, or (security review) is the leftover key file of a
+     draft whose record says it is deleted or bound; the file is checked again right before the replace;
+   - never under the reserved role names;
+   - (security review) an existing token folder that is open to the group or others (wider than 0700) is refused, never
+     tightened; every refusal comes before the folder is created; stale temp files of a crashed write are removed.
 
    The key never appears in a tool answer, an error, the call log, the registry or a console line. This is hygiene, not a
    boundary: the Producer runs as the same OS user (RISK-167).
@@ -147,7 +150,9 @@ Plan: `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md` (AC-PD-01..36, plus 11a
    The owner package review stays forced on for every draft (§8), whoever created it.
 7. **Two computers.** Key rows sync as hashes (BL-160), but files and folder rows are per computer. A create on the
    second computer for the same synced folder resumes the draft and reports the key file missing. A create mints a key
-   only for a draft made in that call, or made on that computer with no active key. So a draft from the other computer
+   only for a draft made in that call, or made on that computer with no active key. "Made on that computer" (security
+   review) compares the record's `createdOnDevice` with the computer's stable device id, never the host name, which two
+   computers can share; a record without a device id is never "made here". So a draft from the other computer
    never gets a key here, even before its key row has arrived: a key minted here would revoke the other computer's key
    through `agent-token-sync` rule 3 (one key per draft, unchanged). Only an explicit rotation replaces a key.
 8. **Interface.** Producer API 1.43.0 (additive): the two tools, the permission `DRAFT_CHANNEL_CREATE`, and `createdBy` /

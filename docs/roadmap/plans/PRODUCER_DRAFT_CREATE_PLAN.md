@@ -1,6 +1,7 @@
 # Producer creates draft channels — plan (BL-290)
 
-Status: **PROPOSED — plan only, no code.** Branch `feature/bl-290-producer-draft-create`. Backlog BL-290. Amends ADR 0079
+Status: **BUILT ON THE BRANCH — stages 1–3 and the security-review fixes (D3, D5, RISK-167) are built on
+`feature/bl-290-producer-draft-create`; accepted when the owner approves the merge into `dev`.** Backlog BL-290. Amends ADR 0079
 (proposed Amendment 1, written in that file) and needs an ADR 0034 amendment at build time. Acceptance criteria §9
 (AC-PD-01..36, plus 11a), written from the request before any code (`AGENTS.md` §L). New risk RISK-167 (`docs/TECHNICAL_DEBT.md`).
 
@@ -127,9 +128,14 @@ Producer's own key (`ytom_pr_`) is not a channel key, and nothing in this plan l
 
 - **Folder:** `<home>/.config/yt-factory/tokens/`, with `<home>` = `os.homedir()`.
   - The folder is injected, so tests never use the real HOME.
-  - If the folder is missing it is created with mode 0700, parents included.
+  - If the folder is missing it is created with mode 0700, parents included — only after every refusal (the limit, a
+    conflict, validation), so a refused call writes nothing, not even the folder (security review).
   - The folder (`lstat`) must not be a symlink, must be a directory and must belong to the process's user (on POSIX).
-    Otherwise `DRAFT_TOKEN_DIR_UNSAFE`.
+    Otherwise `DRAFT_TOKEN_DIR_UNSAFE`. This check only reads and runs before the file at the path is read.
+  - Security review: on POSIX an existing folder with any group or other permission bit (mode wider than 0700) is also
+    `DRAFT_TOKEN_DIR_UNSAFE` — refused, never tightened: the owner decides who may read the role keys kept there.
+  - Security review: when the folder is created or found safe before a write, the module's own temp files
+    (`.<name>.token.<16 hex>.tmp`) older than 10 minutes are removed — a crashed write's leftover can hold a key.
 - **Name:** `<folder>.token`, where `<folder>` is the basename of the validated workspace's real path. The name is refused
   (`DRAFT_TOKEN_FILE_NAME_INVALID`) when:
   - it starts with `.`, has a control character, or is longer than 200 bytes (UTF-8);
@@ -143,10 +149,18 @@ Producer's own key (`ytom_pr_`) is not a channel key, and nothing in this plan l
 
   Anything else at that path (another channel's file, a role key, any text) is a conflict, `DRAFT_TOKEN_FILE_CONFLICT`:
   it is never read into an answer and never overwritten.
+- **Leftover of an ended draft (security review).** A file whose key row belongs to another draft whose record says it is
+  deleted or bound is a leftover: it may be replaced (the safe replace below) instead of blocking the folder forever. It
+  is never reported as this draft's key (`present` / `stale`): with an active key of this draft elsewhere the state is
+  `missing` and rotate replaces it. A key of an active draft, or of a draft id with no record here (its record may not
+  have synced yet), stays a conflict.
 - **Writing a new file:** create a temp file in the same folder (`open(…, "wx", 0o600)`), write `<key>\n`, `fsync`. Then
   `link(temp, final)`, which fails with `EEXIST` if anything appeared at the final path, so it never overwrites. Then
   `unlink(temp)` and `fsync` the folder.
 - **Replacing an "ours" file** (rotation, or a stale key of this draft): temp file as above, then `rename(temp, final)`.
+  Security review: right before the rename the file is judged again and must still be a regular file of at most 200 bytes
+  with the hash `inspect` saw; anything else swapped in meanwhile is a conflict and stays untouched (a file that vanished
+  is written as a new file). The window between this check and the rename is a few system calls (RISK-167).
 - **The key is never written to the answer, an error's message or details, the call log, a console line or the registry.**
   An fs error is reported only as its code (`EACCES`, `ENOSPC`, …), never its message, so no path or content leaks. Temp
   files are removed on every failure path.
@@ -197,7 +211,7 @@ Then the key and file states:
 | any | not "ours" and not free (conflict) | `DRAFT_TOKEN_FILE_CONFLICT`. Nothing written; for a new draft nothing at all (checked in D4 step 6). |
 | an active key | holds that active key | `tokenFile.state: "present"`. No new key. |
 | an active key | missing, or holds a revoked key of this draft | `tokenFile.state: "missing"` / `"stale"`. **No new key**, because a new one would revoke the key in use elsewhere (an owner-issued key, or the file on the other computer). The answer says to use rotate. |
-| no active key, and the draft was created in this call or its record's `createdOn` is this computer | missing, or holds a revoked key of this draft | issue a key and write the file → `"written"`. |
+| no active key, and the draft was created in this call or its record's `createdOnDevice` is this computer's device id (security review: never the host name `createdOn`, which two computers can share; a record without a device id is never "made here") | missing, or holds a revoked key of this draft (or a leftover, D3) | issue a key and write the file → `"written"`. |
 | no active key here, and the draft was created on **another** computer | missing | `"missing"`. **No new key.** The draft record and the key row travel in different sync families (`draft_channels`, `agent-tokens`), so the other computer's key row may simply not have arrived yet. A key minted here would race it: `agent-token-sync` rule 3 keeps the newest `createdAt` per channel and revokes the other, so one computer's file would die silently. Rotation is the explicit way. |
 
 **D6. Order of steps and recovery.** Everything in D4 runs first. Then:
@@ -233,7 +247,9 @@ document:
 | `workspaceFolder` | the folder's basename, set by the Producer path only |
 | `language` | see D9 |
 
-`createdVia` is `"mcp"` and `createdOn` is the host, as today.
+`createdVia` is `"mcp"` and `createdOn` is the host, as today (display only). Security review: every new draft, the
+owner's too, also records `createdOnDevice`, the bootstrap config's `deviceId` (the id `channel-workspaces` keys folder
+rows by), when this computer has one; D5's "made on this computer" compares it.
 
 `registry.read()` returns the document as stored (`snapshotOf`), so the new fields reach `draft-channels`. There
 `toDraftChannel` must map them, and today it picks fields one by one. The local `draft_channels` table is built by
@@ -448,6 +464,12 @@ secret, which the test reads from the file it wrote.
   The file is byte-identical after the call, nothing is created, and its content appears nowhere in the answer.
 - **AC-PD-22** The token path is a symlink (to anywhere) → `DRAFT_TOKEN_FILE_CONFLICT`, and the link target is unchanged.
   The token folder is a symlink, or (POSIX) belongs to another user → `DRAFT_TOKEN_DIR_UNSAFE`.
+- **Security review additions** (tests named `review N` in `agent-token-files` and `draft-channel-provisioning`): a folder wider
+  than 0700 → `DRAFT_TOKEN_DIR_UNSAFE`, mode unchanged; a refusal (limit, path, reserved name) leaves no token folder; a file
+  swapped in during the replace → `DRAFT_TOKEN_FILE_CONFLICT`, untouched, the issued key revoked; temp files older than 10
+  minutes removed, fresh ones kept; the same host name with another device id → `missing`, no key; a record without a device
+  id → no key; a deleted or bound draft's leftover file → replaced by the new draft's key; an active draft's key or a key
+  without a record → conflict.
 - **AC-PD-23** Workspace basename `producer`, `Operator` or `HUB`, or a name starting with `.` → `DRAFT_TOKEN_FILE_NAME_INVALID`,
   before anything is written.
 - **AC-PD-24** The file write fails (an injected `ENOSPC` at write, and at `link`): the answer is

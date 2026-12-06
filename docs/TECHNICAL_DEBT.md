@@ -2689,8 +2689,23 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
     <computer> · <date>»), the Producer-issued key shown as «выдан Продюсером» (key label `Producer`), plus the Producer call log
     (`target` = draft id, no key);
   - the owner package review forced on for every draft, whoever created it (AC-PD-04 / AC-DC-54);
-  - the "ours" check before any file replace;
+  - the "ours" check before any file replace, made again right before the rename (security review);
+  - "made on this computer" by the stable device id (`createdOnDevice`), never the host name (security review);
+  - a token folder wider than 0700 refused; every refusal before the folder is created (security review);
   - fs errors reported by code only.
+- **Residual (security review, accepted):**
+  - *The limit is per computer.* The 10-draft limit is counted on one computer under its process lock, from its copy of
+    the registry. Two computers creating at the same moment can together exceed it until their documents merge.
+  - *Replace window.* A file swapped in at the token path between the last re-check and the `rename` (a few system calls)
+    would be replaced. Only a process of the same OS user can do that, and such a process can read the key anyway.
+  - *Crashed write.* A crash between writing the temp file and removing it leaves a hidden `.<folder>.token.<hex>.tmp`
+    holding a key (mode 0600, in the 0700 folder) until the next write on this computer, which removes such files older
+    than 10 minutes. With no further write it stays.
+  - *The Producer can rotate the owner's drafts' keys* (plan question 4, default kept): `rotate_key` works for any active
+    draft with a folder on this computer, owner-created included; it revokes the owner's key for that draft. Settings shows
+    the new key as «выдан Продюсером».
+  - *Leftover files.* A key file of a deleted or bound draft is replaced by a new draft for the same folder. A key of a
+    draft id with no record on this computer (it may not have synced yet) stays a conflict until the record arrives.
 - **Gate(s):** none for YouTube writes (no YouTube write is added). **Re-evaluate:** when a second agent role asks for the
   same, when draft keys gain any YouTube-reaching tool, or if a Producer-created draft is seen spending outside what the
   owner expected.
