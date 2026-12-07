@@ -74,4 +74,5 @@ export const imageReviews: Record<keyof typeof en, string> = {
   "imageReviews.viewer.keysWidth": "Клавиши: ↑ / ↓ — прокрутить лист · ← / → или PageUp / PageDown — предыдущий / следующий кадр · Esc — отменить начатый ответ, иначе закрыть",
   "imageReviews.viewer.showDetails": "Подробности",
   "imageReviews.viewer.hideDetails": "Скрыть подробности",
+  "imageReviews.viewer.zoom": "Масштаб",
 };

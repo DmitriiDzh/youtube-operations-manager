@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { isTallImage } from "@/lib/media-preview/tall";
 import type { UiTextKey } from "@/lib/ui-text";
 import { ActionButton, SkeletonLines } from "./busy-feedback";
-import { answerReady, batchesOf, canApprove, fullSrcOf, previewSrcOf, versionsOf, viewerKeyAction, type ImageAction, type ImageBatch, type ImageDto, type ImageStatus } from "./image-reviews-model";
+import { answerReady, batchesOf, canApprove, defaultViewerMode, fullSrcOf, previewSrcOf, versionsOf, viewerKeyAction, viewerModeKeys, type ImageAction, type ImageBatch, type ImageDto, type ImageStatus, type ViewerMode } from "./image-reviews-model";
 import { useT, useUiText } from "./ui-text-provider";
 import { useDialogFocus } from "./use-dialog-focus";
 import { useUserTimezone } from "./use-user-timezone";
@@ -16,7 +16,8 @@ import { useUserTimezone } from "./use-user-timezone";
 // «Одобрить», «С заметкой» (approved; the note is required and is applied when the clip is made) or «Вернуть» (a comment required)
 // -- each confirmed inside the card or the viewer, never in a browser dialog. Answered batches fold below.
 // BL-294 (owner TG 5443/5444): a tall sheet (a storyboard page, `isTallImage`) shows its top part in the grid with a «высокий лист»
-// marker, and opens fitted to the width with vertical scroll (or at 100 %); its details fold so the answer bar stays in sight.
+// marker and opens fitted to the width with vertical scroll; any still can be shown «Вписать», «По ширине» or «100 %» (a shorter
+// page is read by width too). Outside the fitted view the size and path fold, the Producer's note and the answer bar stay in sight.
 
 const STATUS_STYLES: Record<ImageStatus, string> = {
   pending: "bg-amber-500/15 text-amber-300 ring-amber-500/30",
@@ -385,9 +386,9 @@ export function ImageReviewsPanel({ channelId, visible }: { channelId: string | 
               {fileBadge(viewerBatch.images[viewerIndex])}
             </>
           }
-          details={
+          note={viewerBatch.images[viewerIndex].note ? <p className="whitespace-pre-wrap break-words text-sm text-zinc-300">{viewerBatch.images[viewerIndex].note}</p> : null}
+          meta={
             <div className="space-y-2">
-              {viewerBatch.images[viewerIndex].note && <p className="whitespace-pre-wrap break-words text-sm text-zinc-300">{viewerBatch.images[viewerIndex].note}</p>}
               <p className="text-xs text-zinc-500">
                 {t("imageReviews.size", { width: viewerBatch.images[viewerIndex].width, height: viewerBatch.images[viewerIndex].height, megabytes: formatNumber(viewerBatch.images[viewerIndex].sizeBytes / 1_048_576, { maximumFractionDigits: 1 }) })}
                 {" · "}
@@ -419,9 +420,10 @@ export function ImageReviewsPanel({ channelId, visible }: { channelId: string | 
  * (`viewerKeyAction`): ← / → or PageUp / PageDown through the batch; at 100 % the arrows scroll the image and PageUp / PageDown
  * switch; Esc cancels an open confirmation (or the typing in it) first, otherwise closes. The focus stays inside while it is open
  * and goes back where it was.
- * BL-294: a tall sheet is fitted to the WIDTH (scrolled vertically, ↑ / ↓ too) instead of into the window, starts at its top for
- * each still, has the previous / next buttons in the top bar (never over the page), and folds its details under one button so the
- * answer bar below the page stays in sight on a laptop and on a phone.
+ * BL-294: three views -- fitted into the window, fitted to the WIDTH (scrolled vertically, ↑ / ↓ too) and 100 %; a tall sheet opens
+ * by width, any other still fitted. Each still starts at its top; outside the fitted view the previous / next buttons sit in the
+ * top bar (never over the page) and the size and path fold under one button, so the note and the answer bar stay in sight on a
+ * laptop and on a phone.
  */
 function ImageViewer({
   image,
@@ -435,7 +437,8 @@ function ImageViewer({
   saving,
   onCancelConfirm,
   header,
-  details,
+  note,
+  meta,
   actions,
 }: {
   image: ImageDto;
@@ -449,15 +452,21 @@ function ImageViewer({
   saving: boolean;
   onCancelConfirm: () => void;
   header: ReactNode;
-  details: ReactNode;
+  /** The Producer's note: always shown (it says what to look at). */
+  note: ReactNode;
+  /** Size, when and where it was sent, the path: folded outside the fitted view. */
+  meta: ReactNode;
   actions: ReactNode;
 }) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [actual, setActual] = useState(false);
+  // The owner's choice holds while he walks the batch; until he chooses, each still opens in its own default (a tall sheet by width).
+  const [chosen, setChosen] = useState<ViewerMode | null>(null);
   const [showDetails, setShowDetails] = useState(false);
-  const fitWidth = tall && !actual;
+  const mode: ViewerMode = chosen ?? defaultViewerMode(image);
+  const { actual, fitWidth } = viewerModeKeys(mode);
+  const compact = mode !== "fit";
   useDialogFocus(ref, { initial: "container" });
   // Each still starts at its top-left (the scroll box stays mounted between stills).
   useEffect(() => {
@@ -497,12 +506,28 @@ function ImageViewer({
           {header}
           {tall && <span className="shrink-0 rounded-full bg-zinc-700/50 px-2 py-0.5 text-[11px] text-zinc-200 ring-1 ring-zinc-600/60">{t("imageReviews.tall.short")}</span>}
         </div>
-        {tall && stepButton(-1, "min-h-9 shrink-0 rounded-md border border-zinc-700 px-3 text-lg leading-none text-zinc-100 hover:bg-zinc-800 disabled:opacity-30")}
+        {compact && stepButton(-1, "min-h-9 shrink-0 rounded-md border border-zinc-700 px-3 text-lg leading-none text-zinc-100 hover:bg-zinc-800 disabled:opacity-30")}
         <span className="shrink-0 text-xs tabular-nums text-zinc-400">{t("imageReviews.viewer.position", { index: index + 1, total })}</span>
-        {tall && stepButton(1, "min-h-9 shrink-0 rounded-md border border-zinc-700 px-3 text-lg leading-none text-zinc-100 hover:bg-zinc-800 disabled:opacity-30")}
-        <button type="button" onClick={() => setActual((v) => !v)} aria-pressed={actual} className="min-h-9 shrink-0 rounded-md border border-zinc-700 px-2 py-1 text-xs text-zinc-200 hover:bg-zinc-800">
-          {t(actual ? (tall ? "imageReviews.viewer.fitWidth" : "imageReviews.viewer.fit") : "imageReviews.viewer.actual")}
-        </button>
+        {compact && stepButton(1, "min-h-9 shrink-0 rounded-md border border-zinc-700 px-3 text-lg leading-none text-zinc-100 hover:bg-zinc-800 disabled:opacity-30")}
+        <div role="group" aria-label={t("imageReviews.viewer.zoom")} className="flex shrink-0 overflow-hidden rounded-md border border-zinc-700">
+          {(
+            [
+              ["fit", "imageReviews.viewer.fit"],
+              ["width", "imageReviews.viewer.fitWidth"],
+              ["actual", "imageReviews.viewer.actual"],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setChosen(value)}
+              aria-pressed={mode === value}
+              className={`min-h-9 px-2 py-1 text-xs ${mode === value ? "bg-zinc-700 text-zinc-50" : "text-zinc-300 hover:bg-zinc-800"}`}
+            >
+              {t(label)}
+            </button>
+          ))}
+        </div>
         <button type="button" onClick={onClose} className="min-h-9 shrink-0 rounded-md border border-zinc-700 px-3 py-1 text-sm text-zinc-200 hover:bg-zinc-800">
           {t("imageReviews.viewer.close")}
         </button>
@@ -515,25 +540,25 @@ function ImageViewer({
             <StillImage key={src} src={src} alt={image.sceneId} className={imageClass} fallback={<p className="p-6 text-center text-sm text-zinc-400">{t("imageReviews.file.missingHelp")}</p>} />
           )}
         </div>
-        {!tall && stepButton(-1, "absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-zinc-900/80 px-3 py-2 text-lg text-zinc-100 hover:bg-zinc-800 disabled:hidden")}
-        {!tall && stepButton(1, "absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-zinc-900/80 px-3 py-2 text-lg text-zinc-100 hover:bg-zinc-800 disabled:hidden")}
+        {!compact && stepButton(-1, "absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-zinc-900/80 px-3 py-2 text-lg text-zinc-100 hover:bg-zinc-800 disabled:hidden")}
+        {!compact && stepButton(1, "absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-zinc-900/80 px-3 py-2 text-lg text-zinc-100 hover:bg-zinc-800 disabled:hidden")}
       </div>
       <div className="max-h-[45vh] overflow-y-auto border-t border-zinc-800 bg-zinc-950 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        {tall ? (
-          <div className="space-y-2">
-            <button type="button" onClick={() => setShowDetails((v) => !v)} aria-expanded={showDetails} className="flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200">
-              <span aria-hidden>{showDetails ? "▾" : "▸"}</span>
-              {t(showDetails ? "imageReviews.viewer.hideDetails" : "imageReviews.viewer.showDetails")}
-            </button>
-            {showDetails && details}
-            {actions}
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {details}
-            {actions}
-          </div>
-        )}
+        <div className="space-y-2">
+          {note}
+          {compact ? (
+            <>
+              <button type="button" onClick={() => setShowDetails((v) => !v)} aria-expanded={showDetails} className="flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200">
+                <span aria-hidden>{showDetails ? "▾" : "▸"}</span>
+                {t(showDetails ? "imageReviews.viewer.hideDetails" : "imageReviews.viewer.showDetails")}
+              </button>
+              {showDetails && meta}
+            </>
+          ) : (
+            meta
+          )}
+          {actions}
+        </div>
         <p className="mt-2 hidden text-[11px] text-zinc-500 sm:block">{t(actual ? "imageReviews.viewer.keysActual" : fitWidth ? "imageReviews.viewer.keysWidth" : "imageReviews.viewer.keys")}</p>
       </div>
     </div>

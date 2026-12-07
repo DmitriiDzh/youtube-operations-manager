@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { answerReady, batchesOf, canApprove, fullSrcOf, previewSrcOf, versionsOf, viewerKeyAction, VIEWER_SCROLL_STEP, type ImageDto } from "./image-reviews-model";
+import { answerReady, batchesOf, canApprove, defaultViewerMode, fullSrcOf, previewSrcOf, versionsOf, viewerKeyAction, viewerModeKeys, VIEWER_SCROLL_STEP, type ImageDto } from "./image-reviews-model";
 
 // BL-272 (ADR 0076; coordinator brief item 2): a batch is shown as one grid -- the images sharing a batchId, in the order the Producer
 // sent them; batches with something waiting come first, newest first, then the answered ones; the images sent without a batch form
@@ -128,4 +128,22 @@ test("BL-294: fit-width view of a tall sheet -- ↑ / ↓ scroll it, ← / → a
   assert.deepEqual(key("PageDown", { actual: true }), { type: "move", step: 1 });
   // A still that is not tall: ↑ / ↓ do nothing in the fitted view.
   assert.equal(key("ArrowDown", { fitWidth: false }), null);
+});
+
+// BL-294 (brief item 2): a Respawn page is 380 to 7 400 px tall at 1980 px wide; every page must be readable at full width with
+// vertical scroll -- also one under the 2x tall rule (1980 x 3000, 1980 x 3960). A tall sheet opens by width, any other still fitted.
+test("BL-294: a tall sheet opens by width, any other still fitted; a mid-height page put by width scrolls with ↑ / ↓", () => {
+  assert.equal(defaultViewerMode({ width: 1980, height: 7400 }), "width");
+  assert.equal(defaultViewerMode({ width: 1980, height: 3961 }), "width");
+  assert.equal(defaultViewerMode({ width: 1980, height: 3960 }), "fit");
+  assert.equal(defaultViewerMode({ width: 1980, height: 3000 }), "fit");
+  assert.equal(defaultViewerMode({ width: 1920, height: 1080 }), "fit");
+  assert.deepEqual(viewerModeKeys("fit"), { actual: false, fitWidth: false });
+  assert.deepEqual(viewerModeKeys("width"), { actual: false, fitWidth: true });
+  assert.deepEqual(viewerModeKeys("actual"), { actual: true, fitWidth: false });
+  // The owner switched a 1980 x 3000 page to "by width": the keys are the by-width ones.
+  const byWidth = (k: string) => viewerKeyAction({ key: k, typing: false, confirming: false, saving: false, ...viewerModeKeys("width") });
+  assert.deepEqual(byWidth("ArrowDown"), { type: "scroll", dx: 0, dy: 80 });
+  assert.deepEqual(byWidth("ArrowUp"), { type: "scroll", dx: 0, dy: -80 });
+  assert.deepEqual(byWidth("ArrowRight"), { type: "move", step: 1 });
 });

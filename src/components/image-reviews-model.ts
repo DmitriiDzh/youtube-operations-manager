@@ -1,3 +1,5 @@
+import { isTallImage } from "@/lib/media-preview/tall";
+
 // BL-272 (ADR 0076): the pure rules of Медиа → «Кадры» -- the image as the owner's route sends it, how images form batches (one
 // grid per batch), which version of its scene an image is, and when each of the three answers can be sent. Kept apart from the
 // panel so it is tested without a browser.
@@ -126,4 +128,19 @@ export function viewerKeyAction(input: { key: string; typing: boolean; confirmin
   if (fitWidth && key === "ArrowUp") return { type: "scroll", dx: 0, dy: -VIEWER_SCROLL_STEP };
   if (fitWidth && key === "ArrowDown") return { type: "scroll", dx: 0, dy: VIEWER_SCROLL_STEP };
   return null;
+}
+
+/**
+ * BL-294: how the viewer shows a still -- fitted into the window, fitted to its width (vertical scroll) or at 100 %. Any still can
+ * be put in any of the three (a 1980 x 3000 page is read by width as well); a tall sheet opens by width, any other still fitted.
+ */
+export type ViewerMode = "fit" | "width" | "actual";
+
+export function defaultViewerMode(image: Pick<ImageDto, "width" | "height">): Exclude<ViewerMode, "actual"> {
+  return isTallImage(image.width, image.height) ? "width" : "fit";
+}
+
+/** The `viewerKeyAction` flags of a mode. */
+export function viewerModeKeys(mode: ViewerMode): { actual: boolean; fitWidth: boolean } {
+  return { actual: mode === "actual", fitWidth: mode === "width" };
 }

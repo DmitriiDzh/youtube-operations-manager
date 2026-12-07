@@ -72,4 +72,5 @@ export const imageReviews = {
   "imageReviews.viewer.keysWidth": "Keys: ↑ / ↓ — scroll the sheet · ← / → or PageUp / PageDown — previous / next still · Esc — cancel the answer being written, otherwise close",
   "imageReviews.viewer.showDetails": "Details",
   "imageReviews.viewer.hideDetails": "Hide details",
+  "imageReviews.viewer.zoom": "Zoom",
 } as const;
