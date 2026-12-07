@@ -129,7 +129,11 @@
 // draft key written by the server into ~/.config/yt-factory/tokens/<folder>.token (0600; the key is never in an answer); idempotent per
 // folder -- and producer_draft_channel_rotate_key { draftId }; permission DRAFT_CHANNEL_CREATE and draftChannelTools in
 // producer_get_capabilities; producer_list_channels' draft entries gain createdBy and language. Additive.
-export const PRODUCER_API_VERSION = "1.43.0";
+// 1.44.0 (BL-293, owner TG 5440-5442, CLIP_REVIEWS_PLAN.md items 21-25, ADR 0061 amendment 1): producer_clip_review_submit accepts a
+// clip of 5-2700 s (was 5-300 s; e.g. a 21.5 min episode animatic); every clip _submit / _list / _get / _withdraw answers gains
+// `timedComments: [{ atSeconds, time, text }]` -- the owner's comments at moments sent with his answer ([] otherwise); a return may
+// carry only those, its comment then being their 'm:ss text' lines; the clip decision file in the Inbox lists them. Additive.
+export const PRODUCER_API_VERSION = "1.44.0";
 
 /** The channel agent's READ tools the Producer gets; each call names its channel and runs in that channel's agent scope. */
 export const PRODUCER_CHANNEL_TOOLS: Readonly<Record<string, { capability: string }>> = Object.freeze({

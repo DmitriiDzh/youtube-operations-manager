@@ -277,3 +277,24 @@ test("AC-LC-08: a decision's comments at moments made on one computer read the s
   const read = (await mac.service.get({ channelId: CH, clipId: clip.clipId })).clip;
   assert.deepEqual([read.status, read.decidedOn, read.comment, read.timedComments], ["returned", "Windows", "0:57 SC-06 cut earlier", [{ atSeconds: 57, time: "0:57", text: "SC-06 cut earlier" }]]);
 });
+
+test("AC-LC-09: approving a long clip writes only the clip decision (and its draft row and audit) -- nothing a package or upload reads", async () => {
+  const store = memoryStore();
+  const writes: string[] = [];
+  const watched: ClipReviewsPorts["store"] = {
+    read: store.read,
+    addClip: async (c, clip) => (writes.push("clipReviews.addClip"), store.addClip(c, clip)),
+    addDecision: async (c, d) => (writes.push("clipReviews.addDecision"), store.addDecision(c, d)),
+  };
+  const { service, drafts } = setup({ store: watched });
+  const { clip } = await service.submit(submit(), producer);
+  const saved = await service.saveDraft(CH, clip.clipId, { comments: [{ id: "a", atSeconds: 57, text: "SC-06" }] });
+  writes.length = 0;
+  const { clip: approved } = await service.decide(CH, clip.clipId, { action: "approve", timedComments: [{ atSeconds: 57, text: "SC-06" }], draftUpdatedAt: saved.updatedAt }, "owner");
+  assert.equal(approved.status, "approved");
+  assert.deepEqual(writes, ["clipReviews.addDecision"]);
+  assert.equal(drafts!.rows.size, 0);
+  // The decision record is a clip decision only: no package, manifest, video number or upload field.
+  const record = Object.values(store.snapshot(CH).decisions)[0] as Record<string, unknown>;
+  assert.deepEqual(Object.keys(record).sort(), ["at", "by", "clipId", "comment", "device", "id", "kind", "timedComments"]);
+});

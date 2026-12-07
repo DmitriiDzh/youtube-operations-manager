@@ -83,6 +83,46 @@ test("BL-280 (review): an approved clip whose stored record has no clipPath stil
   assert.ok(text.includes("a".repeat(64)));
 });
 
+// BL-293 (CLIP_REVIEWS_PLAN.md item 25, AC-LC-07): a clip decision with comments at moments lists them in the Inbox file as
+// `- <seconds> s (<m:ss>): <text>`; a return whose comment is only those lines shows them once; a decision without them is unchanged.
+test("AC-LC-07: the clip decision file lists the owner's comments at moments; one without them renders as before", () => {
+  const clip: ClipReviewClip = { clipId: "clip_ep01", channelId: CH.channelId, sceneId: "EP-01 animatic", clipPath: "04 Videos/EP-01/animatic.mp4", note: "v3", startSec: null, endSec: null, durationSeconds: 1294.7, sizeBytes: 3, sha256: "a".repeat(64), submittedAt: "2026-12-07T08:00:00.000Z", submittedBy: "p", device: "Mac" };
+  const snapshot: ClipReviewsSnapshot = {
+    clips: { clip_ep01: clip },
+    decisions: {
+      cd_r: {
+        id: "cd_r",
+        clipId: "clip_ep01",
+        kind: "returned",
+        by: "owner",
+        comment: "0:57 SC-06 cut earlier\n21:34 end card missing",
+        device: "Mac",
+        at: "2026-12-07T10:00:00.000Z",
+        timedComments: [
+          { atSeconds: 57, text: "SC-06 cut earlier", id: "cd_r.1" },
+          { atSeconds: 1294, text: "end card missing", id: "cd_r.2" },
+        ],
+        commentGenerated: true,
+      },
+    },
+  };
+  const [notice] = clipNoticesOf(CH, snapshot, Date.parse("2026-12-07T00:00:00Z"));
+  assert.deepEqual(notice.timedComments, [
+    { atSeconds: 57, time: "0:57", text: "SC-06 cut earlier" },
+    { atSeconds: 1294, time: "21:34", text: "end card missing" },
+  ]);
+  assert.equal(notice.comment, null, "the generated comment is not repeated");
+  const text = renderDecisionNotice(notice);
+  assert.ok(text.includes("## Timed comments"));
+  assert.ok(text.includes("- 57 s (0:57): SC-06 cut earlier"));
+  assert.ok(text.includes("- 1294 s (21:34): end card missing"));
+  // Without comments at moments the notice has no such key and the file no such section.
+  const plain: ClipReviewsSnapshot = { clips: { clip_ep01: clip }, decisions: { cd_a: { id: "cd_a", clipId: "clip_ep01", kind: "approved", by: "owner", comment: null, device: "Mac", at: "2026-12-07T10:00:00.000Z" } } };
+  const [approved] = clipNoticesOf(CH, plain, Date.parse("2026-12-07T00:00:00Z"));
+  assert.equal("timedComments" in approved, false);
+  assert.equal(renderDecisionNotice(approved).includes("Timed comments"), false);
+});
+
 function storyboard(): StoryboardRecord {
   return {
     id: "sb_1",
