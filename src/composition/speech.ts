@@ -92,8 +92,8 @@ async function geminiCore() {
   return (await import("@/lib/gemini-media")).createGeminiMediaCore();
 }
 
-/** Gemini TTS as a speech provider (the `speech` kind of gemini-media). */
-function geminiSpeechPort(): SpeechProviderPort {
+/** Gemini TTS as a speech provider (the `speech` kind of gemini-media). Exported for its refusal test (BL-291). */
+export function geminiSpeechPort(): SpeechProviderPort {
   const speechKinds = ["speech", "voice_design"] as const;
   return {
     async status() {
@@ -104,7 +104,11 @@ function geminiSpeechPort(): SpeechProviderPort {
     },
     async createJob(input, actor) {
       if (input.outputFormat !== undefined) throw new DomainError({ code: "gemini_invalid_params", message: "Gemini speech is always a WAV at Google's own rate; outputFormat is ElevenLabs'.", details: { field: "outputFormat" } });
-      return record(await (await geminiCore()).createSpeechJob({ ...input, model: input.model ?? DEFAULT_GEMINI_SPEECH_MODEL }, actor));
+      // BL-291: per-character timing is ElevenLabs' (`/with-timestamps`); Gemini TTS answers none. `timestamps: false` asks nothing.
+      if (input.timestamps === true) throw new DomainError({ code: "gemini_invalid_params", message: "Gemini speech has no per-character timing; timestamps is ElevenLabs'.", details: { field: "timestamps" } });
+      const rest = { ...input };
+      delete rest.timestamps;
+      return record(await (await geminiCore()).createSpeechJob({ ...rest, model: rest.model ?? DEFAULT_GEMINI_SPEECH_MODEL }, actor));
     },
     async getJob(jobId) {
       const answer = record(await (await geminiCore()).getJobs({ jobId }));

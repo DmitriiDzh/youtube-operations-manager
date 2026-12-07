@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { createKeyFile, type KeyFileAccess } from "@/lib/device-key-file";
 import { createDeviceSecrets, createMemoryDeviceSecretStore } from "@/lib/device-secrets";
 import type { StoredElevenlabsSpeechJob } from "@/lib/db";
-import type { ElevenlabsSpeechRequest, ElevenlabsSpeechResult, ElevenlabsVoiceDesignResult } from "@/lib/media-gateway";
+import type { ElevenlabsSpeechRequest, ElevenlabsSpeechResult, ElevenlabsTimedSpeechResult, ElevenlabsVoiceDesignResult } from "@/lib/media-gateway";
 import { DomainError, isDomainError } from "@/lib/shared-domain";
 import { elevenlabsKeyFingerprint } from "./account";
 import { charCount } from "./contracts";
@@ -94,6 +95,13 @@ async function harness(options: { enabled?: boolean; withKey?: boolean; settings
   const account = { value: (options.account ?? { tier: "starter", characterCount: 500, characterLimit: null, nextResetAt: null }) as FakeAccount };
   const behaviour = {
     textToSpeech: async (): Promise<ElevenlabsSpeechResult> => ({ audio: { mimeType: "audio/mpeg", data: Buffer.from("ID3-take") }, chargedChars: 120, requestId: "r1" }),
+    textToSpeechWithTimestamps: async (): Promise<ElevenlabsTimedSpeechResult> => ({
+      audio: { mimeType: "audio/mpeg", data: Buffer.from("ID3-timed-take") },
+      chargedChars: 120,
+      requestId: "r1t",
+      alignment: { characters: ["a", "b"], characterStartTimesSeconds: [0, 0.1], characterEndTimesSeconds: [0.1, 0.2] },
+      normalizedAlignment: { characters: ["a", "b"], characterStartTimesSeconds: [0, 0.1], characterEndTimesSeconds: [0.1, 0.25] },
+    }),
     soundGeneration: async (): Promise<ElevenlabsSpeechResult> => ({ audio: { mimeType: "audio/mpeg", data: Buffer.from("ID3-sfx") }, chargedChars: null, requestId: "r2" }),
     composeMusic: async (): Promise<ElevenlabsSpeechResult> => ({ audio: { mimeType: "audio/mpeg", data: Buffer.from("ID3-music") }, chargedChars: null, requestId: "r3" }),
     designVoice: async (): Promise<ElevenlabsVoiceDesignResult> => ({
@@ -102,6 +110,9 @@ async function harness(options: { enabled?: boolean; withKey?: boolean; settings
     }),
   };
   const order: string[] = [];
+  /** BL-291 (review): file names whose write throws (a full or gone disk), and the catalog entries made. */
+  const faults = { failWrites: new Set<string>() };
+  const registered: Array<{ localPath: string; folder: string[] }> = [];
   const clock = { at: options.now ?? new Date(2026, 9, 29, 15, 0, 0) };
   let id = 0;
   const deps: ElevenlabsSpeechDeps = {
@@ -115,6 +126,10 @@ async function harness(options: { enabled?: boolean; withKey?: boolean; settings
       async textToSpeech(apiKey, request: ElevenlabsSpeechRequest) {
         calls.push({ method: "textToSpeech", apiKey, request });
         return behaviour.textToSpeech();
+      },
+      async textToSpeechWithTimestamps(apiKey, request: ElevenlabsSpeechRequest) {
+        calls.push({ method: "textToSpeechWithTimestamps", apiKey, request });
+        return behaviour.textToSpeechWithTimestamps();
       },
       async soundGeneration(apiKey, request) {
         calls.push({ method: "soundGeneration", apiKey, request });
@@ -143,16 +158,30 @@ async function harness(options: { enabled?: boolean; withKey?: boolean; settings
     files: {
       async writeOutput(p, data) {
         order.push(`write ${path.basename(p)}`);
+        if (faults.failWrites.has(path.basename(p))) throw new Error("ENOSPC: no space left on device");
         await mkdir(path.dirname(p), { recursive: true });
         await (await import("node:fs/promises")).writeFile(p, data);
-        return { bytes: data.length, sha256: "sha" };
+        return { bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") };
       },
       async writeManifest(p, manifest) {
-        order.push("manifest");
+        order.push(path.basename(p) === "manifest.json" ? "manifest" : `json ${path.basename(p)}`);
+        if (faults.failWrites.has(path.basename(p))) throw new Error("EACCES: permission denied");
+        await mkdir(path.dirname(p), { recursive: true });
         await (await import("node:fs/promises")).writeFile(p, JSON.stringify(manifest));
       },
+      async removeOutput(p) {
+        order.push(`remove ${path.basename(p)}`);
+        await rm(p, { force: true });
+      },
     },
-    assets: { register: async () => ({ assetId: "asset-1" }), findByLocalPath: async () => null },
+    assets: {
+      register: async (input) => {
+        // What the folder holds at the moment of registering (the catalog must never point at a take without its sidecar).
+        registered.push({ localPath: input.referenceValue, folder: (await readdir(path.dirname(input.referenceValue))).sort() });
+        return { assetId: "asset-1" };
+      },
+      findByLocalPath: async () => null,
+    },
     device: async () => ({ deviceId: "dev-1", hostname: "mac" }),
     isChannelConnected: async (channelId) => channelId !== "UC_GONE",
     isGatewayEnabled: async () => true,
@@ -173,7 +202,7 @@ async function harness(options: { enabled?: boolean; withKey?: boolean; settings
   calls.length = 0;
   subscriptionCalls.length = 0; // the key save's own read is set-up, not part of a test
   await services.updateSettings({ enabled: options.enabled ?? true, ...(options.settings ?? {}) });
-  return { root, fromYtm, store, calls, subscriptionCalls, account, behaviour, order, clock, services, worker, runTick: async () => Promise.all(await worker.tick()), keyFileText: () => keyFileText, cleanup: () => rm(root, { recursive: true, force: true }) };
+  return { root, fromYtm, store, calls, subscriptionCalls, account, behaviour, order, faults, registered, clock, services, worker, runTick: async () => Promise.all(await worker.tick()), keyFileText: () => keyFileText, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 
 async function expectCode(promise: Promise<unknown>, code: string): Promise<Record<string, unknown>> {
@@ -764,6 +793,176 @@ test("BL-253 review 1/2: an automatic-length sfx in the default mp3 is counted f
     await h.runTick();
     assert.equal(h.store.jobs.get(job.jobId)!.chargedChars, 40);
     assert.equal(h.store.jobs.get(m.job.jobId)!.costUsd, 0.225);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+// BL-291 (FO-REQ-0067, ADR 0057 Amendment 3): `timestamps: true` on a take -- the take comes from `/with-timestamps` and its timing is
+// saved next to it as `<take file name>.alignment.json` = { format: "elevenlabs-alignment/1", take, take_sha256, voice_id, model_id,
+// alignment, normalized_alignment } (ElevenLabs' snake_case arrays). Order (review finding, owner rule "no take without its sidecar"):
+// the sidecar first (its take_sha256 is the bytes about to be saved), then the take, then the catalog entry, then the manifest; a take
+// that cannot be written takes its sidecar away. The job names it. Same characters and money. Without the flag: the old endpoint, no
+// sidecar, the same params / outputs / files / order as before.
+
+const sha256Of = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+
+test("BL-291 AC-1: timestamps -- /with-timestamps with the same request; take-1.mp3.alignment.json, then the take, then the catalog, then the manifest; the sidecar as specified, its sha the saved take's", async () => {
+  const h = await harness();
+  try {
+    const { job } = (await h.services.createJob(take({ timestamps: true }), "factory")) as { job: { jobId: string; params: Record<string, unknown> } };
+    assert.equal(job.params.timestamps, true);
+    await h.runTick();
+    assert.deepEqual(h.calls.map((c) => c.method), ["textToSpeechWithTimestamps"]);
+    assert.deepEqual(h.calls[0].request, { voiceId: "el_voice_sumire", text: "a".repeat(100), modelId: "eleven_v4", outputFormat: "mp3_44100_128" });
+    assert.deepEqual(h.order, ["json take-1.mp3.alignment.json", "write take-1.mp3", "manifest"]);
+    assert.deepEqual(h.registered.map((r) => r.folder), [["take-1.mp3", "take-1.mp3.alignment.json"]], "registered only once both files exist");
+    const dir = path.join(h.fromYtm, "elevenlabs", job.jobId);
+    assert.deepEqual((await readdir(dir)).sort(), ["manifest.json", "take-1.mp3", "take-1.mp3.alignment.json"]);
+    const takeBytes = await readFile(path.join(dir, "take-1.mp3"));
+    assert.deepEqual(takeBytes, Buffer.from("ID3-timed-take"), "the audio is saved exactly as answered");
+    const sidecarText = await readFile(path.join(dir, "take-1.mp3.alignment.json"), "utf8");
+    assert.deepEqual(JSON.parse(sidecarText), {
+      format: "elevenlabs-alignment/1",
+      take: "take-1.mp3",
+      take_sha256: sha256Of(takeBytes),
+      voice_id: "el_voice_sumire",
+      model_id: "eleven_v4",
+      alignment: { characters: ["a", "b"], character_start_times_seconds: [0, 0.1], character_end_times_seconds: [0.1, 0.2] },
+      normalized_alignment: { characters: ["a", "b"], character_start_times_seconds: [0, 0.1], character_end_times_seconds: [0.1, 0.25] },
+    });
+    assert.equal(sidecarText.includes(KEY), false, "the key is never in the sidecar");
+    const row = h.store.jobs.get(job.jobId)!;
+    assert.deepEqual([row.status, row.chargedChars, row.costUsd, row.costBasis], ["done", 120, 0.0096, "list_price"], "money as a plain take");
+    const view = (await h.services.getJobs({ jobId: job.jobId })) as { job: { outputs: Array<Record<string, unknown>> } };
+    assert.equal(view.job.outputs[0].alignmentPath, `elevenlabs/${job.jobId}/take-1.mp3.alignment.json`);
+    assert.equal(view.job.outputs[0].alignmentLocalPath, path.join(dir, "take-1.mp3.alignment.json"));
+    const manifest = JSON.parse(await readFile(path.join(dir, "manifest.json"), "utf8"));
+    assert.equal(manifest.outputs[0].alignmentPath, `elevenlabs/${job.jobId}/take-1.mp3.alignment.json`);
+    assert.equal(manifest.outputs.length, 1, "the sidecar is not a second audio output");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("BL-291 AC-2: without the flag (or false) -- the old endpoint, no sidecar, params / outputs / manifest without any new key", async () => {
+  for (const extra of [{}, { timestamps: false }]) {
+    const h = await harness();
+    try {
+      const { job } = (await h.services.createJob(take(extra), "factory")) as { job: { jobId: string } };
+      await h.runTick();
+      assert.deepEqual(h.calls.map((c) => c.method), ["textToSpeech"]);
+      const row = h.store.jobs.get(job.jobId)!;
+      assert.deepEqual(JSON.parse(row.paramsJson), { voice: { voiceId: "vc_s", name: "Sumire", providerVoiceId: "el_voice_sumire" }, outputFormat: "mp3_44100_128" });
+      const dir = path.join(h.fromYtm, "elevenlabs", job.jobId);
+      assert.deepEqual((await readdir(dir)).sort(), ["manifest.json", "take-1.mp3"]);
+      assert.deepEqual(h.order, ["write take-1.mp3", "manifest"]);
+      assert.deepEqual(h.registered.map((r) => r.folder), [["take-1.mp3"]], "the catalog entry after the take, as before");
+      const output = JSON.parse(row.outputsJson!)[0];
+      assert.equal("alignmentPath" in output || "alignmentLocalPath" in output, false);
+      const manifest = JSON.parse(await readFile(path.join(dir, "manifest.json"), "utf8"));
+      assert.equal("alignmentPath" in manifest.outputs[0], false);
+    } finally {
+      await h.cleanup();
+    }
+  }
+});
+
+test("BL-291 AC-3: a timed answer the gateway refuses (unusable, possibly charged) -- failed once, counted at its characters, nothing saved", async () => {
+  const h = await harness();
+  try {
+    h.behaviour.textToSpeechWithTimestamps = async () => {
+      throw new DomainError({ code: "elevenlabs_unavailable", message: "alignment: array lengths differ", details: { outcome: "unknown" } });
+    };
+    const { job } = (await h.services.createJob(take({ timestamps: true }), "factory")) as { job: { jobId: string } };
+    await h.runTick();
+    await h.runTick();
+    const row = h.store.jobs.get(job.jobId)!;
+    assert.deepEqual([row.status, row.costBasis, row.costUsd, row.chargedChars, row.attempts], ["failed", "unknown_outcome", 0.008, 100, 1]);
+    assert.equal(h.calls.length, 1, "never re-sent");
+    assert.deepEqual(h.order, [], "no take, no sidecar, no manifest");
+    assert.deepEqual(await readdir(path.join(h.fromYtm, "elevenlabs", job.jobId)).catch(() => []), []);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("BL-291 AC-4: a pcm_24000 timed take is saved as a WAV and its sidecar (take-1.wav.alignment.json) carries the WAV's sha", async () => {
+  const h = await harness({ settings: { outputFormat: "pcm_24000" } });
+  try {
+    h.behaviour.textToSpeechWithTimestamps = async () => ({ audio: { mimeType: "audio/pcm", data: Buffer.alloc(4_800) }, chargedChars: null, requestId: null, alignment: { characters: ["a"], characterStartTimesSeconds: [0], characterEndTimesSeconds: [0.1] }, normalizedAlignment: null });
+    const { job } = (await h.services.createJob(take({ timestamps: true }), "factory")) as { job: { jobId: string } };
+    await h.runTick();
+    const dir = path.join(h.fromYtm, "elevenlabs", job.jobId);
+    const wav = await readFile(path.join(dir, "take-1.wav"));
+    const sidecar = JSON.parse(await readFile(path.join(dir, "take-1.wav.alignment.json"), "utf8"));
+    assert.equal(sidecar.take, "take-1.wav");
+    assert.equal(sidecar.take_sha256, sha256Of(wav));
+    assert.equal(sidecar.normalized_alignment, null);
+    assert.equal(h.store.jobs.get(job.jobId)!.chargedChars, 100, "without ElevenLabs' count, the text's characters");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("BL-291 AC-5: a requestId used for a take without timing is not replayed for the same take with timing (different content)", async () => {
+  const h = await harness();
+  try {
+    await h.services.createJob(take({ requestId: "r-1" }), "factory");
+    await expectCode(h.services.createJob(take({ requestId: "r-1", timestamps: true }), "factory"), "elevenlabs_request_exists");
+    const replay = (await h.services.createJob(take({ requestId: "r-1", timestamps: false }), "factory")) as { replayed?: boolean };
+    assert.equal(replay.replayed, true, "false asks nothing new");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("BL-291 AC-6: the sidecar cannot be written (disk full / no permission) -- no take on disk, no catalog entry, no manifest; failed elevenlabs_output_failed, charged", async () => {
+  const h = await harness();
+  try {
+    h.faults.failWrites.add("take-1.mp3.alignment.json");
+    const { job } = (await h.services.createJob(take({ timestamps: true }), "factory")) as { job: { jobId: string } };
+    await h.runTick();
+    assert.deepEqual(h.order, ["json take-1.mp3.alignment.json"], "the take is never written");
+    assert.deepEqual(await readdir(path.join(h.fromYtm, "elevenlabs", job.jobId)).catch(() => []), []);
+    assert.deepEqual(h.registered, []);
+    const row = h.store.jobs.get(job.jobId)!;
+    assert.deepEqual([row.status, row.errorCode, row.costBasis, row.costUsd, row.chargedChars], ["failed", "elevenlabs_output_failed", "list_price", 0.0096, 120], "generated, so charged");
+    assert.equal(row.outputsJson, null, "the job names no file");
+    assert.match(row.error ?? "", /take-1\.mp3\.alignment\.json/);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("BL-291 AC-7: the take cannot be written after its sidecar -- the sidecar is taken away; nothing on disk, no catalog entry; failed elevenlabs_output_failed", async () => {
+  const h = await harness();
+  try {
+    h.faults.failWrites.add("take-1.mp3");
+    const { job } = (await h.services.createJob(take({ timestamps: true }), "factory")) as { job: { jobId: string } };
+    await h.runTick();
+    assert.deepEqual(h.order, ["json take-1.mp3.alignment.json", "write take-1.mp3", "remove take-1.mp3.alignment.json"]);
+    assert.deepEqual(await readdir(path.join(h.fromYtm, "elevenlabs", job.jobId)).catch(() => []), [], "no sidecar left behind");
+    assert.deepEqual(h.registered, []);
+    const row = h.store.jobs.get(job.jobId)!;
+    assert.deepEqual([row.status, row.errorCode, row.costBasis, row.chargedChars], ["failed", "elevenlabs_output_failed", "list_price", 120]);
+    assert.equal(row.outputsJson, null);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("BL-291 AC-8: without timing a take that cannot be written fails as before -- nothing removed, no catalog entry", async () => {
+  const h = await harness();
+  try {
+    h.faults.failWrites.add("take-1.mp3");
+    const { job } = (await h.services.createJob(take(), "factory")) as { job: { jobId: string } };
+    await h.runTick();
+    assert.deepEqual(h.order, ["write take-1.mp3"]);
+    assert.deepEqual(h.registered, []);
+    const row = h.store.jobs.get(job.jobId)!;
+    assert.deepEqual([row.status, row.errorCode, row.costBasis, row.chargedChars], ["failed", "elevenlabs_output_failed", "list_price", 120]);
+    assert.match(row.error ?? "", /^The speech was generated \(and charged\) but could not be written: ENOSPC/);
   } finally {
     await h.cleanup();
   }

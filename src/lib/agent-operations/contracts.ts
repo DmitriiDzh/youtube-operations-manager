@@ -183,7 +183,10 @@ export const GRANTED_PERMISSIONS: readonly PermissionClass[] = ["READ", "DRAFT",
 // agent_publishing_template_get -- the same paid gates as for a channel) -- every
 // other tool answers CHANNEL_NOT_BOUND before it runs, and so does any tool naming a draft in a …channelId argument. channel_list
 // entries of synced channels gain bound: true. Additive.
-export const AGENT_API_VERSION = "4.34.0";
+// 4.35.0 (BL-291, FO-REQ-0067, ADR 0057 Amendment 3): agent_speech_create_job gains timestamps? as factory_speech_create_job 1.60.0
+// (ElevenLabs only): the take's per-character timing saved next to it as take-1.<ext>.alignment.json, named by the job's output
+// (alignmentPath). Additive.
+export const AGENT_API_VERSION = "4.35.0";
 
 /**
  * One entry per capability an agent can actually call today -- never a speculative/planned entry
