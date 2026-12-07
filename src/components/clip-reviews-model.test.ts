@@ -187,3 +187,15 @@ test("BL-293: sent comments read as a list with stable ids; a clip without the f
   assert.deepEqual(lengthLabelOf(2700), { kind: "clock", value: "45:00" });
   assert.deepEqual(lengthLabelOf(3725), { kind: "clock", value: "1:02:05" });
 });
+
+test("BL-293 review fix 2: a return whose comment is only its timed comments written out shows no own comment; a real one stays", async () => {
+  const { ownCommentOf } = await import("./clip-reviews-model");
+  const timedComments = [
+    { atSeconds: 57, time: "0:57", text: "SC-06 cut earlier" },
+    { atSeconds: 754, time: "12:34", text: "SC-30 too dark" },
+  ];
+  assert.equal(ownCommentOf({ comment: "0:57 SC-06 cut earlier\n12:34 SC-30 too dark", timedComments }), null);
+  assert.equal(ownCommentOf({ comment: "redo the ending", timedComments }), "redo the ending");
+  assert.equal(ownCommentOf({ comment: "too dark", timedComments: [] }), "too dark");
+  assert.equal(ownCommentOf({ comment: null }), null);
+});

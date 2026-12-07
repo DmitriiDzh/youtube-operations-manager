@@ -1,7 +1,7 @@
 // BL-241 (CLIP_REVIEWS_PLAN.md item 5, ADR 0061 §6): the pure rules of Контент → «Клипы» -- the clip as the owner's route sends it,
 // where the player starts and stops, and when «Одобрить» is possible. Kept apart from the panel so it is tested without a browser.
 
-import type { DraftTimedComment, TimedCommentReadout } from "@/lib/timed-comments";
+import { commentIsTimedText, type DraftTimedComment, type TimedCommentReadout } from "@/lib/timed-comments";
 
 export type ClipStatus = "pending" | "approved" | "returned" | "withdrawn";
 export type ClipFileState = "ok" | "missing" | "changed";
@@ -109,6 +109,14 @@ export function clipDecisionBody(action: "approve" | "return", comment: string, 
 /** BL-293: the comments sent with an answer, as the read-only list and the timeline show them (ids `sent.1`, `sent.2`...). */
 export function sentCommentsOf(clip: Pick<ClipDto, "timedComments">): DraftTimedComment[] {
   return (clip.timedComments ?? []).map((c, i) => ({ id: `sent.${i + 1}`, atSeconds: c.atSeconds, text: c.text }));
+}
+
+/**
+ * BL-293 review fix 2 (as the package review's fix 7): the owner's own comment to show -- null when the answer's comment is only its
+ * timed comments written out (a return without a general comment), so the same lines are not shown twice.
+ */
+export function ownCommentOf(clip: Pick<ClipDto, "comment" | "timedComments">): string | null {
+  return commentIsTimedText(clip.comment, clip.timedComments ?? []) ? null : clip.comment;
 }
 
 /** BL-293: a clip's length on its row -- seconds below a minute, the clock (`m:ss`, `h:mm:ss`) from a minute on. */

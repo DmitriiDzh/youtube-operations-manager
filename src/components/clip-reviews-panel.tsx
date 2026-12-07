@@ -12,6 +12,7 @@ import {
   clipDecisionBody,
   lengthLabelOf,
   openGroupsFrom,
+  ownCommentOf,
   rangeOf,
   returnReady,
   scenesOf,
@@ -395,10 +396,11 @@ export function ClipReviewsPanel({ channelId, visible }: { channelId: string | n
                       {t(DECIDED_KEYS[clip.status], { when: at(clip.decidedAt) })}
                       {clip.decidedOn ? ` ${t("clipReviews.decidedOn", { device: clip.decidedOn })}` : ""}
                     </p>
-                    {clip.comment && (
+                    {/* BL-293 review fix 2: a comment that is only the timed comments written out is not shown twice. */}
+                    {ownCommentOf(clip) && (
                       <p className="mt-1 whitespace-pre-wrap text-zinc-400">
                         <span className="text-zinc-500">{t("clipReviews.yourComment")}: </span>
-                        {clip.comment}
+                        {ownCommentOf(clip)}
                       </p>
                     )}
                     {clip.decisionId && clip.attachments.length > 0 && <DecisionAttachments base={base!} clipId={clip.clipId} decisionId={clip.decisionId} attachments={clip.attachments} />}
