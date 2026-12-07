@@ -921,7 +921,7 @@ test("BL-291 AC-5: a requestId used for a take without timing is not replayed fo
 test("BL-291 AC-6 (changed by the fix): the sidecar cannot be written (disk full / no permission) -- the take is still saved, catalogued and manifested WITHOUT timing: done, alignmentPath null, alignmentError names the sidecar; charged as a plain take", async () => {
   // Changed 2026-12-07 (fix/bl-291-long-timed-take): the requirement changed from "no take without its sidecar" to "never lose a
   // charged take: if the audio is valid but the alignment can't be parsed or written, save the take WITHOUT the alignment, with a clear
-  // marker (alignment null, alignmentError)" (coordinator requirement 3, after the Producer's two charged takes were thrown away).
+  // marker (alignment null, alignmentError)" -- approved by the owner (owner TG 5457), after the Producer's two charged takes were lost.
   const h = await harness();
   try {
     h.faults.failWrites.add("take-1.mp3.alignment.json");

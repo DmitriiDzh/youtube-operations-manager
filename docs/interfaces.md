@@ -504,8 +504,9 @@ Key MCP tools:
     as `factory_speech_create_job` 1.60.0 (ElevenLabs only): the take's per-character timing saved next to it as
     `take-1.<ext>.alignment.json`, named by the job's output (`alignmentPath`).
   - BL-291 fix (2026-12-07, Agent API 4.36.0, additive; ADR 0057 amendment 3 note): as `factory_speech_create_job` 1.61.0 -- a timed take
-    with usable audio is saved even when its timing is unusable or its sidecar cannot be written; its output then has `alignmentPath` /
-    `alignmentLocalPath` null and `alignmentError` (why).
+    with usable audio is saved even when its timing is unusable or its sidecar cannot be written (owner TG 5457); its output then has
+    `alignmentPath` / `alignmentLocalPath` null and `alignmentError` (why); a broken `normalized_alignment` alone keeps the sidecar
+    with `alignmentError` beside `alignmentPath`.
   - BL-250 (2026-11-14, Agent API 4.18.0, additive; ADR 0057 amendment 1): `agent_speech_get_status` gains `elevenlabs.accountLimit`
     and `monthlyLimit` as `factory_speech_get_status` 1.44.0; a per_month `elevenlabs_limit_exceeded` adds `source` and `resetAt`.
   - BL-236 (2026-10-29, Agent API 4.14.0, additive; FO-REQ-0050, ADR 0057): `agent_speech_get_status` (READ), `agent_speech_create_job`
@@ -1510,14 +1511,18 @@ A second agent role, separate from the channel agents. Technical contract only (
       "take_sha256": <sha-256 of the saved take>, "voice_id": <ElevenLabs voice id>, "model_id", "alignment": { "characters": [],
       "character_start_times_seconds": [], "character_end_times_seconds": [] }, "normalized_alignment": <same shape> | null }` (seconds from
       the take's start; never the key). The job's `params` gain `timestamps: true`, its output and the manifest's output `alignmentPath`
-      (relative to From YTM; the job also `alignmentLocalPath`). 1.61.0 (BL-291 fix): a charged take is never thrown away over its
-      timing. When the audio is usable but `alignment` is missing, either alignment is malformed (arrays missing or of other lengths, a
-      character not a string or a time not a finite number) or the sidecar cannot be written, the take is saved, catalogued and manifested
-      WITHOUT a sidecar, the job `done` at a plain take's money, its output (and the manifest's) `alignmentPath: null` (the job also
-      `alignmentLocalPath: null`) and `alignmentError` (a short English reason, e.g. `alignment: array lengths differ (…)` or
-      `take-1.mp3.alignment.json could not be written: …`); no `alignmentError` = the sidecar is there. Only an answer without usable
-      audio (no or bad `audio_base64`, not a JSON object) is refused before anything is saved: the job fails `elevenlabs_unavailable`,
-      counted at its characters (it may have been charged), not retried. Without the flag the
+      (relative to From YTM; the job also `alignmentLocalPath`). 1.61.0 (BL-291 fix, owner TG 5457): a charged take is never thrown
+      away over its timing. When the audio is usable but `alignment` is missing or malformed (arrays missing or of other lengths, a
+      character not a string or a time not a finite number), its timing cannot be read at all, or the sidecar cannot be written, the
+      take is saved, catalogued and manifested WITHOUT a sidecar. The job is `done` at a plain take's money. Its output (and the
+      manifest's) has `alignmentPath: null` (the job also `alignmentLocalPath: null`) and `alignmentError`, a short English reason, e.g.
+      `alignment: array lengths differ (…)`, `the timing could not be read: …` or `take-1.mp3.alignment.json could not be written: …`.
+      A usable `alignment` with a malformed `normalized_alignment` keeps the sidecar (`normalized_alignment: null` in it): the output then
+      has both `alignmentPath` and `alignmentError` (`normalized_alignment: …`). No `alignmentError` = the sidecar is there, complete.
+      Only an answer without usable audio is refused before anything is saved: no or bad `audio_base64`, not a JSON object, or an
+      answer that could not be read (`the answer could not be read: …`). The job then fails `elevenlabs_unavailable`, counted at its
+      characters (it may have been charged), not retried. Root cause of the 2026-12-07 incident (two lost 706-character takes,
+      `Maximum call stack size exceeded`) not confirmed; the after-answer path is now guarded. Without the flag the
       request, the files and the job are exactly as before. Refusals:
       `voice_not_approved` (details.reason not_found | draft | archived | other_provider), `gemini_disabled` / `elevenlabs_disabled`,
       `*_key_missing`, `gemini_limit_exceeded` / `elevenlabs_limit_exceeded` (details.limit per_job | per_day | per_month |
