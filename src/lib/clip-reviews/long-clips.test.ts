@@ -84,7 +84,7 @@ function setup(options: { files?: Record<string, FakeFile>; store?: ClipReviewsP
     ...(drafts ? { drafts } : {}),
   };
   // `snapshot` exists on the memory store only (the tests that read it use that one).
-  return { service: createClipReviewsService(ports), store: store as ReturnType<typeof memoryStore>, clock, drafts: drafts as ReturnType<typeof memoryDrafts> | undefined };
+  return { service: createClipReviewsService(ports), ports, store: store as ReturnType<typeof memoryStore>, clock, drafts: drafts as ReturnType<typeof memoryDrafts> | undefined };
 }
 
 const producer = { tokenId: "tok-respawn" };
@@ -331,4 +331,39 @@ test("review fix 1: a clip submitted while the owner's list is built keeps its d
   assert.equal(listed.clips.some((c) => c.clipId === late.clipId), false, "the list itself was read before the late clip");
   assert.deepEqual((await service.draft(CH, late.clipId!)).comments, [{ id: "a", atSeconds: 5, text: "keep me" }]);
   assert.equal(drafts!.rows.size, 1);
+});
+
+// Review fix 3: the hash of a (multi-GB) clip is computed before the process-wide lock and only for an approval. The fake hash port
+// remembers by path and size as the production one does by file stamp, so the check repeated under the lock costs nothing.
+test("review fix 3: an approval hashes the clip outside the lock (the check under the lock hits the cache); a return does not hash", async () => {
+  const computed: Array<{ path: string; inLock: boolean }> = [];
+  let inLock = false;
+  const cache = new Map<string, string>();
+  const files: Record<string, FakeFile> = { [EP01]: { bytes: 10, sha: SHA, duration: 1294.7 }, "b.mp4": { bytes: 10, sha: SHA, duration: 60 } };
+  const base = setup({ files });
+  const { clip } = await base.service.submit(submit(), producer);
+  const { clip: b } = await base.service.submit(submit("b.mp4"), producer);
+  const watched = createClipReviewsService({
+    ...base.ports,
+    withLock: async (fn) => {
+      inLock = true;
+      try {
+        return await fn();
+      } finally {
+        inLock = false;
+      }
+    },
+    hashFile: async (absolutePath) => {
+      const key = `${absolutePath}|${files[path.posix.relative(WS, absolutePath)].bytes}`;
+      if (!cache.has(key)) {
+        computed.push({ path: path.posix.relative(WS, absolutePath), inLock });
+        cache.set(key, files[path.posix.relative(WS, absolutePath)].sha);
+      }
+      return cache.get(key)!;
+    },
+  });
+  await watched.decide(CH, b.clipId, { action: "return", comment: "redo" }, "owner");
+  assert.deepEqual(computed, [], "a return hashes nothing");
+  assert.equal((await watched.decide(CH, clip.clipId, { action: "approve" }, "owner")).clip.status, "approved");
+  assert.deepEqual(computed, [{ path: EP01, inLock: false }]);
 });

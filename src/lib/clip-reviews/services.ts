@@ -442,7 +442,11 @@ export function createClipReviewsService(ports: ClipReviewsPorts) {
       throw attachmentError("clip_attachment_too_many", `At most ${CLIP_ATTACHMENT_LIMITS.files} files per decision`, { count: uploadIds.length, max: CLIP_ATTACHMENT_LIMITS.files });
     }
     if (new Set(uploadIds).size !== uploadIds.length) throw attachmentError("validation_failed", "The same upload is attached twice", {});
-    await requireClip(channelId, clipId);
+    const { clip: before } = await requireClip(channelId, clipId);
+    // BL-293 review fix 3: a clip may now be a multi-GB file. Its SHA-256 is computed here, before the process-wide clip-reviews lock,
+    // and only for an approval (a return needs no hash); `hashFile` remembers it by the file's stamp (`file-fingerprint`), so the check
+    // repeated under the lock below re-reads only the stamp -- and hashes again only when the file changed meanwhile.
+    if (parsed.action === "approve") await fileStateOf(before, true);
     const staged: Array<{ upload: StagedAttachment; path: string }> = [];
     for (const uploadId of uploadIds) {
       const one = await requireStaged(channelId, clipId, uploadId);
@@ -461,7 +465,7 @@ export function createClipReviewsService(ports: ClipReviewsPorts) {
         for (const one of staged) await ports.staging.remove(one.upload.uploadId).catch(() => undefined);
         throw notPending(view);
       }
-      const file = await fileStateOf(clip, true);
+      const file = await fileStateOf(clip, parsed.action === "approve");
       if (parsed.action === "approve" && file === "missing") {
         throw new DomainError({ code: "clip_review_file_missing", message: "The clip's file is not on this computer: it cannot be approved unseen", details: { clipId } });
       }
