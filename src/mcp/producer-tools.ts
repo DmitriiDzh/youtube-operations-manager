@@ -129,7 +129,12 @@
 // draft key written by the server into ~/.config/yt-factory/tokens/<folder>.token (0600; the key is never in an answer); idempotent per
 // folder -- and producer_draft_channel_rotate_key { draftId }; permission DRAFT_CHANNEL_CREATE and draftChannelTools in
 // producer_get_capabilities; producer_list_channels' draft entries gain createdBy and language. Additive.
-export const PRODUCER_API_VERSION = "1.43.0";
+// 1.44.0 (BL-292, owner TG 5433/5435, ADR 0019 amendment BL-292, COMPETITOR_THUMBNAILS_PLAN.md): producer_competitor_thumbnails_export
+// { channelId, days?, limit?, shortsOnly?, longOnly?, sort?, includeOwnChannel?, watchlistChannelIds?, formats? } -- a batch of the channel's
+// watchlist competitors' thumbnail images (and, with includeOwnChannel, ours) with a CSV/JSON index into its 99 Data Exchange/From YTM/,
+// selected from stored snapshots only, competitor files deleted by the Manager after 30 days; no competitor outlier ratio (minRatio /
+// sort ratio refused: competitor_ratio_not_available); permission RESEARCH_EXPORT and researchExportTools in producer_get_capabilities. Additive.
+export const PRODUCER_API_VERSION = "1.44.0";
 
 /** The channel agent's READ tools the Producer gets; each call names its channel and runs in that channel's agent scope. */
 export const PRODUCER_CHANNEL_TOOLS: Readonly<Record<string, { capability: string }>> = Object.freeze({
@@ -259,7 +264,17 @@ export const PRODUCER_ONLY_TOOLS = [
   // BL-290 (ADR 0079 Amendment 1): create a draft channel for a folder and write its key file; rotate a draft's key (DRAFT_CHANNEL_CREATE).
   "producer_draft_channel_create",
   "producer_draft_channel_rotate_key",
+  // BL-292 (ADR 0019 amendment BL-292): competitor thumbnails and their index into the channel's From YTM folder (RESEARCH_EXPORT).
+  "producer_competitor_thumbnails_export",
 ] as const;
+
+/**
+ * BL-292 (COMPETITOR_THUMBNAILS_PLAN.md D1, ADR 0019 amendment BL-292): the Producer's research export tools -- exactly this one, the test
+ * pins the list (permission RESEARCH_EXPORT: it writes files into the channel's `99 Data Exchange/From YTM/`, named by the Manager, and
+ * nothing else; it never writes to YouTube). Through `src/lib/research-export/` only (`session-deps.ts` wires it). Channel agents and the
+ * factory do not get it.
+ */
+export const PRODUCER_RESEARCH_EXPORT_TOOLS = ["producer_competitor_thumbnails_export"] as const;
 
 /**
  * BL-290 (PRODUCER_DRAFT_CREATE_PLAN.md D10, ADR 0079 Amendment 1; PRD-REQ-0220): the Producer's draft channel tools -- exactly these

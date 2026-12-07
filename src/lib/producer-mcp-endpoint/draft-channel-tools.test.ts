@@ -549,8 +549,10 @@ test("AC-PD-35: Producer API 1.43.0 with DRAFT_CHANNEL_CREATE and exactly two dr
   const { endpoint, tokens } = await producerEndpoint();
   const token = (await tokens.issueToken({})).token;
   const capabilities = (await tool(endpoint, token, "producer_get_capabilities")).payload;
-  assert.equal(PRODUCER_API_VERSION, "1.43.0");
-  assert.equal(capabilities.producerApiVersion, "1.43.0");
+  // BL-292 (owner TG 5433/5435, a new requirement after BL-290: producer_competitor_thumbnails_export) raised the Producer API to 1.44.0;
+  // BL-290's own surface below is unchanged.
+  assert.equal(PRODUCER_API_VERSION, "1.44.0");
+  assert.equal(capabilities.producerApiVersion, "1.44.0");
   assert.ok((capabilities.permissions as string[]).includes("DRAFT_CHANNEL_CREATE"));
   assert.deepEqual(capabilities.draftChannelTools, ["producer_draft_channel_create", "producer_draft_channel_rotate_key"]);
   assert.ok((capabilities.tools as string[]).includes("producer_draft_channel_create") && (capabilities.tools as string[]).includes("producer_draft_channel_rotate_key"));

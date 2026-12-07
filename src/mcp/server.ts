@@ -108,6 +108,7 @@ import {
   PRODUCER_VIDIQ_TOOLS,
   PRODUCER_CAPTIONS_TOOLS,
   PRODUCER_DRAFT_CHANNEL_CREATE_TOOLS,
+  PRODUCER_RESEARCH_EXPORT_TOOLS,
 } from "./producer-tools";
 import { listProducerProposalsInputSchema, markProposalsDoneInputSchema, submitProducerProposalInputSchema } from "@/lib/agent-proposals/schemas";
 import {
@@ -118,6 +119,7 @@ import {
 import { createLogicalPathsCore, getLogicalPathInputSchema, type LogicalPathsCore } from "@/lib/logical-paths";
 import {
   createResearchExportCore,
+  exportCompetitorThumbnailsInputSchema,
   exportResearchDataInputSchema,
   listResearchOverviewInputSchema,
   type ResearchExportCore,
@@ -641,6 +643,15 @@ export type ProducerSession = {
     tools(): Promise<Record<string, unknown>>;
     call(input: { tool: string; args?: Record<string, unknown>; refresh?: boolean; maxCredits?: number }): Promise<Record<string, unknown>>;
     balance(input: { refresh?: boolean }): Promise<Record<string, unknown>>;
+  };
+  /**
+   * BL-292 (COMPETITOR_THUMBNAILS_PLAN.md, ADR 0019 amendment BL-292): competitor thumbnails and their index into the channel's From YTM
+   * folder (`session-deps.ts` wires `src/lib/research-export/`, loaded only when called). The tool has already checked that the channel is
+   * connected here and passes its Google account (`userId`): the export runs in that channel's agent scope (its watchlist assignments).
+   * Absent (not wired): the tool answers target_unavailable.
+   */
+  competitorThumbnails?: {
+    export(input: Record<string, unknown> & { channelId: string }, scope: { userId: string }): Promise<Record<string, unknown>>;
   };
   /**
    * BL-290 (ADR 0079 Amendment 1, PRODUCER_DRAFT_CREATE_PLAN.md §4, D13): the Producer creates a draft channel for a folder and rotates a
@@ -3472,14 +3483,14 @@ export function createMcpServer(
     "producer_get_capabilities",
     {
       description:
-        "The Producer role's own report: its API version, its permissions (READ; DRAFT for its proposals only; UPLOAD_QUEUE for this computer's upload queue) and the tools it can call. Every channel tool needs `channelId` -- one of producer_list_channels -- and answers with `forChannelId`. No tool here writes to YouTube or spends money by itself -- except that producer_vidiq_call (VIDIQ_RESEARCH, vidiqTools, since 1.37.0) spends vidIQ credits within the owner's monthly vidIQ budget (a cached answer costs nothing; producer_vidiq_tools and producer_vidiq_balance are free): the DRAFT tools (draftTools) store a proposal or mark one read, and a proposal changes nothing until the owner approves it in YT Manager; the UPLOAD_QUEUE tools (uploadQueueTools) list, order, cancel and add rows of this computer's upload queue -- the app's own uploader then uploads a queued row as private, with its identity check, and only while the owner's Live writes switch is on; a date comes only from a weekly-plan slot the owner approved. The clip review tools (clipReviewTools) submit a clip already in a channel's folder for the owner to watch, and read his answer: only the owner approves or returns a clip, in YT Manager. The image review tools (imageReviewTools, since 1.28.0) do the same for a scene's master still image: only the owner approves it, approves it with a note, or returns it. THUMBNAIL_WRITE (thumbnailTools, since 1.20.0): producer_video_thumbnail_replace writes a video's custom thumbnail on YouTube (owner's decision, any video of a connected channel), with backup, identity check, Live writes, read-back and audit. METADATA_WRITE (metadataTools, since 1.24.0): producer_video_metadata_update writes an uploaded video's title / description / tags from its package's current manifest -- or, with localizations: true (since 1.31.0), its translations -- refusing any conflict, with the same safety steps. Since 1.35.0 metadataTools also has producer_video_category_fix: the category of the channel's package-uploaded videos set to its saved publishing setting, with the same safety steps. PLAN_MOVE (planMoveTools, since 1.25.0): producer_publishing_plan_move_slot moves a weekly-plan slot anywhere at once and, for a video already dated, writes the new date on YouTube with the same safety steps. CAPTIONS_WRITE (captionsTools, since 1.26.0): producer_video_captions_add puts a package's English captions onto its uploaded video (overwrite: true replaces the video's one English standard track), with the same safety steps. PLAYLIST_WRITE (playlistTools / playlistWriteTools, since 1.29.0): the channel's own playlist tools -- playlist_list reads; playlist_create, playlist_update (title, description, privacy: public, unlisted or private), playlist_add_videos (only the channel's own synced videos) and playlist_remove_videos write to YouTube on that channel's playlists, with the write-channel guardrail (expectedChannelId = channelId), the playlist's owner check and Live writes; no playlist delete. These are the only YouTube writes a Producer tool makes itself; producer_week_template_propose is a DRAFT the owner decides. DRAFT_CHANNEL_CREATE (draftChannelTools, since 1.43.0): producer_draft_channel_create makes a draft channel (no YouTube channel, nothing sent to YouTube) for an existing folder directly in the YouTube root, sets that folder on this computer and has YT Manager write the draft's key into its token file (the key is never in an answer); producer_draft_channel_rotate_key issues a new key for an active draft (the old one stops working everywhere) and writes it the same way. Binding, deleting or renaming a draft stays the owner's.",
+        "The Producer role's own report: its API version, its permissions (READ; DRAFT for its proposals only; UPLOAD_QUEUE for this computer's upload queue) and the tools it can call. Every channel tool needs `channelId` -- one of producer_list_channels -- and answers with `forChannelId`. No tool here writes to YouTube or spends money by itself -- except that producer_vidiq_call (VIDIQ_RESEARCH, vidiqTools, since 1.37.0) spends vidIQ credits within the owner's monthly vidIQ budget (a cached answer costs nothing; producer_vidiq_tools and producer_vidiq_balance are free): the DRAFT tools (draftTools) store a proposal or mark one read, and a proposal changes nothing until the owner approves it in YT Manager; the UPLOAD_QUEUE tools (uploadQueueTools) list, order, cancel and add rows of this computer's upload queue -- the app's own uploader then uploads a queued row as private, with its identity check, and only while the owner's Live writes switch is on; a date comes only from a weekly-plan slot the owner approved. The clip review tools (clipReviewTools) submit a clip already in a channel's folder for the owner to watch, and read his answer: only the owner approves or returns a clip, in YT Manager. The image review tools (imageReviewTools, since 1.28.0) do the same for a scene's master still image: only the owner approves it, approves it with a note, or returns it. THUMBNAIL_WRITE (thumbnailTools, since 1.20.0): producer_video_thumbnail_replace writes a video's custom thumbnail on YouTube (owner's decision, any video of a connected channel), with backup, identity check, Live writes, read-back and audit. METADATA_WRITE (metadataTools, since 1.24.0): producer_video_metadata_update writes an uploaded video's title / description / tags from its package's current manifest -- or, with localizations: true (since 1.31.0), its translations -- refusing any conflict, with the same safety steps. Since 1.35.0 metadataTools also has producer_video_category_fix: the category of the channel's package-uploaded videos set to its saved publishing setting, with the same safety steps. PLAN_MOVE (planMoveTools, since 1.25.0): producer_publishing_plan_move_slot moves a weekly-plan slot anywhere at once and, for a video already dated, writes the new date on YouTube with the same safety steps. CAPTIONS_WRITE (captionsTools, since 1.26.0): producer_video_captions_add puts a package's English captions onto its uploaded video (overwrite: true replaces the video's one English standard track), with the same safety steps. PLAYLIST_WRITE (playlistTools / playlistWriteTools, since 1.29.0): the channel's own playlist tools -- playlist_list reads; playlist_create, playlist_update (title, description, privacy: public, unlisted or private), playlist_add_videos (only the channel's own synced videos) and playlist_remove_videos write to YouTube on that channel's playlists, with the write-channel guardrail (expectedChannelId = channelId), the playlist's owner check and Live writes; no playlist delete. These are the only YouTube writes a Producer tool makes itself; producer_week_template_propose is a DRAFT the owner decides. DRAFT_CHANNEL_CREATE (draftChannelTools, since 1.43.0): producer_draft_channel_create makes a draft channel (no YouTube channel, nothing sent to YouTube) for an existing folder directly in the YouTube root, sets that folder on this computer and has YT Manager write the draft's key into its token file (the key is never in an answer); producer_draft_channel_rotate_key issues a new key for an active draft (the old one stops working everywhere) and writes it the same way. Binding, deleting or renaming a draft stays the owner's. RESEARCH_EXPORT (researchExportTools, since 1.44.0): producer_competitor_thumbnails_export writes competitor thumbnail images and their index into the channel's 99 Data Exchange/From YTM/ folder (named by YT Manager; no YouTube write, no Data API quota).",
       inputSchema: z.object({}).strict(),
     },
     async () =>
       toolSuccessResult({
         role: "producer",
         producerApiVersion: PRODUCER_API_VERSION,
-        permissions: ["READ", "DRAFT", "UPLOAD_QUEUE", "THUMBNAIL_WRITE", "METADATA_WRITE", "PLAN_MOVE", "CAPTIONS_WRITE", "PLAYLIST_WRITE", "VIDIQ_RESEARCH", "DRAFT_CHANNEL_CREATE"],
+        permissions: ["READ", "DRAFT", "UPLOAD_QUEUE", "THUMBNAIL_WRITE", "METADATA_WRITE", "PLAN_MOVE", "CAPTIONS_WRITE", "PLAYLIST_WRITE", "VIDIQ_RESEARCH", "DRAFT_CHANNEL_CREATE", "RESEARCH_EXPORT"],
         channelRequired: true,
         tools: [...PRODUCER_TOOL_NAMES],
         draftTools: [...PRODUCER_DRAFT_TOOLS],
@@ -3495,6 +3506,7 @@ export function createMcpServer(
         playlistWriteTools: [...PRODUCER_PLAYLIST_WRITE_TOOLS],
         vidiqTools: [...PRODUCER_VIDIQ_TOOLS],
         draftChannelTools: [...PRODUCER_DRAFT_CHANNEL_CREATE_TOOLS],
+        researchExportTools: [...PRODUCER_RESEARCH_EXPORT_TOOLS],
       })
   );
 
@@ -3858,6 +3870,24 @@ export function createMcpServer(
     async (args: z.infer<typeof producerReviewChangesCheckInputSchema>) => {
       if (!producerSession!.reviewChanges) throw new DomainError({ code: "target_unavailable", message: "The changes check is not wired to this Producer session." });
       return toolSuccessResult(await producerSession!.reviewChanges.check(args));
+    }
+  );
+
+  // BL-292 (COMPETITOR_THUMBNAILS_PLAN.md, ADR 0019 amendment BL-292; owner TG 5433/5435): competitor thumbnails -- the session's
+  // `competitorThumbnails` only. The channel must be connected here (checked first, CHANNEL_NOT_ACTIVE); a draft id never reaches this
+  // handler (CHANNEL_NOT_BOUND in the producer-only wrapper).
+  registerTool(
+    "producer_competitor_thumbnails_export",
+    {
+      description:
+        "Put competitors' thumbnail images, numbered, where you can look at them as a batch (Producer API 1.44.0, RESEARCH_EXPORT): YT Manager writes the thumbnails of the channel's research watchlist videos (only the watchlist channels assigned to that channel) and one index into the fixed folder `99 Data Exchange/From YTM/` inside the channel's workspace folder (as agent_get_channel_workspace / producer_list_channels show it); it chooses every file name, you choose neither folder nor name. Selection uses only the stored snapshots (no YouTube Data API call): one row per video, views from its newest snapshot. Input: { channelId (one of producer_list_channels), days? (publish date within the last N days, default 90, 1-365), limit? (default 50, max 200, after sorting), shortsOnly? / longOnly? (by the stored duration: at most 180 s is short; a video with unknown duration is left out by either; not both), sort? (views: most first, ties by videoId -- default; publishedAt: newest first), includeOwnChannel? (default false: also our own public videos by the same filters, up to limit, numbered after the competitors), watchlistChannelIds? (narrow to these watchlist channels; one not visible to the channel fails with RESEARCH_CHANNEL_NOT_AVAILABLE before anything is written), formats? (['csv'] default; 'json' keeps text exactly as stored) }. Images: YouTube's public image, maxres, else hq, JPEG or WEBP only, at most 2 MB each, 15 s per request, 4 at once; one failed image never fails the call. Files: `competitor-thumbnails-<UTC time>-<random>-<NNN>-<videoId>.jpg|webp` and `competitor-thumbnails-<UTC time>-<random>-index.csv|json`. Index columns: number, fileName (empty when the image failed), videoId, channel, channelId, ownChannel, title, publishedAt, observedAt, views, durationSeconds, outlierRatio, imageVariant (maxres | hq), imageStatus (written | failed), error. outlierRatio is our own videos' views divided by the median views of our videos in this selection (at least 3 with known views); it is always empty for competitor rows: a ratio to a competitor channel's median is a derived metric from their YouTube statistics (YouTube API policy III.E.4.h), which the owner has not allowed, so minRatio and sort: 'ratio' are refused with competitor_ratio_not_available. Returns (and forChannelId) { generatedAt, exportsDir, index: [{ format, path, rows, bytes, expiresAt }], images: { written, failed }, items: [{ number, videoId, channelId, ownChannel, fileName, status (written | failed), error (invalid_video_id | not_found | not_an_image | too_large | timeout | network_error | reads_disabled | write_failed | ledger_failed) }], watchlistChannels: { exported }, expiresAt, retentionNote }. Competitor images and an index with competitor rows are other channels' YouTube data: YT Manager deletes each such file itself 30 days after the observation it came from (III.E.4.d), so look at them, write your analysis, and treat any copy as short-lived; our own images do not expire. Errors: CHANNEL_NOT_ACTIVE (not connected here), CHANNEL_NOT_BOUND (a draft), RESEARCH_EXPORT_WORKSPACE_NOT_CONFIGURED (no folder set for the channel on this computer), RESEARCH_EXPORT_WORKSPACE_UNAVAILABLE, RESEARCH_EXPORT_WRITE_FAILED (the index could not be written; nothing from the call is kept), RESEARCH_CHANNEL_NOT_AVAILABLE, data_api_reads_disabled (the owner's Data API reads switch is off; nothing written), competitor_ratio_not_available, validation_failed, and the device's operation lock / recovery mode refusals.",
+      inputSchema: exportCompetitorThumbnailsInputSchema,
+    },
+    async (args: z.infer<typeof exportCompetitorThumbnailsInputSchema>) => {
+      if (!producerSession!.competitorThumbnails) throw new DomainError({ code: "target_unavailable", message: "The competitor thumbnail export is not wired to this Producer session." });
+      const userId = await producerSession!.resolveChannelUser(args.channelId);
+      if (!userId) throw new DomainError({ code: "CHANNEL_NOT_ACTIVE", message: "This channel is not connected on this computer (Settings → Channels).", details: { channelId: args.channelId } });
+      return toolSuccessResult(await producerSession!.competitorThumbnails.export(args, { userId }));
     }
   );
 
