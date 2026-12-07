@@ -22,7 +22,7 @@ it back with a comment, on either of his two computers (the channel folder syncs
    `producer_clip_review_get` (READ). Channel worker agents and the factory get none.
 3. **The clip is a file already in the channel folder**, named relative to the workspace root and resolved with the shared
    `workspace-exchange.resolveWorkspaceFile` (no `..`, no absolute path, the real path strictly inside the real workspace, a regular
-   file) at submit and again whenever it is served. Only `.mp4`, `.webm`; 5–300 s by ffprobe (±0.5 s), refused when it
+   file) at submit and again whenever it is served. Only `.mp4`, `.webm`; 5–300 s (amendment 1: 5–2700 s) by ffprobe (±0.5 s), refused when it
    cannot be measured (fail closed); no size cap. The size and SHA-256 are stored: the owner approves exactly that file.
 4. **Only the owner decides**, in Медиа → «Клипы» (moved from Контент 2026-11-04, owner msg 4025; Web session, active channel): approve (comment optional) or return (comment
    required), confirmed in the row. Approval needs this computer's file to be the submitted one. A decision on a clip that is no

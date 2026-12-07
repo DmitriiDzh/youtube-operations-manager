@@ -14,7 +14,7 @@
  * Owner msg 4782 (2026-11-23): the Producer edits the playlists of every channel connected here with the channel agent's own playlist
  * tools (`PRODUCER_PLAYLIST_CHANNEL_TOOLS`, permission EXECUTE in the capability registry) -- never a playlist delete.
  *
- * BL-241 (owner msgs 4010/4011, ADR 0061): the Producer submits clips for review with `PRODUCER_CLIP_REVIEW_TOOLS` -- a short clip
+ * BL-241 (owner msgs 4010/4011, ADR 0061): the Producer submits clips for review with `PRODUCER_CLIP_REVIEW_TOOLS` -- a clip (since BL-293 up to 45 min)
  * already in a channel's folder, which only the owner approves or returns in the Web UI. Submit and withdraw are DRAFT (a request the
  * owner decides), list and get READ. Channel agents and the factory get none of them.
  */

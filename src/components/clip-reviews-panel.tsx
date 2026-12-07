@@ -362,6 +362,7 @@ export function ClipReviewsPanel({ channelId, visible }: { channelId: string | n
                   <ClipReviewWorkspace
                     src={videoSrcOf(base!, clip)}
                     startSec={clip.startSec}
+                    endSec={clip.endSec}
                     replayLabel={range ? t("clipReviews.replayRange") : null}
                     editable={clip.status === "pending"}
                     comments={clip.status === "pending" ? draftOf(clip.clipId) : sentCommentsOf(clip)}
@@ -448,7 +449,7 @@ export function ClipReviewsPanel({ channelId, visible }: { channelId: string | n
                       <ActionButton
                         busy={rowBusy}
                         busyLabel={t("clipReviews.action.saving")}
-                        disabled={busy !== null || !composer.ready || !draftReady(clip.clipId) || (confirming === "return" && !returnReady(comment, draftOf(clip.clipId).length))}
+                        disabled={busy !== null || !composer.ready || (clip.file !== "missing" && !draftReady(clip.clipId)) || (confirming === "return" && !returnReady(comment, draftOf(clip.clipId).length))}
                         onClick={() => void decide(clip, confirming)}
                         className={`rounded-md px-3 py-1 text-sm font-semibold text-white disabled:opacity-40 ${confirming === "approve" ? "bg-violet-600 hover:bg-violet-500" : "bg-red-700 hover:bg-red-600"}`}
                       >

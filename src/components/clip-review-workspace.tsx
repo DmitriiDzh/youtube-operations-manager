@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DraftTimedComment } from "@/lib/timed-comments";
 import { frameOf } from "./media-frame";
 import { MediaVideoPlayer, type VideoFlag, type VideoPlayerHandle } from "./media-video-player";
@@ -39,6 +39,7 @@ const CLIP_SENT_TEXTS: TimedCommentsTexts = { ...CLIP_TIMED_TEXTS, title: "clipR
 export function ClipReviewWorkspace({
   src,
   startSec,
+  endSec,
   replayLabel,
   editable,
   comments,
@@ -51,6 +52,8 @@ export function ClipReviewWorkspace({
   /** This computer's copy through the owner's route (with the Producer's range as a media fragment). */
   src: string;
   startSec: number | null;
+  /** The end of the Producer's range (the fragment stops the first play there; a replay of the range stops there too). */
+  endSec: number | null;
   /** «Play the range again» when the Producer named one; null otherwise. */
   replayLabel: string | null;
   /** The clip waits for the owner: the comments are his draft and can be written. */
@@ -84,7 +87,31 @@ export function ClipReviewWorkspace({
     },
     [setAt]
   );
-  const onPlayingChange = useCallback((now: boolean) => onPlay(now), [onPlay]);
+  // A replay of the Producer's range plays from its start and pauses at its end, as the media fragment does on the first play.
+  const [replaying, setReplaying] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const onPlayingChange = useCallback(
+    (now: boolean) => {
+      setPlaying(now);
+      if (!now) setReplaying(false);
+      onPlay(now);
+    },
+    [onPlay]
+  );
+  const onUserSeek = useCallback(() => {
+    setReplaying(false);
+    onSeek();
+  }, [onSeek]);
+  useEffect(() => {
+    if (!replaying || !playing || endSec === null) return;
+    const id = setInterval(() => {
+      if ((player.current?.currentTime() ?? 0) >= endSec) {
+        player.current?.pause();
+        setReplaying(false);
+      }
+    }, 100);
+    return () => clearInterval(id);
+  }, [replaying, playing, endSec]);
   const vertical = frame === "vertical";
 
   return (
@@ -107,7 +134,7 @@ export function ClipReviewWorkspace({
         className={vertical ? "mx-auto aspect-[9/16] h-[70vh] max-h-[calc(100dvh-11rem)] max-w-full" : "aspect-video w-full max-w-[calc(70vh*16/9)]"}
         onMetadata={({ width, height }) => setFrame(frameOf(width, height))}
         onPlayingChange={onPlayingChange}
-        onUserSeek={onSeek}
+        onUserSeek={onUserSeek}
         flags={flags}
         onFlagClick={(id) => {
           const flag = flags.find((f) => f.id === id);
@@ -115,7 +142,14 @@ export function ClipReviewWorkspace({
         }}
       />
       {replayLabel && (
-        <button type="button" onClick={() => player.current?.seekTo(startSec ?? 0, "play")} className="text-xs text-sky-400 hover:text-sky-300">
+        <button
+          type="button"
+          onClick={() => {
+            setReplaying(true);
+            player.current?.seekTo(startSec ?? 0, "play");
+          }}
+          className="text-xs text-sky-400 hover:text-sky-300"
+        >
           {replayLabel}
         </button>
       )}
