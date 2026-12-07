@@ -156,7 +156,8 @@ export type ElevenlabsJobOutput = {
   /**
    * BL-291: only for a take asked with `timestamps`: its timing sidecar, relative to From YTM (`elevenlabs/<jobId>/take-1.mp3.alignment.json`).
    * Fix 2026-12-07: null (both) when the take was saved without one, `alignmentError` then saying why (ElevenLabs' timing unusable, or
-   * the sidecar could not be written); absent `alignmentError` = the sidecar is there. A take without `timestamps` has none of the three.
+   * the sidecar could not be written). With a path, `alignmentError` means the sidecar is there but its `normalized_alignment` was
+   * dropped (null) for that reason. A take without `timestamps` has none of the three.
    */
   alignmentPath?: string | null;
   alignmentLocalPath?: string | null;

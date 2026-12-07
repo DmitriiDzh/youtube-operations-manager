@@ -971,6 +971,30 @@ test("BL-291 fix AC-9: the gateway returns valid audio with unusable timing (ali
   }
 });
 
+test("BL-291 fix AC-11 (review item 3): a usable alignment with a broken normalized_alignment -- the sidecar is written with normalized_alignment null; the output names it and carries alignmentError", async () => {
+  const h = await harness();
+  try {
+    h.behaviour.textToSpeechWithTimestamps = async () => ({ audio: { mimeType: "audio/mpeg", data: Buffer.from("ID3-timed-take") }, chargedChars: 120, requestId: "r1t", alignment: { characters: ["a", "b"], characterStartTimesSeconds: [0, 0.1], characterEndTimesSeconds: [0.1, 0.2] }, normalizedAlignment: null, alignmentError: "normalized_alignment: array lengths differ (characters 1, starts 2, ends 2)" });
+    const { job } = (await h.services.createJob(take({ timestamps: true }), "factory")) as { job: { jobId: string } };
+    await h.runTick();
+    assert.deepEqual(h.order, ["json take-1.mp3.alignment.json", "write take-1.mp3", "manifest"]);
+    const dir = path.join(h.fromYtm, "elevenlabs", job.jobId);
+    const sidecar = JSON.parse(await readFile(path.join(dir, "take-1.mp3.alignment.json"), "utf8"));
+    assert.deepEqual(sidecar.alignment, { characters: ["a", "b"], character_start_times_seconds: [0, 0.1], character_end_times_seconds: [0.1, 0.2] });
+    assert.equal(sidecar.normalized_alignment, null);
+    const row = h.store.jobs.get(job.jobId)!;
+    assert.deepEqual([row.status, row.costUsd, row.chargedChars], ["done", 0.0096, 120]);
+    const output = JSON.parse(row.outputsJson!)[0];
+    assert.equal(output.alignmentPath, `elevenlabs/${job.jobId}/take-1.mp3.alignment.json`);
+    assert.equal(output.alignmentError, "normalized_alignment: array lengths differ (characters 1, starts 2, ends 2)");
+    const manifest = JSON.parse(await readFile(path.join(dir, "manifest.json"), "utf8"));
+    assert.equal(manifest.outputs[0].alignmentPath, output.alignmentPath);
+    assert.equal(manifest.outputs[0].alignmentError, output.alignmentError);
+  } finally {
+    await h.cleanup();
+  }
+});
+
 test("BL-291 fix AC-10: a long CJK take (2.5 MB of audio, 3,000-character alignment and normalized_alignment) is saved with its whole sidecar", async () => {
   const h = await harness();
   try {

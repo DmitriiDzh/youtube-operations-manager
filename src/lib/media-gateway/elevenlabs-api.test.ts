@@ -241,7 +241,6 @@ test("BL-291 fix: valid audio with an alignment that cannot be used is NOT refus
     ["ends missing", { audio_base64: b64, alignment: { characters: ALIGN.characters, character_start_times_seconds: ALIGN.character_start_times_seconds } }, /^alignment: .*must all be arrays/],
     ["a time is not a number", { audio_base64: b64, alignment: { ...ALIGN, character_end_times_seconds: [0.12, "0.25", 0.4] } }, /^alignment: character 1 has no valid time/],
     ["a time is null", { audio_base64: b64, alignment: { ...ALIGN, character_start_times_seconds: [0, null, 0.25] } }, /^alignment: character 1 has no valid time/],
-    ["normalized present but mismatched", { audio_base64: b64, alignment: ALIGN, normalized_alignment: { ...NORMALIZED, characters: ["H"] } }, /^normalized_alignment: array lengths differ/],
   ];
   for (const [label, body, why] of bodies) {
     const { fetchImpl } = fakeFetch(() => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json", "character-cost": "3" } }));
@@ -255,6 +254,15 @@ test("BL-291 fix: valid audio with an alignment that cannot be used is NOT refus
   }
   const { fetchImpl } = fakeFetch(() => json(200, { audio_base64: b64, alignment: ALIGN, normalized_alignment: NORMALIZED }));
   assert.equal((await createElevenlabsApiClient({ fetchImpl, authorize: async () => undefined }).textToSpeechWithTimestamps(KEY, timedRequest)).alignmentError, null, "a usable alignment: no error");
+});
+
+test("BL-291 fix (review item 3): a usable alignment with a malformed normalized_alignment keeps the alignment -- normalizedAlignment null, alignmentError names the normalized one", async () => {
+  const { fetchImpl } = fakeFetch(() => json(200, { audio_base64: AUDIO.toString("base64"), alignment: ALIGN, normalized_alignment: { ...NORMALIZED, characters: ["H"] } }));
+  const result = await createElevenlabsApiClient({ fetchImpl, authorize: async () => undefined }).textToSpeechWithTimestamps(KEY, timedRequest);
+  assert.deepEqual(result.audio.data, AUDIO);
+  assert.deepEqual(result.alignment, { characters: ["H", "i", "!"], characterStartTimesSeconds: [0, 0.12, 0.25], characterEndTimesSeconds: [0.12, 0.25, 0.4] });
+  assert.equal(result.normalizedAlignment, null);
+  assert.match(result.alignmentError ?? "", /^normalized_alignment: array lengths differ/);
 });
 
 test("BL-291 fix (review item 1a): a throw while reading the answer before its audio is decoded is an elevenlabs_unavailable DomainError (outcome unknown), never a bare error", async () => {

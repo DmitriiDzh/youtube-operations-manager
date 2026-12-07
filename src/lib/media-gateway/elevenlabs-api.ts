@@ -62,8 +62,9 @@ export type ElevenlabsTimedSpeechResult = ElevenlabsSpeechResult & { alignment: 
 export type ElevenlabsTiming = Pick<ElevenlabsTimedSpeechResult, "alignment" | "normalizedAlignment" | "alignmentError">;
 
 /**
- * BL-291 fix: the timing of a `/with-timestamps` answer whose audio is usable. Either alignment missing or malformed: both null and
- * `alignmentError` says why.
+ * BL-291 fix: the timing of a `/with-timestamps` answer whose audio is usable. `alignment` missing or malformed: both null and
+ * `alignmentError` says why. A usable `alignment` with a malformed `normalized_alignment` keeps the alignment (review item 3):
+ * `normalizedAlignment` null and `alignmentError` naming the normalized one.
  */
 export function elevenlabsTimingOf(answer: Record<string, unknown>): ElevenlabsTiming {
   const unusable = (alignmentError: string) => ({ alignment: null, normalizedAlignment: null, alignmentError });
@@ -71,7 +72,7 @@ export function elevenlabsTimingOf(answer: Record<string, unknown>): ElevenlabsT
   if ("absent" in alignment) return unusable("alignment is missing");
   if ("invalid" in alignment) return unusable(`alignment: ${alignment.invalid}`);
   const normalized = parseElevenlabsAlignment(answer.normalized_alignment ?? answer.normalizedAlignment);
-  if ("invalid" in normalized) return unusable(`normalized_alignment: ${normalized.invalid}`);
+  if ("invalid" in normalized) return { alignment: alignment.alignment, normalizedAlignment: null, alignmentError: `normalized_alignment: ${normalized.invalid}` };
   return { alignment: alignment.alignment, normalizedAlignment: "alignment" in normalized ? normalized.alignment : null, alignmentError: null };
 }
 

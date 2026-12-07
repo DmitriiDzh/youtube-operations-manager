@@ -109,7 +109,8 @@ export function createElevenlabsWorker(deps: ElevenlabsSpeechDeps) {
     const params = JSON.parse(job.paramsJson) as ElevenlabsSpeechParams & Partial<ElevenlabsSfxParams> & Partial<ElevenlabsMusicParams>;
     let result: Awaited<ReturnType<ElevenlabsSpeechDeps["api"]["textToSpeech"]>>;
     // BL-291: a take asked with its timing goes to `/with-timestamps`; the gateway refuses an answer without usable audio whole (nothing
-    // to save); usable audio with unusable timing comes back with `alignmentError` and is saved without a sidecar.
+    // to save); usable audio with unusable timing comes back with `alignmentError` and is saved without a sidecar (with one, when only
+    // normalized_alignment was dropped).
     let timing: Awaited<ReturnType<ElevenlabsSpeechDeps["api"]["textToSpeechWithTimestamps"]>> | null = null;
     try {
       if (job.kind === "sfx") {
@@ -228,7 +229,8 @@ export function createElevenlabsWorker(deps: ElevenlabsSpeechDeps) {
       assetId,
       note,
     };
-    if (sidecarLocal && sidecarName) output = { ...output, alignmentPath: `${ELEVENLABS_OUTPUT_SUBDIR}/${job.jobId}/${sidecarName}`, alignmentLocalPath: sidecarLocal };
+    // A sidecar with `alignmentError` beside it: its normalized_alignment was dropped (null) for that reason (review item 3).
+    if (sidecarLocal && sidecarName) output = { ...output, alignmentPath: `${ELEVENLABS_OUTPUT_SUBDIR}/${job.jobId}/${sidecarName}`, alignmentLocalPath: sidecarLocal, ...(alignmentError ? { alignmentError } : {}) };
     else if (timing) output = { ...output, alignmentPath: null, alignmentLocalPath: null, alignmentError: alignmentError ?? "no timing was saved" };
     const finishedAt = now();
     const manifest: ElevenlabsJobManifest = {
