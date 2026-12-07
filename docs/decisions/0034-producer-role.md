@@ -158,7 +158,7 @@ every channel's reads without a worker per channel, and nothing else.
   same stored data; `producer_upload_milestones` an optional `contentFormat` filter. Still local reads only.
 - **Not changed:** no new tool, writer, gateway, role or permission; the closed list of channel tools and the per-call channel scope.
 
-## Amendment 12 — the Producer creates draft channels (BL-290, PRD-REQ-0220, owner TG 3045 via the Producer, 2026-12-06; ADR 0079 Amendment 1) — Proposed, accepted on the owner's merge
+## Amendment 12 — the Producer creates draft channels (BL-290, PRD-REQ-0220, owner TG 3045 via the Producer, 2026-12-06; ADR 0079 Amendment 1) — Accepted (merged dev c8385b4d, owner TG 5419, 2026-12-07)
 
 - Producer API 1.43.0 adds two `producer-only` tools: `producer_draft_channel_create { workspace, title, language? }` and
   `producer_draft_channel_rotate_key { draftId }`, the permission `DRAFT_CHANNEL_CREATE` and `draftChannelTools` in
