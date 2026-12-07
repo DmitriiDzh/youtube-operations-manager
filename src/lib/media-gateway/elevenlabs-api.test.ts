@@ -202,17 +202,10 @@ test("BL-291 textToSpeechWithTimestamps accepts the camelCase twins; a missing n
   assert.deepEqual(plain.audio.data, AUDIO);
 });
 
-test("BL-291 an unusable timed answer is refused whole: elevenlabs_unavailable, outcome unknown (possibly charged, never retried), the key in no error", async () => {
-  const b64 = AUDIO.toString("base64");
+test("BL-291 an unusable timed answer is refused whole when its AUDIO cannot be used: elevenlabs_unavailable, outcome unknown (possibly charged, never retried), the key in no error", async () => {
+  // Changed 2026-12-07 (fix/bl-291-long-timed-take, coordinator requirement 3 after the Producer's two charged, lost takes): an
+  // answer is refused only when there is no usable audio. Alignment problems no longer refuse it -- see the next test.
   const bodies: Array<[string, unknown]> = [
-    ["no alignment", { audio_base64: b64 }],
-    ["alignment null", { audio_base64: b64, alignment: null }],
-    ["fewer starts than characters", { audio_base64: b64, alignment: { ...ALIGN, character_start_times_seconds: [0, 0.12] } }],
-    ["more ends than characters", { audio_base64: b64, alignment: { ...ALIGN, character_end_times_seconds: [0.1, 0.2, 0.3, 0.4] } }],
-    ["ends missing", { audio_base64: b64, alignment: { characters: ALIGN.characters, character_start_times_seconds: ALIGN.character_start_times_seconds } }],
-    ["a time is not a number", { audio_base64: b64, alignment: { ...ALIGN, character_end_times_seconds: [0.12, "0.25", 0.4] } }],
-    ["a time is null", { audio_base64: b64, alignment: { ...ALIGN, character_start_times_seconds: [0, null, 0.25] } }],
-    ["normalized present but mismatched", { audio_base64: b64, alignment: ALIGN, normalized_alignment: { ...NORMALIZED, characters: ["H"] } }],
     ["no audio", { alignment: ALIGN }],
     ["audio not base64", { audio_base64: "%%%not-base64%%%", alignment: ALIGN }],
     ["audio empty", { audio_base64: "", alignment: ALIGN }],
@@ -234,6 +227,112 @@ test("BL-291 an unusable timed answer is refused whole: elevenlabs_unavailable, 
   }
   const { fetchImpl: notJson } = fakeFetch(() => new Response("<html>ok</html>", { status: 200, headers: { "content-type": "text/html" } }));
   assert.equal((await expectError(createElevenlabsApiClient({ fetchImpl: notJson, authorize: async () => undefined }).textToSpeechWithTimestamps(KEY, timedRequest), "elevenlabs_unavailable")).outcome, "unknown");
+});
+
+test("BL-291 fix: valid audio with an alignment that cannot be used is NOT refused -- the audio comes back with alignment null and alignmentError saying why (a charged take is never thrown away)", async () => {
+  // Requirement (coordinator, 2026-12-07): "if the audio is valid but the alignment can't be parsed or written, save the take WITHOUT
+  // the alignment, and return it with a clear marker (alignment: null, alignmentError) instead of failing the whole job".
+  const b64 = AUDIO.toString("base64");
+  const bodies: Array<[string, unknown, RegExp]> = [
+    ["no alignment", { audio_base64: b64 }, /alignment is missing/],
+    ["alignment null", { audio_base64: b64, alignment: null }, /alignment is missing/],
+    ["fewer starts than characters", { audio_base64: b64, alignment: { ...ALIGN, character_start_times_seconds: [0, 0.12] } }, /^alignment: array lengths differ/],
+    ["more ends than characters", { audio_base64: b64, alignment: { ...ALIGN, character_end_times_seconds: [0.1, 0.2, 0.3, 0.4] } }, /^alignment: array lengths differ/],
+    ["ends missing", { audio_base64: b64, alignment: { characters: ALIGN.characters, character_start_times_seconds: ALIGN.character_start_times_seconds } }, /^alignment: .*must all be arrays/],
+    ["a time is not a number", { audio_base64: b64, alignment: { ...ALIGN, character_end_times_seconds: [0.12, "0.25", 0.4] } }, /^alignment: character 1 has no valid time/],
+    ["a time is null", { audio_base64: b64, alignment: { ...ALIGN, character_start_times_seconds: [0, null, 0.25] } }, /^alignment: character 1 has no valid time/],
+  ];
+  for (const [label, body, why] of bodies) {
+    const { fetchImpl } = fakeFetch(() => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json", "character-cost": "3" } }));
+    const result = await createElevenlabsApiClient({ fetchImpl, authorize: async () => undefined }).textToSpeechWithTimestamps(KEY, timedRequest);
+    assert.deepEqual(result.audio, { mimeType: "audio/mpeg", data: AUDIO }, `${label}: the audio is kept`);
+    assert.equal(result.chargedChars, 3, `${label}: the charge is still reported`);
+    assert.equal(result.alignment, null, label);
+    assert.equal(result.normalizedAlignment, null, label);
+    assert.match(result.alignmentError ?? "", why, label);
+    assert.equal((result.alignmentError ?? "").includes(KEY), false, `${label}: no key`);
+  }
+  const { fetchImpl } = fakeFetch(() => json(200, { audio_base64: b64, alignment: ALIGN, normalized_alignment: NORMALIZED }));
+  assert.equal((await createElevenlabsApiClient({ fetchImpl, authorize: async () => undefined }).textToSpeechWithTimestamps(KEY, timedRequest)).alignmentError, null, "a usable alignment: no error");
+});
+
+test("BL-291 fix (review item 3): a usable alignment with a malformed normalized_alignment keeps the alignment -- normalizedAlignment null, alignmentError names the normalized one", async () => {
+  const { fetchImpl } = fakeFetch(() => json(200, { audio_base64: AUDIO.toString("base64"), alignment: ALIGN, normalized_alignment: { ...NORMALIZED, characters: ["H"] } }));
+  const result = await createElevenlabsApiClient({ fetchImpl, authorize: async () => undefined }).textToSpeechWithTimestamps(KEY, timedRequest);
+  assert.deepEqual(result.audio.data, AUDIO);
+  assert.deepEqual(result.alignment, { characters: ["H", "i", "!"], characterStartTimesSeconds: [0, 0.12, 0.25], characterEndTimesSeconds: [0.12, 0.25, 0.4] });
+  assert.equal(result.normalizedAlignment, null);
+  assert.match(result.alignmentError ?? "", /^normalized_alignment: array lengths differ/);
+});
+
+test("BL-291 fix (review item 1a): a throw while reading the answer before its audio is decoded is an elevenlabs_unavailable DomainError (outcome unknown), never a bare error", async () => {
+  // A decoder that hits an engine limit (the incident's message), injected through the parsers seam.
+  const { fetchImpl } = fakeFetch(() => json(200, { audio_base64: AUDIO.toString("base64"), alignment: ALIGN }));
+  const api = createElevenlabsApiClient({ fetchImpl, authorize: async () => undefined, timedAnswerParsers: { decodeAudio: () => { throw new RangeError("Maximum call stack size exceeded"); } } });
+  let caught: unknown = null;
+  try {
+    await api.textToSpeechWithTimestamps(KEY, timedRequest);
+  } catch (error) {
+    caught = error;
+  }
+  assert.ok(isDomainError(caught), String(caught));
+  assert.equal(caught.code, "elevenlabs_unavailable");
+  assert.equal((caught.details as Record<string, unknown>).outcome, "unknown");
+  assert.match(caught.message, /the answer could not be read: Maximum call stack size exceeded/);
+  // No seam: a transport that hands back something that is not text (a broken body reader) fails the same way.
+  const odd = { ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), body: null, text: async () => ({ not: "text" }) } as unknown as Response;
+  const oddApi = createElevenlabsApiClient({ fetchImpl: (async () => odd) as typeof fetch, authorize: async () => undefined });
+  assert.equal((await expectError(oddApi.textToSpeechWithTimestamps(KEY, timedRequest), "elevenlabs_unavailable")).outcome, "unknown");
+});
+
+test("BL-291 fix (review item 1b): a throw while reading the timing after the audio is decoded keeps the audio -- alignment null, alignmentError says why, the charge still read", async () => {
+  const { fetchImpl } = fakeFetch(() => new Response(JSON.stringify({ audio_base64: AUDIO.toString("base64"), alignment: ALIGN }), { status: 200, headers: { "content-type": "application/json", "character-cost": "3", "request-id": "req-7" } }));
+  const api = createElevenlabsApiClient({ fetchImpl, authorize: async () => undefined, timedAnswerParsers: { timingOf: () => { throw new RangeError("Maximum call stack size exceeded"); } } });
+  const result = await api.textToSpeechWithTimestamps(KEY, timedRequest);
+  assert.deepEqual(result.audio, { mimeType: "audio/mpeg", data: AUDIO });
+  assert.equal(result.alignment, null);
+  assert.equal(result.normalizedAlignment, null);
+  assert.equal(result.alignmentError, "the timing could not be read: Maximum call stack size exceeded");
+  assert.equal(result.chargedChars, 3);
+  assert.equal(result.requestId, "req-7");
+});
+
+test("BL-291 fix: size coverage -- a long CJK take (~1.5 min): 2.5 MB of audio in base64 and 3,000-character alignment + normalized_alignment come back whole", async () => {
+  // Size coverage only, NOT a reproduction of the 2026-12-07 incident (a 706-character Japanese eleven_v4 take, mp3_44100_192, ~3.1 MB
+  // of audio): an answer of this size passed before the fix too. Sizes from the Producer's report, not from the implementation.
+  const audio = Buffer.alloc(2_500_000);
+  for (let i = 0; i < audio.length; i++) audio[i] = (i * 7919 + (i >> 8)) & 0xff;
+  const n = 3_000;
+  const characters = Array.from({ length: n }, (_, i) => String.fromCodePoint(0x3042 + (i % 80)));
+  const starts = characters.map((_, i) => i * 0.03);
+  const ends = characters.map((_, i) => i * 0.03 + 0.03);
+  const alignment = { characters, character_start_times_seconds: starts, character_end_times_seconds: ends };
+  const { fetchImpl } = fakeFetch(() => json(200, { audio_base64: audio.toString("base64"), alignment, normalized_alignment: alignment }));
+  const result = await createElevenlabsApiClient({ fetchImpl, authorize: async () => undefined }).textToSpeechWithTimestamps(KEY, { ...timedRequest, modelId: "eleven_v4", outputFormat: "mp3_44100_192" });
+  assert.ok(result.audio.data.equals(audio), "the audio decoded byte for byte");
+  assert.equal(result.alignmentError, null);
+  assert.equal(result.alignment?.characters.length, n);
+  assert.equal(result.alignment?.characters[2_999], String.fromCodePoint(0x3042 + (2_999 % 80)));
+  assert.equal(result.alignment?.characterEndTimesSeconds[2_999], 2_999 * 0.03 + 0.03);
+  assert.equal(result.normalizedAlignment?.characters.length, n);
+});
+
+test("BL-291 fix: a transport error whose cause chain loops (or is very deep) is still an elevenlabs_unavailable DomainError, never a bare RangeError (Maximum call stack size exceeded)", async () => {
+  // Requirement: every transport failure maps to elevenlabs_unavailable with an outcome (ADR 0057; the module's error contract). A
+  // cause chain is plain data from the HTTP stack: nothing guarantees it ends.
+  const looped = new TypeError("fetch failed");
+  (looped as { cause?: unknown }).cause = looped;
+  const a = new Error("a");
+  const b = new Error("b");
+  (a as { cause?: unknown }).cause = b;
+  (b as { cause?: unknown }).cause = a;
+  let deep: Error = new Error("innermost");
+  for (let i = 0; i < 100_000; i++) deep = Object.assign(new Error(`level ${i}`), { cause: deep });
+  for (const [label, cause] of [["self", looped], ["pair", Object.assign(new TypeError("fetch failed"), { cause: a })], ["deep", deep]] as const) {
+    const api = createElevenlabsApiClient({ fetchImpl: (async () => { throw cause; }) as typeof fetch, authorize: async () => undefined });
+    const details = await expectError(api.textToSpeechWithTimestamps(KEY, timedRequest), "elevenlabs_unavailable");
+    assert.equal(details.outcome, "unknown", `${label}: not provably unsent`);
+  }
 });
 
 test("BL-291 textToSpeechWithTimestamps errors map as the plain take's; a gateway switch-off sends nothing; refused is not_sent", async () => {

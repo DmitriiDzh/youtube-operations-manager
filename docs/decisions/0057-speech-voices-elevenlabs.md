@@ -117,3 +117,23 @@ take that cannot be written after its sidecar removes the sidecar again, so no t
 sidecar. The job names it (`alignmentPath`). An answer that cannot be used whole is refused before anything is saved and counted as possibly charged (never
 retried). Without the flag nothing changes. No voice cloning, no new provider. Unverified until the first paid call: the field names
 and whether this endpoint sends `character-cost`.
+
+**Note (2026-12-07, BL-291 fix; `factory_speech_create_job` 1.61.0 / `agent_speech_create_job` 4.36.0; owner TG 5457).** A
+charged take is never thrown away over its timing. The owner approved this in TG 5457. It replaces "no take without its sidecar" and
+"refused whole" above for the timing part. The Producer lost two charged 706-character Japanese takes
+(`elevenlabs_unavailable: Maximum call stack size exceeded`). Only an answer without usable audio is still refused
+(`elevenlabs_unavailable`, possibly charged, never retried).
+
+When the audio is usable but `alignment` is missing or malformed, or the sidecar cannot be written, the take is saved, catalogued and
+manifested without a sidecar. The job is `done` and counted as a plain take. Its output (and the manifest's) has `alignmentPath: null`
+(the job also `alignmentLocalPath: null`) and `alignmentError` saying why. A usable `alignment` with a malformed `normalized_alignment`
+keeps the sidecar: `normalized_alignment` is null in it, and the output has both `alignmentPath` and `alignmentError`. A take written
+after its sidecar still removes the sidecar when it fails.
+
+**Root cause not confirmed.** The incident's answer and stack were not kept; an answer of that size passes in tests. The after-answer
+path is now guarded. In the gateway, any non-domain throw between reading the answer and decoding its audio becomes
+`elevenlabs_unavailable` (outcome "unknown"), never a bare error. After the audio is decoded, a throw while reading the timing becomes
+`alignmentError`, and the audio is still returned. The transport-error classification walks an error's `.cause` chain bounded (16
+links, each object once). A chain cut off by a loop or the limit is never "not_sent", so it is never retried or charged twice. That
+walk runs only when `fetch()` itself fails, before any answer, so it cannot explain this incident. The worker now logs the stack of
+any non-domain error from the call.
