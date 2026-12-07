@@ -226,6 +226,22 @@ async function mapWithConcurrency<T, R>(items: T[], limit: number, work: (item: 
   return results;
 }
 
+/**
+ * Rollback of one recorded file (review finding 1): removes the file and its `.tmp` and reports whether both are gone (deleted now or already
+ * missing, ENOENT). Only then may its ledger row be closed; otherwise the row stays open so the sweep deletes the file later.
+ */
+async function removeRecordedFile(fs: CompetitorThumbnailsDeps["fs"], dir: string, fileName: string): Promise<boolean> {
+  let gone = true;
+  for (const target of [path.join(dir, fileName), path.join(dir, `.${fileName}.tmp`)]) {
+    try {
+      await fs.unlink(target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code !== "ENOENT") gone = false;
+    }
+  }
+  return gone;
+}
+
 type Selected = CompetitorThumbnailCandidate & { number: number; outlierRatio: number | null };
 
 export function createCompetitorThumbnailServices(deps: CompetitorThumbnailsDeps) {
@@ -273,7 +289,7 @@ export function createCompetitorThumbnailServices(deps: CompetitorThumbnailsDeps
 
       const prefix = `competitor-thumbnails-${stamp(now)}-${deps.randomSuffix()}`;
       const width = Math.max(3, String(selected.length).length);
-      const written: Array<{ id: string; path: string }> = [];
+      const written: Array<{ id: string; fileName: string }> = [];
 
       // 2. Images: fetched and written per item, at most THUMBNAIL_DOWNLOAD_CONCURRENCY at once; one failure is that item's only.
       const outcomes = await mapWithConcurrency(selected, THUMBNAIL_DOWNLOAD_CONCURRENCY, async (item) => {
@@ -304,11 +320,10 @@ export function createCompetitorThumbnailServices(deps: CompetitorThumbnailsDeps
           await deps.writeNewBinaryFile(tmpPath, image.bytes);
           await deps.fs.rename(tmpPath, finalPath);
         } catch {
-          await deps.fs.unlink(tmpPath).catch(() => undefined);
-          await deps.ledger.markDeleted(record.id, now).catch(() => undefined);
+          if (await removeRecordedFile(deps.fs, exportsDir, fileName)) await deps.ledger.markDeleted(record.id, now).catch(() => undefined);
           return { fileName: null, variant: null, error: "write_failed" };
         }
-        written.push({ id: record.id, path: finalPath });
+        written.push({ id: record.id, fileName });
         return { fileName, variant: image.variant, error: null };
       });
 
@@ -351,23 +366,23 @@ export function createCompetitorThumbnailServices(deps: CompetitorThumbnailsDeps
         expiresAt: indexExpiry,
       }));
       const index: ExportCompetitorThumbnailsResult["index"] = [];
-      const pendingTemp: string[] = [];
       try {
         for (const record of indexRecords) await deps.ledger.insert(record);
         for (const [i, file] of indexFiles.entries()) {
           const finalPath = path.join(exportsDir, file.fileName);
           const tmpPath = path.join(exportsDir, `.${file.fileName}.tmp`);
           await deps.fs.writeNewFile(tmpPath, file.content);
-          pendingTemp.push(tmpPath);
           await deps.fs.rename(tmpPath, finalPath);
-          pendingTemp.pop();
-          written.push({ id: indexRecords[i].id, path: finalPath });
+          written.push({ id: indexRecords[i].id, fileName: file.fileName });
           index.push({ format: file.format, path: finalPath, rows: rows.length, bytes: Buffer.byteLength(file.content, "utf8"), expiresAt: indexExpiry?.toISOString() ?? null });
         }
       } catch (error) {
-        // AC-CT-18: without its index the batch is unusable -- every file of this call goes, every ledger row is closed.
-        for (const leftover of [...pendingTemp, ...written.map((w) => w.path)]) await deps.fs.unlink(leftover).catch(() => undefined);
-        for (const record of [...indexRecords, ...written.map((w) => ({ id: w.id }))]) await deps.ledger.markDeleted(record.id, now).catch(() => undefined);
+        // AC-CT-18: without its index the batch is unusable -- every file of this call goes. A row is closed only when its file (and .tmp)
+        // is gone; a file that could not be deleted keeps its row open, so the sweep deletes it at its expiry (review finding 1).
+        const recorded = new Map<string, string>([...written.map((w) => [w.id, w.fileName] as const), ...indexRecords.map((r) => [r.id, r.fileName] as const)]);
+        for (const [id, fileName] of recorded) {
+          if (await removeRecordedFile(deps.fs, exportsDir, fileName)) await deps.ledger.markDeleted(id, now).catch(() => undefined);
+        }
         throw new DomainError({
           code: "RESEARCH_EXPORT_WRITE_FAILED",
           message: `Could not write the thumbnail index; nothing from this call was kept (${error instanceof Error ? error.message : String(error)})`,

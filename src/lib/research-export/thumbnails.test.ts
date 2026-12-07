@@ -370,3 +370,33 @@ test("AC-CT-13: the existing ledger-only sweep deletes the competitor files once
   assert.deepEqual(await sweep.sweepExpiredExports(new Date("2027-01-06T00:00:00.000Z")), { deleted: 3, alreadyGone: 0, skipped: 0 });
   assert.deepEqual(await listFromYtm(), [`${PREFIX}-006-OOOOOOOOOO2.jpg`, `${PREFIX}-007-OOOOOOOOOO3.jpg`, `${PREFIX}-008-OOOOOOOOOO1.jpg`]);
 });
+
+test("review finding 1: a recorded file that cannot be deleted on rollback keeps its ledger row open (the sweep deletes it later)", async () => {
+  const realFs = createNodeExportFs();
+  const busy = (p: string) => p.includes("AAAAAAAAAA2");
+  // An image whose temp file is written, then the rename fails and the temp cannot be removed.
+  const imageCase = await setup({
+    fs: {
+      ...realFs,
+      rename: async (from, to) => (busy(from) ? Promise.reject(new Error("rename failed")) : realFs.rename(from, to)),
+      unlink: async (p) => (busy(p) ? Promise.reject(Object.assign(new Error("busy"), { code: "EBUSY" })) : realFs.unlink(p)),
+    },
+  });
+  const result = await imageCase.services.exportCompetitorThumbnails({ channelId: "UCown" });
+  assert.equal(result.items.find((i) => i.videoId === "AAAAAAAAAA2")!.error, "write_failed");
+  const stuck = imageCase.ledger.find((r) => r.fileName.includes("AAAAAAAAAA2"))!;
+  assert.ok(!imageCase.deleted.includes(stuck.id), "row of the undeletable temp stays open");
+
+  // The index fails: every file goes, except one image that cannot be deleted -- only its row stays open.
+  const indexCase = await setup({
+    fs: {
+      ...realFs,
+      writeNewFile: async () => Promise.reject(new Error("read-only")),
+      unlink: async (p) => (busy(p) && !p.endsWith(".tmp") ? Promise.reject(Object.assign(new Error("busy"), { code: "EPERM" })) : realFs.unlink(p)),
+    },
+  });
+  await assert.rejects(indexCase.services.exportCompetitorThumbnails({ channelId: "UCown" }), (e: unknown) => (e as DomainError).code === "RESEARCH_EXPORT_WRITE_FAILED");
+  const open = indexCase.ledger.filter((r) => !indexCase.deleted.includes(r.id)).map((r) => r.fileName);
+  assert.deepEqual(open, [`${PREFIX}-001-AAAAAAAAAA2.jpg`]);
+  assert.deepEqual(await indexCase.listFromYtm(), [`${PREFIX}-001-AAAAAAAAAA2.jpg`]);
+});
