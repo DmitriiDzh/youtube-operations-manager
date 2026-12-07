@@ -1,8 +1,9 @@
 "use client";
 
+import { useCallback, useSyncExternalStore } from "react";
 import type { ContentFormatBucket, ContentFormatFilter } from "@/lib/content-format";
 import type { UiTextKey } from "@/lib/ui-text";
-import type { FormatView } from "./content-format-model";
+import { DEFAULT_FORMAT_VIEW, FORMAT_VIEWS, FORMAT_VIEW_STORAGE_KEY, storedFormatView, type ChartedFormat, type FormatView } from "./content-format-model";
 import { useUiText } from "./ui-text-provider";
 
 /**
@@ -51,27 +52,89 @@ export function FormatFilterSelect({
   );
 }
 
+const FORMAT_VIEW_KEYS: Record<FormatView, UiTextKey> = {
+  all: "formats.view.all",
+  shorts: "formats.view.shorts",
+  regular: "formats.view.regular",
+  live: "formats.view.live",
+};
+
+/** Set only when the browser refused to store the choice: it then lasts for this page only. */
+let unstoredFormatView: FormatView | null = null;
+const formatViewListeners = new Set<() => void>();
+
+function readFormatView(): FormatView {
+  if (unstoredFormatView) return unstoredFormatView;
+  try {
+    return storedFormatView(window.localStorage.getItem(FORMAT_VIEW_STORAGE_KEY)) ?? DEFAULT_FORMAT_VIEW;
+  } catch {
+    return DEFAULT_FORMAT_VIEW; // Blocked storage: the default applies.
+  }
+}
+
+function subscribeFormatView(listener: () => void): () => void {
+  formatViewListeners.add(listener);
+  window.addEventListener("storage", listener);
+  return () => {
+    formatViewListeners.delete(listener);
+    window.removeEventListener("storage", listener);
+  };
+}
+
 /**
- * BL-282: the «By format / All formats» switch of the Overview and the Content tab (both open per format, `DEFAULT_FORMAT_VIEW`); the
- * combined totals appear only in «All formats».
+ * BL-298 (owner TG 5446): the screen's format choice, remembered per viewer (this browser's localStorage, one key for the Overview and
+ * the Content tab). The server render and the first browser render use `DEFAULT_FORMAT_VIEW`; the remembered choice follows.
  */
-export function FormatViewToggle({ value, onChange }: { value: FormatView; onChange: (value: FormatView) => void }) {
+export function useFormatView(): [FormatView, (view: FormatView) => void] {
+  const view = useSyncExternalStore(subscribeFormatView, readFormatView, () => DEFAULT_FORMAT_VIEW);
+  const choose = useCallback((next: FormatView) => {
+    try {
+      window.localStorage.setItem(FORMAT_VIEW_STORAGE_KEY, next);
+      unstoredFormatView = null;
+    } catch {
+      unstoredFormatView = next; // A private window or blocked storage: the choice lasts for this page only.
+    }
+    formatViewListeners.forEach((listener) => listener());
+  }, []);
+  return [view, choose];
+}
+
+/**
+ * BL-298 (owner TG 5446): one segmented control at the top of an Analytics screen -- All · Shorts · Long videos · Live streams --
+ * that applies to every section of the screen. A format known to have nothing in the period stays selectable but is dimmed and says
+ * so (its sections then show their empty state); it is never hidden.
+ */
+export function FormatViewSwitch({
+  value,
+  onChange,
+  emptyFormats,
+}: {
+  value: FormatView;
+  onChange: (value: FormatView) => void;
+  emptyFormats?: ReadonlySet<ChartedFormat>;
+}) {
   const { t } = useUiText();
   return (
-    <div className="flex gap-1 rounded-lg border border-zinc-800 bg-zinc-900 p-1" role="group" aria-label={t("formats.view.label")}>
-      {(["byFormat", "allFormats"] as const).map((view) => (
-        <button
-          key={view}
-          type="button"
-          onClick={() => onChange(view)}
-          aria-pressed={value === view}
-          className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-            value === view ? "bg-indigo-600 text-white" : "text-zinc-400 hover:text-zinc-200"
-          }`}
-        >
-          {t(view === "byFormat" ? "formats.view.byFormat" : "formats.view.allFormats")}
-        </button>
-      ))}
+    <div className="flex flex-wrap gap-1 rounded-lg border border-zinc-800 bg-zinc-900 p-1" role="group" aria-label={t("formats.view.label")}>
+      {FORMAT_VIEWS.map((view) => {
+        const empty = view !== "all" && Boolean(emptyFormats?.has(view));
+        const selected = value === view;
+        return (
+          <button
+            key={view}
+            type="button"
+            onClick={() => onChange(view)}
+            aria-pressed={selected}
+            title={empty ? t("formats.view.noData") : undefined}
+            className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+              selected ? "bg-indigo-600 text-white" : empty ? "text-zinc-600 hover:text-zinc-400" : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            {t(FORMAT_VIEW_KEYS[view])}
+            {empty && <span className="sr-only"> ({t("formats.view.noData")})</span>}
+          </button>
+        );
+      })}
     </div>
   );
 }

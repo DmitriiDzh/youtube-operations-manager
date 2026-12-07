@@ -325,6 +325,10 @@ Values below are written by hand from the request and the documentation, not fro
     28 days) the Overview shows separate Shorts and Regular charts; the combined total appears only as its own chart labelled "All
     formats", never as the default view and never merged into a format chart; on a music channel the Regular chart has data and Shorts / Live show an empty state, not an error; the top-videos table
     has a format column and filter; every new text exists in `en` and `ru` (the ui-text tests enforce it).
+    **Amended by BL-298 (owner TG 5446, 2026-12-07):** the three side-by-side per-format charts are replaced by one switch per screen
+    (All · Shorts · Long videos · Live streams) showing one format at full width. **Owner change TG 5462 (2026-12-07):** the rule
+    "combined total never the default view" no longer holds -- with no remembered choice a screen opens on «All». Tests:
+    `src/components/content-format-model.test.ts`.
 
 ## 6. Risks and open questions
 
