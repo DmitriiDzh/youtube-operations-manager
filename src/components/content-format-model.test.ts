@@ -6,7 +6,6 @@ import {
   DEFAULT_FORMAT_VIEW,
   FORMAT_VIEWS,
   SPLIT_STATE_KEYS,
-  combinedSource,
   contentTabCards,
   formatAvailability,
   splitState,
@@ -74,12 +73,7 @@ test("BL-298: one format is drawn at full width -- no three-column per-format gr
   }
 });
 
-test("BL-298: «All» takes each metric from the channel's own combined figures; CTR is not additive", () => {
-  assert.equal(combinedSource("views"), "channel_report");
-  assert.equal(combinedSource("watchTimeHours"), "channel_report");
-  assert.equal(combinedSource("subscribers"), "channel_report");
-  assert.equal(combinedSource("impressions"), "reach_sum");
-  assert.equal(combinedSource("ctr"), "reach_weighted");
+test("BL-298: «All» CTR is the impressions-weighted CTR of every stored row (the server's weightedCtr), not a mean of the formats", () => {
   // Hand-computed: Shorts 1000 impressions at 10 % CTR (100 clicks), long videos 100 impressions at 2 % (2 clicks). All formats together:
   // 1100 impressions, 102 clicks -> 102 / 1100 = 9.2727 % -- not the 6 % mean of the two CTRs.
   const rows = [

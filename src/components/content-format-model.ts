@@ -33,21 +33,10 @@ export function viewFormat(view: FormatView): ChartedFormat | null {
 }
 
 /**
- * Where «All» takes each metric from: always the channel's own combined figures, never the three formats added up in the browser --
- * the channel total also holds what has no known format (unlabelled videos, subscriptions from the channel page).
- * - views / watch time / subscribers: the channel report (`overview.currentTotals` / `daily`), additive by YouTube's own definition;
- * - impressions: the sum of every stored Reach row (`reach.totals.impressions`);
- * - CTR: NOT additive -- weighted by impressions over every stored row (clicks / impressions, `weightedCtr`), never a mean of the
- *   formats' CTRs.
+ * «All» always shows the channel's own combined figures, never the three formats added up in the browser (the channel total also holds
+ * what has no known format): views / watch time / subscribers from the channel report, impressions as the sum of every stored Reach
+ * row, CTR weighted by impressions over every row (`weightedCtr`: clicks / impressions), never a mean of the formats' CTRs.
  */
-export type CombinedSource = "channel_report" | "reach_sum" | "reach_weighted";
-
-export function combinedSource(metric: "views" | "watchTimeHours" | "subscribers" | "impressions" | "ctr"): CombinedSource {
-  if (metric === "impressions") return "reach_sum";
-  if (metric === "ctr") return "reach_weighted";
-  return "channel_report";
-}
-
 export type ContentTabCard = "reachAllFormats" | "trafficAllFormats" | "reachFormat" | "trafficFormat" | "topVideos";
 
 /** The Content tab's cards for a view: the combined Reach and traffic cards only in «All», one format's cards otherwise. */
