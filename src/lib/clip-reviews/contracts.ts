@@ -1,5 +1,6 @@
 import { DomainError, isDomainError } from "@/lib/shared-domain";
 import type { ClipReviewAttachment, ClipReviewClip, ClipReviewDecision, ClipReviewsSnapshot } from "@/lib/sync-gateway";
+import type { DraftTimedComment, TimedCommentReadout } from "@/lib/timed-comments";
 
 export { DomainError, isDomainError };
 export type { ClipReviewAttachment, ClipReviewClip, ClipReviewDecision };
@@ -17,7 +18,8 @@ export const CLIP_REVIEW_LIMITS = Object.freeze({
   pending: 50,
   // Owner/Producer 2026-11-03: loop previews are 15-20 s, renders up to 2 min; the range is wide on purpose.
   minSeconds: 5,
-  maxSeconds: 300,
+  // BL-293 (owner TG 5440-5442, CLIP_REVIEWS_PLAN.md item 21): an episode animatic of ~21.5 min is reviewed as a clip; 45 min at most.
+  maxSeconds: 2700,
   /** A rendered "30 s" preview may measure 29.97 s. */
   toleranceSeconds: 0.5,
   listDefault: 50,
@@ -63,6 +65,20 @@ export type ClipReviewView = {
   approvedImageId?: string;
   /** BL-280 (FO-REQ-0062 B): the submitted file and its hash, the same on every read of the clip or its decision. */
   source: ClipSourceFile;
+  /** BL-293 (CLIP_REVIEWS_PLAN.md item 25): the owner's comments at moments of the deciding decision, by time; [] otherwise. */
+  timedComments: TimedCommentReadout[];
+};
+
+/** BL-293 (item 23): the owner's draft of comments at moments on one pending clip, on this computer (`updatedAt` null: none). */
+export type ClipReviewDraft = { clipId: string; comments: DraftTimedComment[]; updatedAt: string | null };
+
+/** BL-293 (item 23): this computer's drafts, one row per (channel, clip); device-local, never synced. */
+export type ClipReviewDraftsStore = {
+  get(channelId: string, clipId: string): Promise<{ commentsJson: string; updatedAt: Date } | null>;
+  set(channelId: string, clipId: string, commentsJson: string, updatedAt: Date): Promise<void>;
+  remove(channelId: string, clipId: string): Promise<void>;
+  /** Removes the channel's drafts of clips not in `keepClipIds` (decided, withdrawn, gone); returns how many. */
+  prune(channelId: string, keepClipIds: readonly string[]): Promise<number>;
 };
 
 /** BL-272: the source image of a clip as the owner's screen shows it (read now from the image reviews; null when it is gone). */
@@ -145,6 +161,8 @@ export type ClipReviewsPorts = {
    * naming an `approvedImageId` is refused.
    */
   imageOf?(channelId: string, imageId: string): Promise<ClipSourceImage | null>;
+  /** BL-293 (item 23): the owner's drafts of comments at moments. Absent: the draft calls refuse, a decision clears nothing. */
+  drafts?: ClipReviewDraftsStore;
   /** BL-246 (review): a failure the owner sees only as a fixed message; its detail (absolute paths included) goes to the server log. */
   logError(event: string, context: Record<string, unknown>): void;
   /** BL-246: uploads staged in this computer's app data (never the channel folder) until a decision uses them. */

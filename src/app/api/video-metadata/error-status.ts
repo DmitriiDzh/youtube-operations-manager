@@ -308,6 +308,7 @@ const DOMAIN_ERROR_STATUS = {
   clip_review_not_video: 422,
   clip_review_duration_out_of_range: 422,
   clip_review_not_pending: 409,
+  clip_review_draft_changed: 409,
   clip_review_workspace_unavailable: 409,
   clip_review_probe_unavailable: 409,
   clip_review_too_many_pending: 409,

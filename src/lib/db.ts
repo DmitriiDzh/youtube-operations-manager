@@ -2181,6 +2181,24 @@ export const packageReviewDrafts = sqliteTable(
 );
 
 /**
+ * SCHEMA_MIGRATIONS version 135 (BL-293, CLIP_REVIEWS_PLAN.md item 23, AC-LC-05): the owner's draft of comments at moments on one clip
+ * for review (channel, clip id) in Media → «Клипы» -- kept until he sends them with his decision, as the package review's drafts
+ * (v126). Device-local, never synced, never in a snapshot; the row goes when the decision carrying them is stored, the draft is
+ * emptied, or the clip no longer waits.
+ */
+export const clipReviewDrafts = sqliteTable(
+  "clip_review_drafts",
+  {
+    channelId: text("channel_id").notNull(),
+    clipId: text("clip_id").notNull(),
+    /** `[{ id, atSeconds, text }]`, as the clip-reviews module checked it. */
+    commentsJson: text("comments_json").notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.channelId, table.clipId] })]
+);
+
+/**
  * SCHEMA_MIGRATIONS version 131 (BL-281 stage 1, ADR 0078 §5, REVIEW_CHANGES_PLAN.md §5.2): this computer's index of media
  * fingerprints, one row per mp4 SHA-256. The body is a file `<app data>/media-fingerprints/<file_name>` (never a blob). `state`:
  * queued | running | ready | failed; `attempts` counts failed extractions (bounded retries); `last_seen_at` -- when a package last
@@ -6633,6 +6651,20 @@ export const SCHEMA_MIGRATIONS: SchemaMigration[] = [
       "creative_assets without the FK to channels(id) -- BL-287 review fix 4 (ADR 0079 §5, DRAFT_CHANNEL_PLAN.md §7.6): a draft channel's Gemini / ElevenLabs / GPU outputs are registered as assets under the draft id, which is never a channels row. Rebuilt (non-additive, covered by ADR 0079 under ADR 0001's rule) in one transaction with foreign keys off for the swap only: every row compared before the old table is dropped, linked_video_id REFERENCES videos(id) and both indexes kept, content_proposal_artifacts' references checked before commit (the boot path took the pre-migration backup)",
     apply: async (client) => {
       await rebuildCreativeAssetsWithoutChannelForeignKey(client);
+    },
+  },
+  {
+    version: 135,
+    description:
+      "clip_review_drafts -- BL-293 (CLIP_REVIEWS_PLAN.md item 23, AC-LC-05; owner TG 5440-5442): the owner's draft of comments at moments per (channel, clip for review) until he sends them with his decision, as package_review_drafts (v126). Additive (one new table), device-local",
+    apply: async (client) => {
+      await client.execute(`CREATE TABLE IF NOT EXISTS clip_review_drafts (
+        channel_id TEXT NOT NULL,
+        clip_id TEXT NOT NULL,
+        comments_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (channel_id, clip_id)
+      )`);
     },
   },
 ];
@@ -11807,6 +11839,34 @@ export async function prunePackageReviewDrafts(channelId: string, keepManifests:
 /** AC-TC-03/05: the draft is gone (emptied, or sent with a decision). */
 export async function deletePackageReviewDraft(channelId: string, manifestSha256: string, database: AppDb = db): Promise<void> {
   await database.delete(packageReviewDrafts).where(and(eq(packageReviewDrafts.channelId, channelId), eq(packageReviewDrafts.manifestSha256, manifestSha256)));
+}
+
+/** BL-293 (AC-LC-05): the owner's draft of comments at moments on one clip, or null. */
+export async function getClipReviewDraft(channelId: string, clipId: string, database: AppDb = db): Promise<{ commentsJson: string; updatedAt: Date } | null> {
+  const rows = await database
+    .select({ commentsJson: clipReviewDrafts.commentsJson, updatedAt: clipReviewDrafts.updatedAt })
+    .from(clipReviewDrafts)
+    .where(and(eq(clipReviewDrafts.channelId, channelId), eq(clipReviewDrafts.clipId, clipId)));
+  return rows[0] ?? null;
+}
+
+export async function setClipReviewDraft(channelId: string, clipId: string, commentsJson: string, updatedAt: Date, database: AppDb = db): Promise<void> {
+  await database
+    .insert(clipReviewDrafts)
+    .values({ channelId, clipId, commentsJson, updatedAt })
+    .onConflictDoUpdate({ target: [clipReviewDrafts.channelId, clipReviewDrafts.clipId], set: { commentsJson, updatedAt } });
+}
+
+export async function deleteClipReviewDraft(channelId: string, clipId: string, database: AppDb = db): Promise<void> {
+  await database.delete(clipReviewDrafts).where(and(eq(clipReviewDrafts.channelId, channelId), eq(clipReviewDrafts.clipId, clipId)));
+}
+
+/** BL-293: removes the channel's drafts of clips not in `keepClipIds` (no longer waiting); returns how many. */
+export async function pruneClipReviewDrafts(channelId: string, keepClipIds: readonly string[], database: AppDb = db): Promise<number> {
+  const ofChannel = eq(clipReviewDrafts.channelId, channelId);
+  const where = keepClipIds.length > 0 ? and(ofChannel, notInArray(clipReviewDrafts.clipId, [...keepClipIds])) : ofChannel;
+  const result = await database.delete(clipReviewDrafts).where(where);
+  return Number(result.rowsAffected ?? 0);
 }
 
 // --- BL-278 (ADR 0077): the vidIQ ledger and the module's three device-local settings ----------------------------------------

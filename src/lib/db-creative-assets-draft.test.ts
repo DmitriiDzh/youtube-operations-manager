@@ -71,11 +71,12 @@ const indexes = async (client: Client) => (await client.execute("SELECT name FRO
 const allRows = async (client: Client) => (await client.execute("SELECT * FROM creative_assets ORDER BY id")).rows.map((r) => Array.from(r as unknown as unknown[]));
 const foreignKeysOn = async (client: Client) => Number((await client.execute("PRAGMA foreign_keys")).rows[0]?.[0]) === 1;
 
-test("schema 134 exists and is current; a fresh database's creative_assets has no FK to channels but keeps the videos FK and both indexes", async () => {
+test("schema 134 exists (current until BL-293's 135); a fresh database's creative_assets has no FK to channels but keeps the videos FK and both indexes", async () => {
   assert.ok(SCHEMA_MIGRATIONS.find((m) => m.version === 134));
-  assert.equal(SCHEMA_CURRENT_VERSION, 134);
+  // Schema 135 (BL-293, clip_review_drafts) came after: 134 is no longer the newest.
+  assert.ok(SCHEMA_CURRENT_VERSION >= 134);
   await withDb(async (client) => {
-    assert.equal(await readSchemaVersion(client), 134);
+    assert.equal(await readSchemaVersion(client), SCHEMA_CURRENT_VERSION);
     assert.doesNotMatch(await tableSql(client), /references\s+channels/i);
     assert.match(await tableSql(client), /linked_video_id TEXT REFERENCES videos\(id\)/i);
     assert.deepEqual(await indexes(client), ["creative_assets_channel_id_idx", "creative_assets_reference_idx"]);
@@ -95,7 +96,7 @@ test("upgrading 133 → 134 with foreign keys on keeps every row and the artifac
     assert.match(await tableSql(client), /references channels/i);
     assert.equal(await foreignKeysOn(client), true);
     await initializeDatabaseSchema(client);
-    assert.equal(await readSchemaVersion(client), 134);
+    assert.equal(await readSchemaVersion(client), SCHEMA_CURRENT_VERSION);
     assert.doesNotMatch(await tableSql(client), /references\s+channels/i);
     assert.match(await tableSql(client), /linked_video_id TEXT REFERENCES videos\(id\)/i);
     // By hand: exactly the rows written above, column for column.

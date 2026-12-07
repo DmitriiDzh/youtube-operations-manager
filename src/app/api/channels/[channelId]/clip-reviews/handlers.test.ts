@@ -24,6 +24,12 @@ function make(options: { session?: { user: { id: string } } | null; refuse?: Dom
     },
     service: () => ({
       ownerList: async (...args) => (calls.push(["list", ...args]), { clips: [], waiting: 0 }),
+      draft: async (...args) => (calls.push(["draft", ...args]), { clipId: args[1], comments: [], updatedAt: null }),
+      saveDraft: async (...args) => {
+        calls.push(["saveDraft", ...args]);
+        if (options.refuse) throw options.refuse;
+        return { clipId: args[1], comments: [], updatedAt: null };
+      },
       decide: async (...args) => {
         calls.push(["decide", ...args]);
         if (options.refuse) throw options.refuse;

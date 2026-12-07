@@ -420,6 +420,7 @@ export type DomainErrorCode =
   // FILE_CHANGED: an approval while this computer's copy is not the submitted file.
   | "clip_review_not_found"
   | "clip_review_not_pending"
+  | "clip_review_draft_changed"
   | "clip_review_workspace_unavailable"
   | "clip_review_file_unavailable"
   | "clip_review_not_video"
