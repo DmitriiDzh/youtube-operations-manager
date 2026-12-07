@@ -57,7 +57,8 @@ review, which stays the release/upload gate.
 2. **Comments at moments are one rule.** Their pure rules move to the shared module `src/lib/timed-comments/` (AGENTS.md §M); package
    review imports them from there with its behaviour unchanged. The comment box is one shared component.
 3. **The decision carries them.** An owner decision may carry `timedComments` (sorted by time, ids `<decisionId>.<n>`) and
-   `commentGenerated`; both are optional, additive fields of the synced decision record (an older build ignores them). A return may
+   `commentGenerated`; both are optional, additive fields of the synced decision record (an older build ignores them). A moment past
+   the clip's measured length (+0.5 s) is refused. A return may
    say what to change only at moments; its comment is then their `m:ss text` lines. The Producer reads them on every clip
    (`timedComments: [{ atSeconds, time, text }]`) and in the Inbox decision file.
 4. **The owner's draft is device-local** — table `clip_review_drafts` (schema 135, additive), guarded by its stamp like the package

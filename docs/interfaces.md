@@ -1992,7 +1992,7 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
   (CLIP_REVIEWS_PLAN.md items 23-24): the list's clips carry `timedComments` (as above); `GET .../[clipId]/draft` → `{ clipId, comments:
   [{ id, atSeconds, text }], updatedAt | null }` (the owner's draft on this computer; a decided clip reads none) and `PUT .../[clipId]/draft`
   `{ comments, baseUpdatedAt? }` (replaced whole, `[]` removes it; a pending clip only) → the same shape; the decision body also takes
-  `timedComments: [{ atSeconds, text }]` (≤ 200) and `draftUpdatedAt` (the draft it was made from; null: none), and a return needs a
+  `timedComments: [{ atSeconds, text }]` (≤ 200; a moment past the clip's `durationSeconds` + 0.5 s is `validation_failed`) and `draftUpdatedAt` (the draft it was made from; null: none), and a return needs a
   comment or at least one timed comment. Code: `clip_review_draft_changed` 409 (the stored draft is not the one named; nothing written).
 - **Image review tools (BL-272, ADR 0076; Producer 1.28.0).** `producer-only`; submit and withdraw are DRAFT, list and get READ. Only the
   owner approves, approves with a note, or returns an image (Web UI, Медиа → «Кадры»); no tool here can. Nothing reaches YouTube.

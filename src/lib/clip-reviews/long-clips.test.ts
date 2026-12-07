@@ -153,10 +153,23 @@ test("AC-LC-03: a bad comment at a moment refuses the whole decision at input an
   for (const timedComments of bad) await refused(service.decide(CH, clip.clipId, { action: "approve", timedComments }, "owner"), "validation_failed");
   assert.deepEqual(store.snapshot(CH).decisions, {});
   // The bounds themselves are accepted: 500 characters, 86400 s, 200 comments.
-  const ok = Array.from({ length: 200 }, (_, i) => ({ atSeconds: i === 0 ? 86_400 : i, text: i === 1 ? "y".repeat(500) : `n${i}` }));
+  // The bounds themselves are accepted: 500 characters, 200 comments, the clip's end plus the tolerance (review fix 5: 86400 s is the
+  // input limit, but a 1294.7 s clip ends at 1295.2 s).
+  const ok = Array.from({ length: 200 }, (_, i) => ({ atSeconds: i === 0 ? 1295.2 : i, text: i === 1 ? "y".repeat(500) : `n${i}` }));
   const { clip: decided } = await service.decide(CH, clip.clipId, { action: "approve", timedComments: ok }, "owner");
   assert.equal(decided.timedComments.length, 200);
-  assert.equal(decided.timedComments[199].time, "24:00:00");
+  assert.equal(decided.timedComments[199].time, "21:35");
+});
+
+test("AC-LC-03a (review fix 5): a moment past the clip's length plus 0.5 s is refused and nothing is stored; the last moment is accepted", async () => {
+  const { service, store } = setup();
+  const { clip } = await service.submit(submit(), producer);
+  for (const action of ["approve", "return"] as const) {
+    await refused(service.decide(CH, clip.clipId, { action, timedComments: [{ atSeconds: 57, text: "ok" }, { atSeconds: 1295.3, text: "after the end" }] }, "owner"), "validation_failed");
+  }
+  assert.deepEqual(store.snapshot(CH).decisions, {});
+  const { clip: decided } = await service.decide(CH, clip.clipId, { action: "return", timedComments: [{ atSeconds: 1295.2, text: "end card" }] }, "owner");
+  assert.deepEqual(decided.timedComments, [{ atSeconds: 1295.2, time: "21:35", text: "end card" }]);
 });
 
 test("AC-LC-04: a return with only comments at moments is accepted and its comment is their m:ss lines; a return with neither is refused", async () => {

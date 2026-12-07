@@ -226,8 +226,9 @@ clip never goes through it, and an approved clip unlocks nothing for an upload. 
   characters, one line: no control characters, 0..86400 s, kept to 0.1 s), the lenient read of another computer's list, the draft's
   read, the `m:ss` / `h:mm:ss` spelling, the readout `{ atSeconds, time, text }`, the `m:ss text` lines and the ids
   `<decisionId>.<n>` -- move to the module `src/lib/timed-comments/` (import-free, a client component uses it too). Package review
-  imports them from there; its behaviour and its tests are unchanged (a move, not a change). A moment past the video's end is not
-  refused (package review does not refuse it either; the player cannot take one).
+  imports them from there; its behaviour and its tests are unchanged (a move, not a change). Package review does not refuse a moment
+  past the video's end; a clip decision does (review fix 5): a moment past the clip's measured length plus the 0.5 s tolerance is
+  `validation_failed` and nothing is stored.
 23. **The owner's draft.** While he watches, his comments are a draft on THIS computer (a device-local table `clip_review_drafts`,
   one row per channel and clip, never synced, never in a snapshot), loaded when the clip opens and saved on every change, exactly
   like the package review's: every save names the draft it replaces (`baseUpdatedAt`) and a stale one is refused
@@ -255,6 +256,8 @@ clip never goes through it, and an approved clip unlocks nothing for an upload. 
   replaced by this one: the requirement changed.)
 - **AC-LC-02** `TIMED_COMMENT_LIMITS` and the rules are exported by `@/lib/timed-comments`; `@/lib/package-reviews` re-exports the
   same functions (identity), and `package-reviews/timed-comments.test.ts` passes unchanged.
+- **AC-LC-03a** (review fix 5) A clip decision with a moment past `durationSeconds + 0.5` (1295.3 s on a 1294.7 s clip) is
+  `validation_failed` and stores nothing; 1295.2 s is accepted.
 - **AC-LC-03** A decision with `timedComments` stores them sorted by time, rounded to 0.1 s, with ids `<decisionId>.1..n`; a text
   with a line break or another control character, an empty text, 501 characters, a negative moment, a moment over 86400 s, or 201
   comments is refused at input (`validation_failed`) and nothing is stored.

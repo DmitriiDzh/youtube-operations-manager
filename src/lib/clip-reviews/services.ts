@@ -448,6 +448,12 @@ export function createClipReviewsService(ports: ClipReviewsPorts) {
     // BL-293 review fix 3: a clip may now be a multi-GB file. Its SHA-256 is computed here, before the process-wide clip-reviews lock,
     // and only for an approval (a return needs no hash); `hashFile` remembers it by the file's stamp (`file-fingerprint`), so the check
     // repeated under the lock below re-reads only the stamp -- and hashes again only when the file changed meanwhile.
+    // Review fix 5 (AC-LC-03a): a comment points at a moment of THIS clip -- past its measured length (with the tolerance) is refused.
+    const lastMoment = Number(before.durationSeconds) + CLIP_REVIEW_LIMITS.toleranceSeconds;
+    const pastEnd = (parsed.timedComments ?? []).filter((c) => Number.isFinite(lastMoment) && roundSeconds(c.atSeconds) > lastMoment);
+    if (pastEnd.length > 0) {
+      throw new DomainError({ code: "validation_failed", message: `A comment's moment is past the clip's end (${lastMoment.toFixed(1)} s)`, details: { durationSeconds: before.durationSeconds, atSeconds: pastEnd.map((c) => c.atSeconds) } });
+    }
     if (parsed.action === "approve") await fileStateOf(before, true);
     const staged: Array<{ upload: StagedAttachment; path: string }> = [];
     for (const uploadId of uploadIds) {
