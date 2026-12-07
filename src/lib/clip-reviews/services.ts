@@ -269,6 +269,8 @@ export function createClipReviewsService(ports: ClipReviewsPorts) {
     await requirePendingClip(channelId, clipId);
     const comments = wellFormedDraft(parsed.comments);
     return ports.withLock(async () => {
+      // Review fix 4: the clip is checked again under the lock -- an answer (or a withdrawal) recorded meanwhile leaves no draft behind.
+      await requirePendingClip(channelId, clipId);
       // A save made on a stale base (`baseUpdatedAt` is not the stored draft's stamp) is refused, never written over it.
       if (parsed.baseUpdatedAt !== undefined) {
         const row = await store.get(channelId, clipId);

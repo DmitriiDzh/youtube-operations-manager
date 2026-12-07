@@ -367,3 +367,23 @@ test("review fix 3: an approval hashes the clip outside the lock (the check unde
   assert.equal((await watched.decide(CH, clip.clipId, { action: "approve" }, "owner")).clip.status, "approved");
   assert.deepEqual(computed, [{ path: EP01, inLock: false }]);
 });
+
+// Review fix 4: a draft save checks the clip again under the lock -- the Producer's withdrawal recorded between the first check and
+// the lock refuses the save, and no draft is written.
+test("review fix 4: a clip withdrawn while a draft save waits for the lock refuses the save and writes no draft", async () => {
+  const base = setup();
+  const { clip } = await base.service.submit(submit(), producer);
+  let interleave = true;
+  const raced = createClipReviewsService({
+    ...base.ports,
+    withLock: async (fn) => {
+      if (interleave) {
+        interleave = false;
+        await base.service.withdraw({ channelId: CH, clipId: clip.clipId });
+      }
+      return fn();
+    },
+  });
+  await refused(raced.saveDraft(CH, clip.clipId, { comments: [{ id: "a", atSeconds: 5, text: "x" }] }), "clip_review_not_pending");
+  assert.equal(base.drafts!.rows.size, 0);
+});
