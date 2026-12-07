@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PACKAGE_REVIEW_LIMITS } from "./contracts";
+import { timedCommentInputSchema } from "@/lib/timed-comments/schemas";
 import { ISSUE_ID, ISSUE_LIMITS, TIMED_COMMENT_CONTROL, TIMED_COMMENT_LIMITS } from "./timed-comments";
 
 // BL-257 (PACKAGE_REVIEW_PLAN.md stage 2): what the owner sends from the Web UI. Strict: an unknown field is refused.
@@ -23,17 +24,8 @@ export const issueActionInputSchema = z
     if (TIMED_COMMENT_CONTROL.test(text)) ctx.addIssue({ code: "custom", path: ["text"], message: "one line without control characters" });
   });
 
-/** Owner TG 4817 (AC-TC-01): one comment at a moment of the video -- seconds and a one-line text. */
-export const timedCommentInputSchema = z
-  .object({
-    atSeconds: z.number().finite().min(0).max(TIMED_COMMENT_LIMITS.maxSeconds),
-    text: z
-      .string()
-      .max(TIMED_COMMENT_LIMITS.text)
-      .refine((value) => value.trim().length > 0, "a timed comment needs a text")
-      .refine((value) => !TIMED_COMMENT_CONTROL.test(value), "one line without control characters"),
-  })
-  .strict();
+// BL-293 (AC-LC-02): the comment-at-a-moment input moved to the shared `@/lib/timed-comments/schemas`; re-exported unchanged.
+export { timedCommentInputSchema };
 
 /** Owner TG 4817 (AC-TC-03): the owner's whole draft of timed comments for one package (replaced whole; [] clears it). */
 export const packageReviewDraftInputSchema = z

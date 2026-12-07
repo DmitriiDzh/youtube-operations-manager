@@ -2,7 +2,12 @@
 
 import type { IssueCounts, ReviewIssue } from "@/lib/package-reviews/issues";
 import type { PackageReviewChangesView } from "@/lib/package-reviews/review-changes-view";
-import { roundSeconds, TIMED_COMMENT_LIMITS, type DraftTimedComment, type IssueAction, type TimedComment } from "@/lib/package-reviews/timed-comments";
+import { TIMED_COMMENT_LIMITS, type DraftTimedComment, type IssueAction, type TimedComment } from "@/lib/package-reviews/timed-comments";
+import { oneLineText } from "./timed-comments-model";
+
+// BL-293 (CLIP_REVIEWS_PLAN.md item 26): the comment box's helpers moved to `timed-comments-model` (the clip review uses them too);
+// re-exported here unchanged.
+export { newCommentId, nextMoment, oneLineText, withComment, withEditedComment, withoutComment, type DraftSaveState } from "./timed-comments-model";
 
 export type PackageReviewState = "pending" | "approved" | "returned" | "uploaded";
 
@@ -84,34 +89,6 @@ export function returnCommentReady(comment: string): boolean {
 /** `GET/PUT …/package-reviews/draft` (`@/lib/package-reviews` PackageReviewDraft). */
 export type PackageReviewDraftDto = { manifestSha256: string; comments: DraftTimedComment[]; issueActions?: IssueAction[]; updatedAt: string | null };
 
-/** The draft's place on the screen: loaded and saved, being saved, or not saved (the screen offers to try again). */
-export type DraftSaveState = "loading" | "saved" | "saving" | "error";
-
-/** A new comment's id (the screen's; letters and digits, as the server accepts). */
-export function newCommentId(random: () => number = Math.random): string {
-  return `c${Date.now().toString(36)}${Math.floor(random() * 1e9).toString(36)}`.slice(0, 40);
-}
-
-/** The draft with one more comment at `atSeconds` (one decimal), kept in time order; an empty text adds nothing. */
-export function withComment(list: readonly DraftTimedComment[], comment: DraftTimedComment): DraftTimedComment[] {
-  const text = comment.text.trim();
-  if (!text || list.length >= TIMED_COMMENT_LIMITS.count) return [...list];
-  return [...list, { id: comment.id, atSeconds: roundSeconds(Math.max(0, comment.atSeconds)), text: text.slice(0, TIMED_COMMENT_LIMITS.text) }].sort((a, b) => a.atSeconds - b.atSeconds);
-}
-
-/** The draft with one comment's text changed; an empty text leaves it as it was (deleting is its own action). */
-export function withEditedComment(list: readonly DraftTimedComment[], id: string, text: string): DraftTimedComment[] {
-  const trimmed = text.trim();
-  return list.map((c) => (c.id === id && trimmed ? { ...c, text: trimmed.slice(0, TIMED_COMMENT_LIMITS.text) } : c));
-}
-
-export function withoutComment(list: readonly DraftTimedComment[], id: string): DraftTimedComment[] {
-  return list.filter((c) => c.id !== id);
-}
-
-/** Line breaks become spaces as he types (a timed comment is one line). */
-export const oneLineText = (value: string) => value.replace(/[\r\n\t]+/g, " ");
-
 /**
  * Whether a decision can be sent (AC-TC-06): an approval always; a return with a general comment or at least one timed comment; a
  * packaging comment with its comment.
@@ -135,22 +112,6 @@ export function decisionBody(manifestSha256: string, kind: "approved" | "returne
     // Owner TG 4846 (AC-IS-04): his actions on existing issues go with an approval or a return.
     ...(kind !== "packaging_comment" && issueActions.length > 0 ? { issueActions: issueActions.map((a) => (a.kind === "follow_up" ? { issueId: a.issueId, kind: a.kind, text: a.text ?? "" } : { issueId: a.issueId, kind: a.kind })) } : {}),
   };
-}
-
-/**
- * Review fix 3 (AC-TC-01): the moment a comment being written belongs to. Focusing the box with nothing typed takes the current moment
- * (the video pauses there); playing on or seeking drops a taken moment, so the comment never binds to an old one -- the next focus, or
- * adding it, takes the moment then.
- */
-export function nextMoment(taken: number | null, event: { kind: "focus"; text: string; current: number } | { kind: "play" } | { kind: "seek" } | { kind: "retake"; current: number }): number | null {
-  switch (event.kind) {
-    case "focus":
-      return taken === null || event.text.trim() === "" ? event.current : taken;
-    case "retake":
-      return event.current;
-    default:
-      return null;
-  }
 }
 
 /** Owner TG 4846 (AC-IS-04): the draft's action on one issue set (one per issue: it replaces an earlier one), or removed. */
