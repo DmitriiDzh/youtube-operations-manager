@@ -257,6 +257,38 @@ test("BL-291 fix: valid audio with an alignment that cannot be used is NOT refus
   assert.equal((await createElevenlabsApiClient({ fetchImpl, authorize: async () => undefined }).textToSpeechWithTimestamps(KEY, timedRequest)).alignmentError, null, "a usable alignment: no error");
 });
 
+test("BL-291 fix (review item 1a): a throw while reading the answer before its audio is decoded is an elevenlabs_unavailable DomainError (outcome unknown), never a bare error", async () => {
+  // A decoder that hits an engine limit (the incident's message), injected through the parsers seam.
+  const { fetchImpl } = fakeFetch(() => json(200, { audio_base64: AUDIO.toString("base64"), alignment: ALIGN }));
+  const api = createElevenlabsApiClient({ fetchImpl, authorize: async () => undefined, timedAnswerParsers: { decodeAudio: () => { throw new RangeError("Maximum call stack size exceeded"); } } });
+  let caught: unknown = null;
+  try {
+    await api.textToSpeechWithTimestamps(KEY, timedRequest);
+  } catch (error) {
+    caught = error;
+  }
+  assert.ok(isDomainError(caught), String(caught));
+  assert.equal(caught.code, "elevenlabs_unavailable");
+  assert.equal((caught.details as Record<string, unknown>).outcome, "unknown");
+  assert.match(caught.message, /the answer could not be read: Maximum call stack size exceeded/);
+  // No seam: a transport that hands back something that is not text (a broken body reader) fails the same way.
+  const odd = { ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), body: null, text: async () => ({ not: "text" }) } as unknown as Response;
+  const oddApi = createElevenlabsApiClient({ fetchImpl: (async () => odd) as typeof fetch, authorize: async () => undefined });
+  assert.equal((await expectError(oddApi.textToSpeechWithTimestamps(KEY, timedRequest), "elevenlabs_unavailable")).outcome, "unknown");
+});
+
+test("BL-291 fix (review item 1b): a throw while reading the timing after the audio is decoded keeps the audio -- alignment null, alignmentError says why, the charge still read", async () => {
+  const { fetchImpl } = fakeFetch(() => new Response(JSON.stringify({ audio_base64: AUDIO.toString("base64"), alignment: ALIGN }), { status: 200, headers: { "content-type": "application/json", "character-cost": "3", "request-id": "req-7" } }));
+  const api = createElevenlabsApiClient({ fetchImpl, authorize: async () => undefined, timedAnswerParsers: { timingOf: () => { throw new RangeError("Maximum call stack size exceeded"); } } });
+  const result = await api.textToSpeechWithTimestamps(KEY, timedRequest);
+  assert.deepEqual(result.audio, { mimeType: "audio/mpeg", data: AUDIO });
+  assert.equal(result.alignment, null);
+  assert.equal(result.normalizedAlignment, null);
+  assert.equal(result.alignmentError, "the timing could not be read: Maximum call stack size exceeded");
+  assert.equal(result.chargedChars, 3);
+  assert.equal(result.requestId, "req-7");
+});
+
 test("BL-291 fix: a long CJK take (~1.5 min) -- 2.5 MB of audio in base64 and 3,000-character alignment + normalized_alignment -- comes back whole", async () => {
   // The Producer's failing case (2026-12-07): eleven_v4, a 706-character Japanese text, mp3_44100_192 (~3.1 MB of audio). Sizes stated
   // from that report, not from the implementation.

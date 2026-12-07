@@ -59,8 +59,13 @@ export type ElevenlabsSpeechResult = {
  */
 export type ElevenlabsTimedSpeechResult = ElevenlabsSpeechResult & { alignment: ElevenlabsCharacterAlignment | null; normalizedAlignment: ElevenlabsCharacterAlignment | null; alignmentError: string | null };
 
-/** BL-291 fix: the timing of a `/with-timestamps` answer whose audio is usable, or why it cannot be used (never a throw). */
-function timingOf(answer: Record<string, unknown>): Pick<ElevenlabsTimedSpeechResult, "alignment" | "normalizedAlignment" | "alignmentError"> {
+export type ElevenlabsTiming = Pick<ElevenlabsTimedSpeechResult, "alignment" | "normalizedAlignment" | "alignmentError">;
+
+/**
+ * BL-291 fix: the timing of a `/with-timestamps` answer whose audio is usable. Either alignment missing or malformed: both null and
+ * `alignmentError` says why.
+ */
+export function elevenlabsTimingOf(answer: Record<string, unknown>): ElevenlabsTiming {
   const unusable = (alignmentError: string) => ({ alignment: null, normalizedAlignment: null, alignmentError });
   const alignment = parseElevenlabsAlignment(answer.alignment);
   if ("absent" in alignment) return unusable("alignment is missing");
@@ -69,6 +74,11 @@ function timingOf(answer: Record<string, unknown>): Pick<ElevenlabsTimedSpeechRe
   if ("invalid" in normalized) return unusable(`normalized_alignment: ${normalized.invalid}`);
   return { alignment: alignment.alignment, normalizedAlignment: "alignment" in normalized ? normalized.alignment : null, alignmentError: null };
 }
+
+/** BL-291 fix: the two parsing steps of a timed answer, replaceable by tests only (to prove a throw in either never loses the take). */
+export type ElevenlabsTimedAnswerParsers = { decodeAudio: (encoded: string) => Buffer | null; timingOf: (answer: Record<string, unknown>) => ElevenlabsTiming };
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 300);
 
 /** BL-253: a sound effect (POST /v1/sound-generation). Duration null = ElevenLabs picks it from the prompt. */
 export type ElevenlabsSoundRequest = { text: string; modelId: string; outputFormat: string; durationSeconds: number | null; promptInfluence: number | null; loop: boolean };
@@ -138,7 +148,8 @@ function count(value: unknown): number | null {
   return n !== null && Number.isFinite(n) && n >= 0 ? n : null;
 }
 
-export function createElevenlabsApiClient(args: { fetchImpl?: Fetch; authorize?: Authorize; baseUrl?: string } = {}) {
+export function createElevenlabsApiClient(args: { fetchImpl?: Fetch; authorize?: Authorize; baseUrl?: string; timedAnswerParsers?: Partial<ElevenlabsTimedAnswerParsers> } = {}) {
+  const parsers: ElevenlabsTimedAnswerParsers = { decodeAudio: decodeBase64, timingOf: elevenlabsTimingOf, ...args.timedAnswerParsers };
   const fetchImpl = args.fetchImpl ?? fetch;
   const authorize = args.authorize ?? assertMediaGatewayAuthorized;
   const baseUrl = (args.baseUrl ?? ELEVENLABS_API_BASE_URL).replace(/\/$/, "");
@@ -270,25 +281,50 @@ export function createElevenlabsApiClient(args: { fetchImpl?: Fetch; authorize?:
     } catch (error) {
       throw unavailable(context)("read", error instanceof Error ? error.message : String(error), response.status, error);
     }
-    let said: unknown = null;
+    // BL-291 fix (review item 1a): reading the answer up to its decoded audio. Any throw that is not already one of this module's
+    // errors (an engine limit on a huge answer, a parser defect) becomes `unusable` -- never a bare error out of the gateway.
+    let answer: Record<string, unknown>;
+    let data: Buffer;
     try {
-      said = JSON.parse(text);
-    } catch {
-      said = null;
+      let said: unknown = null;
+      try {
+        said = JSON.parse(text);
+      } catch {
+        said = null;
+      }
+      if (!response.ok) throw failure({ status: response.status, body: said }, context);
+      if (Buffer.byteLength(text) > ELEVENLABS_MAX_TIMED_ANSWER_BYTES) throw unusable("over the size limit", { oversized: true });
+      if (said === null || typeof said !== "object" || Array.isArray(said)) throw unusable("the answer is not a JSON object");
+      answer = said as Record<string, unknown>;
+      const encoded = asString(answer.audio_base64) ?? asString(answer.audioBase64);
+      const decoded = encoded ? parsers.decodeAudio(encoded) : null;
+      if (!decoded) throw unusable("audio_base64 is missing or not base64");
+      if (decoded.length > ELEVENLABS_MAX_AUDIO_BYTES) throw unusable(`the audio is ${decoded.length} bytes, over the ${ELEVENLABS_MAX_AUDIO_BYTES}-byte limit`, { oversized: true });
+      data = decoded;
+    } catch (error) {
+      if (isDomainError(error)) throw error;
+      throw unusable(`the answer could not be read: ${errorText(error)}`);
     }
-    if (!response.ok) throw failure({ status: response.status, body: said }, context);
-    if (Buffer.byteLength(text) > ELEVENLABS_MAX_TIMED_ANSWER_BYTES) throw unusable("over the size limit", { oversized: true });
-    if (said === null || typeof said !== "object" || Array.isArray(said)) throw unusable("the answer is not a JSON object");
-    const answer = said as Record<string, unknown>;
-    const encoded = asString(answer.audio_base64) ?? asString(answer.audioBase64);
-    const data = encoded ? decodeBase64(encoded) : null;
-    if (!data) throw unusable("audio_base64 is missing or not base64");
-    if (data.length > ELEVENLABS_MAX_AUDIO_BYTES) throw unusable(`the audio is ${data.length} bytes, over the ${ELEVENLABS_MAX_AUDIO_BYTES}-byte limit`, { oversized: true });
-    const timing = timingOf(answer);
-    const charged = count(response.headers.get("character-cost") ?? response.headers.get("x-character-count"));
     // The JSON answer names no audio type: an mp3 format is audio/mpeg; pcm_* is wrapped by the caller from the format it asked.
     const mimeType = outputFormat.startsWith("mp3_") ? "audio/mpeg" : outputFormat.startsWith("pcm_") ? "audio/pcm" : "application/octet-stream";
-    return { audio: { mimeType, data }, chargedChars: charged, requestId: response.headers.get("request-id"), ...timing };
+    // BL-291 fix (review item 1b): from here the audio is the paid take and is always returned. A throw while reading the timing or
+    // the charge header becomes `alignmentError` (timing dropped); a charge that could not be read is null (the caller then counts the
+    // take's own characters, never fewer).
+    let timing: ElevenlabsTiming;
+    try {
+      timing = parsers.timingOf(answer);
+    } catch (error) {
+      timing = { alignment: null, normalizedAlignment: null, alignmentError: `the timing could not be read: ${errorText(error)}` };
+    }
+    let charged: number | null = null;
+    let requestId: string | null = null;
+    try {
+      charged = count(response.headers.get("character-cost") ?? response.headers.get("x-character-count"));
+      requestId = response.headers.get("request-id");
+    } catch {
+      // Headers are plain strings; nothing here is expected to throw. If it ever does, the take is still returned (see above).
+    }
+    return { audio: { mimeType, data }, chargedChars: charged, requestId, ...timing };
   }
 
   return {
