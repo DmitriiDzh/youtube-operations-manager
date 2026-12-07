@@ -212,6 +212,69 @@ Producer's tools and their order are unchanged; a version is derived, not stored
   version is not counted.
 - **AC-CR-32** The Producer's list order (AC-CR-16) and fields are unchanged.
 
+## BL-293 — long clips and comments at moments (owner TG 5440/5441/5442, Respawn Producer, owner TG 3078)
+
+Source: the owner, Telegram 2026-12-07 (msgs 5440–5442), on the Respawn Producer's request (owner TG 3078): he reviews an EP-01
+animatic of 1294.7 s as a clip and comments on its moments («0:57 SC-06»). He chose to REUSE the package review's comments at
+moments (owner TG 4817, `PACKAGE_REVIEW_PLAN.md` AC-TC-01..09). Clips stay clips: package review stays the release/upload gate, a
+clip never goes through it, and an approved clip unlocks nothing for an upload. ADR 0061 amendment 1 records it.
+
+21. **Length.** A clip is 5–2700 s (45 min) by ffprobe, the 0.5 s tolerance unchanged. Nothing else caps a long file: there is no
+  size cap, the SHA-256 at submit streams the file (`file-fingerprint`), and the player route answers HTTP Range from a read stream
+  (`local-file-response`). The Producer's tool descriptions and the refusal say 5–2700 s.
+22. **The shared rules.** The pure rules of a comment at a moment -- `{ atSeconds, text, id? }`, the limits (200 per decision, 500
+  characters, one line: no control characters, 0..86400 s, kept to 0.1 s), the lenient read of another computer's list, the draft's
+  read, the `m:ss` / `h:mm:ss` spelling, the readout `{ atSeconds, time, text }`, the `m:ss text` lines and the ids
+  `<decisionId>.<n>` -- move to the module `src/lib/timed-comments/` (import-free, a client component uses it too). Package review
+  imports them from there; its behaviour and its tests are unchanged (a move, not a change). A moment past the video's end is not
+  refused (package review does not refuse it either; the player cannot take one).
+23. **The owner's draft.** While he watches, his comments are a draft on THIS computer (a device-local table `clip_review_drafts`,
+  one row per channel and clip, never synced, never in a snapshot), loaded when the clip opens and saved on every change, exactly
+  like the package review's: every save names the draft it replaces (`baseUpdatedAt`) and a stale one is refused
+  (`clip_review_draft_changed`); only a pending clip of this channel has a draft; `comments: []` removes it.
+24. **The decision carries them.** «Одобрить» and «Вернуть» send the draft's comments as one batch (`timedComments`, sorted by
+  time, each with its id `<decisionId>.<n>`) and name the draft they were made from (`draftUpdatedAt`): another draft saved meanwhile
+  refuses the decision before anything is written (`clip_review_draft_changed`); the draft row goes in the same lock as the
+  decision. A return with comments at moments needs no general comment: its comment is then those comments as `m:ss text` lines.
+  The record is the synced clip decision (field `timedComments`, optional and additive: an older build ignores it); drafts of a
+  clip that is no longer pending are removed when the owner's list is read.
+25. **The Producer reads them.** Every clip `producer_clip_review_list` / `_get` / `_submit` / `_withdraw` answers has
+  `timedComments: [{ atSeconds, time, text }]` (the deciding OWNER record's, `[]` otherwise); the Inbox file
+  `REVIEW-DECISION-clip-…` lists them under «Timed comments». Producer API 1.44.0, additive.
+26. **The screen.** The opened clip plays in the app's review player (the package review's) with the same comment box («Что не так
+  в этот момент?»: the video pauses, the comment takes that moment), the numbered flags on the timeline and the list (a click on a
+  time seeks there; edit, delete). After the decision the sent comments stay on the timeline and in the list, read-only. Texts are
+  keys in every supported language.
+27. **Nothing else changes.** An approved clip is not a package approval: the package gate, the upload queue and the publishing
+  plan read nothing from clip reviews (source scan), and approving a clip changes no package's state.
+
+### Acceptance criteria (BL-293)
+
+- **AC-LC-01** A clip measured 1294.7 s is accepted; 2700.5 s is accepted (tolerance); 2701 s is refused
+  (`clip_review_duration_out_of_range`, message «5-2700 s»); 4.6 s still accepted, 4 s still refused. (AC-CR-05's 301 s refusal is
+  replaced by this one: the requirement changed.)
+- **AC-LC-02** `TIMED_COMMENT_LIMITS` and the rules are exported by `@/lib/timed-comments`; `@/lib/package-reviews` re-exports the
+  same functions (identity), and `package-reviews/timed-comments.test.ts` passes unchanged.
+- **AC-LC-03** A decision with `timedComments` stores them sorted by time, rounded to 0.1 s, with ids `<decisionId>.1..n`; a text
+  with a line break or another control character, an empty text, 501 characters, a negative moment, a moment over 86400 s, or 201
+  comments is refused at input (`validation_failed`) and nothing is stored.
+- **AC-LC-04** A return with comments at moments and no general comment is accepted; its comment is `m:ss text` lines; a return with
+  neither is still refused.
+- **AC-LC-05** The draft: save → get returns it with `updatedAt`; a save naming another stamp is `clip_review_draft_changed` and
+  changes nothing; `comments: []` removes it; a draft of a clip of another channel, or of a decided clip, is refused
+  (`clip_review_not_found` / `clip_review_not_pending`). A decision naming the draft it was made from removes it; a decision naming
+  another stamp is `clip_review_draft_changed` and records nothing.
+- **AC-LC-06** The Producer: `get` / `list` of a clip returned with two comments at moments answer
+  `timedComments: [{ atSeconds: 57, time: "0:57", text: "SC-06 …" }, …]`; a pending clip and a withdrawn one answer `[]`; a stored
+  malformed entry (synced from another computer) is dropped, never a reason to fail the read.
+- **AC-LC-07** The Inbox file of that decision has the «Timed comments» section with `- 57 s (0:57): …`; a clip decision without
+  them is byte-identical to before.
+- **AC-LC-08** The decision document syncs the field: a decision with `timedComments` added on one computer reads the same on the
+  other after a merge.
+- **AC-LC-09** Approving a clip leaves every package's review state unchanged, and no file of the package gate, the upload queue or
+  the publishing plan imports `@/lib/clip-reviews` (source scan).
+- **AC-LC-10** Producer API 1.44.0; the submit description says 5–2700 s.
+
 ## Not in scope
 
 - No upload, no YouTube call, no change to the clip file. Since BL-246 (ADR 0065) the app writes into the channel folder only the
