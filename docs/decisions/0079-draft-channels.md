@@ -113,7 +113,7 @@ a live connected Google identity. A draft has none of these.
 - Bind is a multi-step local operation on two computers; risk recorded as RISK-166.
 - «Оценка ниши» shows raw observations and the Producer's words, not computed growth of other channels (Phase 13 D1).
 
-## Amendment 1 — the Producer may create a draft and mint its key (BL-290, PRD-REQ-0220, owner TG 3045) — Proposed, accepted on the owner's merge
+## Amendment 1 — the Producer may create a draft and mint its key (BL-290, PRD-REQ-0220, owner TG 3045) — Accepted (merged dev c8385b4d, owner TG 5419, 2026-12-07)
 
 Plan: `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md` (AC-PD-01..36, plus 11a). Risk: RISK-167.
 
