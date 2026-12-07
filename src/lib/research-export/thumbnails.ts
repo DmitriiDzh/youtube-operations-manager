@@ -1,6 +1,6 @@
 import path from "node:path";
 import { API_DATA_RETENTION_DAYS, YOUTUBE_API_SNAPSHOT_SOURCES } from "@/lib/youtube-data-policy/contracts";
-import type { ThumbnailImageResult } from "@/lib/youtube-read-gateway";
+import type { ThumbnailImageResult, ThumbnailImageVariant } from "@/lib/youtube-read-gateway";
 import { DomainError, type LedgerFileRecord, type OwnVideoForExport, type ThumbnailImageFormat, type WatchlistContextForExport } from "./contracts";
 import { toCsv, type CsvCell } from "./csv";
 import { exportCompetitorThumbnailsInputSchema, parseWithSchema, type ExportCompetitorThumbnailsInput } from "./schemas";
@@ -211,15 +211,22 @@ export function outlierRatio(views: number | null, peerViews: Array<number | nul
   return Math.round((views / median) * 100) / 100;
 }
 
-/** Runs `work` over `items` with at most `limit` at once, keeping the answers in order. */
-async function mapWithConcurrency<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+/**
+ * Runs `work` over `items` with at most `limit` at once, keeping the answers in order. A `work` that throws gives `onError(item, error)`
+ * for that item only (review finding 2): one item can never reject the batch, so the index is still written.
+ */
+async function mapWithConcurrency<T, R>(items: T[], limit: number, work: (item: T) => Promise<R>, onError: (item: T, error: unknown) => R): Promise<R[]> {
   const results: R[] = new Array(items.length);
   let next = 0;
   const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
     for (;;) {
       const i = next++;
       if (i >= items.length) return;
-      results[i] = await work(items[i]);
+      try {
+        results[i] = await work(items[i]);
+      } catch (error) {
+        results[i] = onError(items[i], error);
+      }
     }
   });
   await Promise.all(workers);
@@ -325,7 +332,7 @@ export function createCompetitorThumbnailServices(deps: CompetitorThumbnailsDeps
         }
         written.push({ id: record.id, fileName });
         return { fileName, variant: image.variant, error: null };
-      });
+      }, (): { fileName: string | null; variant: ThumbnailImageVariant | null; error: string | null } => ({ fileName: null, variant: null, error: "network_error" }));
 
       // 3. The index (every selected video, written or not), then its ledger rows first and the files.
       const rows: CompetitorThumbnailIndexRow[] = selected.map((item, i) => ({

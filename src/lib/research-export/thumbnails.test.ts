@@ -400,3 +400,19 @@ test("review finding 1: a recorded file that cannot be deleted on rollback keeps
   assert.deepEqual(open, [`${PREFIX}-001-AAAAAAAAAA2.jpg`]);
   assert.deepEqual(await indexCase.listFromYtm(), [`${PREFIX}-001-AAAAAAAAAA2.jpg`]);
 });
+
+test("review finding 2: an image read that throws is that item's network_error; the other images and the index are still written", async () => {
+  const { services, listFromYtm } = await setup({
+    fetchThumbnail: async (videoId) => {
+      if (videoId === "BBBBBBBBBB1") throw new Error("socket hang up");
+      return { ok: true, bytes: JPEG, type: "jpeg", variant: "maxres" };
+    },
+  });
+  const result = await services.exportCompetitorThumbnails({ channelId: "UCown" });
+  const b1 = result.items.find((i) => i.videoId === "BBBBBBBBBB1")!;
+  assert.deepEqual([b1.status, b1.error, b1.fileName], ["failed", "network_error", null]);
+  assert.deepEqual(result.images, { written: 3, failed: 2 });
+  assert.equal(result.index.length, 1);
+  assert.deepEqual(await listFromYtm(), [`${PREFIX}-001-AAAAAAAAAA2.jpg`, `${PREFIX}-003-AAAAAAAAAA1.jpg`, `${PREFIX}-004-AAAAAAAAAA4.jpg`, `${PREFIX}-index.csv`]);
+  assert.match(await readFile(result.index[0].path, "utf8"), /\r\n2,,BBBBBBBBBB1,UCbravo,UCbravo,false,Long one,.*,failed,network_error\r\n/);
+});
