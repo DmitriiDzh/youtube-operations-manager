@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import sharp from "sharp";
-import { createImagePreviewer, type SharpFactory } from "@/lib/media-preview";
-import { isTallImage, TALL_IMAGE_RATIO } from "./tall";
+import { createImagePreviewer, readImageInfo, type SharpFactory } from "@/lib/media-preview";
+import { isTallImage, isWideStrip, TALL_IMAGE_RATIO, WIDE_STRIP_RATIO } from "./tall";
 
 // BL-294 (owner TG 5443/5444; coordinator brief item 1): a Respawn storyboard page is one PNG per scene, 1980 px wide and 380 to
 // 7 400 px tall. A page taller than twice its width is a "tall sheet": its grid tile shows its top part, readable, never a squashed
@@ -96,5 +96,40 @@ test("BL-294: a narrow tall sheet is never enlarged; an image at exactly 2x and 
     await page(still, 1920, 1080);
     const wide = await shapeAndCentre(await previewer(true).preview(still));
     assert.deepEqual([wide.width, wide.height], [960, 540]);
+  });
+});
+
+test("BL-294 (review): a wide one-row strip is wider than twice its height; exactly 2x, a 16:9 still or broken sizes are not", () => {
+  assert.equal(WIDE_STRIP_RATIO, 2);
+  assert.equal(isWideStrip(1980, 380), true, "the shortest Respawn page");
+  assert.equal(isWideStrip(1980, 989), true, "just over 2x");
+  assert.equal(isWideStrip(1980, 990), false, "exactly 2x");
+  assert.equal(isWideStrip(1920, 1080), false);
+  assert.equal(isWideStrip(1980, 7400), false);
+  for (const [w, h] of [
+    [0, 100],
+    [100, 0],
+    [Number.NaN, 10],
+  ]) {
+    assert.equal(isWideStrip(w, h), false, `${w}x${h}`);
+  }
+});
+
+test("BL-294 (review): an EXIF-turned page (orientation 6, stored 7400 x 1980) is read as shown -- 1980 x 7400, tall -- by the size probe and the previewer", async () => {
+  await withImages(async (dir) => {
+    const turned = path.join(dir, "turned.jpg");
+    // Stored landscape, red on its left 600 px: turned 90° clockwise (orientation 6) that edge becomes the top.
+    const red = await sharp({ create: { width: 600, height: 1980, channels: 3, background: { r: 255, g: 0, b: 0 } } }).png().toBuffer();
+    await sharp({ create: { width: 7400, height: 1980, channels: 3, background: { r: 0, g: 0, b: 255 } } })
+      .composite([{ input: red, top: 0, left: 0 }])
+      .jpeg()
+      .withMetadata({ orientation: 6 })
+      .toFile(turned);
+    assert.deepEqual(await readImageInfo(turned), { format: "jpeg", width: 1980, height: 7400 });
+    assert.deepEqual(await shapeAndCentre(await previewer(true).preview(turned)), { format: "jpeg", width: 960, height: 540, centre: "red" });
+    // An unturned image keeps its stored size.
+    const plain = path.join(dir, "plain.png");
+    await page(plain, 1980, 7400);
+    assert.deepEqual(await readImageInfo(plain), { format: "png", width: 1980, height: 7400 });
   });
 });

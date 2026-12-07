@@ -140,6 +140,11 @@ export function defaultViewerMode(image: Pick<ImageDto, "width" | "height">): Ex
   return isTallImage(image.width, image.height) ? "width" : "fit";
 }
 
+/** The choice to keep when the owner picks `picked` on a still whose own default is `defaultMode`: picking the default keeps none. */
+export function chooseViewerMode(picked: ViewerMode, defaultMode: ViewerMode): ViewerMode | null {
+  return picked === defaultMode ? null : picked;
+}
+
 /** The `viewerKeyAction` flags of a mode. */
 export function viewerModeKeys(mode: ViewerMode): { actual: boolean; fitWidth: boolean } {
   return { actual: mode === "actual", fitWidth: mode === "width" };

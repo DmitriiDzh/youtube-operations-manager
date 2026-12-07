@@ -12,3 +12,12 @@ export function isTallImage(width: number, height: number): boolean {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return false;
   return height > TALL_IMAGE_RATIO * width;
 }
+
+/** BL-294: a wide one-row strip (a page of one row of shots, 1980 x 380) is wider than this many times its height. */
+export const WIDE_STRIP_RATIO = 2;
+
+/** A wide strip's grid tile shows it whole (contain), never cut at its sides; exactly 2x is not a strip. */
+export function isWideStrip(width: number, height: number): boolean {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return false;
+  return width > WIDE_STRIP_RATIO * height;
+}

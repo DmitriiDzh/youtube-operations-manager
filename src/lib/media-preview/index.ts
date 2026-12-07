@@ -143,11 +143,14 @@ export function createLargeImagePreviewerForProduction(): ImagePreviewer {
 /** BL-272: an image's real format and size as `sharp` reads its header (not its extension); null when it is not an image here. */
 export async function readImageInfo(path: string): Promise<{ format: string; width: number; height: number } | null> {
   try {
-    const sharp = (await loadSharpForProduction()) as unknown as ((input: string, options: { failOn: "none"; limitInputPixels: number }) => { metadata(): Promise<{ format?: string; width?: number; height?: number }> }) | null;
+    const sharp = (await loadSharpForProduction()) as unknown as ((input: string, options: { failOn: "none"; limitInputPixels: number }) => { metadata(): Promise<{ format?: string; width?: number; height?: number; orientation?: number }> }) | null;
     if (!sharp) return null;
     const meta = await sharp(path, { failOn: "none", limitInputPixels: LIMIT_INPUT_PIXELS }).metadata();
     if (!meta.format || !meta.width || !meta.height) return null;
-    return { format: meta.format, width: meta.width, height: meta.height };
+    // BL-294: the size as the picture is shown -- EXIF orientations 5-8 turn it a quarter (the same swap as the large previewer's
+    // tall check), so the browser's tall rule sees the same shape the preview was made from.
+    const turned = (meta.orientation ?? 1) >= 5;
+    return { format: meta.format, width: turned ? meta.height : meta.width, height: turned ? meta.width : meta.height };
   } catch {
     return null;
   }

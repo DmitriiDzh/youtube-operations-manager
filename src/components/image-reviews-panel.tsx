@@ -1,10 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { isTallImage } from "@/lib/media-preview/tall";
+import { isTallImage, isWideStrip } from "@/lib/media-preview/tall";
 import type { UiTextKey } from "@/lib/ui-text";
 import { ActionButton, SkeletonLines } from "./busy-feedback";
-import { answerReady, batchesOf, canApprove, defaultViewerMode, fullSrcOf, previewSrcOf, versionsOf, viewerKeyAction, viewerModeKeys, type ImageAction, type ImageBatch, type ImageDto, type ImageStatus, type ViewerMode } from "./image-reviews-model";
+import { answerReady, batchesOf, canApprove, chooseViewerMode, defaultViewerMode, fullSrcOf, previewSrcOf, versionsOf, viewerKeyAction, viewerModeKeys, type ImageAction, type ImageBatch, type ImageDto, type ImageStatus, type ViewerMode } from "./image-reviews-model";
 import { useT, useUiText } from "./ui-text-provider";
 import { useDialogFocus } from "./use-dialog-focus";
 import { useUserTimezone } from "./use-user-timezone";
@@ -258,7 +258,8 @@ export function ImageReviewsPanel({ channelId, visible }: { channelId: string | 
       <button
         type="button"
         onClick={() => setViewer({ batchKey: batch.key, imageId: image.imageId })}
-        aria-label={t("imageReviews.open", { scene: image.sceneId })}
+        // The tall marker is drawn over the picture; a screen reader hears it in the button's name.
+        aria-label={isTallImage(image.width, image.height) ? `${t("imageReviews.open", { scene: image.sceneId })} — ${t("imageReviews.tall.short")}` : t("imageReviews.open", { scene: image.sceneId })}
         className="group relative block aspect-video w-full overflow-hidden bg-black"
       >
         {image.file === "missing" ? (
@@ -270,7 +271,8 @@ export function ImageReviewsPanel({ channelId, visible }: { channelId: string | 
             alt=""
             lazy
             // A tall sheet: its top (the server sends the top part; the original, when no preview is made, is cut at its top too).
-            className={`h-full w-full object-cover transition group-hover:opacity-90 ${isTallImage(image.width, image.height) ? "object-top" : ""}`}
+            // A wide one-row strip is shown whole (contain), never cut at its sides.
+            className={`h-full w-full transition group-hover:opacity-90 ${isWideStrip(image.width, image.height) ? "object-contain" : isTallImage(image.width, image.height) ? "object-cover object-top" : "object-cover"}`}
             fallback={<span className="flex h-full w-full items-center justify-center px-3 text-center text-xs text-zinc-500">{t("imageReviews.noPreview")}</span>}
           />
         )}
@@ -421,9 +423,9 @@ export function ImageReviewsPanel({ channelId, visible }: { channelId: string | 
  * switch; Esc cancels an open confirmation (or the typing in it) first, otherwise closes. The focus stays inside while it is open
  * and goes back where it was.
  * BL-294: three views -- fitted into the window, fitted to the WIDTH (scrolled vertically, ↑ / ↓ too) and 100 %; a tall sheet opens
- * by width, any other still fitted. Each still starts at its top; outside the fitted view the previous / next buttons sit in the
- * top bar (never over the page) and the size and path fold under one button, so the note and the answer bar stay in sight on a
- * laptop and on a phone.
+ * by width, any other still fitted. Each still starts at its top; the previous / next buttons sit in the top bar in every view
+ * (never over the page, and the keyboard focus stays on them when the view changes); outside the fitted view the size and path
+ * fold under one button, so the note and the answer bar stay in sight on a laptop and on a phone.
  */
 function ImageViewer({
   image,
@@ -462,11 +464,14 @@ function ImageViewer({
   const ref = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   // The owner's choice holds while he walks the batch; until he chooses, each still opens in its own default (a tall sheet by width).
+  // Picking the shown still's own default clears the choice (`chooseViewerMode`), so a tall sheet after «100 %» → «Вписать» on a
+  // landscape still still opens by width.
   const [chosen, setChosen] = useState<ViewerMode | null>(null);
   const [showDetails, setShowDetails] = useState(false);
   const mode: ViewerMode = chosen ?? defaultViewerMode(image);
   const { actual, fitWidth } = viewerModeKeys(mode);
   const compact = mode !== "fit";
+  const defaultMode = defaultViewerMode(image);
   useDialogFocus(ref, { initial: "container" });
   // Each still starts at its top-left (the scroll box stays mounted between stills).
   useEffect(() => {
@@ -498,7 +503,8 @@ function ImageViewer({
     </button>
   );
   const scrollClass = actual ? "overflow-auto" : fitWidth ? "overflow-y-auto overflow-x-hidden overscroll-contain" : "flex items-center justify-center overflow-hidden p-2";
-  const imageClass = actual ? "max-w-none" : fitWidth ? "block h-auto w-full" : "max-h-full max-w-full object-contain";
+  // By width: up to the window's width, never enlarged past the file's own width.
+  const imageClass = actual ? "max-w-none" : fitWidth ? "mx-auto block h-auto w-auto max-w-full" : "max-h-full max-w-full object-contain";
   return (
     <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("imageReviews.viewer.label", { scene: image.sceneId })} className="fixed inset-0 z-50 flex flex-col bg-black outline-none">
       <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-zinc-800 bg-zinc-950 px-4 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
@@ -506,9 +512,9 @@ function ImageViewer({
           {header}
           {tall && <span className="shrink-0 rounded-full bg-zinc-700/50 px-2 py-0.5 text-[11px] text-zinc-200 ring-1 ring-zinc-600/60">{t("imageReviews.tall.short")}</span>}
         </div>
-        {compact && stepButton(-1, "min-h-9 shrink-0 rounded-md border border-zinc-700 px-3 text-lg leading-none text-zinc-100 hover:bg-zinc-800 disabled:opacity-30")}
+        {stepButton(-1, "min-h-9 shrink-0 rounded-md border border-zinc-700 px-3 text-lg leading-none text-zinc-100 hover:bg-zinc-800 disabled:opacity-30")}
         <span className="shrink-0 text-xs tabular-nums text-zinc-400">{t("imageReviews.viewer.position", { index: index + 1, total })}</span>
-        {compact && stepButton(1, "min-h-9 shrink-0 rounded-md border border-zinc-700 px-3 text-lg leading-none text-zinc-100 hover:bg-zinc-800 disabled:opacity-30")}
+        {stepButton(1, "min-h-9 shrink-0 rounded-md border border-zinc-700 px-3 text-lg leading-none text-zinc-100 hover:bg-zinc-800 disabled:opacity-30")}
         <div role="group" aria-label={t("imageReviews.viewer.zoom")} className="flex shrink-0 overflow-hidden rounded-md border border-zinc-700">
           {(
             [
@@ -520,7 +526,7 @@ function ImageViewer({
             <button
               key={value}
               type="button"
-              onClick={() => setChosen(value)}
+              onClick={() => setChosen(chooseViewerMode(value, defaultMode))}
               aria-pressed={mode === value}
               className={`min-h-9 px-2 py-1 text-xs ${mode === value ? "bg-zinc-700 text-zinc-50" : "text-zinc-300 hover:bg-zinc-800"}`}
             >
@@ -540,8 +546,6 @@ function ImageViewer({
             <StillImage key={src} src={src} alt={image.sceneId} className={imageClass} fallback={<p className="p-6 text-center text-sm text-zinc-400">{t("imageReviews.file.missingHelp")}</p>} />
           )}
         </div>
-        {!compact && stepButton(-1, "absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-zinc-900/80 px-3 py-2 text-lg text-zinc-100 hover:bg-zinc-800 disabled:hidden")}
-        {!compact && stepButton(1, "absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-zinc-900/80 px-3 py-2 text-lg text-zinc-100 hover:bg-zinc-800 disabled:hidden")}
       </div>
       <div className="max-h-[45vh] overflow-y-auto border-t border-zinc-800 bg-zinc-950 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <div className="space-y-2">

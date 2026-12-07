@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { answerReady, batchesOf, canApprove, defaultViewerMode, fullSrcOf, previewSrcOf, versionsOf, viewerKeyAction, viewerModeKeys, VIEWER_SCROLL_STEP, type ImageDto } from "./image-reviews-model";
+import { answerReady, batchesOf, canApprove, chooseViewerMode, defaultViewerMode, fullSrcOf, previewSrcOf, versionsOf, viewerKeyAction, viewerModeKeys, VIEWER_SCROLL_STEP, type ImageDto } from "./image-reviews-model";
 
 // BL-272 (ADR 0076; coordinator brief item 2): a batch is shown as one grid -- the images sharing a batchId, in the order the Producer
 // sent them; batches with something waiting come first, newest first, then the answered ones; the images sent without a batch form
@@ -146,4 +146,20 @@ test("BL-294: a tall sheet opens by width, any other still fitted; a mid-height 
   assert.deepEqual(byWidth("ArrowDown"), { type: "scroll", dx: 0, dy: 80 });
   assert.deepEqual(byWidth("ArrowUp"), { type: "scroll", dx: 0, dy: -80 });
   assert.deepEqual(byWidth("ArrowRight"), { type: "move", step: 1 });
+});
+
+// BL-294 review: picking a still's own default keeps no choice, so the next tall sheet still opens by width (the owner must never
+// get a tall sheet squashed into the window because he once went «100 %» → «Вписать» on a landscape still).
+test("BL-294 (review): a choice equal to the still's default does not stick; any other choice does", () => {
+  const landscape = defaultViewerMode({ width: 1920, height: 1080 });
+  const tall = defaultViewerMode({ width: 1980, height: 7400 });
+  assert.equal(chooseViewerMode("fit", landscape), null, "«Вписать» on a landscape still is its default");
+  assert.equal(chooseViewerMode("width", tall), null, "«По ширине» on a tall sheet is its default");
+  assert.equal(chooseViewerMode("actual", landscape), "actual");
+  assert.equal(chooseViewerMode("width", landscape), "width", "a landscape still read by width: the choice holds");
+  assert.equal(chooseViewerMode("fit", tall), "fit", "a tall sheet fitted on purpose: the choice holds");
+  // «100 %» then «Вписать» on a landscape still, then the next still is a tall sheet: it opens by width.
+  let chosen = chooseViewerMode("actual", landscape);
+  chosen = chooseViewerMode("fit", landscape);
+  assert.equal(chosen ?? tall, "width");
 });
