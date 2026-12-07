@@ -43,9 +43,9 @@ function memoryDrafts(): ClipReviewDraftsStore & { rows: Map<string, { commentsJ
     get: async (c, k) => rows.get(key(c, k)) ?? null,
     set: async (c, k, commentsJson, updatedAt) => void rows.set(key(c, k), { commentsJson, updatedAt }),
     remove: async (c, k) => void rows.delete(key(c, k)),
-    prune: async (c, keep) => {
+    prune: async (c, keep, untouchedSince) => {
       let n = 0;
-      for (const k of [...rows.keys()]) if (k.startsWith(`${c}|`) && !keep.includes(k.slice(c.length + 1))) n += Number(rows.delete(k));
+      for (const [k, row] of [...rows.entries()]) if (k.startsWith(`${c}|`) && !keep.includes(k.slice(c.length + 1)) && row.updatedAt < untouchedSince) n += Number(rows.delete(k));
       return n;
     },
   };
@@ -55,7 +55,7 @@ const unused = async (): Promise<never> => {
   throw new Error("not used in this test");
 };
 
-function setup(options: { files?: Record<string, FakeFile>; store?: ClipReviewsPorts["store"]; device?: string; drafts?: ClipReviewDraftsStore | null } = {}) {
+function setup(options: { files?: Record<string, FakeFile>; store?: ClipReviewsPorts["store"]; device?: string; drafts?: ClipReviewDraftsStore | null; onResolve?: (relativePath: string) => Promise<void> } = {}) {
   const files: Record<string, FakeFile> = options.files ?? { [EP01]: { bytes: 2_400_000_000, sha: SHA, duration: 1294.7 } };
   const store = options.store ?? memoryStore();
   const drafts = options.drafts === null ? undefined : (options.drafts ?? memoryDrafts());
@@ -66,6 +66,7 @@ function setup(options: { files?: Record<string, FakeFile>; store?: ClipReviewsP
     isChannelConnected: async (channelId) => [CH, OTHER].includes(channelId),
     workspace: async () => WS,
     resolveFile: async (workspace, relativePath) => {
+      await options.onResolve?.(relativePath);
       const file = files[relativePath];
       return file ? { ok: true, path: path.posix.join(workspace, relativePath), bytes: file.bytes } : { ok: false, reason: "missing" };
     },
@@ -226,6 +227,10 @@ test("AC-LC-05: a decision naming its draft removes it; naming another stamp is 
   await service.decide(CH, b.clipId, { action: "approve" }, "owner");
   assert.equal(drafts!.rows.size, 1);
   assert.deepEqual(await service.draft(CH, b.clipId), { clipId: b.clipId, comments: [], updatedAt: null }, "a decided clip reads no draft");
+  // Review fix 1: a leftover draft goes only once untouched for an hour.
+  await service.ownerList(CH);
+  assert.equal(drafts!.rows.size, 1);
+  clock.t += 61 * 60_000;
   await service.ownerList(CH);
   assert.equal(drafts!.rows.size, 0);
 });
@@ -298,4 +303,32 @@ test("AC-LC-09: approving a long clip writes only the clip decision (and its dra
   // The decision record is a clip decision only: no package, manifest, video number or upload field.
   const record = Object.values(store.snapshot(CH).decisions)[0] as Record<string, unknown>;
   assert.deepEqual(Object.keys(record).sort(), ["at", "by", "clipId", "comment", "device", "id", "kind", "timedComments"]);
+});
+
+// Review fix 1: the owner's list prunes with the waiting clips read again under the lock -- a clip submitted (and its draft saved) while
+// the list was being built keeps its draft, even an old one; the draft of a clip answered meanwhile still goes.
+test("review fix 1: a clip submitted while the owner's list is built keeps its draft; prune uses the waiting clips read under the lock", async () => {
+  let fired = false;
+  const late: { clipId?: string } = {};
+  const ctx: { service?: ReturnType<typeof createClipReviewsService>; clock?: { t: number } } = {};
+  const { service, clock, drafts } = setup({
+    files: { [EP01]: { bytes: 10, sha: SHA, duration: 1294.7 }, "late.mp4": { bytes: 10, sha: SHA, duration: 60 } },
+    onResolve: async (relativePath) => {
+      if (fired || relativePath !== EP01 || !ctx.service) return;
+      fired = true;
+      // Meanwhile (another request): the Producer submits a clip and the owner writes a draft on it; then time passes.
+      const { clip } = await ctx.service.submit(submit("late.mp4"), producer);
+      late.clipId = clip.clipId;
+      await ctx.service.saveDraft(CH, clip.clipId, { comments: [{ id: "a", atSeconds: 5, text: "keep me" }] });
+      ctx.clock!.t += 2 * 3_600_000;
+    },
+  });
+  await service.submit(submit(), producer);
+  ctx.service = service;
+  ctx.clock = clock;
+  const listed = await service.ownerList(CH);
+  assert.ok(fired && late.clipId);
+  assert.equal(listed.clips.some((c) => c.clipId === late.clipId), false, "the list itself was read before the late clip");
+  assert.deepEqual((await service.draft(CH, late.clipId!)).comments, [{ id: "a", atSeconds: 5, text: "keep me" }]);
+  assert.equal(drafts!.rows.size, 1);
 });

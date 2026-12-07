@@ -11861,9 +11861,10 @@ export async function deleteClipReviewDraft(channelId: string, clipId: string, d
   await database.delete(clipReviewDrafts).where(and(eq(clipReviewDrafts.channelId, channelId), eq(clipReviewDrafts.clipId, clipId)));
 }
 
-/** BL-293: removes the channel's drafts of clips not in `keepClipIds` (no longer waiting); returns how many. */
-export async function pruneClipReviewDrafts(channelId: string, keepClipIds: readonly string[], database: AppDb = db): Promise<number> {
-  const ofChannel = eq(clipReviewDrafts.channelId, channelId);
+/** BL-293: removes the channel's drafts of clips not in `keepClipIds` (no longer waiting) untouched since `untouchedSince`; returns how many. */
+export async function pruneClipReviewDrafts(channelId: string, keepClipIds: readonly string[], untouchedSince: Date, database: AppDb = db): Promise<number> {
+  // Review fix 1: only drafts not touched since `untouchedSince`, as prunePackageReviewDrafts -- never one the owner is writing.
+  const ofChannel = and(eq(clipReviewDrafts.channelId, channelId), lt(clipReviewDrafts.updatedAt, untouchedSince));
   const where = keepClipIds.length > 0 ? and(ofChannel, notInArray(clipReviewDrafts.clipId, [...keepClipIds])) : ofChannel;
   const result = await database.delete(clipReviewDrafts).where(where);
   return Number(result.rowsAffected ?? 0);

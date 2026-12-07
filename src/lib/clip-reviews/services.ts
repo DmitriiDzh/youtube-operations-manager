@@ -26,6 +26,9 @@ import { clipReviewDraftInputSchema, getClipInputSchema, listClipsInputSchema, o
 // withdraws, lists and gets; the owner lists, plays and decides. The two surfaces are built separately (`producerSurface`,
 // `ownerSurface`) so no MCP path can hold a decision function.
 
+/** BL-293 review fix 1: a draft of a clip that no longer waits is removed once untouched this long (never one being written). */
+export const CLIP_DRAFT_PRUNE_MINUTES = 60;
+
 export function createClipReviewsService(ports: ClipReviewsPorts) {
   const stamp = () => ports.now().toISOString();
 
@@ -216,7 +219,17 @@ export function createClipReviewsService(ports: ClipReviewsPorts) {
       clips.push({ ...view, file: await fileStateOf(clip, false), decisionId, attachments: await ownerAttachmentsOf(clip, decisionId, view.attachments), ...approvedImage });
     }
     // BL-293 (item 24): a draft of a clip that no longer waits (answered here or on the other computer, withdrawn, gone) is never sent.
-    await ports.drafts?.prune(channelId, all.filter((v) => v.status === "pending").map((v) => v.clipId)).catch(() => 0);
+    // Review fix 1: the waiting ids are read again under the lock every draft save and submit takes (a clip submitted, and its draft
+    // saved, after the list above was read is kept), and only drafts untouched for CLIP_DRAFT_PRUNE_MINUTES go.
+    const drafts = ports.drafts;
+    if (drafts) {
+      await ports
+        .withLock(async () => {
+          const waitingNow = (await views(channelId)).filter((v) => v.status === "pending").map((v) => v.clipId);
+          return drafts.prune(channelId, waitingNow, new Date(ports.now().getTime() - CLIP_DRAFT_PRUNE_MINUTES * 60_000));
+        })
+        .catch(() => 0);
+    }
     return { clips, waiting: new Set(all.filter((v) => v.status === "pending").map((v) => v.sceneId)).size };
   }
 

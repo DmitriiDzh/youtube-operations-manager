@@ -48,16 +48,19 @@ test("AC-LC-05: one draft per (channel, clip): a second save replaces it; anothe
   });
 });
 
-test("pruneClipReviewDrafts keeps the listed (waiting) clips and every other channel's drafts; an empty list prunes the channel", async () => {
+test("pruneClipReviewDrafts keeps the listed (waiting) clips, every other channel's drafts and drafts touched after the cut-off; an empty list prunes the channel", async () => {
   await withDb(async (client) => {
     const database = createIsolatedDb(client);
     const at = new Date("2026-12-07T10:00:00Z");
+    const after = new Date("2026-12-07T11:00:00Z");
     for (const [c, clip] of [["UC1", "a"], ["UC1", "b"], ["UC2", "a"]] as const) await setClipReviewDraft(c, clip, "[]", at, database);
-    assert.equal(await pruneClipReviewDrafts("UC1", ["a"], database), 1);
+    // Review fix 1: a draft touched after the cut-off stays even when its clip is not listed.
+    assert.equal(await pruneClipReviewDrafts("UC1", ["a"], new Date("2026-12-07T09:00:00Z"), database), 0);
+    assert.equal(await pruneClipReviewDrafts("UC1", ["a"], after, database), 1);
     assert.ok(await getClipReviewDraft("UC1", "a", database));
     assert.equal(await getClipReviewDraft("UC1", "b", database), null);
     assert.ok(await getClipReviewDraft("UC2", "a", database));
-    assert.equal(await pruneClipReviewDrafts("UC2", [], database), 1);
+    assert.equal(await pruneClipReviewDrafts("UC2", [], after, database), 1);
     assert.equal(await getClipReviewDraft("UC2", "a", database), null);
   });
 });

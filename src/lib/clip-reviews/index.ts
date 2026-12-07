@@ -66,7 +66,7 @@ function service(): ClipReviewsService {
       get: (channelId, clipId) => getClipReviewDraft(channelId, clipId),
       set: (channelId, clipId, commentsJson, updatedAt) => setClipReviewDraft(channelId, clipId, commentsJson, updatedAt),
       remove: (channelId, clipId) => deleteClipReviewDraft(channelId, clipId),
-      prune: (channelId, keepClipIds) => pruneClipReviewDrafts(channelId, keepClipIds),
+      prune: (channelId, keepClipIds, untouchedSince) => pruneClipReviewDrafts(channelId, keepClipIds, untouchedSince),
     },
   });
 }

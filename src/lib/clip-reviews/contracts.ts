@@ -77,8 +77,8 @@ export type ClipReviewDraftsStore = {
   get(channelId: string, clipId: string): Promise<{ commentsJson: string; updatedAt: Date } | null>;
   set(channelId: string, clipId: string, commentsJson: string, updatedAt: Date): Promise<void>;
   remove(channelId: string, clipId: string): Promise<void>;
-  /** Removes the channel's drafts of clips not in `keepClipIds` (decided, withdrawn, gone); returns how many. */
-  prune(channelId: string, keepClipIds: readonly string[]): Promise<number>;
+  /** Removes the channel's drafts of clips not in `keepClipIds` (decided, withdrawn, gone) untouched since `untouchedSince`; returns how many. */
+  prune(channelId: string, keepClipIds: readonly string[], untouchedSince: Date): Promise<number>;
 };
 
 /** BL-272: the source image of a clip as the owner's screen shows it (read now from the image reviews; null when it is gone). */
