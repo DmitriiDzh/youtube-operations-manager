@@ -80,7 +80,8 @@ test("merge numbering: the current schema is 90 with both branches' tables", asy
   // v132: BL-287 draft_channels (ADR 0079; the number may need renumbering at the merge if a parallel branch also took 132).
   // v133: BL-287 stage 3 users.open_draft_id + channel_editorial_profiles rebuilt without its FK (ADR 0079 §4–§5).
   // v134: BL-287 review fix 4 creative_assets rebuilt without its FK to channels (ADR 0079 §5).
-  assert.equal(SCHEMA_CURRENT_VERSION, 134);
+  // v135: BL-293 clip_review_drafts (CLIP_REVIEWS_PLAN.md item 23; the number may need renumbering at the merge if a parallel branch also took 135).
+  assert.equal(SCHEMA_CURRENT_VERSION, 135);
   await withDb(async (client) => {
     await initializeDatabaseSchema(client);
     const t = await tables(client);

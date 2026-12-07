@@ -532,8 +532,9 @@ flags the error as not sent; the mark keeps the retry count, so a failing insert
   (`src/components/package-review-alerts.ts`, the storyboard-alerts pattern). The `required` switch has one
   surface, the review screen (BL-286, owner TG 5359: BL-283's Settings list «Проверка видео до публикации», its `GET/PUT
   /api/package-review-switches` route and the owner surface's `switchState`/`setSwitch` were removed).
-- **Timed comments (owner TG 4817, PACKAGE_REVIEW_PLAN.md AC-TC-01..09):** `package-reviews/timed-comments.ts` (pure, import-free: limits,
-  `m:ss` spelling, well-formed reading) is the one rule for server and screen. A decision (approved / returned only) may carry
+- **Timed comments (owner TG 4817, PACKAGE_REVIEW_PLAN.md AC-TC-01..09):** `package-reviews/timed-comments.ts` (pure: limits,
+  `m:ss` spelling, well-formed reading; since BL-293 these rules live in the shared `src/lib/timed-comments/` and are re-exported here, the
+  issue rules stay here; the comment box is the shared `timed-comments-box.tsx`) is the one rule for server and screen. A decision (approved / returned only) may carry
   `timedComments [{ atSeconds, text }]` in the synced document; `wellFormedDecision` keeps the well-formed ones and never drops the decision
   for them; a return without a general comment stores them as `m:ss text` lines in `comment` (an older build drops a return without one).
   The unsent draft is device-local: table `package_review_drafts` (schema 126, not in snapshots), port `drafts` of the service,

@@ -212,3 +212,48 @@ test("AC-DC-07 (real wiring): the Producer's channel list appends only active dr
   const overview = (await deps.portfolioOverview({ startDate: "2026-11-01", endDate: "2026-11-30" })) as { channels: Array<{ channelId: string }> };
   assert.equal(overview.channels.some((channel) => channel.channelId.startsWith("ytmdraft-")), false, "the portfolio walks connected channels only");
 });
+
+// BL-292 (COMPETITOR_THUMBNAILS_PLAN.md AC-CT-05/12, real wiring on this process's isolated database): the session's thumbnail export runs in
+// the channel's agent scope, so only the watchlist channel assigned to it is exported; the image comes through the injected fetch (never the
+// network); the file lands in the channel's From YTM and its ledger row is in workspace_export_files with a 30-day expiry.
+test("BL-292 (real wiring): competitor thumbnails of the channel's own watchlist assignment only, recorded in the ledger", async () => {
+  const { mkdtemp, readdir, realpath } = await import("node:fs/promises");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { addChannelRecordAssignment, insertMarketVideoSnapshot, insertResearchChannel, listExpiredWorkspaceExportFiles } = await import("@/lib/db");
+  const { createChannelWorkspacesCore } = await import("@/lib/channel-workspaces");
+  const user = "user-ct";
+  const channelId = "UC_CT_OURS";
+  await upsertUserOAuthOnSignIn({ userId: user, name: "Owner", email: "ct@example.com", image: null, accessToken: null, refreshToken: null, tokenExpiry: null, scope: null });
+  await upsertChannel({ channelId, title: "Ours", thumbnailUrl: null, uploadsPlaylistId: `UU${channelId}`, connectedUserId: user });
+  const workspace = await realpath(await mkdtemp(path.join(os.tmpdir(), "ytm-ct-ws-")));
+  const set = await createChannelWorkspacesCore().setWorkspace({ channelId, path: workspace });
+  assert.equal(set.configured, true);
+  const published = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000);
+  for (const [research, videoId] of [
+    ["UCctAssigned00000000000", "assignedVid"],
+    ["UCctForeign000000000000", "foreignVid1"],
+  ] as const) {
+    await insertResearchChannel({ id: research, handleOrUrl: null, reason: "test", createdVia: "test" });
+    await insertMarketVideoSnapshot({ id: `snap-${videoId}`, researchChannelId: research, videoId, viewCount: 10, publishedAt: published, title: videoId, durationSeconds: 60, source: "youtube.videos.list", createdVia: "test" });
+  }
+  await addChannelRecordAssignment(channelId, "research_channel", "UCctAssigned00000000000");
+  await addChannelRecordAssignment("UC_CT_OTHER", "research_channel", "UCctForeign000000000000");
+  const fetched: string[] = [];
+  const fakeFetch = (async (url: string | URL | Request) => {
+    fetched.push(String(url));
+    return new Response(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1]), { status: 200 });
+  }) as typeof fetch;
+  const deps = createProducerSessionDeps({ tokenId: "producer-token", reverify: async () => {}, noteRecorded: () => {} }, { competitorThumbnailsFetch: fakeFetch });
+  const result = (await deps.competitorThumbnails!.export({ channelId }, { userId: user })) as { items: Array<{ videoId: string; status: string }>; exportsDir: string };
+  assert.deepEqual(result.items.map((i) => [i.videoId, i.status]), [["assignedVid", "written"]]);
+  assert.deepEqual(fetched, ["https://i.ytimg.com/vi/assignedVid/maxresdefault.jpg"]);
+  assert.equal(result.exportsDir, path.join(workspace, "99 Data Exchange", "From YTM"));
+  const files = (await readdir(result.exportsDir)).sort();
+  assert.equal(files.length, 2);
+  assert.match(files[0], /^competitor-thumbnails-\d{8}T\d{6}Z-[0-9a-f]{4}-001-assignedVid\.jpg$/);
+  assert.match(files[1], /-index\.csv$/);
+  const ledger = (await listExpiredWorkspaceExportFiles(new Date(Date.now() + 31 * 24 * 60 * 60 * 1000))).filter((r) => r.channelId === channelId);
+  assert.deepEqual(ledger.map((r) => r.dataset).sort(), ["competitor_thumbnail_image", "competitor_thumbnail_index"]);
+  assert.deepEqual(await listExpiredWorkspaceExportFiles(new Date(Date.now() + 29 * 24 * 60 * 60 * 1000)).then((rows) => rows.filter((r) => r.channelId === channelId)), []);
+});

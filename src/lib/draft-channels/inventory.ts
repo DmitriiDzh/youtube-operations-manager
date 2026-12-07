@@ -122,6 +122,7 @@ export const DRAFT_TABLE_CLASSES: Readonly<Record<string, DraftTableEntry>> = Ob
   media_sessions: { class: "draft" },
   media_workflow_templates: { class: "not_channel_scoped" },
   package_review_drafts: { class: "draft" },
+  clip_review_drafts: { class: "draft" },
   producer_agent_tokens: { class: "not_channel_scoped" },
   producer_call_log: { class: "draft", note: "history: kept under the old id, read through the tombstone" },
   publishing_uploads: { class: "youtube_only" },

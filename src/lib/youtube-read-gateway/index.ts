@@ -29,6 +29,8 @@ export * from "./data-api";
 export * from "./analytics-api";
 export * from "./reporting-api";
 export * from "./feed";
+// BL-292: a video's public thumbnail image from YouTube's image host (behind the Data API reads toggle).
+export * from "./thumbnail-images";
 // BL-171: what a failed background read means for its run (stop / defer / attempt), shared by the analytics steps and the comments.
 export * from "./read-failure";
 // BL-182: the quota ledger record for a call made without a wrapped client (the write gateway's resumable upload).

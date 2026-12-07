@@ -69,3 +69,21 @@ It is recorded here rather than carried silently (`AGENTS.md` §F).
 - Any read-time re-validation. It would be meaningless, because nothing here ever opens the path.
 - Cleanup of a row when its channel is disconnected. The row stays, is hidden from the Settings
   list, and reappears if the channel is reconnected.
+
+## BL-292 — competitor thumbnail export (ADR 0019 amendment BL-292), branch `feature/bl-292-competitor-thumbnails`
+
+- **Placement (AGENTS.md §D, §M).** `src/lib/research-export/thumbnails.ts` lives in the module that already owns writing into
+  `99 Data Exchange/From YTM/`, its ledger and its sweep, so there is one folder resolution (`resolveResearchExportsDir`, extracted from the
+  research export services), one ledger and one sweep. `createCompetitorThumbnailsCore()` reuses the research export's production deps
+  (workspace, market-intelligence context, market-assignment confinement, own videos, ledger) and adds the image read, the reads-toggle
+  check and a binary exclusive-create writer (`adapters/fs.ts`).
+- **Read gateway (ADR 0007).** The image read is a new child `src/lib/youtube-read-gateway/thumbnail-images.ts`, re-exported by the barrel;
+  it builds the only URLs (`i.ytimg.com/vi/<11-char id>/maxresdefault.jpg`, then `hqdefault.jpg`), refuses redirects, enforces a timeout and
+  a byte cap while streaming, checks the JPEG/WEBP signature and never throws for one image. It shares the Data API reads toggle with
+  BL-255's `downloadVideoThumbnailImage` (a separate category toggle is an open question).
+- **Producer wiring.** `producer_competitor_thumbnails_export` (producer-only) checks the channel is connected (`resolveChannelUser`), then
+  `session-deps.ts` passes the device mutation gate and runs the export under `runInAgentSession` for that channel, so
+  `filterForAgent` / `assertAvailableToAgent` narrow the watchlist exactly as for the channel's own agent. The module is imported lazily.
+- **Order of effects.** Validation and the competitor-ratio refusal, the reads toggle, the folder, every read; then per image (4 at a
+  time): fetch, ledger row, temp write, rename; then the index ledger rows and files. A failed index write removes every file of the call
+  and closes its ledger rows; a failed image is only that item.

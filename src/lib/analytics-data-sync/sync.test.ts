@@ -33,6 +33,10 @@ async function computer(root: string, name: string) {
 
 /** Each device's persisted "already imported" memory (survives a new sync instance, as it survives a restart). */
 const seenStore = new Map<string, Record<string, string>>();
+// Each test is its own pair of computers, so their memory starts empty. Shared across tests, B's memory of an earlier test's
+// "dev-a/2026-10-07.json" matched this test's new file: the fingerprint is "size:mtime", the files are byte-identical in size
+// and the test temp folder is on HFS+ (the T9 disk, 1 s mtimes), so two files written in the same second looked "already imported".
+test.beforeEach(() => seenStore.clear());
 
 function syncFor(database: AppDb, deviceId: string, folder: string | null, now = NOW) {
   return createAnalyticsDataSync({

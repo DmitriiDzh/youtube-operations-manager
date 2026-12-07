@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { createChannelConnectionsCore } from "@/lib/channel-connections";
 import { createChannelWorkspacesCore } from "@/lib/channel-workspaces";
-import { insertVideoEditAuditEvent, rawSqlClient } from "@/lib/db";
+import { deleteClipReviewDraft, getClipReviewDraft, insertVideoEditAuditEvent, pruneClipReviewDrafts, rawSqlClient, setClipReviewDraft } from "@/lib/db";
 import { assertDeviceAvailableForMutation } from "@/lib/device-mutation-gate";
 import { getProductionAppPaths } from "@/lib/platform-paths/runtime";
 import { nudgeReviewNotify } from "@/lib/review-notify";
@@ -61,6 +61,13 @@ function service(): ClipReviewsService {
     // BL-272 (ADR 0076): a clip's approved source image, read from the image reviews' synced document with the shared image status
     // rule (`review-items`) -- never through the image-reviews feature module (AGENTS.md §M).
     imageOf: (channelId, imageId) => createClipSourceImageLookup(createImageReviewsCoreForProduction())(channelId, imageId),
+    // BL-293 (CLIP_REVIEWS_PLAN.md item 23): the owner's drafts of comments at moments, in this computer's database (schema 135).
+    drafts: {
+      get: (channelId, clipId) => getClipReviewDraft(channelId, clipId),
+      set: (channelId, clipId, commentsJson, updatedAt) => setClipReviewDraft(channelId, clipId, commentsJson, updatedAt),
+      remove: (channelId, clipId) => deleteClipReviewDraft(channelId, clipId),
+      prune: (channelId, keepClipIds, untouchedSince) => pruneClipReviewDrafts(channelId, keepClipIds, untouchedSince),
+    },
   });
 }
 
