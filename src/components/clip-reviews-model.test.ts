@@ -153,3 +153,37 @@ test("BL-272 (review): the source still is highlighted unless approved or approv
   assert.deepEqual(sourceImageStateOf("archived"), { status: "unknown", highlight: true });
   assert.deepEqual(sourceImageStateOf(""), { status: "unknown", highlight: true });
 });
+
+// BL-293 (CLIP_REVIEWS_PLAN.md items 24-26, AC-LC-04): the screen's rules for comments at moments -- written by hand from the plan.
+test("BL-293 AC-LC-04: a return is ready with a comment or with comments at moments; never with neither or over 2000 characters", async () => {
+  const { returnReady } = await import("./clip-reviews-model");
+  assert.equal(returnReady("", 0), false);
+  assert.equal(returnReady("   ", 0), false);
+  assert.equal(returnReady("", 1), true);
+  assert.equal(returnReady("too dark", 0), true);
+  assert.equal(returnReady("x".repeat(2001), 3), false);
+});
+
+test("BL-293: the decision body sends the draft's comments without the screen's ids and names the draft it was made from", async () => {
+  const { clipDecisionBody } = await import("./clip-reviews-model");
+  assert.deepEqual(clipDecisionBody("return", "  ", [], [{ id: "c1", atSeconds: 57, text: "SC-06" }], "2026-12-07T10:00:00.000Z"), {
+    action: "return",
+    comment: null,
+    timedComments: [{ atSeconds: 57, text: "SC-06" }],
+    draftUpdatedAt: "2026-12-07T10:00:00.000Z",
+  });
+  assert.deepEqual(clipDecisionBody("approve", " ok ", ["a".repeat(32)], [], null), { action: "approve", comment: "ok", attachments: ["a".repeat(32)], draftUpdatedAt: null });
+});
+
+test("BL-293: sent comments read as a list with stable ids; a clip without the field reads none; a long clip's length is a clock", async () => {
+  const { sentCommentsOf, lengthLabelOf } = await import("./clip-reviews-model");
+  assert.deepEqual(sentCommentsOf({ timedComments: [{ atSeconds: 57, time: "0:57", text: "SC-06" }, { atSeconds: 1294, time: "21:34", text: "end" }] }), [
+    { id: "sent.1", atSeconds: 57, text: "SC-06" },
+    { id: "sent.2", atSeconds: 1294, text: "end" },
+  ]);
+  assert.deepEqual(sentCommentsOf({}), []);
+  assert.deepEqual(lengthLabelOf(29.97), { kind: "seconds", value: 30 });
+  assert.deepEqual(lengthLabelOf(1294.7), { kind: "clock", value: "21:34" });
+  assert.deepEqual(lengthLabelOf(2700), { kind: "clock", value: "45:00" });
+  assert.deepEqual(lengthLabelOf(3725), { kind: "clock", value: "1:02:05" });
+});

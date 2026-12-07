@@ -82,7 +82,8 @@ function setup(options: { files?: Record<string, FakeFile>; store?: ClipReviewsP
     attachmentFiles: { write: unused, remove: unused, resolve: unused },
     ...(drafts ? { drafts } : {}),
   };
-  return { service: createClipReviewsService(ports), store, clock, drafts };
+  // `snapshot` exists on the memory store only (the tests that read it use that one).
+  return { service: createClipReviewsService(ports), store: store as ReturnType<typeof memoryStore>, clock, drafts: drafts as ReturnType<typeof memoryDrafts> | undefined };
 }
 
 const producer = { tokenId: "tok-respawn" };
