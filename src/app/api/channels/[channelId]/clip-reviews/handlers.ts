@@ -111,6 +111,19 @@ export function createClipReviewRouteHandlers(deps: ClipReviewRouteDeps = defaul
         return streamLocalFile(file, file.type, request);
       }),
 
+    // ---- BL-293 (CLIP_REVIEWS_PLAN.md item 23): the owner's draft of comments at moments, on this computer ----
+
+    /** GET the draft of one clip -> `{ clipId, comments, updatedAt }` (`updatedAt` null: none). */
+    draft: (_request: Request, context: Params<Base & { clipId: string }>) =>
+      guarded(context, async ({ channelId, clipId }) => NextResponse.json(await deps.service().draft(channelId, clipId))),
+
+    /** PUT `{ comments, baseUpdatedAt? }`: replaces the draft whole (`comments: []` removes it); a stale base is 409 `clip_review_draft_changed`. */
+    saveDraft: (request: Request, context: Params<Base & { clipId: string }>) =>
+      guarded(context, async ({ channelId, clipId }) => {
+        const input = await request.json().catch(() => null);
+        return NextResponse.json(await deps.service().saveDraft(channelId, clipId, input));
+      }),
+
     // ---- BL-246 (ADR 0065, CLIP_REVIEWS_PLAN.md items 13 and 16): the owner's comment attachments ----
 
     /** POST `{ name, type, size, sha256 }`: stage one file for the next decision on this clip -> `{ uploadId, name, mime }`. */

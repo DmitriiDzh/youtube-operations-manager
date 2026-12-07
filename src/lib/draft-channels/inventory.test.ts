@@ -53,12 +53,13 @@ test("AC-DC-40: a table with a channel_id column is draft or youtube_only; a not
 // Stage 3b moved `video_edit_audit_events` from youtube_only to draft (history): the owner's package and image review decisions -- which
 // a draft has since 3b -- are audited there under the channel id (DRAFT_CHANNEL_PLAN.md §7.4 correction). Before: 16 draft, 51 youtube_only.
 // Review fix 4 (schema 134) moved `creative_assets` to draft: a draft's generated files are registered there (18 draft, 49 youtube_only).
-test("the measured inventory (review fixes): 148 tables (146 in db.ts migrations + draft_channels + schema_meta), 67 with channel_id (18 draft, 49 youtube_only)", async () => {
+// BL-293 (schema 135) added `clip_review_drafts`, a draft table (the owner's drafts on a draft channel's clips): 149 tables, 19 draft.
+test("the measured inventory (review fixes): 149 tables (147 in db.ts migrations + draft_channels + schema_meta), 68 with channel_id (19 draft, 49 youtube_only)", async () => {
   const schema = await realSchema();
   const withChannelId = [...schema].filter(([, columns]) => columns.includes("channel_id")).map(([t]) => t);
-  assert.equal(schema.size, 148);
-  assert.equal(withChannelId.length, 67);
-  assert.equal(withChannelId.filter((t) => DRAFT_TABLE_CLASSES[t].class === "draft").length, 18);
+  assert.equal(schema.size, 149);
+  assert.equal(withChannelId.length, 68);
+  assert.equal(withChannelId.filter((t) => DRAFT_TABLE_CLASSES[t].class === "draft").length, 19);
   assert.equal(withChannelId.filter((t) => DRAFT_TABLE_CLASSES[t].class === "youtube_only").length, 49);
 });
 

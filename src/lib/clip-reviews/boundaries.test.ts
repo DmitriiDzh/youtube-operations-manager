@@ -70,3 +70,17 @@ test("AC-CR-14: the clip review tools are the Producer's only -- no channel work
   assert.deepEqual(FACTORY_TOOL_NAMES.filter((name) => name.includes("clip")), []);
   assert.deepEqual(Object.keys(WORKER_FACTORY_TOOLS).filter((name) => name.includes("clip")), []);
 });
+
+// BL-293 (CLIP_REVIEWS_PLAN.md item 27, AC-LC-09): a clip -- now up to a whole episode -- is never a release package. Package review
+// stays the release/upload gate: no file of the package gate, the upload pipeline or the publishing plan reads clip reviews, so an
+// approved clip can unlock nothing for an upload.
+test("AC-LC-09: the package gate, the uploads and the publishing plan never import clip reviews", async () => {
+  const roots = ["lib/package-reviews", "lib/publishing", "lib/publishing-plans", "lib/publishing-plan-progress", "lib/publishing-coverage", "lib/upload-bandwidth", "lib/sync-gateway/package-reviews", "lib/sync-gateway/package-reviews-sync", "lib/sync-gateway/publishing-plans", "lib/sync-gateway/publishing-plans-sync", "lib/sync-gateway/publishing-uploads", "lib/sync-gateway/publishing-uploads-sync"];
+  const offenders: string[] = [];
+  for (const root of roots) {
+    for (const file of await files(path.join(SRC, root))) {
+      if (/from\s+["']@\/lib\/clip-reviews(\/|["'])|sync-gateway\/clip-reviews|createClipReviewsCore/.test(await readFile(file, "utf8"))) offenders.push(path.relative(SRC, file));
+    }
+  }
+  assert.deepEqual(offenders, []);
+});

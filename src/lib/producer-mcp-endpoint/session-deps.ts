@@ -111,6 +111,8 @@ export function createProducerSessionDeps(
      * folder (`createAgentTokenFilesCore`), a test a temporary one. Absent: the two draft channel tools answer target_unavailable.
      */
     draftChannelTokenFiles?: () => AgentTokenFiles;
+    /** BL-292: the image fetch the competitor thumbnail export uses (a test passes a fake; production: the real fetch). */
+    competitorThumbnailsFetch?: typeof fetch;
   } = {}
 ): ProducerSession {
   const portfolio = createPortfolioOverviewServices({
@@ -346,6 +348,19 @@ export function createProducerSessionDeps(
       tools: async () => ({ ...(await (await vidiqCore()).listTools()) }),
       call: async (input) => ({ ...(await (await vidiqCore()).producerCall(input)) }),
       balance: async (input) => ({ ...(await (await vidiqCore()).producerBalance(input)) }),
+    },
+    // BL-292 (COMPETITOR_THUMBNAILS_PLAN.md, ADR 0019 amendment BL-292): competitor thumbnails into the channel's From YTM folder. The
+    // device mutation gate first (it writes files), then the export inside the channel's agent scope, so the watchlist is narrowed to
+    // that channel's assignments exactly as the channel's own market reads are. Loaded when called (AGENTS.md §M).
+    competitorThumbnails: {
+      export: async (input, scope) => {
+        await mutationGate();
+        const { createCompetitorThumbnailsCore } = await import("@/lib/research-export");
+        const core = createCompetitorThumbnailsCore(options.competitorThumbnailsFetch ? { fetchImpl: options.competitorThumbnailsFetch } : {});
+        return {
+          ...(await runInAgentSession({ tokenId: session.tokenId, channelId: input.channelId, userId: scope.userId }, () => core.exportCompetitorThumbnails(input))),
+        };
+      },
     },
     // BL-290 (PRODUCER_DRAFT_CREATE_PLAN.md §4, D10): create a draft channel for a folder and write its key file; rotate a draft's key --
     // the only wiring of `draft-channel-provisioning` to any surface (no CLI command, no Web route).

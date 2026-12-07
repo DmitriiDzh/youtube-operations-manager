@@ -73,18 +73,28 @@ const PRODUCER_THUMBNAIL_TOOL_SET = new Set<string>(PRODUCER_THUMBNAIL_TOOLS);
  * uploads a video; the move re-dates a video already dated (never a first date), on the Producer's endpoint only.
  */
 const PLAN_TEMPLATE_TOOLS = new Set<string>(["agent_publishing_template_get", "producer_publishing_plan_get", "producer_publishing_plan_list", "producer_publishing_plan_move_slot"]);
+/**
+ * BL-292 (owner TG 5433/5435, ADR 0019 amendment BL-292 -- a new requirement, not a relaxation of these guards): the Producer exports
+ * competitors' public thumbnails into the channel's From YTM folder for analysis. It READS images and writes local files only; it never
+ * uploads, schedules, publishes or sets a thumbnail on YouTube. Listed by name, so any other thumbnail-like tool still fails.
+ */
+const THUMBNAIL_READ_EXPORTS = new Set<string>(["producer_competitor_thumbnails_export"]);
 
 test("AC-UP-14: no MCP tool name uploads, schedules or publishes a video; the matching names are known reads, plan drafts or the Producer's queue", () => {
   const publishingTools = Object.keys(MCP_TOOL_CLASSIFICATION).filter((name) => /upload|schedul|publish|insert_video|thumbnail/i.test(name));
-  assert.deepEqual(publishingTools.filter((name) => !KNOWN_READS.has(name) && !KNOWN_PLAN_DRAFTS.has(name) && !PRODUCER_QUEUE_TOOLS.has(name) && !PRODUCER_THUMBNAIL_TOOL_SET.has(name) && !PLAN_TEMPLATE_TOOLS.has(name)), []);
+  assert.deepEqual(publishingTools.filter((name) => !KNOWN_READS.has(name) && !KNOWN_PLAN_DRAFTS.has(name) && !PRODUCER_QUEUE_TOOLS.has(name) && !PRODUCER_THUMBNAIL_TOOL_SET.has(name) && !PLAN_TEMPLATE_TOOLS.has(name) && !THUMBNAIL_READ_EXPORTS.has(name)), []);
 });
 
-// BL-255 AC-TH-12: exactly one thumbnail tool, producer-only; the factory and the channel workers have none.
-test("BL-255 AC-TH-12: the Producer's thumbnail tool is exactly one, producer-only; the factory and workers have no thumbnail tool", () => {
+// BL-255 AC-TH-12: exactly one thumbnail WRITE tool, producer-only; the factory and the channel workers have none. Restated for BL-292
+// (owner TG 5435): the requirement is about tools that write a thumbnail on YouTube; the competitor thumbnail export is a read/export
+// (THUMBNAIL_READ_EXPORTS), pinned by name and producer-only, and is not a thumbnail writer.
+test("BL-255 AC-TH-12: the Producer's thumbnail write tool is exactly one, producer-only; the only other thumbnail-named tool is the BL-292 read/export; the factory and workers have none", () => {
   assert.deepEqual([...PRODUCER_THUMBNAIL_TOOL_SET], ["producer_video_thumbnail_replace"]);
   assert.equal(MCP_TOOL_CLASSIFICATION.producer_video_thumbnail_replace, "producer-only");
   const thumbnailLike = (name: string) => /thumbnail/i.test(name);
-  assert.deepEqual(Object.keys(MCP_TOOL_CLASSIFICATION).filter(thumbnailLike), ["producer_video_thumbnail_replace"]);
+  assert.deepEqual(Object.keys(MCP_TOOL_CLASSIFICATION).filter((name) => thumbnailLike(name) && !THUMBNAIL_READ_EXPORTS.has(name)), ["producer_video_thumbnail_replace"]);
+  assert.deepEqual(Object.keys(MCP_TOOL_CLASSIFICATION).filter((name) => THUMBNAIL_READ_EXPORTS.has(name)), ["producer_competitor_thumbnails_export"]);
+  assert.equal(MCP_TOOL_CLASSIFICATION.producer_competitor_thumbnails_export, "producer-only");
   assert.deepEqual((FACTORY_TOOL_NAMES as readonly string[]).filter(thumbnailLike), []);
   assert.deepEqual(Object.keys(WORKER_FACTORY_TOOLS).filter(thumbnailLike), []);
 });

@@ -1,11 +1,31 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { DraftTimedComment } from "@/lib/timed-comments";
 import type { UiTextKey } from "@/lib/ui-text";
 import { ActionButton, SkeletonLines } from "./busy-feedback";
 import { AttachmentDropZone, DecisionAttachments, useAttachmentComposer } from "./clip-attachments";
-import { answeredGroupsOf, canApprove, openGroupsFrom, rangeOf, returnCommentReady, scenesOf, sourceImageStateOf, videoSrcOf, type ClipDto, type ClipScene, type ClipStatus, type SourceImageStatus } from "./clip-reviews-model";
-import { frameOf } from "./media-frame";
+import { ClipReviewWorkspace } from "./clip-review-workspace";
+import {
+  answeredGroupsOf,
+  canApprove,
+  clipDecisionBody,
+  lengthLabelOf,
+  openGroupsFrom,
+  ownCommentOf,
+  rangeOf,
+  returnReady,
+  scenesOf,
+  sentCommentsOf,
+  sourceImageStateOf,
+  videoSrcOf,
+  type ClipDto,
+  type ClipReviewDraftDto,
+  type ClipScene,
+  type ClipStatus,
+  type SourceImageStatus,
+} from "./clip-reviews-model";
+import type { DraftSaveState } from "./timed-comments-model";
 import { useT, useUiText } from "./ui-text-provider";
 import { useUserTimezone } from "./use-user-timezone";
 
@@ -44,6 +64,8 @@ const ERROR_KEYS: Record<string, UiTextKey> = {
   clip_attachment_too_many: "clipReviews.error.attachment_too_many",
   clip_attachment_type_mismatch: "clipReviews.error.attachment_gone",
   clip_attachment_upload_corrupt: "clipReviews.error.attachment_gone",
+  // BL-293: the owner's comments at moments changed meanwhile (another tab, the phone).
+  clip_review_draft_changed: "clipReviews.error.draft_changed",
 };
 
 const GROUP_KEYS: Record<Exclude<ClipStatus, "pending">, UiTextKey> = {
@@ -94,6 +116,75 @@ export function ClipReviewsPanel({ channelId, visible }: { channelId: string | n
   // BL-246: the files on the answer being written (one answer at a time: the row's confirmation).
   const composer = useAttachmentComposer(base, confirm?.clipId ?? null);
 
+  // BL-293 (CLIP_REVIEWS_PLAN.md items 23-24, as the package review's drafts): each waiting clip's draft of comments at moments -- the
+  // server's (this computer), loaded when its row opens and saved whole on every change, one save at a time per clip (the last one
+  // wins). Nothing is written before it has loaded; every save names the stored draft it replaces and the answer names the draft it
+  // was made from, so a draft saved meanwhile elsewhere is never overwritten or lost -- the server refuses and the screen reloads it.
+  type DraftEntry = { comments: DraftTimedComment[]; state: DraftSaveState; loaded: boolean; changed: boolean };
+  const [drafts, setDrafts] = useState<Record<string, DraftEntry>>({});
+  const requested = useRef<Set<string>>(new Set());
+  const stamps = useRef<Map<string, string | null>>(new Map());
+  const saveChains = useRef<Map<string, Promise<unknown>>>(new Map());
+  const saveSeq = useRef<Map<string, number>>(new Map());
+  useEffect(() => {
+    requested.current = new Set();
+    stamps.current = new Map();
+    setDrafts({});
+  }, [base]);
+  const loadDraft = useCallback(
+    async (clipId: string, force = false) => {
+      if (!base || (requested.current.has(clipId) && !force)) return;
+      requested.current.add(clipId);
+      saveSeq.current.set(clipId, (saveSeq.current.get(clipId) ?? 0) + 1);
+      setDrafts((d) => ({ ...d, [clipId]: { comments: d[clipId]?.comments ?? [], state: "loading", loaded: false, changed: force } }));
+      try {
+        const res = await fetch(`${base}/${encodeURIComponent(clipId)}/draft`);
+        if (!res.ok) throw new Error(String(res.status));
+        const body = (await res.json()) as ClipReviewDraftDto;
+        stamps.current.set(clipId, body.updatedAt);
+        setDrafts((d) => ({ ...d, [clipId]: { comments: body.comments, state: "saved", loaded: true, changed: d[clipId]?.changed ?? false } }));
+      } catch {
+        requested.current.delete(clipId);
+        setDrafts((d) => ({ ...d, [clipId]: { comments: d[clipId]?.comments ?? [], state: "error", loaded: false, changed: false } }));
+      }
+    },
+    [base]
+  );
+  const saveDraft = useCallback(
+    (clipId: string, comments: DraftTimedComment[]) => {
+      if (!base) return;
+      const seq = (saveSeq.current.get(clipId) ?? 0) + 1;
+      saveSeq.current.set(clipId, seq);
+      setDrafts((d) => ({ ...d, [clipId]: { comments, state: "saving", loaded: true, changed: false } }));
+      const run = async () => {
+        // The base is read when the save runs: the answer of the save before it in the chain.
+        const res = await fetch(`${base}/${encodeURIComponent(clipId)}/draft`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ baseUpdatedAt: stamps.current.get(clipId) ?? null, comments }),
+        });
+        const body = (await res.json().catch(() => ({}))) as Partial<ClipReviewDraftDto> & { error?: string };
+        if (!res.ok) throw new Error(body.error ?? String(res.status));
+        stamps.current.set(clipId, body.updatedAt ?? null);
+      };
+      const chain = (saveChains.current.get(clipId) ?? Promise.resolve()).then(run, run);
+      saveChains.current.set(clipId, chain.catch(() => undefined));
+      chain.then(
+        () => {
+          if (saveSeq.current.get(clipId) === seq) setDrafts((d) => ({ ...d, [clipId]: { ...d[clipId], comments: d[clipId]?.comments ?? comments, state: "saved", loaded: true, changed: false } }));
+        },
+        (error: unknown) => {
+          if (error instanceof Error && error.message === "clip_review_draft_changed") void loadDraft(clipId, true);
+          else if (saveSeq.current.get(clipId) === seq) setDrafts((d) => ({ ...d, [clipId]: { ...d[clipId], comments: d[clipId]?.comments ?? comments, state: "error", loaded: true, changed: false } }));
+        }
+      );
+    },
+    [base, loadDraft]
+  );
+  const draftOf = (clipId: string) => drafts[clipId]?.comments ?? [];
+  /** The answer buttons wait for the draft: loaded, and not failing or being saved. */
+  const draftReady = (clipId: string) => drafts[clipId]?.loaded === true && drafts[clipId]?.state === "saved";
+
   const load = useCallback(async () => {
     if (!base) return;
     try {
@@ -138,22 +229,31 @@ export function ClipReviewsPanel({ channelId, visible }: { channelId: string | n
     setBusy(clip.clipId);
     setActionError(null);
     try {
+      // A draft save still on its way would otherwise land after the answer and bring the draft back.
+      await saveChains.current.get(clip.clipId);
       const res = await fetch(`${base}/${encodeURIComponent(clip.clipId)}/decision`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action, comment: comment.trim() || null, ...(composer.uploadIds.length > 0 ? { attachments: composer.uploadIds } : {}) }),
+        // BL-293 (item 24): the draft's comments at moments go with the answer as one batch, naming the draft they come from.
+        body: JSON.stringify(clipDecisionBody(action, comment, composer.uploadIds, draftOf(clip.clipId), stamps.current.get(clip.clipId) ?? null)),
       });
       const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
       if (!res.ok) {
         const key = body.error ? ERROR_KEYS[body.error] : undefined;
         // The clip was answered meanwhile: the server dropped the staged files, so the chips go too.
         if (body.error === "clip_review_not_pending") composer.clear(false);
+        // BL-293: the draft changed elsewhere -- reload it; nothing was decided.
+        if (body.error === "clip_review_draft_changed") void loadDraft(clip.clipId, true);
         setActionError({ clipId: clip.clipId, text: key ? t(key) : t("clipReviews.error.generic", { message: body.message ?? body.error ?? String(res.status) }) });
         await load();
         return;
       }
       // The server moved the staged files into the channel folder: nothing to drop.
       composer.clear(false);
+      // The server removed the draft with the answer; the sent comments come back with the clip.
+      saveSeq.current.set(clip.clipId, (saveSeq.current.get(clip.clipId) ?? 0) + 1);
+      stamps.current.set(clip.clipId, null);
+      setDrafts((d) => ({ ...d, [clip.clipId]: { comments: [], state: "saved", loaded: true, changed: false } }));
       setConfirm(null);
       setComment("");
       await load();
@@ -165,6 +265,18 @@ export function ClipReviewsPanel({ channelId, visible }: { channelId: string | n
   }
 
   const scenes = useMemo(() => scenesOf(clips ?? []), [clips]);
+
+  // BL-293: an open row of a waiting clip loads its draft once (a reload brings it back from the server). A scene's row shows its
+  // latest version; an earlier version's row (open by its clipId) only inside its open scene.
+  useEffect(() => {
+    for (const scene of scenes) {
+      if (!open.has(`scene:${scene.sceneId}`) && confirm?.clipId !== scene.latest.clip.clipId) continue;
+      for (const { clip } of [scene.latest, ...scene.earlier]) {
+        const shown = clip.clipId === scene.latest.clip.clipId || open.has(clip.clipId) || confirm?.clipId === clip.clipId;
+        if (shown && clip.status === "pending") void loadDraft(clip.clipId);
+      }
+    }
+  }, [scenes, open, confirm, loadDraft]);
 
   if (!channelId) return null;
 
@@ -226,7 +338,13 @@ export function ClipReviewsPanel({ channelId, visible }: { channelId: string | n
               {t(clip.file === "missing" ? "clipReviews.file.missing" : "clipReviews.file.changed")}
             </span>
           )}
-          <span className="shrink-0 text-xs tabular-nums text-zinc-500">{t("clipReviews.duration", { seconds: formatNumber(Math.round(clip.durationSeconds)) })}</span>
+          <span className="shrink-0 text-xs tabular-nums text-zinc-500">
+            {(() => {
+              // BL-293: a long clip's length reads as a clock (21:34), a short one in seconds.
+              const length = lengthLabelOf(clip.durationSeconds);
+              return length.kind === "clock" ? length.value : t("clipReviews.duration", { seconds: formatNumber(length.value) });
+            })()}
+          </span>
           <span className="hidden shrink-0 text-xs text-zinc-500 sm:inline">{at(clip.submittedAt)}</span>
           <span aria-hidden className="shrink-0 text-zinc-500">
             {expanded ? "▾" : "▸"}
@@ -242,7 +360,22 @@ export function ClipReviewsPanel({ channelId, visible }: { channelId: string | n
                 {clip.file === "missing" ? (
                   <p className="rounded-md border border-orange-900 bg-orange-950/40 px-3 py-2 text-sm text-orange-200">{t("clipReviews.file.missingHelp")}</p>
                 ) : (
-                  <ClipPlayer src={videoSrcOf(base!, clip)} startSec={clip.startSec} replayLabel={range ? t("clipReviews.replayRange") : null} />
+                  <ClipReviewWorkspace
+                    src={videoSrcOf(base!, clip)}
+                    startSec={clip.startSec}
+                    endSec={clip.endSec}
+                    replayLabel={range ? t("clipReviews.replayRange") : null}
+                    editable={clip.status === "pending"}
+                    comments={clip.status === "pending" ? draftOf(clip.clipId) : sentCommentsOf(clip)}
+                    saveState={drafts[clip.clipId]?.state ?? "loading"}
+                    ready={drafts[clip.clipId]?.loaded === true}
+                    changed={drafts[clip.clipId]?.changed === true}
+                    onDraft={(next) => saveDraft(clip.clipId, next)}
+                    onRetry={() => {
+                      if (drafts[clip.clipId]?.loaded) saveDraft(clip.clipId, draftOf(clip.clipId));
+                      else void loadDraft(clip.clipId, true);
+                    }}
+                  />
                 )}
                 {clip.file === "changed" && <p className="rounded-md border border-orange-900 bg-orange-950/40 px-3 py-2 text-sm text-orange-200">{t("clipReviews.file.changedHelp")}</p>}
               </div>
@@ -263,10 +396,11 @@ export function ClipReviewsPanel({ channelId, visible }: { channelId: string | n
                       {t(DECIDED_KEYS[clip.status], { when: at(clip.decidedAt) })}
                       {clip.decidedOn ? ` ${t("clipReviews.decidedOn", { device: clip.decidedOn })}` : ""}
                     </p>
-                    {clip.comment && (
+                    {/* BL-293 review fix 2: a comment that is only the timed comments written out is not shown twice. */}
+                    {ownCommentOf(clip) && (
                       <p className="mt-1 whitespace-pre-wrap text-zinc-400">
                         <span className="text-zinc-500">{t("clipReviews.yourComment")}: </span>
-                        {clip.comment}
+                        {ownCommentOf(clip)}
                       </p>
                     )}
                     {clip.decisionId && clip.attachments.length > 0 && <DecisionAttachments base={base!} clipId={clip.clipId} decisionId={clip.decisionId} attachments={clip.attachments} />}
@@ -306,11 +440,18 @@ export function ClipReviewsPanel({ channelId, visible }: { channelId: string | n
                         />
                       )}
                     </AttachmentDropZone>
+                    {/* BL-293: what goes with the answer besides the comment -- the draft's comments at moments, in one batch. */}
+                    {draftOf(clip.clipId).length > 0 && (
+                      <p className="text-xs text-zinc-300">
+                        {t("clipReviews.timed.willSend", { count: draftOf(clip.clipId).length })}
+                        {confirming === "return" ? ` ${t("clipReviews.timed.returnOptional")}` : ""}
+                      </p>
+                    )}
                     <div className="flex items-center gap-2">
                       <ActionButton
                         busy={rowBusy}
                         busyLabel={t("clipReviews.action.saving")}
-                        disabled={busy !== null || !composer.ready || (confirming === "return" && !returnCommentReady(comment))}
+                        disabled={busy !== null || !composer.ready || (clip.file !== "missing" && !draftReady(clip.clipId)) || (confirming === "return" && !returnReady(comment, draftOf(clip.clipId).length))}
                         onClick={() => void decide(clip, confirming)}
                         className={`rounded-md px-3 py-1 text-sm font-semibold text-white disabled:opacity-40 ${confirming === "approve" ? "bg-violet-600 hover:bg-violet-500" : "bg-red-700 hover:bg-red-600"}`}
                       >
@@ -431,41 +572,6 @@ function ClipSourceImage({ channelId, clip }: { channelId: string; clip: ClipDto
         {state.highlight && <p className="text-amber-200">{t("clipReviews.sourceImage.notApproved")}</p>}
         <p className="break-all font-mono text-zinc-500">{image.imagePath}</p>
       </div>
-    </div>
-  );
-}
-
-/** The inline player: this computer's copy with HTTP Range; the fragment starts and stops it at the Producer's range. */
-function ClipPlayer({ src, startSec, replayLabel }: { src: string; startSec: number | null; replayLabel: string | null }) {
-  const ref = useRef<HTMLVideoElement>(null);
-  // Owner TG 4887: a vertical clip (Shorts, 9:16) gets a vertical frame of its own, known from the file's metadata.
-  const [vertical, setVertical] = useState(false);
-  const replay = () => {
-    const video = ref.current;
-    if (!video) return;
-    // Re-applying the same address with its fragment restarts the range (the end of a fragment pauses the browser there).
-    video.src = src;
-    video.currentTime = startSec ?? 0;
-    void video.play().catch(() => undefined);
-  };
-  return (
-    <div className="space-y-1.5">
-      {/* Owner TG 4887: as wide as the column, but never taller than 70% of the screen (the width follows from 16:9, so the
-          controls and the answer still fit); a vertical clip is capped by the same height in a 9:16 frame. */}
-      <video
-        ref={ref}
-        src={src}
-        controls
-        preload="metadata"
-        playsInline
-        onLoadedMetadata={(event) => setVertical(frameOf(event.currentTarget.videoWidth, event.currentTarget.videoHeight) === "vertical")}
-        className={`rounded-md bg-black object-contain ${vertical ? "aspect-[9/16] w-[min(100%,calc(70vh*9/16))]" : "aspect-video w-full max-w-[calc(70vh*16/9)]"}`}
-      />
-      {replayLabel && (
-        <button type="button" onClick={replay} className="text-xs text-sky-400 hover:text-sky-300">
-          {replayLabel}
-        </button>
-      )}
     </div>
   );
 }

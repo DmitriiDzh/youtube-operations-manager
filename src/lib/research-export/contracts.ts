@@ -136,13 +136,17 @@ export type ExportResearchDataResult = {
   retentionNote: string;
 };
 
+/** BL-292: the competitor thumbnail export's ledger datasets and file formats (same ledger, same sweep; `dataset`/`format` are free text). */
+export type ThumbnailExportDataset = "competitor_thumbnail_image" | "competitor_thumbnail_index";
+export type ThumbnailImageFormat = "jpg" | "webp";
+
 export type LedgerFileRecord = {
   id: string;
   channelId: string;
   exportsDir: string;
   fileName: string;
-  dataset: ExportDataset;
-  format: ExportFormat;
+  dataset: ExportDataset | ThumbnailExportDataset;
+  format: ExportFormat | ThumbnailImageFormat;
   rowCount: number;
   createdAt: Date;
   expiresAt: Date | null;

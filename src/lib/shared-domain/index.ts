@@ -415,11 +415,12 @@ export type DomainErrorCode =
   | "release_recode_rollback_failed"
   // BL-241 (CLIP_REVIEWS_PLAN.md, ADR 0061) -- clips for review. NOT_FOUND: no such clip in the channel; NOT_PENDING: the clip is
   // decided or withdrawn (details.status); WORKSPACE_UNAVAILABLE: no workspace folder here; FILE_UNAVAILABLE: the path is not a
-  // regular file strictly inside the workspace (details.reason); NOT_VIDEO: not .mp4/.webm; DURATION_OUT_OF_RANGE: not 5-300 s;
+  // regular file strictly inside the workspace (details.reason); NOT_VIDEO: not .mp4/.webm; DURATION_OUT_OF_RANGE: not 5-2700 s (BL-293; was 5-300 s);
   // PROBE_UNAVAILABLE: the duration cannot be measured here; TOO_MANY_PENDING / DUPLICATE: the queue's limits; FILE_MISSING /
   // FILE_CHANGED: an approval while this computer's copy is not the submitted file.
   | "clip_review_not_found"
   | "clip_review_not_pending"
+  | "clip_review_draft_changed"
   | "clip_review_workspace_unavailable"
   | "clip_review_file_unavailable"
   | "clip_review_not_video"
@@ -569,6 +570,9 @@ export type DomainErrorCode =
   | "RESEARCH_EXPORT_WORKSPACE_NOT_CONFIGURED"
   | "RESEARCH_EXPORT_WORKSPACE_UNAVAILABLE"
   | "RESEARCH_EXPORT_WRITE_FAILED"
+  // BL-292 (COMPETITOR_THUMBNAILS_PLAN.md D6/D8): the competitor ratio is not built; a stored id that is not a video id never reaches a URL.
+  | "competitor_ratio_not_available"
+  | "invalid_video_id"
   // Phase 12 (docs/roadmap/plans/PHASE_12_PLAN.md) -- channel-bound agent sessions.
   // INVALID: missing/unknown/revoked token (never distinguishes which). CHANNEL_NOT_CONNECTED: the
   // operator tried to issue a token for a channel that is not connected. IDENTITY_MISMATCH: the
