@@ -2562,6 +2562,10 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
   that computer (and a Producer reading there) names files it does not have yet; the row says «ещё не пришёл». A tool on the receiving
   side that empties `From YTM` makes the same row say so for good -- the app never re-sends a file. Staged uploads of an abandoned
   answer use disk (up to 10 × 50 MiB) until the 24 h sweep (when a new file is staged, and once at server start).
+- **Also (BL-293, ADR 0061 amendment 1):** the owner's draft of comments at moments is on the computer he watches on (as the package
+  review's drafts): a draft written on the Mac is not on Windows until he sends it with his answer. An answer made on the other computer
+  while a draft waits here makes that draft unusable (it is pruned when this computer next lists the clips). A computer with an older
+  build refuses a clip over 300 s at submit (only there); it reads the new decision fields as absent.
 - **Gate(s):** none (nothing reaches YouTube). **Re-evaluate:** if the owner reports a lost comment, or answers start driving uploads.
 
 ## RISK-165 — Two always-on computers can both collect a channel in one boundary period — OPEN, 2026-12-02

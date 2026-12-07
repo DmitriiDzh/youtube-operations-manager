@@ -100,6 +100,8 @@ test("AC-CR-01: a 30 s mp4 inside the workspace becomes a pending clip with its 
     attachments: [],
     // BL-280 (FO-REQ-0062 B -- new requirement: every read says which file the clip is): the path as given and the submit-time hash.
     source: { clipId: clip.clipId, file: "03 Images/Scenes/bar/preview_30s.mp4", sha256: SHA, submittedAt: "2026-11-03T10:00:00.000Z" },
+    // BL-293 (AC-LC-06 -- new requirement: the owner's comments at moments are read with the clip): a pending clip has none.
+    timedComments: [],
   };
   assert.deepEqual(clip, expected);
   assert.match(clip.clipId, /^clip_/);
@@ -114,10 +116,12 @@ test("AC-CR-04: a non-video extension is refused before the file is looked at; a
   assert.deepEqual((await store.read(CH)).clips, {});
 });
 
-test("AC-CR-05: 4 s and 301 s are refused, 4.6 s and 300.4 s accepted (range widened before merge: 15-20 s loop previews); no ffprobe is probe_unavailable; a bad range is validation_failed", async () => {
+// BL-293 (owner TG 5440-5442) changed the upper bound from 300 s to 2700 s: the 301 s refusal moved to AC-LC-01 (long-clips.test.ts) as
+// 2701 s; 300.4 s stays accepted.
+test("AC-CR-05: 4 s is refused, 4.6 s and 300.4 s accepted (range widened before merge: 15-20 s loop previews); no ffprobe is probe_unavailable; a bad range is validation_failed", async () => {
   const f = (duration: number | null): FakeFile => ({ bytes: 10, sha: SHA, duration });
-  const { service } = setup({ files: { "s4.mp4": f(4), "s301.mp4": f(301), "s4_6.mp4": f(4.6), "s300_4.webm": f(300.4), "none.mp4": f(null), "s60.mp4": f(60) } });
-  for (const clipPath of ["s4.mp4", "s301.mp4"]) await refused(service.submit(submitInput({ clipPath }), producer), "clip_review_duration_out_of_range");
+  const { service } = setup({ files: { "s4.mp4": f(4), "s4_6.mp4": f(4.6), "s300_4.webm": f(300.4), "none.mp4": f(null), "s60.mp4": f(60) } });
+  for (const clipPath of ["s4.mp4"]) await refused(service.submit(submitInput({ clipPath }), producer), "clip_review_duration_out_of_range");
   assert.equal((await service.submit(submitInput({ clipPath: "s4_6.mp4" }), producer)).clip.status, "pending");
   assert.equal((await service.submit(submitInput({ clipPath: "s300_4.webm" }), producer)).clip.durationSeconds, 300.4);
   await refused(service.submit(submitInput({ clipPath: "none.mp4" }), producer), "clip_review_probe_unavailable");

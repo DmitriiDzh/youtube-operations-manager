@@ -1707,7 +1707,11 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
 
 - **Transport:** as the factory endpoint, with `Authorization: Bearer ytom_pr_...` (the same checks and codes; a channel or factory token is
   401 `AGENT_TOKEN_INVALID` here, and a producer token on `/api/mcp` and `/api/mcp/factory`). Re-verified on every tool call.
-- **Producer API version:** `1.43.0` (BL-290, PRD-REQ-0220, ADR 0079 Amendment 1; additive: `producer_draft_channel_create` and
+- **Producer API version:** `1.45.0` (BL-293, owner TG 5440-5442, ADR 0061 amendment 1; additive: `producer_clip_review_submit` accepts
+  5-2700 s (was 5-300 s); every clip of the clip review tools gains `timedComments`, and the clip decision file in the Inbox lists them --
+  «Clip review tools» below; Factory and Agent API unchanged); `1.44.0` (BL-292, owner TG 5433/5435, ADR 0019 amendment BL-292; additive:
+  `producer_competitor_thumbnails_export`, the permission `RESEARCH_EXPORT` and `researchExportTools` -- «Competitor thumbnail export» below;
+  Factory and Agent API unchanged); `1.43.0` (BL-290, PRD-REQ-0220, ADR 0079 Amendment 1; additive: `producer_draft_channel_create` and
   `producer_draft_channel_rotate_key`, the permission `DRAFT_CHANNEL_CREATE` and `draftChannelTools`, `createdBy` / `language` on the draft
   entries of `producer_list_channels` -- «Producer-created draft channels» below; Factory and Agent API unchanged); `1.42.0` (BL-287 stage 2, ADR 0079 §9; additive: `producer_list_channels` gains `bound` and lists the active
   draft channels, `agent_get_channel_workspace` accepts an active draft id, every other tool answers `CHANNEL_NOT_BOUND` for a draft --
@@ -1766,7 +1770,8 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
   captionsTools, planTools, planMoveTools, playlistTools: ["playlist_list", "playlist_create", "playlist_update", "playlist_add_videos",
   "playlist_remove_videos"], playlistWriteTools: [the four writes] }` (the lists are `src/mcp/producer-tools.ts`, pinned by its test);
   since 1.37.0 `"VIDIQ_RESEARCH"` and `vidiqTools`, since 1.43.0 `"DRAFT_CHANNEL_CREATE"` (last) and `draftChannelTools:
-  ["producer_draft_channel_create", "producer_draft_channel_rotate_key"]` (neither is in `draftTools`: they act at once);
+  ["producer_draft_channel_create", "producer_draft_channel_rotate_key"]` (neither is in `draftTools`: they act at once); since 1.44.0
+  `"RESEARCH_EXPORT"` (last) and `researchExportTools: ["producer_competitor_thumbnails_export"]`;
   `producer_list_channels` `{}` → `{ channels: [{ channelId, title, workspace: string | null, bound }] }` (Settings → Channels on this device, this
   device's folder; since 1.42.0 `bound: true`, then the active draft channels with `bound: false`; since 1.43.0 a draft entry also has
   `createdBy: "owner" | "producer" | null` (null only when the draft registry could not be read) and `language: string | null`; a connected
@@ -1954,7 +1959,8 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
     channel) or `clip_review_image_not_approved` (409, `details.status`). The clip then carries `approvedImageId` (the key is absent on a
     clip submitted without one).
     `clipPath` relative to the channel workspace (`/` between folders, no `..`, not absolute; the real path inside the workspace, a regular
-    file), `.mp4` / `.webm`, 5-300 s by ffprobe (±0.5 s), any size; `0 <= startSec < endSec <= duration`. Errors:
+    file), `.mp4` / `.webm`, 5-2700 s by ffprobe (±0.5 s; 1.45.0, BL-293: up to 45 min -- e.g. a whole episode animatic -- was 300 s), any
+    size; `0 <= startSec < endSec <= duration`. Errors:
     `CHANNEL_NOT_ACTIVE`, `clip_review_workspace_unavailable`, `clip_review_not_video`, `clip_review_file_unavailable` (`details.reason`),
     `clip_review_probe_unavailable`, `clip_review_duration_out_of_range` (`details.durationSeconds`), `clip_review_duplicate`
     (`details.clipId`), `clip_review_too_many_pending` (50 per channel), `validation_failed`, `operation_lock_held` / `device_in_recovery_mode`.
@@ -1963,7 +1969,11 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
     (`clip_review_not_found`). `producer_clip_review_withdraw` `{ channelId, clipId }` → `{ clip, forChannelId }` (a pending clip only:
     `clip_review_not_pending`, `details.status`).
   - A clip: `{ clipId, channelId, sceneId, clipPath, note, startSec, endSec, durationSeconds, sizeBytes, sha256, submittedAt, device,
-    status: pending | approved | returned | withdrawn, comment, decidedAt, decidedOn, attachments, source }`. `source` (1.36.0, BL-280,
+    status: pending | approved | returned | withdrawn, comment, decidedAt, decidedOn, attachments, source, timedComments }`.
+    `timedComments` (1.45.0, BL-293): the comments the owner bound to moments of the clip with the deciding answer --
+    `[{ atSeconds (one decimal), time ('m:ss', 'h:mm:ss' past an hour), text (one line, 1-500) }]` sorted by time, at most 200; `[]`
+    while pending, for a withdrawn clip and for an answer without them. A return may carry only those: its `comment` is then their
+    `m:ss text` lines. The decision file `REVIEW-DECISION-clip-<clipId>-<decisionId>.md` lists them under «Timed comments». `source` (1.36.0, BL-280,
     FO-REQ-0062 B): `{ clipId, file, sha256, submittedAt }` -- which file the clip is: `file` the `clipPath` given at submit, `sha256` the
     SHA-256 of the bytes YT Manager read at submit, both from the stored clip (the same values as `clipPath` / `sha256`); `null` where a
     stored clip lacks the field (never guessed). The owner's routes carry the same `source`. YT Manager writes no channel file for it. `attachments` (1.19.0, BL-246,
@@ -1981,7 +1991,12 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
   [index]` (loopback only; 404 `clip_attachment_missing` / `clip_attachment_not_found`, 409 `clip_attachment_changed`). Codes:
   `clip_attachment_too_many` 422, `_too_large` 413, `_type_not_allowed` / `_type_mismatch` 415, `_upload_unknown` 404,
   `_upload_offset` / `_upload_incomplete` 409, `_upload_corrupt` 422, `_write_failed` 500. BL-272: a clip with `approvedImageId` also
-  carries `approvedImage: { imageId, sceneId, imagePath, status } | null` (that image now; null when it is gone).
+  carries `approvedImage: { imageId, sceneId, imagePath, status } | null` (that image now; null when it is gone). BL-293
+  (CLIP_REVIEWS_PLAN.md items 23-24): the list's clips carry `timedComments` (as above); `GET .../[clipId]/draft` → `{ clipId, comments:
+  [{ id, atSeconds, text }], updatedAt | null }` (the owner's draft on this computer; a decided clip reads none) and `PUT .../[clipId]/draft`
+  `{ comments, baseUpdatedAt? }` (replaced whole, `[]` removes it; a pending clip only) → the same shape; the decision body also takes
+  `timedComments: [{ atSeconds, text }]` (≤ 200; a moment past the clip's `durationSeconds` + 0.5 s is `validation_failed`) and `draftUpdatedAt` (the draft it was made from; null: none), and a return needs a
+  comment or at least one timed comment. Code: `clip_review_draft_changed` 409 (the stored draft is not the one named; nothing written).
 - **Image review tools (BL-272, ADR 0076; Producer 1.28.0).** `producer-only`; submit and withdraw are DRAFT, list and get READ. Only the
   owner approves, approves with a note, or returns an image (Web UI, Медиа → «Кадры»); no tool here can. Nothing reaches YouTube.
   - `producer_image_review_submit` `{ channelId, sceneId (1-80), imagePath, note? (1-2000), batchId?, requestId? }` → `{ image, replayed,
@@ -2347,6 +2362,40 @@ at a time per server process. A session the route did not wire them for answers 
   `target` = the draft id (only a well-formed id from the answer or the refusal) and, for an answer, `details` `{ workspace, tokenPath,
   created?, tokenState }` (paths over the 500-character detail are reduced to `{ workspaceFolder, tokenFile, …, pathsShortened: true }`).
 - **Never the owner's.** Neither tool binds, deletes, renames or opens a draft, touches a real channel's key or folder, or reaches YouTube.
+
+#### Competitor thumbnail export (BL-292, Producer API 1.44.0, ADR 0019 amendment BL-292; additive)
+
+`docs/roadmap/plans/COMPETITOR_THUMBNAILS_PLAN.md`. Producer endpoint only (`producer-only`), permission `RESEARCH_EXPORT`. Passes the
+device mutation gate; a session not wired for it answers `target_unavailable`.
+
+- **`producer_competitor_thumbnails_export`** `{ channelId, days?=90 (1..365), limit?=50 (1..200), shortsOnly?=false, longOnly?=false,
+  sort?="views" ("views" | "publishedAt"), includeOwnChannel?=false, watchlistChannelIds? (1..200), formats?=["csv"] }` (strict; no path or
+  file name) → `{ generatedAt, exportsDir, index: [{ format, path, rows, bytes, expiresAt }], images: { written, failed }, items: [{ number,
+  videoId, channelId, ownChannel, fileName, status: "written" | "failed", error }], watchlistChannels: { exported }, expiresAt, retentionNote }`.
+  The channel must be connected here (`CHANNEL_NOT_ACTIVE`; a draft id is `CHANNEL_NOT_BOUND`); the export runs in the channel's agent scope,
+  so only the watchlist channels assigned to it are read (`RESEARCH_CHANNEL_NOT_AVAILABLE` for a named one it cannot see, before any write).
+- **Selection** from stored data only (no Data API call): one row per competitor video (views and `observedAt` from its newest snapshot;
+  title, publish date and duration from the newest row that has them), published within `days`; `shortsOnly` / `longOnly` by the stored
+  duration (≤ 180 s short; unknown duration left out by either; both together `validation_failed`); `sort` views (most first, unknown last,
+  ties by videoId) or publishedAt (newest first); `limit` after sorting. With `includeOwnChannel` our public synced videos follow, by the
+  same rules and up to `limit`. Numbers run 1..N in that order.
+- **Images** through the read gateway (`thumbnail-images.ts`, Data API reads toggle): `https://i.ytimg.com/vi/<videoId>/maxresdefault.jpg`,
+  else `hqdefault.jpg`; no redirects, 15 s per request, at most 2 MB, JPEG or WEBP signature, 4 at once. A stored id that is not
+  `^[A-Za-z0-9_-]{11}$` is never fetched. One failed image is that item's `error`: `invalid_video_id`, `not_found`, `not_an_image`,
+  `too_large`, `timeout`, `network_error`, `reads_disabled`, `write_failed`, `ledger_failed`.
+- **Files**, flat in `<workspace>/99 Data Exchange/From YTM/`: `competitor-thumbnails-<UTC>-<rand>-<NNN>-<videoId>.jpg|webp` and
+  `competitor-thumbnails-<UTC>-<rand>-index.csv|json`. Index columns: `number, fileName, videoId, channel, channelId, ownChannel, title,
+  publishedAt, observedAt, views, durationSeconds, outlierRatio, imageVariant, imageStatus, error` (CSV formula guard on `title` and
+  `channel`). `outlierRatio` = our own video's views ÷ the median views of our videos in the selection (≥ 3 known), 2 decimals; always empty
+  for competitor rows (`minRatio` and `sort: "ratio"` are refused with `competitor_ratio_not_available`: plan D6, YouTube policy III.E.4.h).
+- **Retention.** Every file is recorded in `workspace_export_files` (datasets `competitor_thumbnail_image` / `competitor_thumbnail_index`,
+  formats `jpg` / `webp` / `csv` / `json`) before it is written; the research export sweep deletes it at `expiresAt`: a competitor image 30
+  days after the oldest observation it took a value from (a non-API row counts as observed at export time), the index with its earliest
+  competitor row; our own images (and an own-only index) never expire.
+- **Errors:** `CHANNEL_NOT_ACTIVE`, `CHANNEL_NOT_BOUND`, `RESEARCH_EXPORT_WORKSPACE_NOT_CONFIGURED`, `RESEARCH_EXPORT_WORKSPACE_UNAVAILABLE`,
+  `RESEARCH_EXPORT_WRITE_FAILED` (the index could not be written: every file of the call is removed), `RESEARCH_CHANNEL_NOT_AVAILABLE`,
+  `data_api_reads_disabled` (nothing written), `competitor_ratio_not_available`, `validation_failed`, `operation_lock_held`,
+  `device_in_recovery_mode`, `target_unavailable`.
 
 ### Channel Workspaces API (Phase 11, `docs/roadmap/plans/PHASE_11_PLAN.md`)
 

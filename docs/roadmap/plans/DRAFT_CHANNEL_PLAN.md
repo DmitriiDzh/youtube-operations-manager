@@ -315,7 +315,8 @@ workspace, `db.ts:4535`) are D because a draft has a workspace and may have rese
 (FK, rebuilt in stage 3), `channel_voices`, `channel_workspaces`, `channel_record_assignments`, `elevenlabs_speech_jobs`,
 `gemini_media_jobs`, `generation_plans`, `media_jobs`, `media_sessions`, `media_fingerprint_sources`,
 `package_review_drafts`, `video_reservations`, `workspace_export_files`, `agent_channel_tokens` (revoked, never re-keyed),
-`producer_call_log` and `worker_action_log` (history: kept under the old id, read through the tombstone).
+`producer_call_log` and `worker_action_log` (history: kept under the old id, read through the tombstone). Since BL-293 (schema 135) also
+`clip_review_drafts` (the owner's draft comments on a draft channel's clips; `draft-channels/inventory.ts`).
 
 **D-child — follow a parent id, no re-key needed (16):** `generation_plan_events`, `generation_plan_peer_group_notes`,
 `generation_plan_peer_picks`, `generation_plan_peer_verdicts`, `generation_plan_picks`, `generation_plan_rechecks`,

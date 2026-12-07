@@ -226,4 +226,6 @@ export const MCP_TOOL_CLASSIFICATION: Readonly<Record<string, McpToolClass>> = O
   // BL-290 (ADR 0079 Amendment 1): the Producer creates draft channels and rotates their keys (never on a channel or factory endpoint).
   producer_draft_channel_create: "producer-only",
   producer_draft_channel_rotate_key: "producer-only",
+  // BL-292 (ADR 0019 amendment BL-292): competitor thumbnails into the channel's From YTM folder -- the Producer's endpoint only.
+  producer_competitor_thumbnails_export: "producer-only",
 });

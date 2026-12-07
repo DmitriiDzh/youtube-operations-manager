@@ -24,6 +24,12 @@ function make(options: { session?: { user: { id: string } } | null; refuse?: Dom
     },
     service: () => ({
       ownerList: async (...args) => (calls.push(["list", ...args]), { clips: [], waiting: 0 }),
+      draft: async (...args) => (calls.push(["draft", ...args]), { clipId: args[1], comments: [], updatedAt: null }),
+      saveDraft: async (...args) => {
+        calls.push(["saveDraft", ...args]);
+        if (options.refuse) throw options.refuse;
+        return { clipId: args[1], comments: [], updatedAt: null };
+      },
       decide: async (...args) => {
         calls.push(["decide", ...args]);
         if (options.refuse) throw options.refuse;
@@ -192,4 +198,31 @@ test("review 8: the file name in content-disposition is an RFC 5987 ext-value --
   assert.equal(rfc5987("it's (final)*.png"), "it%27s%20%28final%29%2A.png");
   assert.equal(rfc5987("a.txt"), "a.txt");
   assert.equal(rfc5987("Скрин.png"), "%D0%A1%D0%BA%D1%80%D0%B8%D0%BD.png");
+});
+
+// BL-293 (CLIP_REVIEWS_PLAN.md item 23, AC-LC-05): the owner's draft of comments at moments -- a session and the active channel as every
+// owner route; the body reaches the module as sent; a stale draft is 409 clip_review_draft_changed.
+test("AC-LC-05: the draft routes need a session (401) and the active channel (403); the body reaches the module; a stale save is 409", async () => {
+  const putJson = (body: unknown) => new Request("http://127.0.0.1:3000/x", { method: "PUT", headers: { "content-type": "application/json", host: "127.0.0.1:3000" }, body: JSON.stringify(body) });
+  const anonymous = make({ session: null });
+  assert.equal((await anonymous.handlers.draft(get(), ctx({ channelId: "UC_active", clipId: "clip_1" }))).status, 401);
+  assert.equal((await anonymous.handlers.saveDraft(putJson({ comments: [] }), ctx({ channelId: "UC_active", clipId: "clip_1" }))).status, 401);
+  const other = make();
+  assert.equal((await other.handlers.draft(get(), ctx({ channelId: "UC_other", clipId: "clip_1" }))).status, 403);
+  assert.equal((await other.handlers.saveDraft(putJson({ comments: [] }), ctx({ channelId: "UC_other", clipId: "clip_1" }))).status, 403);
+  assert.deepEqual([...anonymous.calls, ...other.calls], []);
+  const { handlers, calls } = make();
+  const read = await handlers.draft(get(), ctx({ channelId: "UC_active", clipId: "clip_1" }));
+  assert.equal(read.status, 200);
+  assert.deepEqual(await read.json(), { clipId: "clip_1", comments: [], updatedAt: null });
+  const body = { baseUpdatedAt: null, comments: [{ id: "a", atSeconds: 57, text: "SC-06" }] };
+  assert.equal((await handlers.saveDraft(putJson(body), ctx({ channelId: "UC_active", clipId: "clip_1" }))).status, 200);
+  assert.deepEqual(calls, [
+    ["draft", "UC_active", "clip_1"],
+    ["saveDraft", "UC_active", "clip_1", body],
+  ]);
+  const stale = make({ refuse: new DomainError({ code: "clip_review_draft_changed", message: "changed meanwhile", details: { clipId: "clip_1" } }) });
+  const res = await stale.handlers.saveDraft(putJson(body), ctx({ channelId: "UC_active", clipId: "clip_1" }));
+  assert.equal(res.status, 409);
+  assert.equal(((await res.json()) as { error: string }).error, "clip_review_draft_changed");
 });
