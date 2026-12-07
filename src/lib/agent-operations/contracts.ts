@@ -186,9 +186,9 @@ export const GRANTED_PERMISSIONS: readonly PermissionClass[] = ["READ", "DRAFT",
 // 4.35.0 (BL-291, FO-REQ-0067, ADR 0057 Amendment 3): agent_speech_create_job gains timestamps? as factory_speech_create_job 1.60.0
 // (ElevenLabs only): the take's per-character timing saved next to it as take-1.<ext>.alignment.json, named by the job's output
 // (alignmentPath). Additive.
-// 4.35.1 (BL-291 fix, ADR 0057 Amendment 3 note, as factory 1.60.1): a timed take with usable audio is saved even when its timing is
+// 4.36.0 (BL-291 fix, ADR 0057 Amendment 3 note, as factory 1.61.0): a timed take with usable audio is saved even when its timing is
 // unusable or its sidecar cannot be written: the output's alignmentPath / alignmentLocalPath null and alignmentError (why). Additive.
-export const AGENT_API_VERSION = "4.35.1";
+export const AGENT_API_VERSION = "4.36.0";
 
 /**
  * One entry per capability an agent can actually call today -- never a speculative/planned entry

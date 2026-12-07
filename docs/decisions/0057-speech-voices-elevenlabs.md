@@ -118,7 +118,7 @@ sidecar. The job names it (`alignmentPath`). An answer that cannot be used whole
 retried). Without the flag nothing changes. No voice cloning, no new provider. Unverified until the first paid call: the field names
 and whether this endpoint sends `character-cost`.
 
-**Note (2026-12-07, BL-291 fix; `factory_speech_create_job` 1.60.1 / `agent_speech_create_job` 4.35.1).** A charged take is never
+**Note (2026-12-07, BL-291 fix; `factory_speech_create_job` 1.61.0 / `agent_speech_create_job` 4.36.0).** A charged take is never
 thrown away over its timing; this replaces "no take without its sidecar" and "refused whole" above for the timing part. The Producer
 lost two charged 706-character Japanese takes (`elevenlabs_unavailable: Maximum call stack size exceeded`). Only an answer without
 usable audio is still refused (`elevenlabs_unavailable`, possibly charged, never retried). When the audio is usable but ElevenLabs'
