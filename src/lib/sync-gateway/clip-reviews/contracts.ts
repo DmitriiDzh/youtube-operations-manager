@@ -62,6 +62,13 @@ export type ClipReviewDecision = {
    * build reads the document without a schema and ignores the field).
    */
   attachments?: ClipReviewAttachment[];
+  /**
+   * BL-293 (CLIP_REVIEWS_PLAN.md item 24): the owner's comments at moments of the clip, sorted by time, each with its id
+   * `<decisionId>.<n>`. Optional and additive: absent on every decision without them (an older build ignores the field).
+   */
+  timedComments?: Array<{ atSeconds: number; text: string; id?: string }>;
+  /** BL-293: `comment` was written from the timed comments (a return without a general comment). Ignored by older builds. */
+  commentGenerated?: true;
 };
 
 export type ClipReviewsDocument = {

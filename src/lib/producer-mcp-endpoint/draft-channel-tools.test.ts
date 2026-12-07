@@ -545,14 +545,15 @@ test("AC-PD-28: with the operation lock held, or this device in recovery mode, b
 
 // ---- interface (AC-PD-35) --------------------------------------------------------------------------------------------------------
 
-test("AC-PD-35: Producer API 1.43.0 with DRAFT_CHANNEL_CREATE and exactly two draftChannelTools; Factory and Agent API unchanged", async () => {
+test("AC-PD-35: Producer API 1.43.0+ (1.45.0 since BL-292 / BL-293) with DRAFT_CHANNEL_CREATE and exactly two draftChannelTools; Factory and Agent API unchanged", async () => {
   const { endpoint, tokens } = await producerEndpoint();
   const token = (await tokens.issueToken({})).token;
   const capabilities = (await tool(endpoint, token, "producer_get_capabilities")).payload;
   // BL-292 (owner TG 5433/5435, a new requirement after BL-290: producer_competitor_thumbnails_export) raised the Producer API to 1.44.0;
   // BL-290's own surface below is unchanged.
-  assert.equal(PRODUCER_API_VERSION, "1.44.0");
-  assert.equal(capabilities.producerApiVersion, "1.44.0");
+  // BL-293 (clip review timedComments, ADR 0061 amendment 1) then raised it to 1.45.0; the draft channel tools are unchanged by either.
+  assert.equal(PRODUCER_API_VERSION, "1.45.0");
+  assert.equal(capabilities.producerApiVersion, "1.45.0");
   assert.ok((capabilities.permissions as string[]).includes("DRAFT_CHANNEL_CREATE"));
   assert.deepEqual(capabilities.draftChannelTools, ["producer_draft_channel_create", "producer_draft_channel_rotate_key"]);
   assert.ok((capabilities.tools as string[]).includes("producer_draft_channel_create") && (capabilities.tools as string[]).includes("producer_draft_channel_rotate_key"));

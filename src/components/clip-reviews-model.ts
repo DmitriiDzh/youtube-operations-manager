@@ -1,6 +1,8 @@
 // BL-241 (CLIP_REVIEWS_PLAN.md item 5, ADR 0061 §6): the pure rules of Контент → «Клипы» -- the clip as the owner's route sends it,
 // where the player starts and stops, and when «Одобрить» is possible. Kept apart from the panel so it is tested without a browser.
 
+import { commentIsTimedText, type DraftTimedComment, type TimedCommentReadout } from "@/lib/timed-comments";
+
 export type ClipStatus = "pending" | "approved" | "returned" | "withdrawn";
 export type ClipFileState = "ok" | "missing" | "changed";
 
@@ -31,7 +33,12 @@ export type ClipDto = {
   approvedImageId?: string;
   /** BL-272: that still as it is now (absent when none was named; null when this computer's stills do not have it yet). */
   approvedImage?: { imageId: string; sceneId: string; imagePath: string; status: string } | null;
+  /** BL-293 (CLIP_REVIEWS_PLAN.md item 25): the owner's comments at moments sent with the deciding answer; [] otherwise. */
+  timedComments?: TimedCommentReadout[];
 };
+
+/** BL-293: `GET/PUT …/clip-reviews/<clipId>/draft` (`@/lib/clip-reviews` ClipReviewDraft). */
+export type ClipReviewDraftDto = { clipId: string; comments: DraftTimedComment[]; updatedAt: string | null };
 
 /** The still statuses the clip card names; anything else (a newer build's status) is shown as "unknown". */
 export const SOURCE_IMAGE_STATUSES = ["approved", "approved_with_note", "pending", "returned", "withdrawn"] as const;
@@ -78,6 +85,48 @@ export function canApprove(clip: Pick<ClipDto, "status" | "file">): boolean {
 /** Whether a return comment can be sent (it is required: what to change). */
 export function returnCommentReady(text: string): boolean {
   return text.trim().length > 0 && text.length <= 2000;
+}
+
+/** BL-293 (AC-LC-04): a return says what to change -- in its comment or in comments at moments (then the comment may be empty). */
+export function returnReady(text: string, timedCount: number): boolean {
+  return text.length <= 2000 && (text.trim().length > 0 || timedCount > 0);
+}
+
+/**
+ * BL-293 (CLIP_REVIEWS_PLAN.md item 24): the decision's body -- the draft's comments go as one batch without the screen's ids, and the
+ * draft it was made from is named (its server stamp; null: none), so the server removes only that one.
+ */
+export function clipDecisionBody(action: "approve" | "return", comment: string, uploadIds: readonly string[], draft: readonly DraftTimedComment[], draftUpdatedAt: string | null) {
+  return {
+    action,
+    comment: comment.trim() || null,
+    ...(uploadIds.length > 0 ? { attachments: [...uploadIds] } : {}),
+    ...(draft.length > 0 ? { timedComments: draft.map((c) => ({ atSeconds: c.atSeconds, text: c.text })) } : {}),
+    draftUpdatedAt,
+  };
+}
+
+/** BL-293: the comments sent with an answer, as the read-only list and the timeline show them (ids `sent.1`, `sent.2`...). */
+export function sentCommentsOf(clip: Pick<ClipDto, "timedComments">): DraftTimedComment[] {
+  return (clip.timedComments ?? []).map((c, i) => ({ id: `sent.${i + 1}`, atSeconds: c.atSeconds, text: c.text }));
+}
+
+/**
+ * BL-293 review fix 2 (as the package review's fix 7): the owner's own comment to show -- null when the answer's comment is only its
+ * timed comments written out (a return without a general comment), so the same lines are not shown twice.
+ */
+export function ownCommentOf(clip: Pick<ClipDto, "comment" | "timedComments">): string | null {
+  return commentIsTimedText(clip.comment, clip.timedComments ?? []) ? null : clip.comment;
+}
+
+/** BL-293: a clip's length on its row -- seconds below a minute, the clock (`m:ss`, `h:mm:ss`) from a minute on. */
+export function lengthLabelOf(seconds: number): { kind: "seconds"; value: number } | { kind: "clock"; value: string } {
+  if (seconds < 60) return { kind: "seconds", value: Math.round(seconds) };
+  const whole = Math.floor(seconds);
+  const h = Math.floor(whole / 3600);
+  const m = Math.floor((whole % 3600) / 60);
+  const sec = String(whole % 60).padStart(2, "0");
+  return { kind: "clock", value: h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}` };
 }
 
 // ---- BL-246 (CLIP_REVIEWS_PLAN.md items 10, 13, 16): the comment's attachments ----

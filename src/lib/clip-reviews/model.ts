@@ -1,5 +1,6 @@
 import path from "node:path";
 import { earliestDecidingRecord } from "@/lib/review-items";
+import { timedCommentsReadout, wellFormedTimedComments } from "@/lib/timed-comments";
 import type { ClipReviewAttachment, ClipReviewClip, ClipReviewDecision, ClipReviewStatus, ClipReviewView, ClipSourceFile } from "./contracts";
 import { CLIP_VIDEO_TYPES } from "./contracts";
 
@@ -62,6 +63,8 @@ export function clipViewOf(clip: ClipReviewClip, decisions: readonly ClipReviewD
     // BL-272 (ADR 0076): only a clip that names its approved source image carries the key.
     ...(typeof clip.approvedImageId === "string" ? { approvedImageId: clip.approvedImageId } : {}),
     source: clipSourceOf(clip),
+    // BL-293 (AC-LC-06): only an owner decision carries comments at moments; a malformed synced entry is dropped, never thrown on.
+    timedComments: record?.by === "owner" ? timedCommentsReadout(wellFormedTimedComments(record.timedComments)) : [],
   };
 }
 
@@ -96,7 +99,7 @@ export function clipVideoTypeOf(filePath: string): string | null {
   return CLIP_VIDEO_TYPES[path.extname(filePath).toLowerCase()] ?? null;
 }
 
-/** Whether a measured duration is a clip's length (5-300 s, with the tolerance). */
+/** Whether a measured duration is a clip's length (5-2700 s since BL-293, with the tolerance). */
 export function durationAccepted(seconds: number, limits: { minSeconds: number; maxSeconds: number; toleranceSeconds: number }): boolean {
   return seconds >= limits.minSeconds - limits.toleranceSeconds && seconds <= limits.maxSeconds + limits.toleranceSeconds;
 }

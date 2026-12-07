@@ -1,5 +1,6 @@
 import { parseWithSchema, type DomainErrorCode } from "@/lib/shared-domain";
 import { IMAGE_REVIEW_APPROVED_KINDS } from "@/lib/sync-gateway";
+import { roundSeconds, timedCommentsAsText, wellFormedDraft, wellFormedTimedComments, withCommentIds } from "@/lib/timed-comments";
 import { attachmentRefusalOf, attachmentRuleOf, CLIP_ATTACHMENT_LIMITS, headMatchesKind, sanitizeAttachmentName, textLooksValid, uniqueAttachmentNames } from "./attachments";
 import {
   CLIP_ATTACHMENTS_FOLDER,
@@ -9,6 +10,8 @@ import {
   type ClipReviewAttachment,
   type ClipReviewClip,
   type ClipReviewDecision,
+  type ClipReviewDraft,
+  type ClipReviewDraftsStore,
   type ClipReviewsPorts,
   type ClipReviewView,
   type OwnerAttachmentView,
@@ -17,11 +20,14 @@ import {
   type StagedAttachment,
 } from "./contracts";
 import { clipVideoTypeOf, clipViewOf, decidingRecordOf, durationAccepted, sortClipViews, wellFormedAttachments } from "./model";
-import { getClipInputSchema, listClipsInputSchema, ownerClipDecisionInputSchema, stageAttachmentInputSchema, submitClipInputSchema, uploadIdSchema, withdrawClipInputSchema } from "./schemas";
+import { clipReviewDraftInputSchema, getClipInputSchema, listClipsInputSchema, ownerClipDecisionInputSchema, stageAttachmentInputSchema, submitClipInputSchema, uploadIdSchema, withdrawClipInputSchema } from "./schemas";
 
 // BL-241 (CLIP_REVIEWS_PLAN.md items 2-8, ADR 0061): what the Producer and the owner may do with a clip. The Producer submits,
 // withdraws, lists and gets; the owner lists, plays and decides. The two surfaces are built separately (`producerSurface`,
 // `ownerSurface`) so no MCP path can hold a decision function.
+
+/** BL-293 review fix 1: a draft of a clip that no longer waits is removed once untouched this long (never one being written). */
+export const CLIP_DRAFT_PRUNE_MINUTES = 60;
 
 export function createClipReviewsService(ports: ClipReviewsPorts) {
   const stamp = () => ports.now().toISOString();
@@ -108,7 +114,7 @@ export function createClipReviewsService(ports: ClipReviewsPorts) {
     if (!durationAccepted(duration, CLIP_REVIEW_LIMITS)) {
       throw new DomainError({
         code: "clip_review_duration_out_of_range",
-        message: `A clip is ${CLIP_REVIEW_LIMITS.minSeconds}-${CLIP_REVIEW_LIMITS.maxSeconds} s long; this one is ${duration.toFixed(1)} s`,
+        message: `A clip is ${CLIP_REVIEW_LIMITS.minSeconds}-${CLIP_REVIEW_LIMITS.maxSeconds} s long (up to 45 min); this one is ${duration.toFixed(1)} s`,
         details: { clipPath, durationSeconds: duration },
       });
     }
@@ -212,7 +218,72 @@ export function createClipReviewsService(ports: ClipReviewsPorts) {
       const approvedImage = typeof clip.approvedImageId === "string" ? { approvedImage: ports.imageOf ? await ports.imageOf(channelId, clip.approvedImageId).catch(() => null) : null } : {};
       clips.push({ ...view, file: await fileStateOf(clip, false), decisionId, attachments: await ownerAttachmentsOf(clip, decisionId, view.attachments), ...approvedImage });
     }
+    // BL-293 (item 24): a draft of a clip that no longer waits (answered here or on the other computer, withdrawn, gone) is never sent.
+    // Review fix 1: the waiting ids are read again under the lock every draft save and submit takes (a clip submitted, and its draft
+    // saved, after the list above was read is kept), and only drafts untouched for CLIP_DRAFT_PRUNE_MINUTES go.
+    const drafts = ports.drafts;
+    if (drafts) {
+      await ports
+        .withLock(async () => {
+          const waitingNow = (await views(channelId)).filter((v) => v.status === "pending").map((v) => v.clipId);
+          return drafts.prune(channelId, waitingNow, new Date(ports.now().getTime() - CLIP_DRAFT_PRUNE_MINUTES * 60_000));
+        })
+        .catch(() => 0);
+    }
     return { clips, waiting: new Set(all.filter((v) => v.status === "pending").map((v) => v.sceneId)).size };
+  }
+
+  // ---- BL-293 (CLIP_REVIEWS_PLAN.md items 23-24): the owner's draft of comments at moments ----
+
+  function draftsStore(): ClipReviewDraftsStore {
+    if (!ports.drafts) throw new DomainError({ code: "clip_review_workspace_unavailable", message: "Drafts are not kept on this computer", details: {} });
+    return ports.drafts;
+  }
+
+  const draftChanged = (clipId: string) =>
+    new DomainError({ code: "clip_review_draft_changed", message: "Your comments at moments changed meanwhile (another tab or the phone): reload them and decide again", details: { clipId } });
+
+  /** The stored draft's comments (an unreadable row reads as none; its stamp still guards the next save). */
+  function commentsOfRow(row: { commentsJson: string } | null) {
+    if (!row) return [];
+    try {
+      return wellFormedDraft(JSON.parse(row.commentsJson));
+    } catch {
+      return [];
+    }
+  }
+
+  /** AC-LC-05: the owner's draft on one clip of THIS channel (any status: a decided clip reads its leftover draft as none). */
+  async function draft(channelId: string, clipId: string): Promise<ClipReviewDraft> {
+    const store = draftsStore();
+    const { clip, decisions } = await requireClip(channelId, clipId);
+    if (clipViewOf(clip, decisions).status !== "pending") return { clipId, comments: [], updatedAt: null };
+    const row = await store.get(channelId, clipId);
+    return { clipId, comments: commentsOfRow(row), updatedAt: row ? row.updatedAt.toISOString() : null };
+  }
+
+  /** AC-LC-05: replaces the draft whole (`comments: []` removes it); only for a pending clip of this channel. Local: no sync. */
+  async function saveDraft(channelId: string, clipId: string, input: unknown): Promise<ClipReviewDraft> {
+    const parsed = parseWithSchema(clipReviewDraftInputSchema, input, "clip review draft");
+    const store = draftsStore();
+    await requirePendingClip(channelId, clipId);
+    const comments = wellFormedDraft(parsed.comments);
+    return ports.withLock(async () => {
+      // Review fix 4: the clip is checked again under the lock -- an answer (or a withdrawal) recorded meanwhile leaves no draft behind.
+      await requirePendingClip(channelId, clipId);
+      // A save made on a stale base (`baseUpdatedAt` is not the stored draft's stamp) is refused, never written over it.
+      if (parsed.baseUpdatedAt !== undefined) {
+        const row = await store.get(channelId, clipId);
+        if ((row ? row.updatedAt.toISOString() : null) !== (parsed.baseUpdatedAt ?? null)) throw draftChanged(clipId);
+      }
+      if (comments.length === 0) {
+        await store.remove(channelId, clipId);
+        return { clipId, comments: [], updatedAt: null };
+      }
+      const at = ports.now();
+      await store.set(channelId, clipId, JSON.stringify(comments), at);
+      return { clipId, comments, updatedAt: at.toISOString() };
+    });
   }
 
   // ---- BL-246 (ADR 0065, CLIP_REVIEWS_PLAN.md items 10-16): the owner's comment attachments ----
@@ -373,7 +444,17 @@ export function createClipReviewsService(ports: ClipReviewsPorts) {
       throw attachmentError("clip_attachment_too_many", `At most ${CLIP_ATTACHMENT_LIMITS.files} files per decision`, { count: uploadIds.length, max: CLIP_ATTACHMENT_LIMITS.files });
     }
     if (new Set(uploadIds).size !== uploadIds.length) throw attachmentError("validation_failed", "The same upload is attached twice", {});
-    await requireClip(channelId, clipId);
+    const { clip: before } = await requireClip(channelId, clipId);
+    // BL-293 review fix 3: a clip may now be a multi-GB file. Its SHA-256 is computed here, before the process-wide clip-reviews lock,
+    // and only for an approval (a return needs no hash); `hashFile` remembers it by the file's stamp (`file-fingerprint`), so the check
+    // repeated under the lock below re-reads only the stamp -- and hashes again only when the file changed meanwhile.
+    // Review fix 5 (AC-LC-03a): a comment points at a moment of THIS clip -- past its measured length (with the tolerance) is refused.
+    const lastMoment = Number(before.durationSeconds) + CLIP_REVIEW_LIMITS.toleranceSeconds;
+    const pastEnd = (parsed.timedComments ?? []).filter((c) => Number.isFinite(lastMoment) && roundSeconds(c.atSeconds) > lastMoment);
+    if (pastEnd.length > 0) {
+      throw new DomainError({ code: "validation_failed", message: `A comment's moment is past the clip's end (${lastMoment.toFixed(1)} s)`, details: { durationSeconds: before.durationSeconds, atSeconds: pastEnd.map((c) => c.atSeconds) } });
+    }
+    if (parsed.action === "approve") await fileStateOf(before, true);
     const staged: Array<{ upload: StagedAttachment; path: string }> = [];
     for (const uploadId of uploadIds) {
       const one = await requireStaged(channelId, clipId, uploadId);
@@ -392,19 +473,33 @@ export function createClipReviewsService(ports: ClipReviewsPorts) {
         for (const one of staged) await ports.staging.remove(one.upload.uploadId).catch(() => undefined);
         throw notPending(view);
       }
-      const file = await fileStateOf(clip, true);
+      const file = await fileStateOf(clip, parsed.action === "approve");
       if (parsed.action === "approve" && file === "missing") {
         throw new DomainError({ code: "clip_review_file_missing", message: "The clip's file is not on this computer: it cannot be approved unseen", details: { clipId } });
       }
       if (parsed.action === "approve" && file === "changed") {
         throw new DomainError({ code: "clip_review_file_changed", message: "The clip's file on this computer is not the one the Producer submitted", details: { clipId } });
       }
+      // BL-293 (AC-LC-05): the draft must be the one this decision was made from (`draftUpdatedAt` = its stamp; null = the screen saw
+      // none); another stored draft refuses the decision before anything is written. Without `draftUpdatedAt` the draft stays.
+      const checkDraft = parsed.draftUpdatedAt !== undefined && ports.drafts !== undefined;
+      let draftToRemove = false;
+      if (checkDraft) {
+        const row = await ports.drafts!.get(channelId, clipId);
+        if ((row ? row.updatedAt.toISOString() : null) !== (parsed.draftUpdatedAt ?? null)) throw draftChanged(clipId);
+        draftToRemove = row !== null;
+      }
       const workspace = staged.length > 0 ? await requireWorkspace(channelId) : null;
-      const comment = (parsed.comment ?? "").trim() || null;
       const kind = parsed.action === "approve" ? "approved" : "returned";
       const device = await ports.deviceLabel();
       const at = stamp();
       const id = `cd_${ports.randomId()}`.slice(0, 40);
+      // BL-293 (AC-LC-03/04): the comments at moments go as one batch, sorted by time, each with its id `<decisionId>.<n>`; a return
+      // without a general comment states them as its comment (an older build reads only the comment).
+      const timed = withCommentIds(id, wellFormedTimedComments((parsed.timedComments ?? []).map((c) => ({ atSeconds: roundSeconds(c.atSeconds), text: c.text }))));
+      const ownComment = (parsed.comment ?? "").trim();
+      const commentGenerated = !ownComment && kind === "returned" && timed.length > 0;
+      const comment = ownComment || (commentGenerated ? timedCommentsAsText(timed, CLIP_REVIEW_LIMITS.comment) : null);
       const attachments: ClipReviewAttachment[] = staged.map((one, i) => ({
         path: attachmentPathOf(clipId, id, names[i]),
         name: names[i],
@@ -426,7 +521,18 @@ export function createClipReviewsService(ports: ClipReviewsPorts) {
           throw attachmentError("clip_attachment_write_failed", "The files could not be written into the channel folder on this computer", { clipId });
         }
       }
-      const record: ClipReviewDecision = { id, clipId, kind, by: "owner", comment, device, at, ...(attachments.length > 0 ? { attachments } : {}) };
+      const record: ClipReviewDecision = {
+        id,
+        clipId,
+        kind,
+        by: "owner",
+        comment,
+        device,
+        at,
+        ...(attachments.length > 0 ? { attachments } : {}),
+        ...(timed.length > 0 ? { timedComments: timed } : {}),
+        ...(commentGenerated ? { commentGenerated: true as const } : {}),
+      };
       try {
         await ports.store.addDecision(channelId, record);
       } catch (error) {
@@ -435,10 +541,17 @@ export function createClipReviewsService(ports: ClipReviewsPorts) {
         throw error;
       }
       for (const one of staged) await ports.staging.remove(one.upload.uploadId).catch(() => undefined);
+      // BL-293: the draft goes inside the same lock every draft save takes, so a save made meanwhile is never lost; a draft that could
+      // not be removed would come back -- the owner's list prunes it (the clip is no longer pending), and the failure is audited.
+      if (draftToRemove) {
+        await ports.drafts!.remove(channelId, clipId).catch((error: unknown) =>
+          ports.audit({ channelId, clipId, detail: { event: "clip_review.draft_remove_failed", decisionId: id, message: error instanceof Error ? error.message : String(error) } }).catch(() => undefined)
+        );
+      }
       await ports.audit({
         channelId,
         clipId,
-        detail: { event: `clip_review.${kind}`, at, decisionId: record.id, clipId, sceneId: clip.sceneId, clipPath: clip.clipPath, sha256: clip.sha256, comment, by: userId, device, attachments: attachments.map((a) => ({ path: a.path, size: a.size, sha256: a.sha256 })) },
+        detail: { event: `clip_review.${kind}`, at, decisionId: record.id, clipId, sceneId: clip.sceneId, clipPath: clip.clipPath, sha256: clip.sha256, comment, by: userId, device, attachments: attachments.map((a) => ({ path: a.path, size: a.size, sha256: a.sha256 })), ...(timed.length > 0 ? { timedComments: timed.length } : {}) },
       });
       // BL-248 (ADR 0066): the Producer's Inbox writer runs soon; it never throws and never holds the decision.
       ports.notifyOwnerDecision?.();
@@ -455,7 +568,7 @@ export function createClipReviewsService(ports: ClipReviewsPorts) {
     return file && type ? { ...file, type } : null;
   }
 
-  return { submit, withdraw, get, list, ownerList, decide, clipFile, stageAttachment, appendAttachmentPiece, discardAttachment, attachmentFile, sweepStaged };
+  return { submit, withdraw, get, list, ownerList, decide, clipFile, stageAttachment, appendAttachmentPiece, discardAttachment, attachmentFile, sweepStaged, draft, saveDraft };
 }
 
 /** BL-246: where an attachment of a decision lives, relative to the workspace (`/` between folders). */
@@ -471,8 +584,8 @@ export function producerSurface(service: ClipReviewsProducerSurface): ClipReview
   return { submit: (input, producer) => service.submit(input, producer), withdraw: (input) => service.withdraw(input), list: (input) => service.list(input), get: (input) => service.get(input) };
 }
 
-/** What the owner's Web UI routes get: the list, the decision, the file to play; since BL-246 the attachments' staging and serving. */
-export type ClipReviewsOwnerSurface = Pick<ClipReviewsService, "ownerList" | "decide" | "clipFile" | "stageAttachment" | "appendAttachmentPiece" | "discardAttachment" | "attachmentFile">;
+/** What the owner's Web UI routes get: the list, the decision, the file to play; since BL-246 the attachments' staging and serving; since BL-293 his draft of comments at moments. */
+export type ClipReviewsOwnerSurface = Pick<ClipReviewsService, "ownerList" | "decide" | "clipFile" | "stageAttachment" | "appendAttachmentPiece" | "discardAttachment" | "attachmentFile" | "draft" | "saveDraft">;
 export function ownerSurface(service: ClipReviewsOwnerSurface): ClipReviewsOwnerSurface {
   return {
     ownerList: (channelId) => service.ownerList(channelId),
@@ -482,5 +595,7 @@ export function ownerSurface(service: ClipReviewsOwnerSurface): ClipReviewsOwner
     appendAttachmentPiece: (channelId, clipId, uploadId, offset, bytes) => service.appendAttachmentPiece(channelId, clipId, uploadId, offset, bytes),
     discardAttachment: (channelId, clipId, uploadId) => service.discardAttachment(channelId, clipId, uploadId),
     attachmentFile: (channelId, clipId, decisionId, index) => service.attachmentFile(channelId, clipId, decisionId, index),
+    draft: (channelId, clipId) => service.draft(channelId, clipId),
+    saveDraft: (channelId, clipId, input) => service.saveDraft(channelId, clipId, input),
   };
 }

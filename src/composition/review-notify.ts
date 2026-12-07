@@ -1,6 +1,7 @@
 import { createChannelConnectionsCore } from "@/lib/channel-connections";
 import { createChannelWorkspacesCore } from "@/lib/channel-workspaces";
 import { clipSourceOf, decidingRecordOf, wellFormedAttachments } from "@/lib/clip-reviews";
+import { commentIsTimedText as commentIsClipTimedText, timedCommentsReadout as clipTimedReadout, wellFormedTimedComments as wellFormedClipTimed } from "@/lib/timed-comments";
 import { listActiveDraftChannelsOrNone } from "@/lib/draft-channels/active";
 import { decidingImageRecordOf } from "@/lib/image-reviews";
 import { commentIsTimedText, decisionsOfVideo, issuesOf, issuesReadout, ownerReviewStateOf, standingDecision, timedCommentsReadout, wellFormedTimedComments } from "@/lib/package-reviews";
@@ -102,8 +103,12 @@ export function clipNoticesOf(channel: Channel, snapshot: ClipReviewsSnapshot, s
     if (decision.by !== "owner" || (decision.kind !== "approved" && decision.kind !== "returned") || !after(decision.at, sinceMs)) continue;
     const clip = snapshot.clips[decision.clipId];
     const deciding = decidingRecordOf(decision.clipId, all);
+    // BL-293 (AC-LC-07): the owner's comments at moments of the clip; a return whose comment is only them written out shows them once.
+    const timed = clipTimedReadout(wellFormedClipTimed(decision.timedComments));
+    const generated = decision.commentGenerated === true || commentIsClipTimedText(decision.comment, timed);
     const context = [
       ...(clip ? [{ label: "Scene", value: clip.sceneId }, ...clipFileLine(clip), { label: "Producer's note", value: clip.note }, ...clipSourceLines(clip)] : []),
+      ...(generated ? [{ label: "Owner's comment", value: "none of its own -- what to change is the timed comments below" }] : []),
       ...(deciding && deciding.id !== decision.id ? [{ label: "Counts", value: `no: an earlier owner decision (${deciding.id}) decides this clip` }] : []),
     ];
     out.push({
@@ -113,13 +118,14 @@ export function clipNoticesOf(channel: Channel, snapshot: ClipReviewsSnapshot, s
       itemId: decision.clipId,
       decisionId: decision.id,
       status: decision.kind,
-      comment: decision.comment,
+      comment: generated ? null : decision.comment,
       decidedAt: decision.at,
       decidedOn: decision.device,
       context,
       attachments: wellFormedAttachments(decision.attachments).map((a) => a.path),
       ytmPlace: "Медиа → «Клипы»",
       readTool: `producer_clip_review_get ${json({ channelId: channel.channelId, clipId: decision.clipId })}`,
+      ...(timed.length > 0 ? { timedComments: timed } : {}),
     });
   }
   return out;

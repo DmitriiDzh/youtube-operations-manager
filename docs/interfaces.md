@@ -1707,7 +1707,9 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
 
 - **Transport:** as the factory endpoint, with `Authorization: Bearer ytom_pr_...` (the same checks and codes; a channel or factory token is
   401 `AGENT_TOKEN_INVALID` here, and a producer token on `/api/mcp` and `/api/mcp/factory`). Re-verified on every tool call.
-- **Producer API version:** `1.44.0` (BL-292, owner TG 5433/5435, ADR 0019 amendment BL-292; additive:
+- **Producer API version:** `1.45.0` (BL-293, owner TG 5440-5442, ADR 0061 amendment 1; additive: `producer_clip_review_submit` accepts
+  5-2700 s (was 5-300 s); every clip of the clip review tools gains `timedComments`, and the clip decision file in the Inbox lists them --
+  «Clip review tools» below; Factory and Agent API unchanged); `1.44.0` (BL-292, owner TG 5433/5435, ADR 0019 amendment BL-292; additive:
   `producer_competitor_thumbnails_export`, the permission `RESEARCH_EXPORT` and `researchExportTools` -- «Competitor thumbnail export» below;
   Factory and Agent API unchanged); `1.43.0` (BL-290, PRD-REQ-0220, ADR 0079 Amendment 1; additive: `producer_draft_channel_create` and
   `producer_draft_channel_rotate_key`, the permission `DRAFT_CHANNEL_CREATE` and `draftChannelTools`, `createdBy` / `language` on the draft
@@ -1957,7 +1959,8 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
     channel) or `clip_review_image_not_approved` (409, `details.status`). The clip then carries `approvedImageId` (the key is absent on a
     clip submitted without one).
     `clipPath` relative to the channel workspace (`/` between folders, no `..`, not absolute; the real path inside the workspace, a regular
-    file), `.mp4` / `.webm`, 5-300 s by ffprobe (±0.5 s), any size; `0 <= startSec < endSec <= duration`. Errors:
+    file), `.mp4` / `.webm`, 5-2700 s by ffprobe (±0.5 s; 1.45.0, BL-293: up to 45 min -- e.g. a whole episode animatic -- was 300 s), any
+    size; `0 <= startSec < endSec <= duration`. Errors:
     `CHANNEL_NOT_ACTIVE`, `clip_review_workspace_unavailable`, `clip_review_not_video`, `clip_review_file_unavailable` (`details.reason`),
     `clip_review_probe_unavailable`, `clip_review_duration_out_of_range` (`details.durationSeconds`), `clip_review_duplicate`
     (`details.clipId`), `clip_review_too_many_pending` (50 per channel), `validation_failed`, `operation_lock_held` / `device_in_recovery_mode`.
@@ -1966,7 +1969,11 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
     (`clip_review_not_found`). `producer_clip_review_withdraw` `{ channelId, clipId }` → `{ clip, forChannelId }` (a pending clip only:
     `clip_review_not_pending`, `details.status`).
   - A clip: `{ clipId, channelId, sceneId, clipPath, note, startSec, endSec, durationSeconds, sizeBytes, sha256, submittedAt, device,
-    status: pending | approved | returned | withdrawn, comment, decidedAt, decidedOn, attachments, source }`. `source` (1.36.0, BL-280,
+    status: pending | approved | returned | withdrawn, comment, decidedAt, decidedOn, attachments, source, timedComments }`.
+    `timedComments` (1.45.0, BL-293): the comments the owner bound to moments of the clip with the deciding answer --
+    `[{ atSeconds (one decimal), time ('m:ss', 'h:mm:ss' past an hour), text (one line, 1-500) }]` sorted by time, at most 200; `[]`
+    while pending, for a withdrawn clip and for an answer without them. A return may carry only those: its `comment` is then their
+    `m:ss text` lines. The decision file `REVIEW-DECISION-clip-<clipId>-<decisionId>.md` lists them under «Timed comments». `source` (1.36.0, BL-280,
     FO-REQ-0062 B): `{ clipId, file, sha256, submittedAt }` -- which file the clip is: `file` the `clipPath` given at submit, `sha256` the
     SHA-256 of the bytes YT Manager read at submit, both from the stored clip (the same values as `clipPath` / `sha256`); `null` where a
     stored clip lacks the field (never guessed). The owner's routes carry the same `source`. YT Manager writes no channel file for it. `attachments` (1.19.0, BL-246,
@@ -1984,7 +1991,12 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
   [index]` (loopback only; 404 `clip_attachment_missing` / `clip_attachment_not_found`, 409 `clip_attachment_changed`). Codes:
   `clip_attachment_too_many` 422, `_too_large` 413, `_type_not_allowed` / `_type_mismatch` 415, `_upload_unknown` 404,
   `_upload_offset` / `_upload_incomplete` 409, `_upload_corrupt` 422, `_write_failed` 500. BL-272: a clip with `approvedImageId` also
-  carries `approvedImage: { imageId, sceneId, imagePath, status } | null` (that image now; null when it is gone).
+  carries `approvedImage: { imageId, sceneId, imagePath, status } | null` (that image now; null when it is gone). BL-293
+  (CLIP_REVIEWS_PLAN.md items 23-24): the list's clips carry `timedComments` (as above); `GET .../[clipId]/draft` → `{ clipId, comments:
+  [{ id, atSeconds, text }], updatedAt | null }` (the owner's draft on this computer; a decided clip reads none) and `PUT .../[clipId]/draft`
+  `{ comments, baseUpdatedAt? }` (replaced whole, `[]` removes it; a pending clip only) → the same shape; the decision body also takes
+  `timedComments: [{ atSeconds, text }]` (≤ 200; a moment past the clip's `durationSeconds` + 0.5 s is `validation_failed`) and `draftUpdatedAt` (the draft it was made from; null: none), and a return needs a
+  comment or at least one timed comment. Code: `clip_review_draft_changed` 409 (the stored draft is not the one named; nothing written).
 - **Image review tools (BL-272, ADR 0076; Producer 1.28.0).** `producer-only`; submit and withdraw are DRAFT, list and get READ. Only the
   owner approves, approves with a note, or returns an image (Web UI, Медиа → «Кадры»); no tool here can. Nothing reaches YouTube.
   - `producer_image_review_submit` `{ channelId, sceneId (1-80), imagePath, note? (1-2000), batchId?, requestId? }` → `{ image, replayed,

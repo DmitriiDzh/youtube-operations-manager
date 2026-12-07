@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { decisionTimedCommentsInputSchema, draftTimedCommentsInputSchema } from "@/lib/timed-comments/schemas";
 import { CLIP_REVIEW_LIMITS } from "./contracts";
 
 // BL-241 (CLIP_REVIEWS_PLAN.md items 2-6): what the Producer sends and what the owner sends from the Web UI. Strict: an unknown field
@@ -58,16 +59,37 @@ export const stageAttachmentInputSchema = z
   })
   .strict();
 
-/** The owner's decision (Web UI): approve (a comment optional) or return (a comment required: what to change). */
+/**
+ * The owner's decision (Web UI): approve (a comment optional) or return (what to change: a comment, or since BL-293 comments at
+ * moments of the clip).
+ */
 export const ownerClipDecisionInputSchema = z
   .object({
     action: z.enum(["approve", "return"]),
     comment: z.string().max(CLIP_REVIEW_LIMITS.comment).nullable().optional(),
     /** BL-246: staged uploads to attach, in order (the count is checked by the service: `clip_attachment_too_many`). */
     attachments: z.array(uploadIdSchema).max(100).optional(),
+    /** BL-293 (CLIP_REVIEWS_PLAN.md item 24): the draft's comments at moments, sent with the decision as one batch. */
+    timedComments: decisionTimedCommentsInputSchema.optional(),
+    /**
+     * BL-293: the draft this decision was made from -- its `updatedAt` as the screen last read it (null: it saw none). The stored draft
+     * is removed only when it is that one; another one is refused (`clip_review_draft_changed`). Absent: the draft stays.
+     */
+    draftUpdatedAt: z.string().max(40).nullable().optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
-    if (value.action === "return" && !(value.comment ?? "").trim()) ctx.addIssue({ code: "custom", path: ["comment"], message: "a return needs a comment" });
+    if (value.action === "return" && !(value.comment ?? "").trim() && (value.timedComments ?? []).length === 0) {
+      ctx.addIssue({ code: "custom", path: ["comment"], message: "a return needs a comment or a comment at a moment" });
+    }
   });
+
+/** BL-293 (item 23): the owner's whole draft of comments at moments on one clip (replaced whole; [] removes it). */
+export const clipReviewDraftInputSchema = z
+  .object({
+    /** The stored draft this one replaces (its `updatedAt`, null: none). Another stored draft is refused. Absent: no check. */
+    baseUpdatedAt: z.string().max(40).nullable().optional(),
+    comments: draftTimedCommentsInputSchema,
+  })
+  .strict();
 export type OwnerClipDecisionInput = z.infer<typeof ownerClipDecisionInputSchema>;

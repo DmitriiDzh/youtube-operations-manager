@@ -14,7 +14,7 @@
  * Owner msg 4782 (2026-11-23): the Producer edits the playlists of every channel connected here with the channel agent's own playlist
  * tools (`PRODUCER_PLAYLIST_CHANNEL_TOOLS`, permission EXECUTE in the capability registry) -- never a playlist delete.
  *
- * BL-241 (owner msgs 4010/4011, ADR 0061): the Producer submits clips for review with `PRODUCER_CLIP_REVIEW_TOOLS` -- a short clip
+ * BL-241 (owner msgs 4010/4011, ADR 0061): the Producer submits clips for review with `PRODUCER_CLIP_REVIEW_TOOLS` -- a clip (since BL-293 up to 45 min)
  * already in a channel's folder, which only the owner approves or returns in the Web UI. Submit and withdraw are DRAFT (a request the
  * owner decides), list and get READ. Channel agents and the factory get none of them.
  */
@@ -134,7 +134,11 @@
 // watchlist competitors' thumbnail images (and, with includeOwnChannel, ours) with a CSV/JSON index into its 99 Data Exchange/From YTM/,
 // selected from stored snapshots only, competitor files deleted by the Manager after 30 days; no competitor outlier ratio (minRatio /
 // sort ratio refused: competitor_ratio_not_available); permission RESEARCH_EXPORT and researchExportTools in producer_get_capabilities. Additive.
-export const PRODUCER_API_VERSION = "1.44.0";
+// 1.45.0 (BL-293, owner TG 5440-5442, CLIP_REVIEWS_PLAN.md items 21-25, ADR 0061 amendment 1; 1.44.0 is BL-292's): producer_clip_review_submit accepts a
+// clip of 5-2700 s (was 5-300 s; e.g. a 21.5 min episode animatic); every clip _submit / _list / _get / _withdraw answers gains
+// `timedComments: [{ atSeconds, time, text }]` -- the owner's comments at moments sent with his answer ([] otherwise); a return may
+// carry only those, its comment then being their 'm:ss text' lines; the clip decision file in the Inbox lists them. Additive.
+export const PRODUCER_API_VERSION = "1.45.0";
 
 /** The channel agent's READ tools the Producer gets; each call names its channel and runs in that channel's agent scope. */
 export const PRODUCER_CHANNEL_TOOLS: Readonly<Record<string, { capability: string }>> = Object.freeze({
