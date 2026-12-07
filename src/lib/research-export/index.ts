@@ -6,9 +6,11 @@ import { rawSqlClient } from "@/lib/db";
 import { assertDeviceAvailableForMutation } from "@/lib/device-mutation-gate";
 import { createMarketAssignmentCore } from "@/lib/market-assignments";
 import { createMarketIntelligenceCore } from "@/lib/market-intelligence";
-import { createNodeExportFs } from "./adapters/fs";
+import { assertThumbnailImageReadsAuthorized, fetchPublicVideoThumbnail } from "@/lib/youtube-read-gateway";
+import { createNodeExportFs, writeNewBinaryFile } from "./adapters/fs";
 import { createResearchExportLedger } from "./adapters/ledger";
-import { createResearchExportServices } from "./services";
+import { createResearchExportServices, type ResearchExportDeps } from "./services";
+import { createCompetitorThumbnailServices } from "./thumbnails";
 
 /**
  * Research export (ADR 0019). Reads only through the existing public cores -- market-intelligence's `getWatchlistEntryContext` (which already
@@ -16,12 +18,29 @@ import { createResearchExportServices } from "./services";
  * `query_competitors`/`query_market_intelligence` tools use) -- so an export can never show more than those tools do.
  */
 export function createResearchExportCore() {
+  return createResearchExportServices(productionDeps());
+}
+
+/**
+ * BL-292 (COMPETITOR_THUMBNAILS_PLAN.md): the competitor thumbnail export -- the same deps (folder, watchlist confinement, own videos,
+ * ledger) plus the read gateway's thumbnail image read and a binary file writer. Its files are swept by `sweepExpiredResearchExports`.
+ */
+export function createCompetitorThumbnailsCore(options: { fetchImpl?: typeof fetch } = {}) {
+  return createCompetitorThumbnailServices({
+    ...productionDeps(),
+    assertImageReadsAllowed: assertThumbnailImageReadsAuthorized,
+    fetchThumbnail: (videoId) => fetchPublicVideoThumbnail(videoId, options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+    writeNewBinaryFile,
+  });
+}
+
+function productionDeps(): ResearchExportDeps {
   const marketIntelligence = createMarketIntelligenceCore();
   const marketAssignments = createMarketAssignmentCore();
   const workspaces = createChannelWorkspacesCore();
   const videoStore = createChannelVideoStoreAdapter();
 
-  return createResearchExportServices({
+  return {
     now: () => new Date(),
     randomSuffix: () => randomBytes(2).toString("hex"),
     newId: () => randomUUID(),
@@ -83,7 +102,7 @@ export function createResearchExportCore() {
     },
     fs: createNodeExportFs(),
     ledger: createResearchExportLedger(),
-  });
+  };
 }
 
 /** Scheduled sweep (`src/instrumentation.ts`): deletes the expired export files this module wrote. Skips quietly while the device may not mutate
@@ -98,6 +117,7 @@ export async function sweepExpiredResearchExports(now: Date = new Date()) {
 }
 
 export type ResearchExportCore = ReturnType<typeof createResearchExportCore>;
-export { exportResearchDataInputSchema, listResearchOverviewInputSchema } from "./schemas";
+export { exportCompetitorThumbnailsInputSchema, exportResearchDataInputSchema, listResearchOverviewInputSchema } from "./schemas";
+export type { ExportCompetitorThumbnailsResult } from "./thumbnails";
 export { isDomainError } from "./contracts";
 export type { ExportResearchDataResult } from "./contracts";
