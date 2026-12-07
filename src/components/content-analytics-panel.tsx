@@ -1,7 +1,7 @@
 "use client";
 
 import { errorText } from "@/lib/ui-text";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { computeDefaultPeriodRange } from "@/lib/analytics/period";
 import { AnalyticsBreakdownCard } from "./analytics-breakdown-card";
 import { AnalyticsLineChart } from "./analytics-line-chart";
@@ -9,8 +9,9 @@ import { labelTrafficSource } from "@/lib/analytics/breakdown-labels";
 import { useTopVideos } from "./use-top-videos";
 import { ReachPanel } from "./reach-panel";
 import { FormatTrafficSources } from "./format-traffic-sources";
-import { FORMAT_NAME_KEYS, FormatFilterSelect, FormatViewToggle } from "./content-format-ui";
-import { DEFAULT_FORMAT_VIEW, contentTabCards, type FormatView } from "./content-format-model";
+import { CHARTED_FORMATS, FORMAT_NAME_KEYS, FormatFilterSelect, FormatViewSwitch, useFormatView } from "./content-format-ui";
+import { contentTabCards, formatAvailability, splitState, viewFormat } from "./content-format-model";
+import { useReachSummary } from "./use-reach-summary";
 import type { ContentFormatFilter } from "@/lib/content-format";
 import { LoadingIndicator } from "./operation-progress";
 import { useUiText } from "./ui-text-provider";
@@ -36,10 +37,26 @@ export function ContentAnalyticsPanel() {
   const [loadingChannel, setLoadingChannel] = useState(true);
   const [periodDays, setPeriodDays] = useState<number>(28);
   const [topFormat, setTopFormat] = useState<ContentFormatFilter | "all">("all");
-  // BL-282 (owner rule, review of stage 2): the tab opens per format; the combined Reach and traffic cards only in «All formats».
-  const [view, setView] = useState<FormatView>(DEFAULT_FORMAT_VIEW);
+  // BL-298 (owner TG 5446): one switch for the whole tab -- «All» (the combined Reach and traffic cards) or one format at full width;
+  // remembered per viewer, never «All» by default (BL-282's owner rule).
+  const [view, setView] = useFormatView();
+  const viewedFormat = viewFormat(view);
   const cards = contentTabCards(view);
-  const { topVideos, loading: loadingTopVideos } = useTopVideos(channel?.channelId ?? null, periodDays, 10, topFormat);
+  const { topVideos, loading: loadingTopVideos } = useTopVideos(channel?.channelId ?? null, periodDays, 10, viewedFormat ?? topFormat);
+  // The same local Reach read the Reach card makes: which formats are known to have nothing in the period (dimmed in the switch).
+  const { reach } = useReachSummary(channel?.channelId ?? null, periodDays);
+  const emptyFormats = useMemo(() => {
+    const state = reach
+      ? splitState({
+          failed: false,
+          reportsReady: reach.state === "ready",
+          byFormatPresent: Boolean(reach.byFormat),
+          knownAmounts: CHARTED_FORMATS.map((format) => reach.byFormat?.[format].videos ?? null),
+          unknownFormatVideos: reach.unknownFormatVideos,
+        })
+      : null;
+    return new Set(CHARTED_FORMATS.filter((format) => formatAvailability(state, reach?.byFormat?.[format].videos) === "empty"));
+  }, [reach]);
 
   const [selectedVideoId, setSelectedVideoId] = useState<string | null>(null);
   const [retentionPoints, setRetentionPoints] = useState<RetentionPoint[] | null>(null);
@@ -124,13 +141,17 @@ export function ContentAnalyticsPanel() {
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <FormatViewToggle value={view} onChange={setView} />
-        <p className="text-xs text-zinc-500">{t(view === "byFormat" ? "formats.contentCaptionByFormat" : "formats.contentCaptionAllFormats")}</p>
+        <FormatViewSwitch value={view} onChange={setView} emptyFormats={emptyFormats} />
+        <p className="text-xs text-zinc-500">
+          {viewedFormat ? t("formats.contentCaptionFormat", { format: t(FORMAT_NAME_KEYS[viewedFormat]) }) : t("formats.contentCaptionAllFormats")}
+        </p>
       </div>
 
-      <ReachPanel channelId={channel.channelId} periodDays={periodDays} view={cards.includes("reachByFormat") ? "byFormat" : "allFormats"} />
+      <ReachPanel channelId={channel.channelId} periodDays={periodDays} view={view} />
 
-      {cards.includes("trafficByFormat") && <FormatTrafficSources channelId={channel.channelId} periodDays={periodDays} />}
+      {cards.includes("trafficFormat") && viewedFormat && (
+        <FormatTrafficSources channelId={channel.channelId} periodDays={periodDays} format={viewedFormat} />
+      )}
 
       {cards.includes("trafficAllFormats") && (
         <AnalyticsBreakdownCard
@@ -147,7 +168,7 @@ export function ContentAnalyticsPanel() {
       <div className="rounded-xl border border-zinc-800 bg-zinc-900 p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h4 className="text-sm font-medium text-zinc-300">{t("contentAnalytics.topVideos")}</h4>
-          <FormatFilterSelect value={topFormat} onChange={setTopFormat} />
+          {!viewedFormat && <FormatFilterSelect value={topFormat} onChange={setTopFormat} />}
         </div>
         {loadingTopVideos && topVideos.length === 0 ? (
           <LoadingIndicator className="text-sm text-zinc-500" />
