@@ -287,7 +287,7 @@ On branch `feature/bl-229-music-library`. No schema change; no YouTube call; not
 ## BL-241 — clips for review (ADR 0061)
 
 - **Module:** `src/lib/clip-reviews/` -- `contracts.ts` (ports, limits, views), `schemas.ts` (strict inputs; the owner's decision
-  schema needs a comment for a return), `model.ts` (pure: the deciding record, sort, video type, duration window), `services.ts`
+  schema needs a comment for a return -- since BL-293 a comment or a comment at a moment), `model.ts` (pure: the deciding record, sort, video type, duration window), `services.ts`
   (the Producer surface `submit/withdraw/list/get`, the owner surface `ownerList/decide/clipFile`), `adapters/files.ts` (the shared
   `resolveWorkspaceFile`, `ffmpeg-host` probe, SHA-256 cached by path + size + mtime), `index.ts` (production wiring, one lock per
   process).
@@ -295,7 +295,7 @@ On branch `feature/bl-229-music-library`. No schema change; no YouTube call; not
   actor, flat maps `clips` (written once) and `decisions` (fresh ids). The status is derived on read: the earliest owner decision
   (time, then id), else the earliest Producer withdrawal, else pending -- so concurrent offline answers merge to one result.
 - **Checks:** submit -- mutation gate, channel connected here, workspace set, extension, the real path inside the workspace, 5–300 s
-  (±0.5), range within the clip, duplicate pending path, 50 pending. Decide -- the clip pending here; approve also needs this
+  (since BL-293 5–2700 s) (±0.5), range within the clip, duplicate pending path, 50 pending. Decide -- the clip pending here; approve also needs this
   computer's file to match the stored size and SHA-256. The video route re-resolves the path and streams with
   `local-file-response` to loopback requests only.
 - **Surfaces:** Producer API 1.15.0 (`session-deps.ts` wires `createClipReviewsProducerCore`); owner routes under
@@ -320,6 +320,20 @@ On branch `feature/bl-229-music-library`. No schema change; no YouTube call; not
   [index]` (loopback) accepts the stored path only as exactly that decision folder plus one name, resolves it with
   `resolveFromYtmFolderFile` (plain folders, the real file strictly inside), checks size and SHA-256 (`hashClipFile` cache); text
   kinds go out as `text/plain`. Producer API 1.19.0.
+- **Long clips and comments at moments (BL-293, owner TG 5440-5442, plan items 21-27, ADR 0061 amendment 1; branch
+  `feature/bl-293-long-clip-review`):** `CLIP_REVIEW_LIMITS.maxSeconds` 2700 (the tolerance and the 5 s minimum unchanged); nothing else
+  caps a long file (no size cap; `file-fingerprint` streams the SHA-256; `local-file-response` serves Range from a read stream). The
+  pure rules of a comment at a moment (`TimedComment`, `TIMED_COMMENT_LIMITS`, the lenient reads, `clockOf`, the readout, `m:ss` lines,
+  `withCommentIds`) live in the shared, import-free `src/lib/timed-comments/` (input schemas in its `schemas.ts`), moved from
+  package-reviews, which re-exports them unchanged (AGENTS.md §M). The owner's decision carries `timedComments` (sorted, ids
+  `<decisionId>.<n>`) and `commentGenerated` when a return's comment is only their `m:ss` lines -- both optional on the synced record,
+  read leniently by `clipViewOf`, so older builds ignore them. Drafts: the `drafts` port (`ClipReviewDraftsStore`) over the device-local
+  table `clip_review_drafts` (schema 135, as package review's v126): `draft` / `saveDraft` on the owner surface, `baseUpdatedAt` /
+  `draftUpdatedAt` stamp guards (`clip_review_draft_changed`), the row removed under the decision's lock, drafts of clips no longer
+  pending pruned on `ownerList`. The screen: `clip-review-workspace.tsx` = `MediaVideoPlayer` + the shared `TimedCommentsBox` /
+  `useTimedMoment` (`timed-comments-box.tsx`, extracted from `package-review-workspace.tsx`; helpers in `timed-comments-model.ts`), the
+  draft load/save chain in `clip-reviews-panel.tsx`. Producer API 1.44.0; `clipNoticesOf` passes the readout to the Inbox file. Nothing
+  of the package gate, uploads or the publishing plan imports clip-reviews (source scan AC-LC-09).
 - **Limitations:** RISK-149.
 
 ## BL-272 — master still images for review (ADR 0076)
