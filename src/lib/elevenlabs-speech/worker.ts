@@ -60,7 +60,11 @@ export function createElevenlabsWorker(deps: ElevenlabsSpeechDeps) {
 
   function classify(error: unknown): { retry: true; errorCode: string; message: string } | { retry: false; failure: Failure } {
     const message = error instanceof Error ? error.message : String(error);
-    if (!isDomainError(error)) return { retry: false, failure: { errorCode: "elevenlabs_unavailable", error: message, charged: true } };
+    if (!isDomainError(error)) {
+      // BL-291 fix: a non-domain error here is a defect, and the job row keeps only its message -- the stack goes to the server log.
+      console.error("[elevenlabs-speech] unexpected error from the ElevenLabs call:", error instanceof Error ? error.stack : error);
+      return { retry: false, failure: { errorCode: "elevenlabs_unavailable", error: message, charged: true } };
+    }
     const details = (error.details ?? {}) as Record<string, unknown>;
     switch (error.code) {
       case "elevenlabs_rate_limited":
@@ -104,7 +108,8 @@ export function createElevenlabsWorker(deps: ElevenlabsSpeechDeps) {
     }
     const params = JSON.parse(job.paramsJson) as ElevenlabsSpeechParams & Partial<ElevenlabsSfxParams> & Partial<ElevenlabsMusicParams>;
     let result: Awaited<ReturnType<ElevenlabsSpeechDeps["api"]["textToSpeech"]>>;
-    // BL-291: a take asked with its timing goes to `/with-timestamps`; the gateway refuses an unusable answer whole (nothing to save).
+    // BL-291: a take asked with its timing goes to `/with-timestamps`; the gateway refuses an answer without usable audio whole (nothing
+    // to save); usable audio with unusable timing comes back with `alignmentError` and is saved without a sidecar.
     let timing: Awaited<ReturnType<ElevenlabsSpeechDeps["api"]["textToSpeechWithTimestamps"]>> | null = null;
     try {
       if (job.kind === "sfx") {
@@ -143,13 +148,16 @@ export function createElevenlabsWorker(deps: ElevenlabsSpeechDeps) {
     const name = `${stem}.${file.extension}`;
     const localPath = path.join(dir, name);
     // BL-291 (review): with timing, the sidecar first (its `take_sha256` is the answer's bytes as they will be saved: the WAV for pcm),
-    // then the take, and only then the catalog entry -- never a take on disk or in the catalog without its sidecar. A take that cannot
-    // be written takes its sidecar away again. Without timing: the take, the catalog entry, the manifest, as before.
+    // then the take, and only then the catalog entry -- never a take in the catalog that silently lacks its sidecar. A take that cannot
+    // be written takes its sidecar away again. Fix 2026-12-07 (ADR 0057 Amendment 3 note): a charged take is never thrown away over its
+    // timing -- when ElevenLabs' timing is unusable, or the sidecar cannot be written, the take is saved without one and its output says
+    // so (`alignmentPath: null`, `alignmentError`). Without timing: the take, the catalog entry, the manifest, as before.
     let sidecarLocal: string | null = null;
     let sidecarName: string | null = null;
-    if (timing) {
-      sidecarName = `${name}${ELEVENLABS_ALIGNMENT_SUFFIX}`;
-      sidecarLocal = path.join(dir, sidecarName);
+    let alignmentError: string | null = timing ? timing.alignmentError : null;
+    if (timing?.alignment) {
+      const candidateName = `${name}${ELEVENLABS_ALIGNMENT_SUFFIX}`;
+      const candidateLocal = path.join(dir, candidateName);
       const arrays = (a: NonNullable<typeof timing.normalizedAlignment>) => ({ characters: a.characters, character_start_times_seconds: a.characterStartTimesSeconds, character_end_times_seconds: a.characterEndTimesSeconds });
       const sidecar: ElevenlabsAlignmentSidecar = {
         format: ELEVENLABS_ALIGNMENT_FORMAT,
@@ -161,10 +169,12 @@ export function createElevenlabsWorker(deps: ElevenlabsSpeechDeps) {
         normalized_alignment: timing.normalizedAlignment ? arrays(timing.normalizedAlignment) : null,
       };
       try {
-        await deps.files.writeManifest(sidecarLocal, sidecar);
+        await deps.files.writeManifest(candidateLocal, sidecar);
+        sidecarName = candidateName;
+        sidecarLocal = candidateLocal;
       } catch (error) {
-        await deps.store.updateJob(job.jobId, "submitting", { status: "failed", errorCode: "elevenlabs_output_failed", error: `The speech was generated (and charged) but ${sidecarName} could not be written, so the take was not saved: ${error instanceof Error ? error.message : String(error)}`.slice(0, 2000), costUsd, costBasis, chargedChars, finishedAt: now(), updatedAt: now() });
-        return;
+        await deps.files.removeOutput(candidateLocal).catch(() => undefined);
+        alignmentError = `${candidateName} could not be written: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
       }
     }
     let written: { bytes: number; sha256: string };
@@ -219,6 +229,7 @@ export function createElevenlabsWorker(deps: ElevenlabsSpeechDeps) {
       note,
     };
     if (sidecarLocal && sidecarName) output = { ...output, alignmentPath: `${ELEVENLABS_OUTPUT_SUBDIR}/${job.jobId}/${sidecarName}`, alignmentLocalPath: sidecarLocal };
+    else if (timing) output = { ...output, alignmentPath: null, alignmentLocalPath: null, alignmentError: alignmentError ?? "no timing was saved" };
     const finishedAt = now();
     const manifest: ElevenlabsJobManifest = {
       schema: "ytm.elevenlabs-job-manifest",
@@ -242,7 +253,7 @@ export function createElevenlabsWorker(deps: ElevenlabsSpeechDeps) {
       finishedAt: finishedAt.toISOString(),
       device: await deps.device(),
       video: job.video ?? null,
-      outputs: [{ path: output.path, kind: "audio", mimeType: output.mimeType, bytes: output.bytes, sha256: output.sha256, sampleRateHz: output.sampleRateHz, durationSeconds: output.durationSeconds, assetId: output.assetId, note: output.note, ...(output.alignmentPath ? { alignmentPath: output.alignmentPath } : {}) }],
+      outputs: [{ path: output.path, kind: "audio", mimeType: output.mimeType, bytes: output.bytes, sha256: output.sha256, sampleRateHz: output.sampleRateHz, durationSeconds: output.durationSeconds, assetId: output.assetId, note: output.note, ...(output.alignmentPath !== undefined ? { alignmentPath: output.alignmentPath } : {}), ...(output.alignmentError !== undefined ? { alignmentError: output.alignmentError } : {}) }],
     };
     try {
       // The manifest last: a folder with a manifest is complete.

@@ -166,11 +166,30 @@ export type GeminiInteractionsVideoResult = {
 
 type Fetch = typeof fetch;
 
+/** How far down a `.cause` chain is looked (undici's are 1-2 deep). */
+const MAX_CAUSE_DEPTH = 16;
+
+/**
+ * BL-291 fix: an error and its `.cause` chain, outermost first -- at most MAX_CAUSE_DEPTH links, each object once. The chain is data
+ * from the HTTP stack: a loop (`a.cause = a`) or a very deep one must never become a RangeError (Maximum call stack size exceeded)
+ * thrown out of a transport-error handler instead of its DomainError (the recursive walk before this did exactly that).
+ */
+function causeChain(error: unknown): Array<{ name?: unknown; code?: unknown; cause?: unknown }> {
+  const chain: Array<{ name?: unknown; code?: unknown; cause?: unknown }> = [];
+  const seen = new Set<object>();
+  let current: unknown = error;
+  while (current && typeof current === "object" && !seen.has(current) && chain.length < MAX_CAUSE_DEPTH) {
+    seen.add(current);
+    const record = current as { name?: unknown; code?: unknown; cause?: unknown };
+    chain.push(record);
+    current = record.cause;
+  }
+  return chain;
+}
+
 function errorCodeOf(error: unknown): string | null {
-  if (!error || typeof error !== "object") return null;
-  const record = error as { name?: unknown; code?: unknown; cause?: unknown };
-  if (typeof record.code === "string") return record.code;
-  return record.cause ? errorCodeOf(record.cause) : null;
+  const withCode = causeChain(error).find((record) => typeof record.code === "string");
+  return withCode ? (withCode.code as string) : null;
 }
 
 /** The innermost transport cause, for the job's error text (FO-MSG-0014 Q3: "fetch failed" alone says nothing). */
@@ -191,11 +210,7 @@ function causeText(error: unknown): string | null {
 const TIMEOUT_CODES = new Set(["UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "ETIMEDOUT"]);
 
 function isTimeout(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const record = error as { name?: unknown; code?: unknown; cause?: unknown };
-  if (record.name === "TimeoutError" || record.name === "AbortError") return true;
-  if (typeof record.code === "string" && TIMEOUT_CODES.has(record.code)) return true;
-  return record.cause ? isTimeout(record.cause) : false;
+  return causeChain(error).some((record) => record.name === "TimeoutError" || record.name === "AbortError" || (typeof record.code === "string" && TIMEOUT_CODES.has(record.code)));
 }
 
 /** The outcome of a transport failure: provably not sent, or unknown. */

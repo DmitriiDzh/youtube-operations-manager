@@ -101,6 +101,7 @@ async function harness(options: { enabled?: boolean; withKey?: boolean; settings
       requestId: "r1t",
       alignment: { characters: ["a", "b"], characterStartTimesSeconds: [0, 0.1], characterEndTimesSeconds: [0.1, 0.2] },
       normalizedAlignment: { characters: ["a", "b"], characterStartTimesSeconds: [0, 0.1], characterEndTimesSeconds: [0.1, 0.25] },
+      alignmentError: null,
     }),
     soundGeneration: async (): Promise<ElevenlabsSpeechResult> => ({ audio: { mimeType: "audio/mpeg", data: Buffer.from("ID3-sfx") }, chargedChars: null, requestId: "r2" }),
     composeMusic: async (): Promise<ElevenlabsSpeechResult> => ({ audio: { mimeType: "audio/mpeg", data: Buffer.from("ID3-music") }, chargedChars: null, requestId: "r3" }),
@@ -890,7 +891,7 @@ test("BL-291 AC-3: a timed answer the gateway refuses (unusable, possibly charge
 test("BL-291 AC-4: a pcm_24000 timed take is saved as a WAV and its sidecar (take-1.wav.alignment.json) carries the WAV's sha", async () => {
   const h = await harness({ settings: { outputFormat: "pcm_24000" } });
   try {
-    h.behaviour.textToSpeechWithTimestamps = async () => ({ audio: { mimeType: "audio/pcm", data: Buffer.alloc(4_800) }, chargedChars: null, requestId: null, alignment: { characters: ["a"], characterStartTimesSeconds: [0], characterEndTimesSeconds: [0.1] }, normalizedAlignment: null });
+    h.behaviour.textToSpeechWithTimestamps = async () => ({ audio: { mimeType: "audio/pcm", data: Buffer.alloc(4_800) }, chargedChars: null, requestId: null, alignment: { characters: ["a"], characterStartTimesSeconds: [0], characterEndTimesSeconds: [0.1] }, normalizedAlignment: null, alignmentError: null });
     const { job } = (await h.services.createJob(take({ timestamps: true }), "factory")) as { job: { jobId: string } };
     await h.runTick();
     const dir = path.join(h.fromYtm, "elevenlabs", job.jobId);
@@ -917,19 +918,76 @@ test("BL-291 AC-5: a requestId used for a take without timing is not replayed fo
   }
 });
 
-test("BL-291 AC-6: the sidecar cannot be written (disk full / no permission) -- no take on disk, no catalog entry, no manifest; failed elevenlabs_output_failed, charged", async () => {
+test("BL-291 AC-6 (changed by the fix): the sidecar cannot be written (disk full / no permission) -- the take is still saved, catalogued and manifested WITHOUT timing: done, alignmentPath null, alignmentError names the sidecar; charged as a plain take", async () => {
+  // Changed 2026-12-07 (fix/bl-291-long-timed-take): the requirement changed from "no take without its sidecar" to "never lose a
+  // charged take: if the audio is valid but the alignment can't be parsed or written, save the take WITHOUT the alignment, with a clear
+  // marker (alignment null, alignmentError)" (coordinator requirement 3, after the Producer's two charged takes were thrown away).
   const h = await harness();
   try {
     h.faults.failWrites.add("take-1.mp3.alignment.json");
     const { job } = (await h.services.createJob(take({ timestamps: true }), "factory")) as { job: { jobId: string } };
     await h.runTick();
-    assert.deepEqual(h.order, ["json take-1.mp3.alignment.json"], "the take is never written");
-    assert.deepEqual(await readdir(path.join(h.fromYtm, "elevenlabs", job.jobId)).catch(() => []), []);
-    assert.deepEqual(h.registered, []);
+    assert.deepEqual(h.order, ["json take-1.mp3.alignment.json", "remove take-1.mp3.alignment.json", "write take-1.mp3", "manifest"]);
+    const dir = path.join(h.fromYtm, "elevenlabs", job.jobId);
+    assert.deepEqual((await readdir(dir)).sort(), ["manifest.json", "take-1.mp3"], "no half sidecar left");
+    assert.deepEqual(await readFile(path.join(dir, "take-1.mp3")), Buffer.from("ID3-timed-take"));
+    assert.deepEqual(h.registered.map((r) => r.folder), [["take-1.mp3"]]);
     const row = h.store.jobs.get(job.jobId)!;
-    assert.deepEqual([row.status, row.errorCode, row.costBasis, row.costUsd, row.chargedChars], ["failed", "elevenlabs_output_failed", "list_price", 0.0096, 120], "generated, so charged");
-    assert.equal(row.outputsJson, null, "the job names no file");
-    assert.match(row.error ?? "", /take-1\.mp3\.alignment\.json/);
+    assert.deepEqual([row.status, row.errorCode, row.costBasis, row.costUsd, row.chargedChars], ["done", null, "list_price", 0.0096, 120], "money as a plain take");
+    const view = (await h.services.getJobs({ jobId: job.jobId })) as { job: { outputs: Array<Record<string, unknown>> } };
+    const output = view.job.outputs[0];
+    assert.equal(output.alignmentPath, null);
+    assert.equal(output.alignmentLocalPath, null);
+    assert.match(String(output.alignmentError), /^take-1\.mp3\.alignment\.json could not be written: EACCES/);
+    const manifest = JSON.parse(await readFile(path.join(dir, "manifest.json"), "utf8"));
+    assert.equal(manifest.outputs[0].alignmentPath, null);
+    assert.equal(manifest.outputs[0].alignmentError, output.alignmentError);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("BL-291 fix AC-9: the gateway returns valid audio with unusable timing (alignment null, alignmentError) -- the take is saved without a sidecar, done, the reason in the output and the manifest, charged as a plain take", async () => {
+  const h = await harness();
+  try {
+    h.behaviour.textToSpeechWithTimestamps = async () => ({ audio: { mimeType: "audio/mpeg", data: Buffer.from("ID3-timed-take") }, chargedChars: 120, requestId: "r1t", alignment: null, normalizedAlignment: null, alignmentError: "alignment: array lengths differ (characters 3, starts 2, ends 3)" });
+    const { job } = (await h.services.createJob(take({ timestamps: true }), "factory")) as { job: { jobId: string } };
+    await h.runTick();
+    assert.deepEqual(h.order, ["write take-1.mp3", "manifest"], "no sidecar is attempted");
+    const dir = path.join(h.fromYtm, "elevenlabs", job.jobId);
+    assert.deepEqual((await readdir(dir)).sort(), ["manifest.json", "take-1.mp3"]);
+    const row = h.store.jobs.get(job.jobId)!;
+    assert.deepEqual([row.status, row.errorCode, row.error, row.costBasis, row.costUsd, row.chargedChars, row.attempts], ["done", null, null, "list_price", 0.0096, 120, 1]);
+    assert.equal(h.calls.length, 1, "never re-sent");
+    const output = JSON.parse(row.outputsJson!)[0];
+    assert.equal(output.alignmentPath, null);
+    assert.equal(output.alignmentLocalPath, null);
+    assert.equal(output.alignmentError, "alignment: array lengths differ (characters 3, starts 2, ends 3)");
+    const manifest = JSON.parse(await readFile(path.join(dir, "manifest.json"), "utf8"));
+    assert.equal(manifest.outputs[0].alignmentPath, null);
+    assert.equal(manifest.outputs[0].alignmentError, "alignment: array lengths differ (characters 3, starts 2, ends 3)");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("BL-291 fix AC-10: a long CJK take (2.5 MB of audio, 3,000-character alignment and normalized_alignment) is saved with its whole sidecar", async () => {
+  const h = await harness();
+  try {
+    const audio = Buffer.alloc(2_500_000, 0x55);
+    const characters = Array.from({ length: 3_000 }, (_, i) => String.fromCodePoint(0x3042 + (i % 80)));
+    const timing = { characters, characterStartTimesSeconds: characters.map((_, i) => i * 0.03), characterEndTimesSeconds: characters.map((_, i) => i * 0.03 + 0.03) };
+    h.behaviour.textToSpeechWithTimestamps = async () => ({ audio: { mimeType: "audio/mpeg", data: audio }, chargedChars: 706, requestId: "r1t", alignment: timing, normalizedAlignment: timing, alignmentError: null });
+    const { job } = (await h.services.createJob(take({ timestamps: true }), "factory")) as { job: { jobId: string } };
+    await h.runTick();
+    const dir = path.join(h.fromYtm, "elevenlabs", job.jobId);
+    const row = h.store.jobs.get(job.jobId)!;
+    assert.equal(row.status, "done", row.error ?? "");
+    const sidecar = JSON.parse(await readFile(path.join(dir, "take-1.mp3.alignment.json"), "utf8"));
+    assert.equal(sidecar.take_sha256, sha256Of(audio));
+    assert.equal(sidecar.alignment.characters.length, 3_000);
+    assert.equal(sidecar.normalized_alignment.character_end_times_seconds[2_999], 2_999 * 0.03 + 0.03);
+    assert.equal("alignmentError" in JSON.parse(row.outputsJson!)[0], false, "a usable timing: no marker");
   } finally {
     await h.cleanup();
   }

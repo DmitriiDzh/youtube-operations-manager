@@ -117,3 +117,15 @@ take that cannot be written after its sidecar removes the sidecar again, so no t
 sidecar. The job names it (`alignmentPath`). An answer that cannot be used whole is refused before anything is saved and counted as possibly charged (never
 retried). Without the flag nothing changes. No voice cloning, no new provider. Unverified until the first paid call: the field names
 and whether this endpoint sends `character-cost`.
+
+**Note (2026-12-07, BL-291 fix; `factory_speech_create_job` 1.60.1 / `agent_speech_create_job` 4.35.1).** A charged take is never
+thrown away over its timing; this replaces "no take without its sidecar" and "refused whole" above for the timing part. The Producer
+lost two charged 706-character Japanese takes (`elevenlabs_unavailable: Maximum call stack size exceeded`). Only an answer without
+usable audio is still refused (`elevenlabs_unavailable`, possibly charged, never retried). When the audio is usable but ElevenLabs'
+`alignment` is missing, or either alignment is malformed, or the sidecar cannot be written, the take is saved, catalogued and
+manifested without a sidecar. The job is `done` and counted as a plain take. Its output (and the manifest's) then has
+`alignmentPath: null` (the job also `alignmentLocalPath: null`) and `alignmentError` saying why. A take written after its sidecar
+still removes the sidecar when it fails. The gateway's transport-error classification walks an error's `.cause` chain bounded
+(16 links, each object once), so a looping or very deep chain can no longer turn a transport error into a bare RangeError. The
+incident's exact trigger was not recorded: the job row keeps only the message. The worker now logs the stack of any non-domain
+error from the call.

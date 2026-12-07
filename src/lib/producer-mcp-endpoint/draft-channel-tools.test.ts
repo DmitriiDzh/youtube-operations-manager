@@ -555,9 +555,10 @@ test("AC-PD-35: Producer API 1.43.0 with DRAFT_CHANNEL_CREATE and exactly two dr
   assert.deepEqual(capabilities.draftChannelTools, ["producer_draft_channel_create", "producer_draft_channel_rotate_key"]);
   assert.ok((capabilities.tools as string[]).includes("producer_draft_channel_create") && (capabilities.tools as string[]).includes("producer_draft_channel_rotate_key"));
   assert.equal((capabilities.draftTools as string[]).some((name) => name.startsWith("producer_draft_channel")), false);
-  // Values as on dev 36228187 (BL-291 raised them to 1.60.0 / 4.35.0) before this change: BL-290 changes neither (plan §1 out of scope).
-  assert.equal(FACTORY_API_VERSION, "1.60.0");
-  assert.equal(AGENT_API_VERSION, "4.35.0");
+  // Values as on dev 36228187 (BL-291 raised them to 1.60.0 / 4.35.0): BL-290 changes neither (plan §1 out of scope). The later BL-291
+  // fix (2026-12-07) raised them to 1.60.1 / 4.35.1 (PATCH, a new optional speech-output field); still nothing from BL-290.
+  assert.equal(FACTORY_API_VERSION, "1.60.1");
+  assert.equal(AGENT_API_VERSION, "4.35.1");
 });
 
 // ---- AC-PD-36: nothing outside the record, the create answer and the list reads `language` ----------------------------------------
