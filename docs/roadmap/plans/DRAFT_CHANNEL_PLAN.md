@@ -1,6 +1,6 @@
 # Draft channels («черновой канал») — plan (BL-287)
 
-Status: **PROPOSED; stages 1–2, 3a, 3b and 4 built on branch `feature/bl-287-draft-channel` (§7.1–§7.5), not merged.** ADR 0079 (Proposed).
+Status: **PROPOSED; stages 1–2, 3a, 3b and 4 built on branch `feature/bl-287-draft-channel` (§7.1–§7.5), merged into `dev` at `d1566dde`.** ADR 0079 (Proposed).
 Backlog BL-287.
 Acceptance criteria: §8 (AC-DC-01..54), written from the requirement before any code (`AGENTS.md` §L).
 

@@ -107,6 +107,7 @@ import {
   PRODUCER_METADATA_TOOLS,
   PRODUCER_VIDIQ_TOOLS,
   PRODUCER_CAPTIONS_TOOLS,
+  PRODUCER_DRAFT_CHANNEL_CREATE_TOOLS,
 } from "./producer-tools";
 import { listProducerProposalsInputSchema, markProposalsDoneInputSchema, submitProducerProposalInputSchema } from "@/lib/agent-proposals/schemas";
 import {
@@ -641,6 +642,15 @@ export type ProducerSession = {
     call(input: { tool: string; args?: Record<string, unknown>; refresh?: boolean; maxCredits?: number }): Promise<Record<string, unknown>>;
     balance(input: { refresh?: boolean }): Promise<Record<string, unknown>>;
   };
+  /**
+   * BL-290 (ADR 0079 Amendment 1, PRODUCER_DRAFT_CREATE_PLAN.md §4, D13): the Producer creates a draft channel for a folder and rotates a
+   * draft's key, through `src/lib/draft-channel-provisioning/` (`session-deps.ts` wires it, loaded only when called). The answers carry
+   * the token file's path, never the key. Absent (not wired): these two tools answer target_unavailable, every other tool is unchanged.
+   */
+  draftChannels?: {
+    create(input: unknown): Promise<Record<string, unknown>>;
+    rotateKey(input: unknown): Promise<Record<string, unknown>>;
+  };
 };
 
 /** A real calendar date as YYYY-MM-DD (`calendarDateSchema`, shared with the analytics module's tool inputs). */
@@ -806,6 +816,57 @@ export const producerReviewChangesCheckInputSchema = z
     changes: z.array(z.unknown()).max(200).optional().describe("Optional: a draft reviewChanges list tested instead of the manifest's, for this answer only."),
   })
   .strict();
+
+/**
+ * BL-290 (PRODUCER_DRAFT_CREATE_PLAN.md §4): `producer_draft_channel_create`'s input -- strict keys, plain strings: the orchestrator
+ * checks every value itself (DRAFT_WORKSPACE_PATH_INVALID for the path, validation_failed for the title and the language), so a refusal
+ * always carries its own code.
+ */
+export const producerDraftChannelCreateInputSchema = z
+  .object({
+    workspace: z.string().describe("The absolute path of an existing folder directly in the YouTube root (e.g. '/Volumes/T9/YouTube/06 WWE ja'); at most 4096 characters."),
+    title: z.string().describe("The draft's title: 1-100 characters, one line."),
+    language: z.string().optional().describe("Optional BCP-47 tag (e.g. 'ja', 'pt-BR'), at most 35 characters: stored and shown only, never sent to YouTube."),
+  })
+  .strict();
+
+/** BL-290 (D7): `producer_draft_channel_rotate_key`'s input. */
+export const producerDraftChannelRotateKeyInputSchema = z
+  .object({ draftId: z.string().describe("The draft's id (ytmdraft- + 22 characters), as producer_list_channels lists it.") })
+  .strict();
+
+/** The longest call-log detail (`serializeWorkerDetail`'s cap); a draft row's detail is built to stay valid JSON within it. */
+const DRAFT_CHANNEL_DETAIL_MAX = 500;
+
+/**
+ * BL-290 (D8): the call-log fields of a draft channel tool -- `target` the draft id (only a well-formed one, taken from the answer or the
+ * refusal, never from the caller's arguments) and, for an answer, `details` { workspace, tokenPath, created?, tokenState }. Never the key.
+ * Paths too long for the detail keep only the folder and file names, so the detail stays valid JSON.
+ */
+export function describeDraftChannelCall(result: ToolResponse): { target: string | null; details: string | null } {
+  let answer: Record<string, unknown> | undefined;
+  if (result.isError) {
+    try {
+      const parsed = JSON.parse(result.content[0]?.text ?? "") as { error?: { details?: Record<string, unknown> } };
+      answer = parsed.error?.details;
+    } catch {
+      answer = undefined;
+    }
+  } else {
+    answer = result.structuredContent as Record<string, unknown> | undefined;
+  }
+  const draftId = typeof answer?.draftId === "string" && isDraftChannelId(answer.draftId) ? answer.draftId : null;
+  if (result.isError || !answer) return { target: draftId, details: null };
+  const tokenFile = (answer.tokenFile ?? {}) as { path?: unknown; state?: unknown };
+  const workspace = typeof answer.workspace === "string" ? answer.workspace : null;
+  const tokenPath = typeof tokenFile.path === "string" ? tokenFile.path : null;
+  const rest = { ...(typeof answer.created === "boolean" ? { created: answer.created } : {}), tokenState: typeof tokenFile.state === "string" ? tokenFile.state : null };
+  const full = JSON.stringify({ workspace, tokenPath, ...rest });
+  if (full.length <= DRAFT_CHANNEL_DETAIL_MAX) return { target: draftId, details: full };
+  const base = (value: string | null) => (value === null ? null : (value.split(/[/\\]/).pop() ?? null));
+  const short = JSON.stringify({ workspaceFolder: base(workspace), tokenFile: base(tokenPath), ...rest, pathsShortened: true });
+  return { target: draftId, details: short.length <= DRAFT_CHANNEL_DETAIL_MAX ? short : JSON.stringify({ ...rest, pathsShortened: true }) };
+}
 
 /** BL-278 stage 2 (VIDIQ_INTEGRATION_PLAN.md §5 "Producer tools"): `producer_vidiq_call`'s input (the module checks `args` against the pinned schema). */
 export const producerVidiqCallInputSchema = z
@@ -3277,9 +3338,12 @@ export function createMcpServer(
     // Owner TG 4782 review: a playlist write's row also says what it wrote -- the worker log's own description of the call (playlistId,
     // privacy, video ids) and the counts of the answer; refused calls keep their target. Every other call: tool, channel, outcome.
     const describesWrite = (PRODUCER_PLAYLIST_WRITE_TOOLS as readonly string[]).includes(name);
+    // BL-290 (D8): a draft channel tool's row names the draft (target) and, for an answer, its folder, token path and token state.
+    const describesDraftChannel = (PRODUCER_DRAFT_CHANNEL_CREATE_TOOLS as readonly string[]).includes(name);
     const record = async (entry: { channelId: string | null; result: ToolResponse; args?: unknown }) => {
       const write = describesWrite ? describeWorkerWrite(name, entry.args) : null;
       const outcome = write ? describeWriteOutcome(name, write, entry.result.structuredContent) : null;
+      const draftRow = describesDraftChannel ? describeDraftChannelCall(entry.result) : null;
       await session
         .recordCall({
           tool: name,
@@ -3287,6 +3351,7 @@ export function createMcpServer(
           outcome: entry.result.isError ? "error" : "ok",
           errorCode: entry.result.isError ? toolErrorCode(entry.result) : null,
           ...(outcome ? { target: outcome.target, details: serializeWorkerDetail({ ...playlistWriteCounts(entry.result), ...outcome.fields }) } : {}),
+          ...(draftRow ?? {}),
         })
         .catch(() => undefined);
     };
@@ -3407,14 +3472,14 @@ export function createMcpServer(
     "producer_get_capabilities",
     {
       description:
-        "The Producer role's own report: its API version, its permissions (READ; DRAFT for its proposals only; UPLOAD_QUEUE for this computer's upload queue) and the tools it can call. Every channel tool needs `channelId` -- one of producer_list_channels -- and answers with `forChannelId`. No tool here writes to YouTube or spends money by itself -- except that producer_vidiq_call (VIDIQ_RESEARCH, vidiqTools, since 1.37.0) spends vidIQ credits within the owner's monthly vidIQ budget (a cached answer costs nothing; producer_vidiq_tools and producer_vidiq_balance are free): the DRAFT tools (draftTools) store a proposal or mark one read, and a proposal changes nothing until the owner approves it in YT Manager; the UPLOAD_QUEUE tools (uploadQueueTools) list, order, cancel and add rows of this computer's upload queue -- the app's own uploader then uploads a queued row as private, with its identity check, and only while the owner's Live writes switch is on; a date comes only from a weekly-plan slot the owner approved. The clip review tools (clipReviewTools) submit a clip already in a channel's folder for the owner to watch, and read his answer: only the owner approves or returns a clip, in YT Manager. The image review tools (imageReviewTools, since 1.28.0) do the same for a scene's master still image: only the owner approves it, approves it with a note, or returns it. THUMBNAIL_WRITE (thumbnailTools, since 1.20.0): producer_video_thumbnail_replace writes a video's custom thumbnail on YouTube (owner's decision, any video of a connected channel), with backup, identity check, Live writes, read-back and audit. METADATA_WRITE (metadataTools, since 1.24.0): producer_video_metadata_update writes an uploaded video's title / description / tags from its package's current manifest -- or, with localizations: true (since 1.31.0), its translations -- refusing any conflict, with the same safety steps. Since 1.35.0 metadataTools also has producer_video_category_fix: the category of the channel's package-uploaded videos set to its saved publishing setting, with the same safety steps. PLAN_MOVE (planMoveTools, since 1.25.0): producer_publishing_plan_move_slot moves a weekly-plan slot anywhere at once and, for a video already dated, writes the new date on YouTube with the same safety steps. CAPTIONS_WRITE (captionsTools, since 1.26.0): producer_video_captions_add puts a package's English captions onto its uploaded video (overwrite: true replaces the video's one English standard track), with the same safety steps. PLAYLIST_WRITE (playlistTools / playlistWriteTools, since 1.29.0): the channel's own playlist tools -- playlist_list reads; playlist_create, playlist_update (title, description, privacy: public, unlisted or private), playlist_add_videos (only the channel's own synced videos) and playlist_remove_videos write to YouTube on that channel's playlists, with the write-channel guardrail (expectedChannelId = channelId), the playlist's owner check and Live writes; no playlist delete. These are the only YouTube writes a Producer tool makes itself; producer_week_template_propose is a DRAFT the owner decides.",
+        "The Producer role's own report: its API version, its permissions (READ; DRAFT for its proposals only; UPLOAD_QUEUE for this computer's upload queue) and the tools it can call. Every channel tool needs `channelId` -- one of producer_list_channels -- and answers with `forChannelId`. No tool here writes to YouTube or spends money by itself -- except that producer_vidiq_call (VIDIQ_RESEARCH, vidiqTools, since 1.37.0) spends vidIQ credits within the owner's monthly vidIQ budget (a cached answer costs nothing; producer_vidiq_tools and producer_vidiq_balance are free): the DRAFT tools (draftTools) store a proposal or mark one read, and a proposal changes nothing until the owner approves it in YT Manager; the UPLOAD_QUEUE tools (uploadQueueTools) list, order, cancel and add rows of this computer's upload queue -- the app's own uploader then uploads a queued row as private, with its identity check, and only while the owner's Live writes switch is on; a date comes only from a weekly-plan slot the owner approved. The clip review tools (clipReviewTools) submit a clip already in a channel's folder for the owner to watch, and read his answer: only the owner approves or returns a clip, in YT Manager. The image review tools (imageReviewTools, since 1.28.0) do the same for a scene's master still image: only the owner approves it, approves it with a note, or returns it. THUMBNAIL_WRITE (thumbnailTools, since 1.20.0): producer_video_thumbnail_replace writes a video's custom thumbnail on YouTube (owner's decision, any video of a connected channel), with backup, identity check, Live writes, read-back and audit. METADATA_WRITE (metadataTools, since 1.24.0): producer_video_metadata_update writes an uploaded video's title / description / tags from its package's current manifest -- or, with localizations: true (since 1.31.0), its translations -- refusing any conflict, with the same safety steps. Since 1.35.0 metadataTools also has producer_video_category_fix: the category of the channel's package-uploaded videos set to its saved publishing setting, with the same safety steps. PLAN_MOVE (planMoveTools, since 1.25.0): producer_publishing_plan_move_slot moves a weekly-plan slot anywhere at once and, for a video already dated, writes the new date on YouTube with the same safety steps. CAPTIONS_WRITE (captionsTools, since 1.26.0): producer_video_captions_add puts a package's English captions onto its uploaded video (overwrite: true replaces the video's one English standard track), with the same safety steps. PLAYLIST_WRITE (playlistTools / playlistWriteTools, since 1.29.0): the channel's own playlist tools -- playlist_list reads; playlist_create, playlist_update (title, description, privacy: public, unlisted or private), playlist_add_videos (only the channel's own synced videos) and playlist_remove_videos write to YouTube on that channel's playlists, with the write-channel guardrail (expectedChannelId = channelId), the playlist's owner check and Live writes; no playlist delete. These are the only YouTube writes a Producer tool makes itself; producer_week_template_propose is a DRAFT the owner decides. DRAFT_CHANNEL_CREATE (draftChannelTools, since 1.43.0): producer_draft_channel_create makes a draft channel (no YouTube channel, nothing sent to YouTube) for an existing folder directly in the YouTube root, sets that folder on this computer and has YT Manager write the draft's key into its token file (the key is never in an answer); producer_draft_channel_rotate_key issues a new key for an active draft (the old one stops working everywhere) and writes it the same way. Binding, deleting or renaming a draft stays the owner's.",
       inputSchema: z.object({}).strict(),
     },
     async () =>
       toolSuccessResult({
         role: "producer",
         producerApiVersion: PRODUCER_API_VERSION,
-        permissions: ["READ", "DRAFT", "UPLOAD_QUEUE", "THUMBNAIL_WRITE", "METADATA_WRITE", "PLAN_MOVE", "CAPTIONS_WRITE", "PLAYLIST_WRITE", "VIDIQ_RESEARCH"],
+        permissions: ["READ", "DRAFT", "UPLOAD_QUEUE", "THUMBNAIL_WRITE", "METADATA_WRITE", "PLAN_MOVE", "CAPTIONS_WRITE", "PLAYLIST_WRITE", "VIDIQ_RESEARCH", "DRAFT_CHANNEL_CREATE"],
         channelRequired: true,
         tools: [...PRODUCER_TOOL_NAMES],
         draftTools: [...PRODUCER_DRAFT_TOOLS],
@@ -3429,6 +3494,7 @@ export function createMcpServer(
         playlistTools: Object.keys(PRODUCER_PLAYLIST_CHANNEL_TOOLS),
         playlistWriteTools: [...PRODUCER_PLAYLIST_WRITE_TOOLS],
         vidiqTools: [...PRODUCER_VIDIQ_TOOLS],
+        draftChannelTools: [...PRODUCER_DRAFT_CHANNEL_CREATE_TOOLS],
       })
   );
 
@@ -3436,7 +3502,7 @@ export function createMcpServer(
     "producer_list_channels",
     {
       description:
-        "Every channel connected on this computer (Settings → Channels), with its title and the production-workspace folder set for it on this computer (null when none is set). These are the channels the other Producer tools accept as `channelId`. A local read, no YouTube call. Since 1.42.0 (BL-287) every entry has `bound`: true for a YouTube channel; the owner's active draft channels follow with `bound: false` -- a channel idea with no YouTube channel yet, id `ytmdraft-` + 22 characters. A draft id is accepted only by the tools open for drafts (agent_get_channel_workspace, producer_image_review_*, producer_review_changes_check, producer_wait -- the owner reviews a draft's stills and release packages, and its package review is always on); every other tool answers CHANNEL_NOT_BOUND for it, and nothing is ever read from or written to YouTube for a draft.",
+        "Every channel connected on this computer (Settings → Channels), with its title and the production-workspace folder set for it on this computer (null when none is set). These are the channels the other Producer tools accept as `channelId`. A local read, no YouTube call. Since 1.42.0 (BL-287) every entry has `bound`: true for a YouTube channel; the owner's active draft channels follow with `bound: false` -- a channel idea with no YouTube channel yet, id `ytmdraft-` + 22 characters. A draft id is accepted only by the tools open for drafts (agent_get_channel_workspace, producer_image_review_*, producer_review_changes_check, producer_wait -- the owner reviews a draft's stills and release packages, and its package review is always on); every other tool answers CHANNEL_NOT_BOUND for it, and nothing is ever read from or written to YouTube for a draft. Since 1.43.0 (BL-290) a draft entry also has createdBy (owner | producer; null when the draft registry could not be read) and language (the tag given at create, or null).",
       inputSchema: z.object({}).strict(),
     },
     async () =>
@@ -3823,6 +3889,39 @@ export function createMcpServer(
       inputSchema: producerVidiqBalanceInputSchema,
     },
     async (args: z.infer<typeof producerVidiqBalanceInputSchema>) => toolSuccessResult(await producerSession!.vidiq.balance(args))
+  );
+
+  // BL-290 (PRODUCER_DRAFT_CREATE_PLAN.md §4, D10; ADR 0079 Amendment 1): the draft channel tools -- the session's `draftChannels` only.
+  // An unexpected (non-domain) failure is answered without its message, so no path or file content can travel in it.
+  const draftChannelsOf = () => {
+    if (!producerSession!.draftChannels) throw new DomainError({ code: "target_unavailable", message: "Draft channel creation is not wired to this Producer session." });
+    return producerSession!.draftChannels;
+  };
+  const runDraftChannelTool = async (run: () => Promise<Record<string, unknown>>): Promise<ToolResponse> => {
+    try {
+      return toolSuccessResult(await run());
+    } catch (error) {
+      if (isDomainError(error) || error instanceof OperationLockError || error instanceof RecoveryModeError) throw error;
+      throw new Error("The draft channel operation failed unexpectedly; nothing more is reported.");
+    }
+  };
+  const DRAFT_CHANNEL_ERRORS =
+    "Errors (a refusal writes nothing): validation_failed (title, language, input), DRAFT_WORKSPACE_PATH_INVALID (not absolute, a .. segment, not normalized, missing, not a folder, overlaps app data; details.reason), DRAFT_WORKSPACE_OUTSIDE_ROOT (not directly in the YouTube root, or a symlink), DRAFT_WORKSPACE_ROOT_UNKNOWN (the root -- the one parent of the connected channels' folders here -- cannot be derived), DRAFT_WORKSPACE_RESERVED ('00 YT Producer' and folders starting with '00 ', '99 ' or '!'), CHANNEL_WORKSPACE_NESTED (details.otherChannelId), DRAFT_CHANNEL_TITLE_TAKEN (details.draftId), DRAFT_CHANNEL_LIMIT (10 active drafts you created), DRAFT_TOKEN_DIR_UNSAFE, DRAFT_TOKEN_FILE_NAME_INVALID (the folder name is producer, operator or hub, or starts with '.'), DRAFT_TOKEN_FILE_CONFLICT (a file that is not this draft's key is at the token path; left as it is), DRAFT_TOKEN_FILE_WRITE_FAILED (details.draftId, errno; a key just issued is revoked), DRAFT_CREATE_INCOMPLETE (details.draftId, step: registry | workspace -- call again), DRAFT_CHANNEL_NOT_FOUND, operation_lock_held, device_in_recovery_mode, target_unavailable.";
+  registerTool(
+    "producer_draft_channel_create",
+    {
+      description: `Create a draft channel (Producer API 1.43.0, permission DRAFT_CHANNEL_CREATE) -- a channel idea with no YouTube channel yet -- for an EXISTING folder directly in the YouTube root, set that folder as its workspace on this computer, and have YT Manager write the draft's agent key into ~/.config/yt-factory/tokens/<folder name>.token (one line, mode 0600). The key is never in the answer: point the worker's configuration at tokenFile.path. Input { workspace (absolute path), title (1-100, one line), language? (BCP-47, stored and shown only) }. Idempotent per folder: the same folder again returns the same draft (created: false; title and language unchanged) and never a second key. Answer { draftId (ytmdraft- + 22 characters), title, language, workspace (real path), created, createdAt, createdBy, bound: false, tokenFile: { path, state: written (a new key was written) | present (the file holds the draft's active key) | missing | stale (the draft has an active key used elsewhere, so none was issued here) }, next? (for missing / stale: call producer_draft_channel_rotate_key, which revokes the key in use elsewhere) }. The draft shows in producer_list_channels (bound: false) and in the owner's Settings with you as its creator; its package review is always on. Binding, deleting or renaming it stays the owner's; nothing reaches YouTube. ${DRAFT_CHANNEL_ERRORS}`,
+      inputSchema: producerDraftChannelCreateInputSchema,
+    },
+    async (args: z.infer<typeof producerDraftChannelCreateInputSchema>) => runDraftChannelTool(() => draftChannelsOf().create(args))
+  );
+  registerTool(
+    "producer_draft_channel_rotate_key",
+    {
+      description: `Issue a new agent key for an active draft channel whose folder is set on this computer and write it over its token file (Producer API 1.43.0, permission DRAFT_CHANNEL_CREATE) -- any active draft, the owner's included; never a YouTube channel. The previous key stops working at once, wherever it is used (the other computer's file, a key the owner issued). The key is never in the answer. Input { draftId }. Answer { draftId, workspace, tokenFile: { path, state: written }, rotatedAt, revokedPrevious }. A YouTube channel id, or an unknown, deleted, bound or malformed draft id is DRAFT_CHANNEL_NOT_FOUND; a draft with no folder here is DRAFT_CREATE_INCOMPLETE (step workspace); a file that is not this draft's key at the token path is DRAFT_TOKEN_FILE_CONFLICT -- no key changes then. ${DRAFT_CHANNEL_ERRORS}`,
+      inputSchema: producerDraftChannelRotateKeyInputSchema,
+    },
+    async (args: z.infer<typeof producerDraftChannelRotateKeyInputSchema>) => runDraftChannelTool(() => draftChannelsOf().rotateKey(args))
   );
 
   registerTool(

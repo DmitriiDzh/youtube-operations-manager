@@ -1,6 +1,6 @@
 # 0079. Draft channels: a synthetic `ytmdraft-…` id outside `channels`, fail-closed for YouTube, bound once to a new empty channel
 
-Status: Proposed (BL-287 stage 0, 2026-12-03; stages 1–4 built on the branch, plan §7.1–§7.5). Becomes Accepted when the owner
+Status: Proposed (BL-287 stage 0, 2026-12-03; stages 1–4, plan §7.1–§7.5, merged into `dev` at `d1566dde`). Becomes Accepted when the owner
 approves the merge of `feature/bl-287-draft-channel` into `dev`.
 
 **Date:** 2026-12-03.
@@ -112,3 +112,49 @@ a live connected Google identity. A draft has none of these.
   inventory test makes forgetting fail the build.
 - Bind is a multi-step local operation on two computers; risk recorded as RISK-166.
 - «Оценка ниши» shows raw observations and the Producer's words, not computed growth of other channels (Phase 13 D1).
+
+## Amendment 1 — the Producer may create a draft and mint its key (BL-290, PRD-REQ-0220, owner TG 3045) — Proposed, accepted on the owner's merge
+
+Plan: `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md` (AC-PD-01..36, plus 11a). Risk: RISK-167.
+
+1. **Who.** One agent role, **the Producer**, may create a draft channel with `producer_draft_channel_create`. Its own
+   Producer key authorizes the call, on the Producer endpoint only. No channel worker, draft worker or Factory Operator may
+   do this, and there is no CLI or Web route for agents.
+2. **What it may do.** In one serialized, idempotent operation, the Producer may:
+   - add a draft record to the registry (`createdBy: "producer"`, `createdVia: "mcp"`);
+   - set the draft's folder on this computer, to an existing folder that is a direct child of the YouTube root (the
+     connected channels' common parent; refused when that root cannot be derived). The folder is never a symlink, never a
+     reserved `00 …` folder, never nested in or around another channel's or draft's folder;
+   - mint the draft's key.
+
+   With `producer_draft_channel_rotate_key` it may replace the key of an active draft.
+3. **This replaces one rule, for this path only.** DRAFT_CHANNEL_PLAN §3.2 said "issuing a draft worker token needs the
+   owner's Web UI session only". `channel-workspaces.setWorkspace` was "never reachable from an agent surface". Both now
+   allow the Producer path through `draft-channel-provisioning`, and only for a draft id. A real `UC…` channel's key or
+   folder is never reachable from an agent.
+4. **The key's scope is unchanged** (§3, §9): `ytom_ch_<draftId>.…`, bound to the sentinel user `ytmdraft-user:<draftId>`.
+   It is valid for that draft only while it is active, and default-deny on all three endpoints. It never reaches YouTube or
+   another channel.
+5. **The key is written, not shown.** The server writes it to `~/.config/yt-factory/tokens/<folder>.token`:
+   - mode 0600, in a 0700 folder;
+   - written atomically and exclusively;
+   - a file is replaced only when it already holds a key of the same draft, or (security review) is the leftover key file of a
+     draft whose record says it is deleted or bound; the file is checked again right before the replace;
+   - never under the reserved role names;
+   - (security review) an existing token folder that is open to the group or others (wider than 0700) is refused, never
+     tightened; every refusal comes before the folder is created; stale temp files of a crashed write are removed.
+
+   The key never appears in a tool answer, an error, the call log, the registry or a console line. This is hygiene, not a
+   boundary: the Producer runs as the same OS user (RISK-167).
+6. **Still owner-only:** bind (§6), delete (§7), rename, opening a draft in the Web UI (§4), and every YouTube write.
+   The owner package review stays forced on for every draft (§8), whoever created it.
+7. **Two computers.** Key rows sync as hashes (BL-160), but files and folder rows are per computer. A create on the
+   second computer for the same synced folder resumes the draft and reports the key file missing. A create mints a key
+   only for a draft made in that call, or made on that computer with no active key. "Made on that computer" (security
+   review) compares the record's `createdOnDevice` with the computer's stable device id, never the host name, which two
+   computers can share; a record without a device id is never "made here". So a draft from the other computer
+   never gets a key here, even before its key row has arrived: a key minted here would revoke the other computer's key
+   through `agent-token-sync` rule 3 (one key per draft, unchanged). Only an explicit rotation replaces a key.
+8. **Interface.** Producer API 1.43.0 (additive): the two tools, the permission `DRAFT_CHANNEL_CREATE`, and `createdBy` /
+   `language` on the draft entries of `producer_list_channels`. `language` is stored and shown only and is never sent to
+   YouTube.

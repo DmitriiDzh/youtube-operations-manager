@@ -131,7 +131,19 @@ export function createChannelWorkspacesServices(deps: ServiceDependencies) {
     },
 
     /**
-     * Operator-only write -- never reachable from an agent surface. Validates the path once, at set
+     * BL-290 (PRODUCER_DRAFT_CREATE_PLAN.md D4 step 5, D5): every folder row stored on this device, whatever its channel -- connected,
+     * disconnected, or a draft in any state. Read-only; for `draft-channel-provisioning`, whose nesting rule is stricter than BL-272's
+     * (a disconnected channel's stored folder counts) and which finds a draft by its folder. Empty before this device has an id.
+     */
+    async listStoredWorkspaces(): Promise<Array<{ channelId: string; path: string }>> {
+      const deviceId = await deps.readDeviceId();
+      if (!deviceId) return [];
+      return (await deps.store.list(deviceId)).map((row) => ({ channelId: row.channelId, path: row.path }));
+    },
+
+    /**
+     * Operator-only write -- never reachable from an agent surface, except (BL-290, ADR 0079 Amendment 1) through
+     * `draft-channel-provisioning`, the Producer's path, and only for an active draft id. Validates the path once, at set
      * time (absolute, exists, is a directory, does not overlap the app-data directory, BL-272: not inside, equal to or around
      * another connected channel's -- BL-287: or active draft's -- folder on this device -- CHANNEL_WORKSPACE_NESTED). An existing
      * folder is used as it is: nothing inside it is read, created or changed. Nothing is

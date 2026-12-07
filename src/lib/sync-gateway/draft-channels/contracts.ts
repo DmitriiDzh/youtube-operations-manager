@@ -27,6 +27,20 @@ export type DraftChannelRecord = {
   /** Stage 7: the YouTube channel the draft was bound to; never cleared. */
   boundChannelId: string | null;
   boundAt: string | null;
+  /**
+   * BL-290 (PRODUCER_DRAFT_CREATE_PLAN.md D8, ADR 0079 Amendment 1), all three optional and set once at creation: who created it
+   * (missing on older records = the owner), the workspace folder's name (the Producer path only) and a language tag stored and shown
+   * only, never sent to YouTube. The local projection table does not carry them; an older peer keeps them in the document.
+   */
+  createdBy?: "owner" | "producer";
+  workspaceFolder?: string;
+  language?: string;
+  /**
+   * BL-290 review: the stable device id (bootstrap config `deviceId`, the one `channel-workspaces` keys folder rows by) of the computer
+   * that created it, set once at creation when known. "Made on this computer" compares this, never the host name (two computers can
+   * share a host name); a record without it is never "made here". `createdOn` stays the host name, for display only.
+   */
+  createdOnDevice?: string;
 };
 
 export type DraftChannelsDocument = {

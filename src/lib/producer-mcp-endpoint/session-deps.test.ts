@@ -202,7 +202,9 @@ test("AC-DC-07 (real wiring): the Producer's channel list appends only active dr
   const deps = createProducerSessionDeps({ tokenId: "producer-token", reverify: async () => {}, noteRecorded: () => {} });
   const listed = await deps.listChannels();
   const drafts = listed.filter((entry) => entry.channelId.startsWith("ytmdraft-"));
-  assert.deepEqual(drafts, [{ channelId: ACTIVE, title: "Pilot idea", workspace: null }]);
+  // The requirement changed -- BL-290 (PRD-REQ-0220, PRODUCER_DRAFT_CREATE_PLAN.md D14, Producer API 1.43.0): a draft entry also says who
+  // created it and its language. This row is only in the table (no registry record): the owner's, no language.
+  assert.deepEqual(drafts, [{ channelId: ACTIVE, title: "Pilot idea", workspace: null, createdBy: "owner", language: null }]);
   assert.ok(listed.findIndex((entry) => entry.channelId === ACTIVE) === listed.length - 1, "drafts follow the connected channels");
   assert.equal(await deps.isActiveDraft?.(ACTIVE), true);
   for (const gone of [DELETED, BOUND, "ytmdraft-NotInTheRegistryAtAll_x", "UC_SD_SYNCED"]) assert.equal(await deps.isActiveDraft?.(gone), false, gone);

@@ -81,6 +81,41 @@
 - **Ещё нет:** редактор редакционного профиля черновика (маршрут `ai-localization/profile` — папка YouTube рядом с ИИ-переводом; до
   привязки его никто не читает), исследование и «оценка ниши» (5), удаление (6), привязка (7).
 
+### 2.9bz Продюсер создаёт черновые каналы (BL-290, ADR 0079 Amendment 1 Proposed, `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md`) — **этапы 1–3 IMPLEMENTED на ветке `feature/bl-290-producer-draft-create`**
+
+- **Что (этап 1):** два модуля без поверхности для агентов. `src/lib/agent-token-files/` (лист): папка
+  `<home>/.config/yt-factory/tokens` (0700; не симлинк, своя, без прав группы/других — шире 0700 отказ, не исправляется; создаётся
+  только после всех отказов, тогда же удаляются свои временные файлы старше 10 минут), имя `<папка>.token` (не `.`, без управляющих символов, ≤ 200 байт,
+  не `producer` / `operator` / `hub`), проверка «наш файл» через внедрённый поиск хэша, создание без перезаписи (временный файл +
+  `link`), замена «нашего» (повторная проверка хэша прямо перед `rename`); «наш» — ключ этого черновика или оставшийся файл
+  удалённого/привязанного черновика; ключ выпускается только черновику, сделанному на этом компьютере по `createdOnDevice` (id
+  устройства, не имя хоста); ошибка — только код fs. `src/lib/draft-channel-provisioning/` (оркестратор на портах
+  `draft-channels`, `channel-workspaces`, `agent-tokens`, `agent-token-files`): проверка папки (прямо в корне YouTube — общем родителе
+  папок подключённых каналов, не симлинк, не `00 …` / `99 …` / `!…`, без вложения в папки любых каналов и активных черновиков),
+  поиск существующего черновика (по папке здесь, по имени папки Продюсера, отказ по названию), предел 10, запись → папка → ключ → файл,
+  смена ключа; один замок на процесс.
+- **Попутно:** запись реестра черновиков получила необязательные `createdBy` / `workspaceFolder` / `language` (`DraftChannel` их
+  отдаёт; проекция-таблица их не хранит, схема не менялась); `channel-workspaces.listStoredWorkspaces`, `agent-tokens.findChannelOfHash`;
+  `workspaceRootOf` перенесён в `channel-workspaces/root.ts` (review-notify его реэкспортирует); новые коды ошибок `DRAFT_WORKSPACE_*`,
+  `DRAFT_TOKEN_*`, `DRAFT_CHANNEL_TITLE_TAKEN`, `DRAFT_CHANNEL_LIMIT`, `DRAFT_CREATE_INCOMPLETE`.
+- **Этап 2 (Producer API 1.43.0):** инструменты `producer_draft_channel_create` / `producer_draft_channel_rotate_key` только на
+  эндпоинте Продюсера (`producer-only`; канальный и фабричный эндпоинты — «tool not found»; ни CLI, ни Web-маршрута), разрешение
+  `DRAFT_CHANNEL_CREATE` и `draftChannelTools` в `producer_get_capabilities`. Проводка: `producer-mcp-endpoint/draft-provisioning.ts`
+  (ядра `draft-channels`, `channel-workspaces`, `agent-tokens`; метка ключа `Producer`; `draftChannelHostLabel` — одно определение
+  хоста), загружается лениво из `session-deps.ts`; папку ключей передаёт маршрут (`draftChannelTokenFiles`), без неё оба инструмента
+  отвечают `target_unavailable`. Шлюз устройства — тот же `assertDeviceAvailableForMutation`. Строка журнала вызовов: `target` = id
+  черновика, `details` = `{ workspace, tokenPath, created?, tokenState }`, без ключа. `producer_list_channels`: у черновиков
+  `createdBy` / `language` из документа реестра (список черновиков — по-прежнему из таблицы). Неверно сформированный `draftId` больше
+  не повторяется в отказе. Контракт — `docs/interfaces.md` «Producer-created draft channels».
+- **Этап 3 (Настройки):** в «Настройки → Каналы → Черновые каналы» у черновика Продюсера вторая строка «Создан Продюсером · <компьютер> ·
+  <дата>» (без компьютера — «Создан Продюсером · <дата>»; черновики владельца — как раньше «Создан <дата>») и, если Продюсер указал язык,
+  «· язык: японский (ja)» (только показ; по умолчанию вопроса 2 плана). Выбор текста — чистая `src/components/draft-channels-settings-model.ts`.
+  В поле ключа агента ключ с меткой `Producer` (`PRODUCER_DRAFT_KEY_LABEL` в `agent-tokens/contracts.ts`; ставится при создании и смене
+  ключа Продюсером) показан «активен с <дата> · выдан Продюсером». Тексты — ключи en + ru. AC-PD-04: у черновика, созданного
+  инструментом, проверка пакета владельцем включена и не выключается (тест в `draft-channel-tools.test.ts`). Документы: ADR 0034
+  Amendment 12, строка `docs/WRITE_AUTHORIZATIONS.md`, RISK-167.
+- **Ещё нет:** независимая проверка и полная валидация (этап 4); ADR 0079 Amendment 1 принимается при слиянии владельцем.
+
 ### 2.15 Configuration / local state — **IMPLEMENTED**
 
 - **Ответственность:** переменные окружения и локальные файлы состояния.

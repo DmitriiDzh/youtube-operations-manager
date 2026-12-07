@@ -6,7 +6,7 @@ import { createDraftChannelRouteHandlers, type DraftChannelRouteDeps } from "./h
 // BL-287 stage 1: the owner's draft channel routes. Expected statuses by hand: 401 without a session (nothing called), 201 on create
 // (made via `web_ui`), the domain codes mapped (validation 400, unknown draft 404).
 
-const DRAFT = { draftId: "ytmdraft-AAAAAAAAAAAAAAAAAAAAAA", title: "Respawn", createdAt: "2026-12-03T10:00:00.000Z", createdVia: "web_ui", createdOn: null, researchTopicId: null, state: "active" as const, boundChannelId: null };
+const DRAFT = { draftId: "ytmdraft-AAAAAAAAAAAAAAAAAAAAAA", title: "Respawn", createdAt: "2026-12-03T10:00:00.000Z", createdVia: "web_ui", createdOn: null, researchTopicId: null, state: "active" as const, boundChannelId: null, createdBy: "owner" as const, workspaceFolder: null, language: null, createdOnDevice: null };
 
 function handlers(session: boolean, overrides: Partial<ReturnType<DraftChannelRouteDeps["core"]>> = {}) {
   const calls: string[] = [];

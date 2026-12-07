@@ -1,4 +1,5 @@
 import { getMcpConnectionEnabled, insertProducerCallLogEntry, recordGatewayCallOutcome } from "@/lib/db";
+import { createAgentTokenFilesCore } from "@/lib/agent-token-files";
 import { createProducerTokenCore } from "@/lib/producer-agent-tokens";
 import { createProducerMcpEndpoint } from "@/lib/producer-mcp-endpoint";
 import { createProducerSessionDeps } from "@/lib/producer-mcp-endpoint/session-deps";
@@ -21,7 +22,7 @@ const endpoint = createProducerMcpEndpoint({
   isConnectionEnabled: getMcpConnectionEnabled,
   verifyToken: (token) => createProducerTokenCore().verifyToken(token),
   // BL-239: the weekly plan's slot decisions reach the Producer's upload queue only through the composition layer (ADR 0051 §7).
-  createServer: ({ session }) => createMcpServer(undefined, { connectionEnabled: true, producerSession: createProducerSessionDeps(session, { slotDecisions: planSlotDecisions, publishingPlans: producerPublishingPlans, wait: createProductionOperationWait, reviewChanges: createProductionReviewChangesCheck }) }),
+  createServer: ({ session }) => createMcpServer(undefined, { connectionEnabled: true, producerSession: createProducerSessionDeps(session, { slotDecisions: planSlotDecisions, publishingPlans: producerPublishingPlans, wait: createProductionOperationWait, reviewChanges: createProductionReviewChangesCheck, draftChannelTokenFiles: () => createAgentTokenFilesCore() }) }),
   isProducerTool: (name) => PRODUCER_TOOL_NAMES.includes(name),
   async recordRefusedCall(call) {
     await recordGatewayCallOutcome("mcp_tool_calls", "blocked");

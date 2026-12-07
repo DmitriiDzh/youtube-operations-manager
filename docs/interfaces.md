@@ -1707,7 +1707,9 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
 
 - **Transport:** as the factory endpoint, with `Authorization: Bearer ytom_pr_...` (the same checks and codes; a channel or factory token is
   401 `AGENT_TOKEN_INVALID` here, and a producer token on `/api/mcp` and `/api/mcp/factory`). Re-verified on every tool call.
-- **Producer API version:** `1.42.0` (BL-287 stage 2, ADR 0079 §9; additive: `producer_list_channels` gains `bound` and lists the active
+- **Producer API version:** `1.43.0` (BL-290, PRD-REQ-0220, ADR 0079 Amendment 1; additive: `producer_draft_channel_create` and
+  `producer_draft_channel_rotate_key`, the permission `DRAFT_CHANNEL_CREATE` and `draftChannelTools`, `createdBy` / `language` on the draft
+  entries of `producer_list_channels` -- «Producer-created draft channels» below; Factory and Agent API unchanged); `1.42.0` (BL-287 stage 2, ADR 0079 §9; additive: `producer_list_channels` gains `bound` and lists the active
   draft channels, `agent_get_channel_workspace` accepts an active draft id, every other tool answers `CHANNEL_NOT_BOUND` for a draft --
   «Draft channels for agents»; as Factory 1.59.0 / Agent 4.34.0); `1.41.0` (BL-281 stage 3, ADR 0078 §6; additive: `producer_review_changes_check` below, `producer_wait`
   target `review_changes`, plan packages' `reviewChanges`, problem codes `owner_review_changes_uncommented` / `_checking`, as Factory
@@ -1763,8 +1765,12 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
   "producer_clip_review_withdraw", "producer_week_template_propose"], uploadQueueTools, clipReviewTools, thumbnailTools, metadataTools,
   captionsTools, planTools, planMoveTools, playlistTools: ["playlist_list", "playlist_create", "playlist_update", "playlist_add_videos",
   "playlist_remove_videos"], playlistWriteTools: [the four writes] }` (the lists are `src/mcp/producer-tools.ts`, pinned by its test);
+  since 1.37.0 `"VIDIQ_RESEARCH"` and `vidiqTools`, since 1.43.0 `"DRAFT_CHANNEL_CREATE"` (last) and `draftChannelTools:
+  ["producer_draft_channel_create", "producer_draft_channel_rotate_key"]` (neither is in `draftTools`: they act at once);
   `producer_list_channels` `{}` → `{ channels: [{ channelId, title, workspace: string | null, bound }] }` (Settings → Channels on this device, this
-  device's folder; since 1.42.0 `bound: true`, then the active draft channels with `bound: false`); `producer_portfolio_overview` `{ startDate, endDate }` (YYYY-MM-DD, at most 366 days) → `{ startDate, endDate, source: "local",
+  device's folder; since 1.42.0 `bound: true`, then the active draft channels with `bound: false`; since 1.43.0 a draft entry also has
+  `createdBy: "owner" | "producer" | null` (null only when the draft registry could not be read) and `language: string | null`; a connected
+  channel's entry is unchanged); `producer_portfolio_overview` `{ startDate, endDate }` (YYYY-MM-DD, at most 366 days) → `{ startDate, endDate, source: "local",
   channels: [{ channelId, title, analytics: { daysWithData, views, watchMinutes, subscribersGained, subscribersLost }, reach: { state, impressions,
   ctr, daysWithData }, uploads, freshness: { lastVideoSyncAt, lastAnalyticsCollectedAt, reachCoveredThrough } }] }` -- stored data only, `null`
   where nothing is stored (never zero): analytics with no stored day, Reach with no imported day in the range, `uploads` of a channel whose videos
@@ -2294,6 +2300,53 @@ Both are operator-only and require a NextAuth session. The mutating methods are 
   connected channel has a folder on that computer (review fix 5). Nothing is uploaded for a draft: the upload, queue, publishing and calendar tools stay closed.
 - **Credentials.** A draft session runs under `ytmdraft-user:<draft id>`; every credential lookup for it fails, so even a tool opened by
   mistake could not reach YouTube. A draft token cannot act for another draft or a real channel (`CHANNEL_NOT_ACTIVE`).
+
+#### Producer-created draft channels (BL-290, Producer API 1.43.0, ADR 0079 Amendment 1; additive)
+
+`docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md` §4. Producer endpoint only (`producer-only`): the channel endpoint (a real channel's
+token and a draft token) and the Factory endpoint answer the MCP layer's "tool not found"; there is no CLI command and no Web route.
+Permission `DRAFT_CHANNEL_CREATE`. Both tools pass the device mutation gate (`operation_lock_held`, `device_in_recovery_mode`) and run one
+at a time per server process. A session the route did not wire them for answers `target_unavailable` (the other tools are unchanged).
+
+- **`producer_draft_channel_create`** `{ workspace, title, language? }` (strict; plain strings at the MCP layer -- every value is checked by
+  the tool, so a bad value is its own code, not the transport's `INVALID_PARAMS`). `workspace`: an absolute, normalized path (no `..`), at
+  most 4096 characters, of an EXISTING folder directly in the YouTube root (the one parent of the connected channels' folders on this
+  computer), not a symlink, not `00 YT Producer` and not starting with `00 `, `99 ` or `!`, not inside, equal to or around any folder
+  stored here for a YouTube channel (connected or not) or another active draft. `title`: 1-100 characters, one line. `language`: a BCP-47
+  tag (`^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$`, at most 35), stored and shown only -- never sent to YouTube, never a default language at bind.
+  → `{ draftId, title, language: string | null, workspace (real path), created, createdAt, createdBy: "owner" | "producer", bound: false,
+  tokenFile: { path, state: "written" | "present" | "missing" | "stale" }, next? }`. It creates the draft (record `createdBy: "producer"`,
+  `createdVia: "mcp"`, `createdOn` = this host, `workspaceFolder` = the folder's name), sets the folder on this computer, issues the draft's
+  channel key (`ytom_ch_<draftId>.…`, label `Producer`, bound to `ytmdraft-user:<draftId>` -- the same key an owner-issued draft key is)
+  and writes it to `<home>/.config/yt-factory/tokens/<folder name>.token` (one line, mode 0600, folder 0700 when created; a new file by
+  exclusive link, never over another file). Idempotent: the same folder (by real path; or, for a Producer-made draft with no folder here,
+  by folder name) returns that draft with `created: false`, title and language unchanged, and never issues a second key -- `present` when
+  the file holds its active key; `missing` / `stale` (with `next`: call `producer_draft_channel_rotate_key`) when the draft has an active
+  key used elsewhere, or was created on another computer; `written` when it had no active key and was created here. At most 10 active
+  Producer-created drafts (`DRAFT_CHANNEL_LIMIT`; the owner's drafts and a found draft do not count). An active draft with the same title
+  (trimmed, any case) and no folder match is `DRAFT_CHANNEL_TITLE_TAKEN { draftId }`.
+- **`producer_draft_channel_rotate_key`** `{ draftId }` (strict) → `{ draftId, workspace, tokenFile: { path, state: "written" }, rotatedAt,
+  revokedPrevious }`: any active draft whose folder is set on this computer (the owner's included) gets a new key, written over its token
+  file; the previous key is revoked everywhere at once. A `UC…` id or an unknown, deleted, bound or malformed draft id is
+  `DRAFT_CHANNEL_NOT_FOUND` (a malformed id is not echoed), with no key work; no folder here is `DRAFT_CREATE_INCOMPLETE { step: workspace }`.
+- **Token file contract.** The file at the path is replaced only when it is "ours": a regular file (not a symlink), at most 200 bytes,
+  whose trimmed content hashes to a key row of this same draft (active or revoked) or of another draft whose record is deleted or bound
+  (a leftover; never reported as this draft's key); it is checked again right before the replace. Anything else is
+  `DRAFT_TOKEN_FILE_CONFLICT`, left byte-identical and never read into an answer. The folder name may not be `producer`, `operator` or `hub` (any case; the role keys live
+  in the same folder), start with `.`, hold a control character or exceed 200 UTF-8 bytes (`DRAFT_TOKEN_FILE_NAME_INVALID`). An unsafe
+  token folder (a symlink, not a folder, another user's, or open to the group or others -- wider than 0700, refused and never
+  tightened) is `DRAFT_TOKEN_DIR_UNSAFE`. A refusal writes nothing, not even the token folder. A failed write is
+  `DRAFT_TOKEN_FILE_WRITE_FAILED { draftId, errno }` (the fs code only) and the key just issued is revoked.
+- **Errors** (`details` in parentheses): `validation_failed`, `DRAFT_WORKSPACE_PATH_INVALID (reason)`, `DRAFT_WORKSPACE_OUTSIDE_ROOT`,
+  `DRAFT_WORKSPACE_ROOT_UNKNOWN`, `DRAFT_WORKSPACE_RESERVED`, `CHANNEL_WORKSPACE_NESTED (otherChannelId)`, `DRAFT_CHANNEL_TITLE_TAKEN
+  (draftId)`, `DRAFT_CHANNEL_LIMIT (limit)`, `DRAFT_TOKEN_DIR_UNSAFE`, `DRAFT_TOKEN_FILE_NAME_INVALID`, `DRAFT_TOKEN_FILE_CONFLICT`,
+  `DRAFT_TOKEN_FILE_WRITE_FAILED (draftId, errno)`, `DRAFT_CREATE_INCOMPLETE (draftId, step: registry | workspace -- call again)`,
+  `DRAFT_CHANNEL_NOT_FOUND`, `operation_lock_held`, `device_in_recovery_mode`, `target_unavailable`. An unexpected failure is
+  `internal_error` with a fixed message (no path, no file content).
+- **Never the key.** No answer, error, call-log row, registry record or console line carries the key. The Producer call log row has
+  `target` = the draft id (only a well-formed id from the answer or the refusal) and, for an answer, `details` `{ workspace, tokenPath,
+  created?, tokenState }` (paths over the 500-character detail are reduced to `{ workspaceFolder, tokenFile, …, pathsShortened: true }`).
+- **Never the owner's.** Neither tool binds, deletes, renames or opens a draft, touches a real channel's key or folder, or reaches YouTube.
 
 ### Channel Workspaces API (Phase 11, `docs/roadmap/plans/PHASE_11_PLAN.md`)
 

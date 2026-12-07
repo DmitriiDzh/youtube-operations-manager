@@ -2660,3 +2660,53 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
 - **Gate(s):** none for YouTube writes (a draft never writes; bind writes nothing to YouTube). **Re-evaluate:** at each
   stage's review; when a new channel-scoped table, family or review surface lands (it must be classified); before the
   first real bind.
+
+## RISK-167 — The Producer mints draft keys and the server writes them to disk — OPEN (stages 1–3 built on `feature/bl-290-producer-draft-create`, not merged), 2026-12-06
+
+- **Affected components:** `src/lib/draft-channel-provisioning/`, `src/lib/agent-token-files/`, the Producer tools
+  `producer_draft_channel_create` / `producer_draft_channel_rotate_key` — BL-290, PRD-REQ-0220, ADR 0079 Amendment 1,
+  `docs/roadmap/plans/PRODUCER_DRAFT_CREATE_PLAN.md`.
+- **What changes:** until now only a person in the owner's Web UI could create a draft, set its folder and issue its key
+  (DRAFT_CHANNEL_PLAN §3.2). The Producer (an agent role) does all three, and the server writes the plaintext key to
+  `~/.config/yt-factory/tokens/<folder>.token`.
+- **Risk (not a real secrecy boundary):** "the key never appears in tool output" keeps the key out of agent transcripts and
+  logs. But the Producer runs as the same OS user and can read the file it asked for. So the Producer can in effect give
+  itself, or a worker it starts, a draft worker's powers on any draft it creates or rotates. Those powers are local
+  production plus paid jobs (Gemini, ElevenLabs, GPU) within the owner's existing switches, keys and limits. They never
+  include YouTube, a real channel or another draft.
+- **Risk (plaintext on disk):** the server now writes a plaintext key file. It is the same exposure as the files the
+  owner keeps today (RISK-07 family): mode 0600 in a 0700 folder, never over an unrelated file.
+- **Risk (records only the owner can remove):** an agent can create persistent draft records and key rows. Removing them
+  needs the owner's delete (BL-287 stage 6, not built yet).
+- **Bounded by (plan §3; each pinned by a test in `draft-channel-provisioning/services.test.ts` or `producer-mcp-endpoint/draft-channel-tools.test.ts`):**
+  - draft-only key scope: sentinel user with no credentials, default-deny MCP gate, valid only while the draft is active
+    (AC-DC-23 / 24);
+  - the orchestrator refuses any non-draft id before key or folder work;
+  - Producer endpoint only (loopback, Mac-only under ADR 0067);
+  - the device mutation gate;
+  - at most 10 active Producer-created drafts;
+  - idempotency without a second key;
+  - the creator recorded on the synced draft record and shown in Settings → Каналы → «Черновые каналы» («Создан Продюсером ·
+    <computer> · <date>»), the Producer-issued key shown as «выдан Продюсером» (key label `Producer`), plus the Producer call log
+    (`target` = draft id, no key);
+  - the owner package review forced on for every draft, whoever created it (AC-PD-04 / AC-DC-54);
+  - the "ours" check before any file replace, made again right before the rename (security review);
+  - "made on this computer" by the stable device id (`createdOnDevice`), never the host name (security review);
+  - a token folder wider than 0700 refused; every refusal before the folder is created (security review);
+  - fs errors reported by code only.
+- **Residual (security review, accepted):**
+  - *The limit is per computer.* The 10-draft limit is counted on one computer under its process lock, from its copy of
+    the registry. Two computers creating at the same moment can together exceed it until their documents merge.
+  - *Replace window.* A file swapped in at the token path between the last re-check and the `rename` (a few system calls)
+    would be replaced. Only a process of the same OS user can do that, and such a process can read the key anyway.
+  - *Crashed write.* A crash between writing the temp file and removing it leaves a hidden `.<folder>.token.<hex>.tmp`
+    holding a key (mode 0600, in the 0700 folder) until the next write on this computer, which removes such files older
+    than 10 minutes. With no further write it stays.
+  - *The Producer can rotate the owner's drafts' keys* (plan question 4, default kept): `rotate_key` works for any active
+    draft with a folder on this computer, owner-created included; it revokes the owner's key for that draft. Settings shows
+    the new key as «выдан Продюсером».
+  - *Leftover files.* A key file of a deleted or bound draft is replaced by a new draft for the same folder. A key of a
+    draft id with no record on this computer (it may not have synced yet) stays a conflict until the record arrives.
+- **Gate(s):** none for YouTube writes (no YouTube write is added). **Re-evaluate:** when a second agent role asks for the
+  same, when draft keys gain any YouTube-reaching tool, or if a Producer-created draft is seen spending outside what the
+  owner expected.
