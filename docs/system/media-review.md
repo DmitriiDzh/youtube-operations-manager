@@ -142,7 +142,7 @@
   черновик на этом компьютере (таблица `clip_review_drafts`, схема 135, маршрут `/[clipId]/draft`, защита штампом
   `clip_review_draft_changed`); «Одобрить» / «Вернуть» отправляют их пакетом в решение (`timedComments`, id `<decisionId>.<n>`,
   синхронизируется); возврат может быть только с ними. Экран — `clip-review-workspace.tsx` (плеер проверки с флажками). Продюсер
-  (Producer API 1.44.0) читает `timedComments: [{ atSeconds, time, text }]`, файл решения во «Входящих» — раздел «Timed comments».
+  (Producer API 1.45.0) читает `timedComments: [{ atSeconds, time, text }]`, файл решения во «Входящих» — раздел «Timed comments».
   Клип не проходит через проверку упаковки и ничего не открывает для загрузки (`clip-reviews/boundaries.test.ts` AC-LC-09).
 
 ### 2.9bo Кадры на проверку — мастер-кадры сцен (BL-272, owner TG 2547 через Продюсера, ADR 0076) — **IMPLEMENTED на ветке `feature/image-reviews`, не влито**

@@ -33,7 +33,7 @@ import { assertLiveWritesAuthorized } from "@/lib/youtube-write-gateway";
 import { createAgentTokenServices } from "@/lib/agent-tokens/services";
 import { DomainError } from "@/lib/shared-domain";
 import { createMcpServer, type ProducerSession } from "@/mcp/server";
-import { PRODUCER_API_VERSION, PRODUCER_CHANNEL_TOOLS, PRODUCER_CLIP_REVIEW_TOOLS, PRODUCER_DRAFT_CHANNEL_TOOLS, PRODUCER_DRAFT_TOOLS, PRODUCER_IMAGE_REVIEW_TOOLS, PRODUCER_PLAYLIST_CHANNEL_TOOLS, PRODUCER_THUMBNAIL_TOOLS, PRODUCER_TOOL_NAMES, PRODUCER_UPLOAD_QUEUE_TOOLS, PRODUCER_VIDIQ_TOOLS } from "@/mcp/producer-tools";
+import { PRODUCER_API_VERSION, PRODUCER_CHANNEL_TOOLS, PRODUCER_CLIP_REVIEW_TOOLS, PRODUCER_DRAFT_CHANNEL_TOOLS, PRODUCER_DRAFT_TOOLS, PRODUCER_IMAGE_REVIEW_TOOLS, PRODUCER_PLAYLIST_CHANNEL_TOOLS, PRODUCER_RESEARCH_EXPORT_TOOLS, PRODUCER_THUMBNAIL_TOOLS, PRODUCER_TOOL_NAMES, PRODUCER_UPLOAD_QUEUE_TOOLS, PRODUCER_VIDIQ_TOOLS } from "@/mcp/producer-tools";
 import { FACTORY_TOOL_NAMES } from "@/mcp/factory-server";
 import { MCP_TOOL_CLASSIFICATION } from "@/mcp/tool-classification";
 import { createProducerMcpEndpoint, type ProducerRefusedCall } from "./index";
@@ -109,6 +109,7 @@ function setup(initial: { enabled?: boolean; core?: Parameters<typeof createMcpS
   const reviewChangesCalls: Array<Record<string, unknown>> = [];
   const planCalls: Array<[string, unknown]> = [];
   const vidiqCalls: Array<[string, Record<string, unknown>]> = [];
+  const thumbnailExportCalls: Array<[Record<string, unknown>, { userId: string }]> = [];
   const endpoint = createProducerMcpEndpoint({
     isConnectionEnabled: async () => state.enabled,
     verifyToken: (token) => tokens.verifyToken(token),
@@ -234,11 +235,18 @@ function setup(initial: { enabled?: boolean; core?: Parameters<typeof createMcpS
           },
           balance: async (input) => (vidiqCalls.push(["balance", input]), { balance: null, budget: { monthly: 150 }, ledger: [] }),
         },
+        competitorThumbnails: {
+          export: async (input, scope) => {
+            thumbnailExportCalls.push([input, scope]);
+            if (input.sort === "ratio") throw new DomainError({ code: "competitor_ratio_not_available", message: "not built" });
+            return { exportsDir: "/ws/99 Data Exchange/From YTM", images: { written: 1, failed: 0 }, items: [], index: [] };
+          },
+        },
       };
       return createMcpServer(initial.core, { connectionEnabled: true, producerSession });
     },
   });
-  return { endpoint, tokens, state, calls, refused, proposalCalls, queueCalls, clipCalls, imageCalls, thumbnailCalls, metadataCalls, captionsCalls, planCalls, playlistCalls, categoryCalls, checkCalls, vidiqCalls, reviewChangesCalls };
+  return { endpoint, tokens, state, calls, refused, proposalCalls, queueCalls, clipCalls, imageCalls, thumbnailCalls, metadataCalls, captionsCalls, planCalls, playlistCalls, categoryCalls, checkCalls, vidiqCalls, reviewChangesCalls, thumbnailExportCalls };
 }
 
 function rpc(body: unknown, headers: Record<string, string> = {}, method = "POST"): Request {
@@ -869,7 +877,9 @@ test("AC-PR-07 / AC-PR-10: the Producer's own tools -- its channels with their f
   // BL-278 stage 2 (owner TG 4949/4953/4961, ADR 0077 decision 8, VIDIQ_INTEGRATION_PLAN.md AC-VQ-2.7 -- new requirement: the Producer
   // researches through vidIQ within the owner's credits budget): 1.37.0 adds producer_vidiq_tools / _call / _balance, the permission
   // VIDIQ_RESEARCH and vidiqTools.
-  assert.equal(PRODUCER_API_VERSION, "1.44.0"); // 1.44.0 (BL-293, new requirement owner TG 5440-5442, ADR 0061 amendment 1): clips of 5-2700 s, clip timedComments; 1.43.0 (BL-290, new requirement PRD-REQ-0220, ADR 0079 Amendment 1): producer_draft_channel_create / _rotate_key, DRAFT_CHANNEL_CREATE, draftChannelTools, createdBy / language on draft entries; 1.42.0 (BL-287 stage 2, new requirement, ADR 0079 §9): producer_list_channels bound and draft channels, CHANNEL_NOT_BOUND for tools not open for drafts; 1.41.0 (BL-281 stage 3, new requirement, ADR 0078 §6): producer_review_changes_check, producer_wait target review_changes, plan package reviewChanges; 1.40.0 (BL-282, new requirement PRD-REQ-0212): contentFormat on video rows, filter and byFormat on analytics reads; 1.39.0 (owner TG 2761, new requirement): videoSnapshots categoryId; 1.38.0 (owner TG 2756, new requirement): approval approved_by_template; 1.37.0 (new requirement BL-278 stage 2, ADR 0077): the three vidIQ tools, VIDIQ_RESEARCH; 1.36.0 (new requirement FO-REQ-0062 B, BL-280): clip `source`; 1.35.0 (new requirement owner TG 4963/4964, BL-279): producer_video_category_fix, producer_video_publishing_check; 1.33.0 (new requirement owner TG 4858/4859, package playlists, BL-276): producer_video_playlists; 1.32.0 (owner TG 4817, new requirement AC-TC-08): reviewTimedComments, reviewIssues and the wake file sections; 1.31.0 (BL-274, new requirement owner TG 4839/4842, ADR 0072 amendment 1): producer_video_metadata_update localizations: true; 1.30.0 (FO-REQ-0056 part 2, BL-273, new requirement): video tags in channel_video_list / agent_get_video_context; 1.29.0 (owner TG 4782, ADR 0048 amendment): the five channel playlist tools, PLAYLIST_WRITE; 1.28.0 (BL-272): producer_image_review_*; 1.27.0 (BL-271, new requirement owner TG 3617/3618, ADR 0075): producer_wait; 1.26.0 (BL-269): producer_video_captions_add; 1.24.0 (BL-265, new requirement PRD-REQ-0195 B, ADR 0072): producer_video_metadata_update, METADATA_WRITE / metadataTools, calendar warnings, the media-keyed review gate; 1.23.0 (BL-263, new requirement PRD-REQ-0194, ADR 0071): S codes in the calendar, the queue tools and wake file names; 1.22.0 = PRD-REQ-0195 C (queue add after an approved, cancelled-before-approval version); 1.21.0 (BL-257, new requirement ADR 0070): calendar problem codes owner_review_pending / _returned; 1.20.0 (BL-255): producer_video_thumbnail_replace; 1.19.0 (BL-246): clip review answers carry the owner's attachments; 1.18.0 (BL-244): producer_upload_queue_cancel also stops a row being sent before its last chunk; 1.17.0 (BL-243): the calendar read's deleted_on_youtube / missingOnChannel, channel_video_list videoIds; 1.16.0 (BL-242): the add dates only the approved manifest in the packaged stage; 1.14.0 (BL-239): the upload queue tools; 1.13.0 (BL-235): the calendar read's due / gapDates from the daily coverage, published_pending; 1.12.0 (BL-221): a live sample without a count is 0 viewers; 1.10.0 (BL-209): the calendar read's uploads gain automatic / progressPercent / finishedAt; 1.8.0 (BL-182 stage 2): the calendar read lists packages and uploads
+  // BL-292 (owner TG 5433/5435, ADR 0019 amendment BL-292, COMPETITOR_THUMBNAILS_PLAN.md AC-CT-19 -- new requirement: the Producer exports
+  // competitors' thumbnails for analysis): 1.44.0 adds producer_competitor_thumbnails_export, RESEARCH_EXPORT and researchExportTools.
+  assert.equal(PRODUCER_API_VERSION, "1.45.0"); // 1.45.0 (BL-293, new requirement owner TG 5440-5442, ADR 0061 amendment 1): clips of 5-2700 s, clip timedComments; 1.44.0 (BL-292, new requirement): producer_competitor_thumbnails_export, RESEARCH_EXPORT, researchExportTools; 1.43.0 (BL-290, new requirement PRD-REQ-0220, ADR 0079 Amendment 1): producer_draft_channel_create / _rotate_key, DRAFT_CHANNEL_CREATE, draftChannelTools, createdBy / language on draft entries; 1.42.0 (BL-287 stage 2, new requirement, ADR 0079 §9): producer_list_channels bound and draft channels, CHANNEL_NOT_BOUND for tools not open for drafts; 1.41.0 (BL-281 stage 3, new requirement, ADR 0078 §6): producer_review_changes_check, producer_wait target review_changes, plan package reviewChanges; 1.40.0 (BL-282, new requirement PRD-REQ-0212): contentFormat on video rows, filter and byFormat on analytics reads; 1.39.0 (owner TG 2761, new requirement): videoSnapshots categoryId; 1.38.0 (owner TG 2756, new requirement): approval approved_by_template; 1.37.0 (new requirement BL-278 stage 2, ADR 0077): the three vidIQ tools, VIDIQ_RESEARCH; 1.36.0 (new requirement FO-REQ-0062 B, BL-280): clip `source`; 1.35.0 (new requirement owner TG 4963/4964, BL-279): producer_video_category_fix, producer_video_publishing_check; 1.33.0 (new requirement owner TG 4858/4859, package playlists, BL-276): producer_video_playlists; 1.32.0 (owner TG 4817, new requirement AC-TC-08): reviewTimedComments, reviewIssues and the wake file sections; 1.31.0 (BL-274, new requirement owner TG 4839/4842, ADR 0072 amendment 1): producer_video_metadata_update localizations: true; 1.30.0 (FO-REQ-0056 part 2, BL-273, new requirement): video tags in channel_video_list / agent_get_video_context; 1.29.0 (owner TG 4782, ADR 0048 amendment): the five channel playlist tools, PLAYLIST_WRITE; 1.28.0 (BL-272): producer_image_review_*; 1.27.0 (BL-271, new requirement owner TG 3617/3618, ADR 0075): producer_wait; 1.26.0 (BL-269): producer_video_captions_add; 1.24.0 (BL-265, new requirement PRD-REQ-0195 B, ADR 0072): producer_video_metadata_update, METADATA_WRITE / metadataTools, calendar warnings, the media-keyed review gate; 1.23.0 (BL-263, new requirement PRD-REQ-0194, ADR 0071): S codes in the calendar, the queue tools and wake file names; 1.22.0 = PRD-REQ-0195 C (queue add after an approved, cancelled-before-approval version); 1.21.0 (BL-257, new requirement ADR 0070): calendar problem codes owner_review_pending / _returned; 1.20.0 (BL-255): producer_video_thumbnail_replace; 1.19.0 (BL-246): clip review answers carry the owner's attachments; 1.18.0 (BL-244): producer_upload_queue_cancel also stops a row being sent before its last chunk; 1.17.0 (BL-243): the calendar read's deleted_on_youtube / missingOnChannel, channel_video_list videoIds; 1.16.0 (BL-242): the add dates only the approved manifest in the packaged stage; 1.14.0 (BL-239): the upload queue tools; 1.13.0 (BL-235): the calendar read's due / gapDates from the daily coverage, published_pending; 1.12.0 (BL-221): a live sample without a count is 0 viewers; 1.10.0 (BL-209): the calendar read's uploads gain automatic / progressPercent / finishedAt; 1.8.0 (BL-182 stage 2): the calendar read lists packages and uploads
   assert.ok(PRODUCER_TOOL_NAMES.includes("agent_get_stored_suggested_sources"));
   assert.ok(PRODUCER_TOOL_NAMES.includes("agent_get_publishing_calendar"));
   assert.ok(PRODUCER_TOOL_NAMES.includes("agent_get_video_comments"));
@@ -879,7 +889,9 @@ test("AC-PR-07 / AC-PR-10: the Producer's own tools -- its channels with their f
   // BL-265 (ADR 0072 §8, owner TG 4578/4581): METADATA_WRITE for producer_video_metadata_update (1.24.0).
   // BL-290 (PRD-REQ-0220, ADR 0079 Amendment 1, AC-PD-35 -- new requirement: the Producer creates draft channels and rotates their keys):
   // the permission DRAFT_CHANNEL_CREATE and draftChannelTools with exactly the two tools; neither is a DRAFT proposal tool.
-  assert.deepEqual(capabilities.permissions, ["READ", "DRAFT", "UPLOAD_QUEUE", "THUMBNAIL_WRITE", "METADATA_WRITE", "PLAN_MOVE", "CAPTIONS_WRITE", "PLAYLIST_WRITE", "VIDIQ_RESEARCH", "DRAFT_CHANNEL_CREATE"]);
+  assert.deepEqual(capabilities.permissions, ["READ", "DRAFT", "UPLOAD_QUEUE", "THUMBNAIL_WRITE", "METADATA_WRITE", "PLAN_MOVE", "CAPTIONS_WRITE", "PLAYLIST_WRITE", "VIDIQ_RESEARCH", "DRAFT_CHANNEL_CREATE", "RESEARCH_EXPORT"]);
+  assert.deepEqual(capabilities.researchExportTools, ["producer_competitor_thumbnails_export"]);
+  assert.deepEqual([...PRODUCER_RESEARCH_EXPORT_TOOLS], ["producer_competitor_thumbnails_export"]);
   assert.deepEqual(capabilities.draftChannelTools, ["producer_draft_channel_create", "producer_draft_channel_rotate_key"]);
   // BL-278 stage 2 (AC-VQ-2.7): the three vidIQ tools, pinned by name.
   assert.deepEqual(capabilities.vidiqTools, ["producer_vidiq_tools", "producer_vidiq_call", "producer_vidiq_balance"]);
@@ -1286,7 +1298,7 @@ test("BL-293 AC-LC-10: producer_clip_review_submit says 5-2700 s; _get and _list
   const tools = (producer as unknown as { _registeredTools: Record<string, { description?: string }> })._registeredTools;
   assert.match(tools.producer_clip_review_submit.description ?? "", /5-2700 s/);
   assert.doesNotMatch(tools.producer_clip_review_submit.description ?? "", /5-300 s/);
-  for (const name of ["producer_clip_review_get", "producer_clip_review_list"]) assert.match(tools[name].description ?? "", /timedComments \(1\.44\.0/, name);
+  for (const name of ["producer_clip_review_get", "producer_clip_review_list"]) assert.match(tools[name].description ?? "", /timedComments \(1\.45\.0/, name);
 });
 
 test("BL-241 AC-CR-14: a channel worker session never lists a clip review tool; they are producer-only", () => {
@@ -1834,6 +1846,36 @@ test("BL-278 AC-VQ-2.6: no channel agent's or the factory's tool list holds a vi
   assert.deepEqual(FACTORY_TOOL_NAMES.filter((name) => /vidiq/i.test(name)), []);
   for (const tool of PRODUCER_VIDIQ_TOOLS) assert.equal(MCP_TOOL_CLASSIFICATION[tool], "producer-only", tool);
   assert.deepEqual(PRODUCER_TOOL_NAMES.filter((name) => /vidiq/i.test(name)), ["producer_vidiq_tools", "producer_vidiq_call", "producer_vidiq_balance"]);
+});
+
+// BL-292 (COMPETITOR_THUMBNAILS_PLAN.md AC-CT-01/05/19): the thumbnail export reaches only the session's competitorThumbnails, with the
+// channel's Google account; a channel not connected here and a draft id are refused before it; a path or file name is rejected; logged.
+test("BL-292: producer_competitor_thumbnails_export -- connected channel only, strict input, defaults filled, logged; never a channel agent's", async () => {
+  const { endpoint, tokens, calls, thumbnailExportCalls } = setup();
+  const token = (await tokens.issueToken({})).token;
+  const codeOf = (text: string) => (payloadOf(text).error as { code?: string } | undefined)?.code;
+  const ok = await toolResult(await endpoint.handle(rpc(call("producer_competitor_thumbnails_export", { channelId: "UC_PR_Y", shortsOnly: true }), bearer(token))));
+  assert.equal(ok.isError, false, ok.text);
+  assert.equal(payloadOf(ok.text).forChannelId, "UC_PR_Y");
+  assert.deepEqual(thumbnailExportCalls, [
+    [{ channelId: "UC_PR_Y", days: 90, limit: 50, shortsOnly: true, longOnly: false, sort: "views", includeOwnChannel: false, formats: ["csv"] }, { userId: "user-pr-y" }],
+  ]);
+  const notHere = await toolResult(await endpoint.handle(rpc(call("producer_competitor_thumbnails_export", { channelId: "UC_NOT_HERE" }), bearer(token))));
+  assert.equal(codeOf(notHere.text), "CHANNEL_NOT_ACTIVE");
+  const draft = await toolResult(await endpoint.handle(rpc(call("producer_competitor_thumbnails_export", { channelId: "ytmdraft-AbCdEfGhIjKlMnOpQrSt_-" }), bearer(token))));
+  assert.equal(codeOf(draft.text), "CHANNEL_NOT_BOUND");
+  for (const bad of [{ channelId: "UC_PR_X", path: "/tmp" }, { channelId: "UC_PR_X", fileName: "x.jpg" }, { channelId: "UC_PR_X", limit: 201 }, { channelId: "UC_PR_X", sort: "random" }]) {
+    const refused = await toolResult(await endpoint.handle(rpc(call("producer_competitor_thumbnails_export", bad), bearer(token))));
+    assert.equal(refused.isError, true, JSON.stringify(bad));
+  }
+  const ratio = await toolResult(await endpoint.handle(rpc(call("producer_competitor_thumbnails_export", { channelId: "UC_PR_X", sort: "ratio" }), bearer(token))));
+  assert.equal(codeOf(ratio.text), "competitor_ratio_not_available");
+  assert.equal(thumbnailExportCalls.length, 2, "only the connected, valid calls reached the session");
+  assert.deepEqual([calls[0].tool, calls[0].channelId, calls[0].outcome], ["producer_competitor_thumbnails_export", "UC_PR_Y", "ok"]);
+  assert.deepEqual([calls.at(-1)!.outcome, calls.at(-1)!.errorCode], ["error", "competitor_ratio_not_available"]);
+  assert.equal(MCP_TOOL_CLASSIFICATION.producer_competitor_thumbnails_export, "producer-only");
+  const agent = createMcpServer(undefined, { connectionEnabled: true, agentSession: { tokenId: "t", channelId: "UC_PR_X", async reverify() {} } });
+  assert.ok(!Object.keys((agent as unknown as { _registeredTools: Record<string, unknown> })._registeredTools).includes("producer_competitor_thumbnails_export"));
 });
 
 // BL-281 stage 3 (REVIEW_CHANGES_PLAN.md §5.5, ADR 0078 §6; AC-RC-27): the changes check reaches only the session's reviewChanges, takes a

@@ -87,3 +87,19 @@ Those videos' rows carry source `youtube.videos.list`. Reads fill a row without 
 30-day window, never older and never copied into storage. Cost before running is now 1 `channels.list` plus 2 per page on a first
 collection (`estimateCollectionUnits`: first = worst case = 1 + 2 × pages). Steady state stays 2–5. Each video row also returns
 `thumbnailUrl`, YouTube's own image URL built from the id; nothing is stored.
+
+## Amendment (BL-292, owner TG 5433/5435, 2026-12-07) — competitor thumbnails for the Producer
+
+Plan: `docs/roadmap/plans/COMPETITOR_THUMBNAILS_PLAN.md`. The Producer tool `producer_competitor_thumbnails_export` (Producer API 1.44.0,
+permission `RESEARCH_EXPORT`) writes a batch of the channel's watchlist competitors' thumbnail images (optionally ours too) and one CSV/JSON
+index into the same fixed `99 Data Exchange/From YTM/` folder, flat, under Manager-chosen names. It is part of this module (one owner of the
+folder, the ledger and the sweep): the same folder resolution, `workspace_export_files` (new free-text datasets `competitor_thumbnail_image`
+/ `competitor_thumbnail_index`, formats `jpg` / `webp`; no schema change) and the unchanged ledger-only sweep. Selection reads only stored
+snapshots through the same confinement (run in the channel's agent scope). Images come from YouTube's public image host through a new
+read-gateway child `thumbnail-images.ts` behind the Data API reads toggle (as BL-255's thumbnail backup read); no Data API quota.
+Retention (III.E.4.d): a competitor image expires 30 days after the oldest observation it took a value from (fail closed for non-API rows),
+the index with its earliest competitor row; our own videos' images are Authorized Data and do not expire, like `own_video_snapshots`.
+Decision 5 stands: the requested "outlier" ratio (views ÷ the competitor channel's median) is **not** built for other channels; competitor
+rows leave `outlierRatio` empty and `minRatio` / `sort: "ratio"` answer `competitor_ratio_not_available`, pending an explicit owner
+decision. The same ratio is computed for our own rows only (Phase 13 keeps everything for our own channels). Open question: the image
+host could get its own reads toggle (playbook §6.11) instead of sharing Data API reads.

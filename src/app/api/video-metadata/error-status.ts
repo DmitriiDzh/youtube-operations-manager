@@ -406,6 +406,9 @@ const DOMAIN_ERROR_STATUS = {
   RESEARCH_EXPORT_WORKSPACE_NOT_CONFIGURED: 409,
   RESEARCH_EXPORT_WORKSPACE_UNAVAILABLE: 409,
   RESEARCH_EXPORT_WRITE_FAILED: 500,
+  // BL-292: the competitor ratio is refused (not built); a stored id that is not a video id.
+  competitor_ratio_not_available: 400,
+  invalid_video_id: 400,
   AGENT_TOKEN_INVALID: 401,
   AGENT_TOKEN_CHANNEL_NOT_CONNECTED: 404,
   AGENT_TOKEN_IDENTITY_MISMATCH: 409,

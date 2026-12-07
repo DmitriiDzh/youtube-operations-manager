@@ -332,7 +332,7 @@ On branch `feature/bl-229-music-library`. No schema change; no YouTube call; not
   `draftUpdatedAt` stamp guards (`clip_review_draft_changed`), the row removed under the decision's lock, drafts of clips no longer
   pending pruned on `ownerList`. The screen: `clip-review-workspace.tsx` = `MediaVideoPlayer` + the shared `TimedCommentsBox` /
   `useTimedMoment` (`timed-comments-box.tsx`, extracted from `package-review-workspace.tsx`; helpers in `timed-comments-model.ts`), the
-  draft load/save chain in `clip-reviews-panel.tsx`. Producer API 1.44.0; `clipNoticesOf` passes the readout to the Inbox file. Nothing
+  draft load/save chain in `clip-reviews-panel.tsx`. Producer API 1.45.0; `clipNoticesOf` passes the readout to the Inbox file. Nothing
   of the package gate, uploads or the publishing plan imports clip-reviews (source scan AC-LC-09).
 - **Limitations:** RISK-149.
 

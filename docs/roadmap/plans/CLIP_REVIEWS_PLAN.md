@@ -241,7 +241,7 @@ clip never goes through it, and an approved clip unlocks nothing for an upload. 
   clip that is no longer pending are removed when the owner's list is read.
 25. **The Producer reads them.** Every clip `producer_clip_review_list` / `_get` / `_submit` / `_withdraw` answers has
   `timedComments: [{ atSeconds, time, text }]` (the deciding OWNER record's, `[]` otherwise); the Inbox file
-  `REVIEW-DECISION-clip-…` lists them under «Timed comments». Producer API 1.44.0, additive.
+  `REVIEW-DECISION-clip-…` lists them under «Timed comments». Producer API 1.45.0 (1.44.0 went to BL-292), additive.
 26. **The screen.** The opened clip plays in the app's review player (the package review's) with the same comment box («Что не так
   в этот момент?»: the video pauses, the comment takes that moment), the numbered flags on the timeline and the list (a click on a
   time seeks there; edit, delete). After the decision the sent comments stay on the timeline and in the list, read-only. Texts are
@@ -276,7 +276,7 @@ clip never goes through it, and an approved clip unlocks nothing for an upload. 
   other after a merge.
 - **AC-LC-09** Approving a clip leaves every package's review state unchanged, and no file of the package gate, the upload queue or
   the publishing plan imports `@/lib/clip-reviews` (source scan).
-- **AC-LC-10** Producer API 1.44.0; the submit description says 5–2700 s.
+- **AC-LC-10** Producer API 1.45.0; the submit description says 5–2700 s.
 
 ## Not in scope
 

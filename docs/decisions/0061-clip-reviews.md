@@ -66,5 +66,5 @@ review, which stays the release/upload gate.
 5. **A clip stays a clip.** It never passes through package review; an approved clip unlocks nothing for an upload (source scan: no file
    of the package gate, uploads or publishing plan imports clip reviews). §4 (only the owner decides, in the Web UI) is unchanged.
 
-Compatibility: Producer API 1.44.0, additive; Agent and Factory API unchanged; schema 135 (one new table, additive); an older build
+Compatibility: Producer API 1.45.0, additive; Agent and Factory API unchanged; schema 135 (one new table, additive); an older build
 refuses nothing (it reads the decision without the new fields, and would refuse a clip over 300 s at submit only on that computer).
