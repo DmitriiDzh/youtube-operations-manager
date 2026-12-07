@@ -166,11 +166,32 @@ export type GeminiInteractionsVideoResult = {
 
 type Fetch = typeof fetch;
 
+/** How far down a `.cause` chain is looked (undici's are 1-2 deep). */
+const MAX_CAUSE_DEPTH = 16;
+
+/**
+ * BL-291 fix: an error and its `.cause` chain, outermost first -- at most MAX_CAUSE_DEPTH links, each object once. The chain is data
+ * from the HTTP stack: a loop (`a.cause = a`) or a very deep one must never become a RangeError (Maximum call stack size exceeded)
+ * thrown out of a transport-error handler instead of its DomainError (the recursive walk before this did exactly that). `truncated`:
+ * the walk stopped on a loop or the depth limit, so the chain was not seen whole (the outcome is then never "not_sent").
+ */
+function causeChain(error: unknown): { links: Array<{ name?: unknown; code?: unknown; cause?: unknown }>; truncated: boolean } {
+  const links: Array<{ name?: unknown; code?: unknown; cause?: unknown }> = [];
+  const seen = new Set<object>();
+  let current: unknown = error;
+  while (current && typeof current === "object") {
+    if (seen.has(current) || links.length >= MAX_CAUSE_DEPTH) return { links, truncated: true };
+    seen.add(current);
+    const record = current as { name?: unknown; code?: unknown; cause?: unknown };
+    links.push(record);
+    current = record.cause;
+  }
+  return { links, truncated: false };
+}
+
 function errorCodeOf(error: unknown): string | null {
-  if (!error || typeof error !== "object") return null;
-  const record = error as { name?: unknown; code?: unknown; cause?: unknown };
-  if (typeof record.code === "string") return record.code;
-  return record.cause ? errorCodeOf(record.cause) : null;
+  const withCode = causeChain(error).links.find((record) => typeof record.code === "string");
+  return withCode ? (withCode.code as string) : null;
 }
 
 /** The innermost transport cause, for the job's error text (FO-MSG-0014 Q3: "fetch failed" alone says nothing). */
@@ -191,16 +212,14 @@ function causeText(error: unknown): string | null {
 const TIMEOUT_CODES = new Set(["UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "ETIMEDOUT"]);
 
 function isTimeout(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const record = error as { name?: unknown; code?: unknown; cause?: unknown };
-  if (record.name === "TimeoutError" || record.name === "AbortError") return true;
-  if (typeof record.code === "string" && TIMEOUT_CODES.has(record.code)) return true;
-  return record.cause ? isTimeout(record.cause) : false;
+  return causeChain(error).links.some((record) => record.name === "TimeoutError" || record.name === "AbortError" || (typeof record.code === "string" && TIMEOUT_CODES.has(record.code)));
 }
 
 /** The outcome of a transport failure: provably not sent, or unknown. */
 export function transportOutcome(stage: "request" | "read", cause: unknown): GeminiOutcome {
   if (stage === "read" || isTimeout(cause)) return "unknown";
+  // BL-291 fix (review): a chain not seen whole is not provably unsent -- never retried, so never charged twice.
+  if (causeChain(cause).truncated) return "unknown";
   const code = errorCodeOf(cause);
   return code !== null && provesNotSent(code) ? "not_sent" : "unknown";
 }

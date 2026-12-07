@@ -127,6 +127,27 @@ test("HTTP errors map to the module's codes with outcome 'answered' (errors page
   }
 });
 
+test("BL-291 fix: a cause chain that loops or is cut off is never 'not_sent' -- not provably unsent, so never retried (no second charge)", () => {
+  // Requirement (review, 2026-12-07): when the walk down `.cause` stops on a loop or the depth limit, the outcome is "unknown".
+  const refusedCode = () => Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+  // A refusal code early in the chain, then a loop behind it.
+  const inner = refusedCode();
+  const loopTail = new Error("tail");
+  (loopTail as { cause?: unknown }).cause = loopTail;
+  (inner as { cause?: unknown }).cause = loopTail;
+  assert.equal(transportOutcome("request", Object.assign(new TypeError("fetch failed"), { cause: inner })), "unknown", "loop behind a refusal");
+  // A refusal code beyond the depth limit.
+  let deep: Error = refusedCode();
+  for (let i = 0; i < 40; i++) deep = Object.assign(new Error(`level ${i}`), { cause: deep });
+  assert.equal(transportOutcome("request", deep), "unknown", "refusal 40 links down");
+  // A refusal code early in a chain that is longer than the limit.
+  let long: Error = new Error("bottom");
+  for (let i = 0; i < 40; i++) long = Object.assign(new Error(`level ${i}`), { cause: long });
+  assert.equal(transportOutcome("request", Object.assign(new TypeError("fetch failed"), { cause: Object.assign(refusedCode(), { cause: long }) })), "unknown", "refusal first, chain cut off later");
+  // Control: a short, ending chain with the refusal is still not_sent.
+  assert.equal(transportOutcome("request", Object.assign(new TypeError("fetch failed"), { cause: refusedCode() })), "not_sent");
+});
+
 test("transport failures: a refused connection is 'not_sent'; a timeout or any other break after sending is 'unknown'", async () => {
   const refused = Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
   const reset = Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }) });

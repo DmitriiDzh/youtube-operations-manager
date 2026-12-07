@@ -15,8 +15,8 @@ import { useTopVideos } from "./use-top-videos";
 import { VideoPerformanceTable } from "./video-performance-table";
 import { useUiText } from "./ui-text-provider";
 import { FormatCharts } from "./format-charts";
-import { CHARTED_FORMATS, FORMAT_NAME_KEYS, FormatViewToggle } from "./content-format-ui";
-import { DEFAULT_FORMAT_VIEW, splitState, type FormatView } from "./content-format-model";
+import { CHARTED_FORMATS, FORMAT_NAME_KEYS, FormatViewSwitch, useFormatView } from "./content-format-ui";
+import { emptyFormatsByViews, splitState, viewFormat, type ChartedFormat, type SplitState } from "./content-format-model";
 import type { ChannelFormatOverviewView } from "@/lib/analytics/overview-view";
 import type { ContentFormatFilter } from "@/lib/content-format";
 
@@ -105,56 +105,53 @@ const PERIOD_OPTIONS = [
 ] as const;
 
 /**
- * BL-282 (AC15): a metric card in the by-format view -- the value of each format on its own line (Shorts / live streams / regular
- * videos), never the mixed total; the mixed total is shown only in the «All formats» view. Views / watch time / subscribers come from
- * the stored per-format channel days, impressions / CTR from Reach split by each video's format. Unknown figures are a dash, never 0.
+ * BL-298 (owner TG 5446; was BL-282's three lines per card): a metric card when one format is chosen -- that format's value at full size,
+ * never the mixed total (the mixed total is shown only in «All»). Views / watch time / subscribers come from the stored per-format
+ * channel days (with the change against the comparison period when that was read per format), impressions / CTR from Reach split by
+ * each video's format. Unknown figures are a dash, never 0.
  */
-function FormatCardValues({
+function FormatCardValue({
+  format,
   formats,
   metric,
   reach,
-  reachReady,
+  reachSplit,
+  periodLabel,
+  previousStatus,
 }: {
+  format: ChartedFormat;
   formats: ChannelFormatOverviewView | undefined;
   metric: OverviewMetricKey;
   reach: ReturnType<typeof useReachSummary>["reach"];
-  reachReady: boolean;
+  reachSplit: SplitState | null;
+  periodLabel: string;
+  previousStatus: "full" | "partial" | "predates_channel";
 }) {
   const { t, formatNumber, language } = useUiText();
-  const valueOf = (format: (typeof CHARTED_FORMATS)[number]): string => {
-    if (metric === "impressions" || metric === "ctr") {
-      // Review of stage 2: until some video is labelled every one sits in `unknown`, so a format's impressions are unknown -- a dash, never 0.
-      const state = reach
-        ? splitState({
-            failed: false,
-            reportsReady: reach.state === "ready",
-            byFormatPresent: Boolean(reach.byFormat),
-            knownAmounts: CHARTED_FORMATS.map((f) => reach.byFormat?.[f].videos ?? null),
-            unknownFormatVideos: reach.unknownFormatVideos,
-          })
-        : "load_failed";
-      const split = reachReady && state === "ready" ? reach?.byFormat?.[format] : undefined;
-      if (!split) return "—";
-      return metric === "impressions" ? formatImpressions(split.impressions, language) : formatCtr(split.ctr, language);
+  let value = "—";
+  let delta: number | null | undefined;
+  if (metric === "impressions" || metric === "ctr") {
+    // Review of BL-282 stage 2: until some video is labelled every one sits in `unknown`, so a format's impressions are unknown -- a dash.
+    const split = reachSplit === "ready" ? reach?.byFormat?.[format] : undefined;
+    if (split) value = metric === "impressions" ? formatImpressions(split.impressions, language) : formatCtr(split.ctr, language);
+  } else {
+    const series = formats?.formats?.[format];
+    if (series) {
+      const measure = (totals: NonNullable<typeof series.previousTotals>) =>
+        metric === "watchTimeHours" ? totals.estimatedMinutesWatched : metric === "subscribers" ? totals.subscribersGained - totals.subscribersLost : totals.views;
+      const current = measure(series.totals);
+      if (metric === "watchTimeHours") value = formatWatchTimeHours(current, language);
+      else if (metric === "subscribers") value = `${current >= 0 ? "+" : ""}${formatNumber(current)}`;
+      else value = formatNumber(current);
+      delta = series.previousTotals ? computePercentChange(current, measure(series.previousTotals)) : undefined;
     }
-    const totals = formats?.formats?.[format]?.totals;
-    if (!totals) return "—";
-    if (metric === "watchTimeHours") return formatWatchTimeHours(totals.estimatedMinutesWatched, language);
-    if (metric === "subscribers") {
-      const net = totals.subscribersGained - totals.subscribersLost;
-      return `${net >= 0 ? "+" : ""}${formatNumber(net)}`;
-    }
-    return formatNumber(totals.views);
-  };
+  }
   return (
-    <dl className="space-y-0.5">
-      {CHARTED_FORMATS.map((format) => (
-        <div key={format} className="flex items-baseline justify-between gap-2">
-          <dt className="text-xs text-zinc-500">{t(FORMAT_NAME_KEYS[format])}</dt>
-          <dd className="text-base font-semibold text-zinc-100">{valueOf(format)}</dd>
-        </div>
-      ))}
-    </dl>
+    <>
+      <div className={`text-2xl font-semibold ${value === "—" ? "text-zinc-600" : "text-zinc-100"}`}>{value}</div>
+      {delta !== undefined && <MetricDelta percent={delta} periodLabel={periodLabel} previousStatus={previousStatus} />}
+      <span className="block text-xs text-zinc-500">{t(FORMAT_NAME_KEYS[format])}</span>
+    </>
   );
 }
 
@@ -171,7 +168,9 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
   const [overviewError, setOverviewError] = useState<string | null>(null);
 
   const [granularity, setGranularity] = useState<Granularity>("day");
-  const [chartView, setChartView] = useState<FormatView>(DEFAULT_FORMAT_VIEW);
+  // BL-298: one format switch for the whole screen (cards, chart, video table), remembered per viewer.
+  const [chartView, setChartView] = useFormatView();
+  const chartFormat = viewFormat(chartView);
   const [tableFormat, setTableFormat] = useState<ContentFormatFilter | "all">("all");
   const [refreshingLive, setRefreshingLive] = useState(false);
   const [coverageReloadKey, setCoverageReloadKey] = useState(0);
@@ -180,7 +179,7 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
     channel?.channelId ?? null,
     periodDays,
     10,
-    tableFormat
+    chartFormat ?? tableFormat
   );
   const { reach, loaded: reachLoaded, reload: reloadReach } = useReachSummary(channel?.channelId ?? null, periodDays);
 
@@ -370,6 +369,34 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
   }, [channel, periodDays, granularity, fetchOverview, refetchTopVideos, fetchDataQuality, reloadReach, runBlocking, t]);
 
   const reachReady = reach?.state === "ready";
+  // The unfiltered Reach answer's split state: "not labelled yet" is judged over all formats, never one format alone.
+  const reachSplit: SplitState | null = !reachLoaded
+    ? null
+    : reach
+      ? splitState({
+          failed: false,
+          reportsReady: reach.state === "ready",
+          byFormatPresent: Boolean(reach.byFormat),
+          knownAmounts: CHARTED_FORMATS.map((f) => reach.byFormat?.[f].videos ?? null),
+          unknownFormatVideos: reach.unknownFormatVideos,
+        })
+      : "load_failed";
+  // A format known to have no views in the period is dimmed in the switch, never hidden (the same rule as the Content tab).
+  const formatSeries = overview?.formats?.formats;
+  const emptyFormats = useMemo(
+    () =>
+      emptyFormatsByViews(
+        formatSeries
+          ? {
+              shorts: formatSeries.shorts?.totals.views ?? null,
+              live: formatSeries.live?.totals.views ?? null,
+              regular: formatSeries.regular?.totals.views ?? null,
+              unknown: formatSeries.unknown?.totals.views ?? null,
+            }
+          : null
+      ),
+    [formatSeries]
+  );
   const chartData = useMemo(() => {
     if (selectedMetric === "impressions" || selectedMetric === "ctr") {
       if (!reachReady || !reach) return [];
@@ -490,8 +517,10 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
             </p>
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <FormatViewToggle value={chartView} onChange={setChartView} />
-            <p className="text-xs text-zinc-500">{t(chartView === "byFormat" ? "formats.cardsCaptionByFormat" : "formats.cardsCaption")}</p>
+            <FormatViewSwitch value={chartView} onChange={setChartView} emptyFormats={emptyFormats} />
+            <p className="text-xs text-zinc-500">
+              {chartFormat ? t("formats.cardsCaptionFormat", { format: t(FORMAT_NAME_KEYS[chartFormat]) }) : t("formats.cardsCaption")}
+            </p>
           </div>
           <div ref={metricCardsRef} className="grid grid-cols-1 gap-px overflow-hidden rounded-xl border border-zinc-800 bg-zinc-800 sm:grid-cols-3 lg:grid-cols-5">
             <button
@@ -503,8 +532,16 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
               }`}
             >
               <div className="text-xs text-zinc-500">{t("overview.metric.views")}</div>
-              {chartView === "byFormat" ? (
-                <FormatCardValues formats={overview.formats} metric="views" reach={reach} reachReady={reachReady} />
+              {chartFormat ? (
+                <FormatCardValue
+                  format={chartFormat}
+                  formats={overview.formats}
+                  metric="views"
+                  reach={reach}
+                  reachSplit={reachSplit}
+                  periodLabel={periodLabel}
+                  previousStatus={overview.previousPeriod.status}
+                />
               ) : (
                 <>
               <div className="text-2xl font-semibold text-zinc-100">{formatNumber(overview.currentTotals.views)}</div>
@@ -525,8 +562,16 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
               }`}
             >
               <div className="text-xs text-zinc-500">{t("overview.metric.watchTimeHours")}</div>
-              {chartView === "byFormat" ? (
-                <FormatCardValues formats={overview.formats} metric="watchTimeHours" reach={reach} reachReady={reachReady} />
+              {chartFormat ? (
+                <FormatCardValue
+                  format={chartFormat}
+                  formats={overview.formats}
+                  metric="watchTimeHours"
+                  reach={reach}
+                  reachSplit={reachSplit}
+                  periodLabel={periodLabel}
+                  previousStatus={overview.previousPeriod.status}
+                />
               ) : (
                 <>
               <div className="text-2xl font-semibold text-zinc-100">
@@ -552,8 +597,16 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
               }`}
             >
               <div className="text-xs text-zinc-500">{t("overview.metric.subscribers")}</div>
-              {chartView === "byFormat" ? (
-                <FormatCardValues formats={overview.formats} metric="subscribers" reach={reach} reachReady={reachReady} />
+              {chartFormat ? (
+                <FormatCardValue
+                  format={chartFormat}
+                  formats={overview.formats}
+                  metric="subscribers"
+                  reach={reach}
+                  reachSplit={reachSplit}
+                  periodLabel={periodLabel}
+                  previousStatus={overview.previousPeriod.status}
+                />
               ) : (
                 <>
               <div className="text-2xl font-semibold text-zinc-100">
@@ -584,8 +637,16 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
                 }`}
               >
                 <div className="text-xs text-zinc-500">{t(OVERVIEW_METRIC_INFO[key].labelKey)}</div>
-                {reachReady && reach && chartView === "byFormat" ? (
-                  <FormatCardValues formats={overview.formats} metric={key} reach={reach} reachReady={reachReady} />
+                {reachReady && reach && chartFormat ? (
+                  <FormatCardValue
+                    format={chartFormat}
+                    formats={overview.formats}
+                    metric={key}
+                    reach={reach}
+                    reachSplit={reachSplit}
+                    periodLabel={periodLabel}
+                    previousStatus={overview.previousPeriod.status}
+                  />
                 ) : reachReady && reach ? (
                   <>
                     <div className="text-2xl font-semibold text-zinc-100">
@@ -651,12 +712,15 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
               </div>
             )}
             </div>
-            {chartView === "byFormat" ? (
+            {chartFormat ? (
               <FormatCharts
                 channelId={channel.channelId}
                 periodDays={periodDays}
+                format={chartFormat}
                 metric={selectedMetric}
                 formats={overview.formats}
+                reachSplit={reachSplit}
+                reloadKey={coverageReloadKey}
                 formatValue={chartFormatValue}
                 formatDate={(d) => formatChartDate(d, language)}
               />
@@ -677,7 +741,7 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
             rows={topContent}
             reach={reach}
             loading={loadingTopContent}
-            formatFilter={tableFormat}
+            formatFilter={chartFormat ? undefined : tableFormat}
             onFormatFilterChange={setTableFormat}
           />
         </>

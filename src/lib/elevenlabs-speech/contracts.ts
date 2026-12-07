@@ -153,9 +153,15 @@ export type ElevenlabsJobOutput = {
   durationSeconds: number | null;
   assetId: string | null;
   note: string | null;
-  /** BL-291: only for a take asked with `timestamps`: its timing sidecar, relative to From YTM (`elevenlabs/<jobId>/take-1.mp3.alignment.json`). */
-  alignmentPath?: string;
-  alignmentLocalPath?: string;
+  /**
+   * BL-291: only for a take asked with `timestamps`: its timing sidecar, relative to From YTM (`elevenlabs/<jobId>/take-1.mp3.alignment.json`).
+   * Fix 2026-12-07: null (both) when the take was saved without one, `alignmentError` then saying why (ElevenLabs' timing unusable, or
+   * the sidecar could not be written). With a path, `alignmentError` means the sidecar is there but its `normalized_alignment` was
+   * dropped (null) for that reason. A take without `timestamps` has none of the three.
+   */
+  alignmentPath?: string | null;
+  alignmentLocalPath?: string | null;
+  alignmentError?: string;
 };
 
 /** BL-291: `timestamps` is present (true) only when the take was asked with its timing; absent otherwise (older jobs unchanged). */
@@ -275,7 +281,7 @@ export type ElevenlabsJobManifest = {
   finishedAt: string;
   device: { deviceId: string | null; hostname: string | null };
   video: string | null;
-  outputs: Array<{ path: string; kind: "audio"; mimeType: string; bytes: number; sha256: string; sampleRateHz: number | null; durationSeconds: number | null; assetId: string | null; note: string | null; alignmentPath?: string }>;
+  outputs: Array<{ path: string; kind: "audio"; mimeType: string; bytes: number; sha256: string; sampleRateHz: number | null; durationSeconds: number | null; assetId: string | null; note: string | null; alignmentPath?: string | null; alignmentError?: string }>;
 };
 
 /** BL-291: the sidecar format name; a reader refuses a different one. */

@@ -44,7 +44,7 @@
   `ytmdraft-user:<id>` (`channel-identity.draftAgentUserId`), для него `getUserOAuthTokens` всегда null, а писатели `users` отказывают;
   `src/mcp/draft-tools.ts` — списки инструментов, открытых черновику, и шлюз «по умолчанию отказ» (`CHANNEL_NOT_BOUND` до обработчика) в
   обёртках работника канала, Продюсера и Фабрики; `producer_list_channels` / `factory_list_channels` / `channel_list` с `bound`.
-  Версии: Agent 4.35.0, Producer 1.42.0, Factory 1.60.0.
+  Версии: Agent 4.36.0, Producer 1.42.0, Factory 1.61.0.
 - **Этап 3a (вид черновика у владельца):** `users.open_draft_id` (v133) — надстройка над активным каналом: `channel-access.getActiveChannelId`
   = открытый черновик ?? `selected_channel_id`; `assertActiveChannel` принимает черновик и по-прежнему сохранённый выбор (фоновая работа
   реального канала того же пользователя Google не останавливается). Открыть / закрыть: `GET/POST/DELETE /api/draft-channels/open`
