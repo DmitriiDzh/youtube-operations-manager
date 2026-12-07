@@ -824,7 +824,7 @@ stages. Stage 1 collects and measures. Stage 2 would show provisional values, an
   `reportFormatVersion: 1`, the fields are optional, old rows are never recomputed; reports are not in the sharing file); the three stored
   reads split their videos form by label (`groupByContentFormat`) and answer `byFormat: null` for the channel form (stage 3).
 - **UI:** since BL-298 (owner TG 5446) one switch per Analytics screen — All · Shorts · Long videos · Live streams
-  (`FormatViewSwitch`/`useFormatView`, remembered per browser, default one format, never «All») — shows the chosen format at full width
+  (`FormatViewSwitch`/`useFormatView`, remembered per browser, default «All» — owner TG 5462 lifted BL-282's never-combined-by-default rule) — shows the chosen format at full width
   in every section (`format-charts.tsx` draws one format, single series, one hue, the title names it); «All» uses the channel's own
   combined figures (channel report, summed Reach rows, impressions-weighted CTR), never a client-side sum of the formats. Its data rides in the overview route's answer (`formats`), read with
   `allowLive` only on the explicit refresh, so page open adds no YouTube call (AC8); per-format impressions / CTR and traffic sources are

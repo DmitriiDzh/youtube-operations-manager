@@ -20,8 +20,8 @@ import { ru } from "@/lib/ui-text/locales/ru";
 
 // BL-298 (owner TG 5446, 2026-12-07): "4 switches -- All together, and each type separately -- so I can look at the charts at a normal
 // scale, not in a small window." This REPLACES BL-282's AC15 pair «By format / All formats» (three small boxes side by side): the
-// requirement changed, so the side-by-side view and its tests are gone. AC15's invariant stays -- the owner's rule (Producer
-// 2026-12-01) that combined totals appear only in an explicit «All» view, never by default.
+// requirement changed, so the side-by-side view and its tests are gone. AC15's "never combined by default" invariant (Producer
+// 2026-12-01) is gone too: the owner changed it (TG 5462) -- a screen with no remembered choice now opens on «All».
 
 const read = (file: string) => readFileSync(path.join(process.cwd(), "src/components", file), "utf8");
 
@@ -34,10 +34,9 @@ test("BL-298: the switch offers exactly All · Shorts · Long videos · Live str
   );
 });
 
-test("BL-298 / AC15 invariant: with nothing remembered a screen opens on one format, never on the combined «All»", () => {
-  // The owner is deciding the default (TG 5461); until then it is Shorts. One constant, asserted exactly.
-  assert.equal(DEFAULT_FORMAT_VIEW, "shorts");
-  assert.ok(!contentTabCards(DEFAULT_FORMAT_VIEW).some((card) => card === "reachAllFormats" || card === "trafficAllFormats"));
+test("BL-298 (owner TG 5462): with nothing remembered a screen opens on «All» -- the combined cards", () => {
+  assert.equal(DEFAULT_FORMAT_VIEW, "all");
+  assert.deepEqual(contentTabCards(DEFAULT_FORMAT_VIEW), ["reachAllFormats", "trafficAllFormats", "topVideos"]);
   // The one place the choice starts: the shared hook, used by both screens.
   const ui = read("content-format-ui.tsx");
   assert.match(ui, /useSyncExternalStore\(subscribeFormatView, readFormatView, \(\) => DEFAULT_FORMAT_VIEW\)/);

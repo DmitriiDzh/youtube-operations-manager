@@ -14,10 +14,10 @@ export type FormatView = "all" | ChartedFormat;
 export const FORMAT_VIEWS: readonly FormatView[] = ["all", "shorts", "regular", "live"];
 
 /**
- * BL-282's owner rule stays (combined totals only in an explicit «All» view, never by default): with no remembered choice a screen
- * opens on one fixed format, never on «All» and never on a choice that depends on what has loaded.
+ * Owner TG 5462 (2026-12-07): with no remembered choice a screen opens on «All» -- this changes BL-282's earlier rule (Producer
+ * 2026-12-01) that combined totals were never the default. Fixed, never a choice that depends on what has loaded.
  */
-export const DEFAULT_FORMAT_VIEW: FormatView = "shorts";
+export const DEFAULT_FORMAT_VIEW: FormatView = "all";
 
 /** One remembered choice per viewer (this browser), shared by the Overview and the Content tab. */
 export const FORMAT_VIEW_STORAGE_KEY = "ytom.analytics.formatView";

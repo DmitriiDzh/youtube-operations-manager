@@ -37,7 +37,7 @@ export function ContentAnalyticsPanel() {
   const [periodDays, setPeriodDays] = useState<number>(28);
   const [topFormat, setTopFormat] = useState<ContentFormatFilter | "all">("all");
   // BL-298 (owner TG 5446): one switch for the whole tab -- «All» (the combined Reach and traffic cards) or one format at full width;
-  // remembered per viewer, never «All» by default (BL-282's owner rule).
+  // remembered per viewer; «All» when nothing is remembered (owner TG 5462).
   const [view, setView] = useFormatView();
   const viewedFormat = viewFormat(view);
   const cards = contentTabCards(view);
