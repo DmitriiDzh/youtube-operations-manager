@@ -995,7 +995,8 @@ test("BL-291 fix AC-11 (review item 3): a usable alignment with a broken normali
   }
 });
 
-test("BL-291 fix AC-10: a long CJK take (2.5 MB of audio, 3,000-character alignment and normalized_alignment) is saved with its whole sidecar", async () => {
+test("BL-291 fix AC-10: size coverage -- a long CJK take (2.5 MB of audio, 3,000-character alignment and normalized_alignment) is saved with its whole sidecar", async () => {
+  // Size coverage only, not a reproduction of the 2026-12-07 incident (a take of this size was saved before the fix too).
   const h = await harness();
   try {
     const audio = Buffer.alloc(2_500_000, 0x55);

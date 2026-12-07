@@ -297,9 +297,9 @@ test("BL-291 fix (review item 1b): a throw while reading the timing after the au
   assert.equal(result.requestId, "req-7");
 });
 
-test("BL-291 fix: a long CJK take (~1.5 min) -- 2.5 MB of audio in base64 and 3,000-character alignment + normalized_alignment -- comes back whole", async () => {
-  // The Producer's failing case (2026-12-07): eleven_v4, a 706-character Japanese text, mp3_44100_192 (~3.1 MB of audio). Sizes stated
-  // from that report, not from the implementation.
+test("BL-291 fix: size coverage -- a long CJK take (~1.5 min): 2.5 MB of audio in base64 and 3,000-character alignment + normalized_alignment come back whole", async () => {
+  // Size coverage only, NOT a reproduction of the 2026-12-07 incident (a 706-character Japanese eleven_v4 take, mp3_44100_192, ~3.1 MB
+  // of audio): an answer of this size passed before the fix too. Sizes from the Producer's report, not from the implementation.
   const audio = Buffer.alloc(2_500_000);
   for (let i = 0; i < audio.length; i++) audio[i] = (i * 7919 + (i >> 8)) & 0xff;
   const n = 3_000;
