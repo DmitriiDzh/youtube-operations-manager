@@ -66,4 +66,12 @@ export const imageReviews: Record<keyof typeof en, string> = {
   "imageReviews.viewer.label": "Кадр {scene} в полном размере",
   "imageReviews.viewer.keys": "Клавиши: ← / → или PageUp / PageDown — предыдущий / следующий кадр · Esc — отменить начатый ответ, иначе закрыть",
   "imageReviews.viewer.keysActual": "Клавиши: стрелки — двигать изображение · PageUp / PageDown — предыдущий / следующий кадр · Esc — отменить начатый ответ, иначе закрыть",
+  // BL-294 (owner TG 5443/5444): a tall sheet -- a storyboard page read at full width with vertical scroll.
+  "imageReviews.tall.badge": "Высокий лист · {width}×{height} — откройте, чтобы читать",
+  "imageReviews.tall.short": "Высокий лист",
+  "imageReviews.tall.shotHint": "Можно указать номер кадра с листа, например SC-06.14.",
+  "imageReviews.viewer.fitWidth": "По ширине",
+  "imageReviews.viewer.keysWidth": "Клавиши: ↑ / ↓ — прокрутить лист · ← / → или PageUp / PageDown — предыдущий / следующий кадр · Esc — отменить начатый ответ, иначе закрыть",
+  "imageReviews.viewer.showDetails": "Подробности",
+  "imageReviews.viewer.hideDetails": "Скрыть подробности",
 };

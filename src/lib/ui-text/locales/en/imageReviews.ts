@@ -64,4 +64,12 @@ export const imageReviews = {
   "imageReviews.viewer.label": "Still {scene}, full size",
   "imageReviews.viewer.keys": "Keys: ← / → or PageUp / PageDown — previous / next still · Esc — cancel the answer being written, otherwise close",
   "imageReviews.viewer.keysActual": "Keys: arrows — move around the image · PageUp / PageDown — previous / next still · Esc — cancel the answer being written, otherwise close",
+  // BL-294 (owner TG 5443/5444): a tall sheet -- a storyboard page read at full width with vertical scroll.
+  "imageReviews.tall.badge": "Tall sheet · {width}×{height} — open it to read",
+  "imageReviews.tall.short": "Tall sheet",
+  "imageReviews.tall.shotHint": "You can name a shot from the sheet, for example SC-06.14.",
+  "imageReviews.viewer.fitWidth": "Fit width",
+  "imageReviews.viewer.keysWidth": "Keys: ↑ / ↓ — scroll the sheet · ← / → or PageUp / PageDown — previous / next still · Esc — cancel the answer being written, otherwise close",
+  "imageReviews.viewer.showDetails": "Details",
+  "imageReviews.viewer.hideDetails": "Hide details",
 } as const;

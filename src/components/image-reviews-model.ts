@@ -102,9 +102,11 @@ export type ViewerKeyAction = { type: "cancel_confirm" } | { type: "close" } | {
  * - Typing: nothing else (the text field keeps its keys).
  * - PageUp / PageDown: the previous / next still in the batch, in both views.
  * - ← / →: the previous / next still in the fitted view; in the 100 % view the arrows (↑ / ↓ too) scroll the image.
+ * - BL-294 `fitWidth` (a tall sheet fitted to the width, scrolled vertically; only when not at 100 %): ↑ / ↓ scroll the sheet,
+ *   ← / → and PageUp / PageDown still switch stills (as in the fitted view, so the switch keys never change with the image).
  */
-export function viewerKeyAction(input: { key: string; typing: boolean; confirming: boolean; saving: boolean; actual: boolean }): ViewerKeyAction {
-  const { key, typing, confirming, saving, actual } = input;
+export function viewerKeyAction(input: { key: string; typing: boolean; confirming: boolean; saving: boolean; actual: boolean; fitWidth?: boolean }): ViewerKeyAction {
+  const { key, typing, confirming, saving, actual, fitWidth = false } = input;
   if (key === "Escape") {
     if (typing || confirming) return saving ? null : { type: "cancel_confirm" };
     return { type: "close" };
@@ -121,5 +123,7 @@ export function viewerKeyAction(input: { key: string; typing: boolean; confirmin
   }
   if (key === "ArrowLeft") return { type: "move", step: -1 };
   if (key === "ArrowRight") return { type: "move", step: 1 };
+  if (fitWidth && key === "ArrowUp") return { type: "scroll", dx: 0, dy: -VIEWER_SCROLL_STEP };
+  if (fitWidth && key === "ArrowDown") return { type: "scroll", dx: 0, dy: VIEWER_SCROLL_STEP };
   return null;
 }

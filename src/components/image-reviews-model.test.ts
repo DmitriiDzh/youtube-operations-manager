@@ -107,3 +107,25 @@ test("BL-272 (review): 100 % view -- the arrows scroll the image, PageUp / PageD
   assert.deepEqual(key("PageUp"), { type: "move", step: -1 });
   assert.deepEqual(key("PageDown"), { type: "move", step: 1 });
 });
+
+// BL-294 (owner TG 5443/5444; brief item 2): a tall sheet opens fitted to the width with vertical scroll; ← / → (and PageUp /
+// PageDown) still go to the previous / next still of the batch, ↑ / ↓ scroll the sheet, Esc keeps its rule; at 100 % the keys are
+// those of the 100 % view. Expected values by hand.
+test("BL-294: fit-width view of a tall sheet -- ↑ / ↓ scroll it, ← / → and PageUp / PageDown switch stills, Esc closes", () => {
+  const key = (k: string, over: Partial<Parameters<typeof viewerKeyAction>[0]> = {}) => viewerKeyAction({ key: k, typing: false, confirming: false, saving: false, actual: false, fitWidth: true, ...over });
+  assert.deepEqual(key("ArrowUp"), { type: "scroll", dx: 0, dy: -80 });
+  assert.deepEqual(key("ArrowDown"), { type: "scroll", dx: 0, dy: 80 });
+  assert.deepEqual(key("ArrowLeft"), { type: "move", step: -1 });
+  assert.deepEqual(key("ArrowRight"), { type: "move", step: 1 });
+  assert.deepEqual(key("PageUp"), { type: "move", step: -1 });
+  assert.deepEqual(key("PageDown"), { type: "move", step: 1 });
+  assert.deepEqual(key("Escape"), { type: "close" });
+  assert.deepEqual(key("Escape", { confirming: true }), { type: "cancel_confirm" });
+  for (const k of ["ArrowUp", "ArrowDown", "ArrowLeft"]) assert.equal(key(k, { typing: true }), null, "typing keeps its keys");
+  // At 100 % the sheet's keys are the 100 % view's: the arrows move around, PageUp / PageDown switch.
+  assert.deepEqual(key("ArrowLeft", { actual: true }), { type: "scroll", dx: -80, dy: 0 });
+  assert.deepEqual(key("ArrowDown", { actual: true }), { type: "scroll", dx: 0, dy: 80 });
+  assert.deepEqual(key("PageDown", { actual: true }), { type: "move", step: 1 });
+  // A still that is not tall: ↑ / ↓ do nothing in the fitted view.
+  assert.equal(key("ArrowDown", { fitWidth: false }), null);
+});
