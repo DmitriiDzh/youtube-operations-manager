@@ -56,6 +56,26 @@ export function formatAvailability(state: SplitState | null, amount: number | nu
 }
 
 /**
+ * BL-298 (review): the formats the switch dims, on BOTH screens by the same rule -- the period's views per format. A format is dimmed
+ * only when its views are known and 0; nothing is dimmed while the views are unknown, or when every charted format has 0 views but
+ * views without a known format exist (nothing is labelled yet, so a 0 there is not "no data").
+ */
+export function emptyFormatsByViews(
+  views: Partial<Record<ChartedFormat | "unknown", number | null>> | null | undefined
+): Set<ChartedFormat> {
+  if (!views) return new Set();
+  const charted: ChartedFormat[] = ["shorts", "live", "regular"];
+  const state = splitState({
+    failed: false,
+    reportsReady: true,
+    byFormatPresent: true,
+    knownAmounts: charted.map((format) => views[format] ?? null),
+    unknownFormatVideos: views.unknown ?? 0,
+  });
+  return new Set(charted.filter((format) => formatAvailability(state, views[format]) === "empty"));
+}
+
+/**
  * Why a per-format split shows no figures, or "ready":
  * - `labels_unavailable`: the videos' stored formats could not be read (`content_format_unavailable`, or an answer without `byFormat`);
  * - `not_labelled_yet`: no video of any charted format is labelled while unlabelled ones exist -- the per-format figures are unknown,

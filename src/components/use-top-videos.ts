@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { computeDefaultPeriodRange } from "@/lib/analytics/period";
-import { matchesContentFormat, type ContentFormat, type ContentFormatFilter } from "@/lib/content-format";
+import { bucketOf, matchesContentFormat, type ContentFormat, type ContentFormatBucket, type ContentFormatFilter } from "@/lib/content-format";
 
 type MetricRow = { videoId: string; metricDate: string; metricName: string; metricValue: number };
 type SyncedVideo = { videoId: string; title: string; thumbnails: Record<string, { url: string }>; contentFormat?: ContentFormat | null };
@@ -25,6 +25,16 @@ export function rankTopVideos(
 }
 
 /**
+ * BL-298: the period's views of every video summed per format bucket (an unknown or missing format counts as `unknown`), over ALL rows --
+ * before any format filter or limit. Pure, exported for its test.
+ */
+export function sumViewsByFormat(rows: ReadonlyArray<Pick<TopVideoRow, "views" | "contentFormat">>): Record<ContentFormatBucket, number> {
+  const out: Record<ContentFormatBucket, number> = { shorts: 0, live: 0, regular: 0, unknown: 0 };
+  for (const row of rows) out[bucketOf(row.contentFormat)] += row.views;
+  return out;
+}
+
+/**
  * Ranks this channel's already-locally-collected videos by views in the selected period --
  * extracted from `channel-overview-panel.tsx`'s own original inline `fetchTopContent` (Slice C5,
  * docs/roadmap/plans/ANALYTICS_TAB_DEEP_PARITY_PLAN.md §3.4) so the Content tab's own "Top videos"
@@ -33,7 +43,13 @@ export function rankTopVideos(
  * data source Overview's own "Top content, this period" list already reads from.
  */
 export function useTopVideos(channelId: string | null, periodDays: number, limit = 5, formatFilter: ContentFormatFilter | "all" = "all") {
-  const [topVideos, setTopVideos] = useState<TopVideoRow[]>([]);
+  // BL-298: the rows are kept with the request they answer and handed out only while that is still what is asked for, so switching
+  // the format (or period) never shows the previous format's rows under the new label while the new ones load.
+  const requestKey = `${channelId}:${periodDays}:${limit}:${formatFilter}`;
+  const [result, setResult] = useState<{ key: string; rows: TopVideoRow[] } | null>(null);
+  // The per-format views do not depend on the filter: kept per channel and period, so a format switch does not blank them.
+  const viewsKey = `${channelId}:${periodDays}`;
+  const [views, setViews] = useState<{ key: string; byFormat: Record<ContentFormatBucket, number> | null } | null>(null);
   const [loading, setLoading] = useState(false);
 
   // Independent review round 2 (2026-09-26): a plain effect-scoped `cancelled` flag (the pattern
@@ -48,6 +64,7 @@ export function useTopVideos(channelId: string | null, periodDays: number, limit
   const fetchTopVideos = useCallback(async () => {
     if (!channelId) return;
     const requestId = ++latestRequestId.current;
+    const key = `${channelId}:${periodDays}:${limit}:${formatFilter}`;
     setLoading(true);
     try {
       const { startDate, endDate } = computeDefaultPeriodRange(periodDays);
@@ -59,7 +76,8 @@ export function useTopVideos(channelId: string | null, periodDays: number, limit
       const videosData = await videosRes.json();
       if (requestId !== latestRequestId.current) return; // a newer request has since started
       if (!metricsRes.ok || !videosRes.ok || !Array.isArray(metricsData.rows) || !Array.isArray(videosData.videos)) {
-        setTopVideos([]);
+        setResult({ key, rows: [] });
+        setViews({ key: `${channelId}:${periodDays}`, byFormat: null });
         return;
       }
 
@@ -72,20 +90,16 @@ export function useTopVideos(channelId: string | null, periodDays: number, limit
       }
 
       const videosById = new Map((videosData.videos as SyncedVideo[]).map((v) => [v.videoId, v]));
-      const ranked = rankTopVideos(
-        [...viewsByVideo.entries()].map(([videoId, views]) => ({
+      const all: TopVideoRow[] = [...viewsByVideo.entries()].map(([videoId, views]) => ({
           videoId,
           views,
           watchMinutes: minutesByVideo.get(videoId) ?? 0,
           title: videosById.get(videoId)?.title ?? videoId,
           thumbnail: Object.values(videosById.get(videoId)?.thumbnails ?? {})[0]?.url ?? null,
           contentFormat: videosById.get(videoId)?.contentFormat ?? null,
-        })),
-        limit,
-        formatFilter
-      );
-
-      setTopVideos(ranked);
+        }));
+      setResult({ key, rows: rankTopVideos(all, limit, formatFilter) });
+      setViews({ key: `${channelId}:${periodDays}`, byFormat: sumViewsByFormat(all) });
     } finally {
       if (requestId === latestRequestId.current) setLoading(false);
     }
@@ -95,5 +109,12 @@ export function useTopVideos(channelId: string | null, periodDays: number, limit
     void fetchTopVideos();
   }, [fetchTopVideos]);
 
-  return { topVideos, loading, refetch: fetchTopVideos };
+  const current = result && result.key === requestKey ? result : null;
+  return {
+    topVideos: current?.rows ?? [],
+    /** The period's views per format bucket over all videos (null until loaded or when the read failed). */
+    viewsByFormat: views && views.key === viewsKey ? views.byFormat : null,
+    loading: loading || (channelId !== null && !current),
+    refetch: fetchTopVideos,
+  };
 }

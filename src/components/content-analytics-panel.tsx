@@ -9,9 +9,8 @@ import { labelTrafficSource } from "@/lib/analytics/breakdown-labels";
 import { useTopVideos } from "./use-top-videos";
 import { ReachPanel } from "./reach-panel";
 import { FormatTrafficSources } from "./format-traffic-sources";
-import { CHARTED_FORMATS, FORMAT_NAME_KEYS, FormatFilterSelect, FormatViewSwitch, useFormatView } from "./content-format-ui";
-import { contentTabCards, formatAvailability, splitState, viewFormat } from "./content-format-model";
-import { useReachSummary } from "./use-reach-summary";
+import { FORMAT_NAME_KEYS, FormatFilterSelect, FormatViewSwitch, useFormatView } from "./content-format-ui";
+import { contentTabCards, emptyFormatsByViews, viewFormat, type FormatView } from "./content-format-model";
 import type { ContentFormatFilter } from "@/lib/content-format";
 import { LoadingIndicator } from "./operation-progress";
 import { useUiText } from "./ui-text-provider";
@@ -42,23 +41,14 @@ export function ContentAnalyticsPanel() {
   const [view, setView] = useFormatView();
   const viewedFormat = viewFormat(view);
   const cards = contentTabCards(view);
-  const { topVideos, loading: loadingTopVideos } = useTopVideos(channel?.channelId ?? null, periodDays, 10, viewedFormat ?? topFormat);
-  // The same local Reach read the Reach card makes: which formats are known to have nothing in the period (dimmed in the switch).
-  const { reach } = useReachSummary(channel?.channelId ?? null, periodDays);
-  const emptyFormats = useMemo(() => {
-    const state = reach
-      ? splitState({
-          failed: false,
-          reportsReady: reach.state === "ready",
-          byFormatPresent: Boolean(reach.byFormat),
-          knownAmounts: CHARTED_FORMATS.map((format) => reach.byFormat?.[format].videos ?? null),
-          unknownFormatVideos: reach.unknownFormatVideos,
-        })
-      : null;
-    return new Set(CHARTED_FORMATS.filter((format) => formatAvailability(state, reach?.byFormat?.[format].videos) === "empty"));
-  }, [reach]);
+  const { topVideos, viewsByFormat, loading: loadingTopVideos } = useTopVideos(channel?.channelId ?? null, periodDays, 10, viewedFormat ?? topFormat);
+  // A format known to have no views in the period is dimmed in the switch -- the same rule as the Overview (`emptyFormatsByViews`), from
+  // the stored per-video views the top-videos list already reads (no extra request).
+  const emptyFormats = useMemo(() => emptyFormatsByViews(viewsByFormat), [viewsByFormat]);
 
-  const [selectedVideoId, setSelectedVideoId] = useState<string | null>(null);
+  // The opened video belongs to the format view it was chosen in: switching the format closes it (BL-298 review).
+  const [selected, setSelected] = useState<{ view: FormatView; videoId: string } | null>(null);
+  const selectedVideoId = selected && selected.view === view ? selected.videoId : null;
   const [retentionPoints, setRetentionPoints] = useState<RetentionPoint[] | null>(null);
   const [retentionError, setRetentionError] = useState<string | null>(null);
 
@@ -180,7 +170,7 @@ export function ContentAnalyticsPanel() {
               <li key={item.videoId}>
                 <button
                   type="button"
-                  onClick={() => setSelectedVideoId((current) => (current === item.videoId ? null : item.videoId))}
+                  onClick={() => setSelected(selectedVideoId === item.videoId ? null : { view, videoId: item.videoId })}
                   className={`flex w-full items-center gap-3 rounded-lg p-1.5 text-left text-sm transition-colors ${
                     selectedVideoId === item.videoId ? "bg-zinc-800 ring-1 ring-inset ring-indigo-500/60" : "hover:bg-zinc-800/60"
                   }`}

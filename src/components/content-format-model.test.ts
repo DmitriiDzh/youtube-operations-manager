@@ -7,12 +7,14 @@ import {
   FORMAT_VIEWS,
   SPLIT_STATE_KEYS,
   contentTabCards,
+  emptyFormatsByViews,
   formatAvailability,
   splitState,
   storedFormatView,
   viewFormat,
 } from "./content-format-model";
 import { weightedCtr } from "@/lib/reach-reports/reach-aggregate";
+import { sumViewsByFormat } from "./use-top-videos";
 import { en } from "@/lib/ui-text/locales/en";
 import { ru } from "@/lib/ui-text/locales/ru";
 
@@ -33,8 +35,8 @@ test("BL-298: the switch offers exactly All · Shorts · Long videos · Live str
 });
 
 test("BL-298 / AC15 invariant: with nothing remembered a screen opens on one format, never on the combined «All»", () => {
-  assert.notEqual(DEFAULT_FORMAT_VIEW, "all");
-  assert.ok(FORMAT_VIEWS.includes(DEFAULT_FORMAT_VIEW));
+  // The owner is deciding the default (TG 5461); until then it is Shorts. One constant, asserted exactly.
+  assert.equal(DEFAULT_FORMAT_VIEW, "shorts");
   assert.ok(!contentTabCards(DEFAULT_FORMAT_VIEW).some((card) => card === "reachAllFormats" || card === "trafficAllFormats"));
   // The one place the choice starts: the shared hook, used by both screens.
   const ui = read("content-format-ui.tsx");
@@ -131,4 +133,32 @@ test("splitState messages: labels_unavailable / not_labelled_yet never say 'no d
   }
   assert.notEqual(text[SPLIT_STATE_KEYS.labels_unavailable], text[SPLIT_STATE_KEYS.not_labelled_yet]);
   assert.doesNotMatch(text["errors.content_format_unavailable"], /no data|this period|reach report/i);
+});
+
+// BL-298 review: the switch dims a format on the Overview and on the Content tab by ONE rule -- the period's views per format.
+test("BL-298: a format is dimmed only when its views are known and 0, by the same rule on both screens", () => {
+  assert.deepEqual([...emptyFormatsByViews({ shorts: 120, live: 0, regular: 45, unknown: 3 })], ["live"]);
+  assert.deepEqual([...emptyFormatsByViews({ shorts: 0, live: 0, regular: 45, unknown: 0 })].sort(), ["live", "shorts"]);
+  assert.deepEqual([...emptyFormatsByViews({ shorts: 10, live: 5, regular: 1, unknown: 0 })], []);
+  // Unknown views: nothing is dimmed.
+  assert.deepEqual([...emptyFormatsByViews(null)], []);
+  assert.deepEqual([...emptyFormatsByViews({ shorts: null, live: 0, regular: 45 })], ["live"]);
+  assert.deepEqual([...emptyFormatsByViews({ shorts: null, live: null, regular: null, unknown: 0 })], []);
+  // Every charted format 0 while views without a known format exist: nothing is labelled yet, so nothing is "no data".
+  assert.deepEqual([...emptyFormatsByViews({ shorts: 0, live: 0, regular: 0, unknown: 900 })], []);
+  // Every format 0 and nothing unknown: the channel genuinely had no views -- all three are dimmed.
+  assert.deepEqual([...emptyFormatsByViews({ shorts: 0, live: 0, regular: 0, unknown: 0 })].sort(), ["live", "regular", "shorts"]);
+  // Both screens call it.
+  for (const file of ["channel-overview-panel.tsx", "content-analytics-panel.tsx"]) assert.match(read(file), /emptyFormatsByViews\(/);
+});
+
+test("BL-298: the Content tab's per-format views add every video's views into its format; an unknown format counts as unknown", () => {
+  const rows = [
+    { views: 100, contentFormat: "shorts" as const },
+    { views: 50, contentFormat: "shorts" as const },
+    { views: 7, contentFormat: "regular" as const },
+    { views: 3, contentFormat: null },
+  ];
+  assert.deepEqual(sumViewsByFormat(rows), { shorts: 150, live: 0, regular: 7, unknown: 3 });
+  assert.deepEqual(sumViewsByFormat([]), { shorts: 0, live: 0, regular: 0, unknown: 0 });
 });

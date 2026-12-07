@@ -194,7 +194,7 @@ export const analytics: Record<keyof typeof en, string> = {
   "reach.status.column.imported": "Импортирован",
   "reach.status.superseded": "заменён более новым файлом",
   // BL-282: content formats (Shorts / live streams / regular videos).
-  "formats.view.label": "Формат",
+  "formats.view.label": "Какие форматы показать на экране",
   "formats.view.all": "Все",
   "formats.view.shorts": "Shorts",
   "formats.view.regular": "Длинные",

@@ -53,7 +53,9 @@ export function ReachPanel({ channelId, periodDays, view }: { channelId: string;
   const [status, setStatus] = useState<ReachStatusData | null>(null);
   const activeChannelRef = useRef(channelId);
   const titles = useVideoTitles(channelId);
-  const [selectedVideoId, setSelectedVideoId] = useState<string | null>(null);
+  // BL-298 (review): the opened video belongs to the format view it was chosen in -- switching the format closes it.
+  const [selected, setSelected] = useState<{ view: FormatView; videoId: string } | null>(null);
+  const selectedVideoId = selected && selected.view === view ? selected.videoId : null;
   // The loaded detail is tagged with the video/period it was read for and shown only while that is still selected.
   const [detailState, setDetailState] = useState<{ key: string; data: ReachData | null } | null>(null);
   const detailKey = `${channelId}:${selectedVideoId}:${periodDays}`;
@@ -68,6 +70,8 @@ export function ReachPanel({ channelId, periodDays, view }: { channelId: string;
   const tableFormat: ContentFormatFilter | "all" = viewedFormat ?? chosenTableFormat;
   const tableKey = `${channelId}:${periodDays}:${tableFormat}`;
   const [filtered, setFiltered] = useState<{ key: string; data: ReachData | null; errorCode: string | null } | null>(null);
+  // BL-298 (review): bumped after «Sync now» so the format's filtered read is made again next to the fresh unfiltered one.
+  const [reloadCount, setReloadCount] = useState(0);
   useEffect(() => {
     if (tableFormat === "all") return;
     let cancelled = false;
@@ -87,7 +91,7 @@ export function ReachPanel({ channelId, periodDays, view }: { channelId: string;
     return () => {
       cancelled = true;
     };
-  }, [channelId, periodDays, tableFormat]);
+  }, [channelId, periodDays, tableFormat, reloadCount]);
   const filteredCurrent = tableFormat === "all" ? null : filtered && filtered.key === tableKey ? filtered : null;
   const tableVideos = tableFormat === "all" ? (data?.videos ?? []) : (filteredCurrent?.data?.videos ?? null);
   const tableError =
@@ -127,7 +131,7 @@ export function ReachPanel({ channelId, periodDays, view }: { channelId: string;
 
   function selectVideo(videoId: string | null) {
     // Clicking the already-open row collapses it again.
-    setSelectedVideoId((current) => (videoId !== null && current === videoId ? null : videoId));
+    setSelected(videoId === null || selectedVideoId === videoId ? null : { view, videoId });
   }
 
   const load = useCallback(async () => {
@@ -202,6 +206,7 @@ export function ReachPanel({ channelId, periodDays, view }: { channelId: string;
         setNotice(parts.join(" "));
       }
       await Promise.all([load(), loadStatus()]);
+      setReloadCount((count) => count + 1);
     } catch {
       setError(t("reach.syncFailed"));
       await loadStatus();
@@ -301,7 +306,9 @@ export function ReachPanel({ channelId, periodDays, view }: { channelId: string;
           {viewedFormat ? (
             byFormatState !== "ready" || !data.byFormat ? (
               <p className="text-sm text-zinc-500">{t(SPLIT_STATE_KEYS[byFormatState === "ready" || byFormatState === null ? "labels_unavailable" : byFormatState])}</p>
-            ) : tableError ? null : !filteredCurrent?.data ? (
+            ) : tableError ? (
+              <p className="text-sm text-zinc-500">{tableError}</p>
+            ) : !filteredCurrent?.data ? (
               <LoadingIndicator className="text-sm text-zinc-500" />
             ) : data.byFormat[viewedFormat].videos === 0 ? (
               <p className="text-sm text-zinc-500">{t("formats.emptyFormat", { format: t(FORMAT_NAME_KEYS[viewedFormat]) })}</p>
@@ -320,8 +327,9 @@ export function ReachPanel({ channelId, periodDays, view }: { channelId: string;
               <FormatFilterSelect value={tableFormat} onChange={setTableFormat} />
             </div>
           )}
-          {tableError && <p className="text-sm text-zinc-500">{tableError}</p>}
-          {data.videos.length > 0 && tableVideos === null && !tableError && <LoadingIndicator className="text-sm text-zinc-500" />}
+          {/* In a format view the summary above already says why the read failed and shows its loader: not repeated here. */}
+          {tableError && !viewedFormat && <p className="text-sm text-zinc-500">{tableError}</p>}
+          {data.videos.length > 0 && !viewedFormat && tableVideos === null && !tableError && <LoadingIndicator className="text-sm text-zinc-500" />}
           {data.videos.length > 0 && !viewedFormat && tableVideos !== null && tableVideos.length === 0 && (
             <p className="text-sm text-zinc-500">
               {/* An empty format while some videos are unlabelled may just be "not labelled yet", never stated as "nothing". */}

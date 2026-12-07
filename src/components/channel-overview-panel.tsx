@@ -16,7 +16,7 @@ import { VideoPerformanceTable } from "./video-performance-table";
 import { useUiText } from "./ui-text-provider";
 import { FormatCharts } from "./format-charts";
 import { CHARTED_FORMATS, FORMAT_NAME_KEYS, FormatViewSwitch, useFormatView } from "./content-format-ui";
-import { formatAvailability, splitState, viewFormat, type ChartedFormat, type SplitState } from "./content-format-model";
+import { emptyFormatsByViews, splitState, viewFormat, type ChartedFormat, type SplitState } from "./content-format-model";
 import type { ChannelFormatOverviewView } from "@/lib/analytics/overview-view";
 import type { ContentFormatFilter } from "@/lib/content-format";
 
@@ -381,16 +381,19 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
           unknownFormatVideos: reach.unknownFormatVideos,
         })
       : "load_failed";
-  // A format known to have nothing in the period (no views, watch time or subscriber change) is dimmed in the switch, never hidden.
+  // A format known to have no views in the period is dimmed in the switch, never hidden (the same rule as the Content tab).
   const formatSeries = overview?.formats?.formats;
   const emptyFormats = useMemo(
     () =>
-      new Set(
-        CHARTED_FORMATS.filter((format) => {
-          const totals = formatSeries?.[format]?.totals;
-          const amount = totals ? totals.views + totals.estimatedMinutesWatched + totals.subscribersGained + totals.subscribersLost : null;
-          return formatAvailability(formatSeries ? "ready" : null, amount) === "empty";
-        })
+      emptyFormatsByViews(
+        formatSeries
+          ? {
+              shorts: formatSeries.shorts?.totals.views ?? null,
+              live: formatSeries.live?.totals.views ?? null,
+              regular: formatSeries.regular?.totals.views ?? null,
+              unknown: formatSeries.unknown?.totals.views ?? null,
+            }
+          : null
       ),
     [formatSeries]
   );
@@ -717,6 +720,7 @@ export function ChannelOverviewPanel({ subscriberCount }: { subscriberCount?: st
                 metric={selectedMetric}
                 formats={overview.formats}
                 reachSplit={reachSplit}
+                reloadKey={coverageReloadKey}
                 formatValue={chartFormatValue}
                 formatDate={(d) => formatChartDate(d, language)}
               />

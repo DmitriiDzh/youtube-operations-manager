@@ -40,6 +40,7 @@ export function FormatCharts({
   metric,
   formats,
   reachSplit,
+  reloadKey,
   formatValue,
   formatDate,
 }: {
@@ -49,12 +50,14 @@ export function FormatCharts({
   metric: FormatChartMetric;
   formats: ChannelFormatOverviewView | undefined;
   reachSplit: SplitState | null;
+  /** Bumped after a collection (which also reloads the unfiltered Reach): the format's Reach read is made again. */
+  reloadKey: number;
   formatValue: (value: number) => string;
   formatDate: (date: string) => string;
 }) {
   const { t, formatNumber } = useUiText();
   const reachMetric = metric === "impressions" || metric === "ctr";
-  const reach = useFormatReach(channelId, periodDays, format, reachMetric);
+  const reach = useFormatReach(channelId, periodDays, format, reachMetric, reloadKey);
   const loadFailed = reachMetric && reach !== null && "failed" in reach;
   const split: SplitState | null = loadFailed
     ? reach && "failed" in reach && reach.errorCode === "content_format_unavailable"
@@ -125,7 +128,7 @@ export function FormatCharts({
 }
 
 /** The stored Reach of one format's videos for the period (one local read; only while an impressions / CTR chart is shown). */
-function useFormatReach(channelId: string, periodDays: number, format: ChartedFormat, enabled: boolean): ReachLoad | null {
+function useFormatReach(channelId: string, periodDays: number, format: ChartedFormat, enabled: boolean, reloadKey: number): ReachLoad | null {
   const [loaded, setLoaded] = useState<{ key: string; value: ReachLoad } | null>(null);
   const latest = useRef(0);
   const key = `${channelId}:${periodDays}:${format}`;
@@ -149,6 +152,6 @@ function useFormatReach(channelId: string, periodDays: number, format: ChartedFo
       }
       if (requestId === latest.current) setLoaded({ key: `${channelId}:${periodDays}:${format}`, value });
     })();
-  }, [channelId, periodDays, format, enabled]);
+  }, [channelId, periodDays, format, enabled, reloadKey]);
   return loaded && loaded.key === key ? loaded.value : null;
 }

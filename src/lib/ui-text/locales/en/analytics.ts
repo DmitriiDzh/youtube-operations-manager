@@ -191,7 +191,7 @@ export const analytics = {
   "reach.status.column.imported": "Imported",
   "reach.status.superseded": "superseded by a newer file",
   // BL-282: content formats (Shorts / live streams / regular videos).
-  "formats.view.label": "Format",
+  "formats.view.label": "Formats shown on this screen",
   "formats.view.all": "All",
   "formats.view.shorts": "Shorts",
   "formats.view.regular": "Long videos",
