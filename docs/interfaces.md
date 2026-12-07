@@ -1707,7 +1707,9 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
 
 - **Transport:** as the factory endpoint, with `Authorization: Bearer ytom_pr_...` (the same checks and codes; a channel or factory token is
   401 `AGENT_TOKEN_INVALID` here, and a producer token on `/api/mcp` and `/api/mcp/factory`). Re-verified on every tool call.
-- **Producer API version:** `1.43.0` (BL-290, PRD-REQ-0220, ADR 0079 Amendment 1; additive: `producer_draft_channel_create` and
+- **Producer API version:** `1.44.0` (BL-292, owner TG 5433/5435, ADR 0019 amendment BL-292; additive:
+  `producer_competitor_thumbnails_export`, the permission `RESEARCH_EXPORT` and `researchExportTools` -- «Competitor thumbnail export» below;
+  Factory and Agent API unchanged); `1.43.0` (BL-290, PRD-REQ-0220, ADR 0079 Amendment 1; additive: `producer_draft_channel_create` and
   `producer_draft_channel_rotate_key`, the permission `DRAFT_CHANNEL_CREATE` and `draftChannelTools`, `createdBy` / `language` on the draft
   entries of `producer_list_channels` -- «Producer-created draft channels» below; Factory and Agent API unchanged); `1.42.0` (BL-287 stage 2, ADR 0079 §9; additive: `producer_list_channels` gains `bound` and lists the active
   draft channels, `agent_get_channel_workspace` accepts an active draft id, every other tool answers `CHANNEL_NOT_BOUND` for a draft --
@@ -1766,7 +1768,8 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
   captionsTools, planTools, planMoveTools, playlistTools: ["playlist_list", "playlist_create", "playlist_update", "playlist_add_videos",
   "playlist_remove_videos"], playlistWriteTools: [the four writes] }` (the lists are `src/mcp/producer-tools.ts`, pinned by its test);
   since 1.37.0 `"VIDIQ_RESEARCH"` and `vidiqTools`, since 1.43.0 `"DRAFT_CHANNEL_CREATE"` (last) and `draftChannelTools:
-  ["producer_draft_channel_create", "producer_draft_channel_rotate_key"]` (neither is in `draftTools`: they act at once);
+  ["producer_draft_channel_create", "producer_draft_channel_rotate_key"]` (neither is in `draftTools`: they act at once); since 1.44.0
+  `"RESEARCH_EXPORT"` (last) and `researchExportTools: ["producer_competitor_thumbnails_export"]`;
   `producer_list_channels` `{}` → `{ channels: [{ channelId, title, workspace: string | null, bound }] }` (Settings → Channels on this device, this
   device's folder; since 1.42.0 `bound: true`, then the active draft channels with `bound: false`; since 1.43.0 a draft entry also has
   `createdBy: "owner" | "producer" | null` (null only when the draft registry could not be read) and `language: string | null`; a connected
@@ -2347,6 +2350,40 @@ at a time per server process. A session the route did not wire them for answers 
   `target` = the draft id (only a well-formed id from the answer or the refusal) and, for an answer, `details` `{ workspace, tokenPath,
   created?, tokenState }` (paths over the 500-character detail are reduced to `{ workspaceFolder, tokenFile, …, pathsShortened: true }`).
 - **Never the owner's.** Neither tool binds, deletes, renames or opens a draft, touches a real channel's key or folder, or reaches YouTube.
+
+#### Competitor thumbnail export (BL-292, Producer API 1.44.0, ADR 0019 amendment BL-292; additive)
+
+`docs/roadmap/plans/COMPETITOR_THUMBNAILS_PLAN.md`. Producer endpoint only (`producer-only`), permission `RESEARCH_EXPORT`. Passes the
+device mutation gate; a session not wired for it answers `target_unavailable`.
+
+- **`producer_competitor_thumbnails_export`** `{ channelId, days?=90 (1..365), limit?=50 (1..200), shortsOnly?=false, longOnly?=false,
+  sort?="views" ("views" | "publishedAt"), includeOwnChannel?=false, watchlistChannelIds? (1..200), formats?=["csv"] }` (strict; no path or
+  file name) → `{ generatedAt, exportsDir, index: [{ format, path, rows, bytes, expiresAt }], images: { written, failed }, items: [{ number,
+  videoId, channelId, ownChannel, fileName, status: "written" | "failed", error }], watchlistChannels: { exported }, expiresAt, retentionNote }`.
+  The channel must be connected here (`CHANNEL_NOT_ACTIVE`; a draft id is `CHANNEL_NOT_BOUND`); the export runs in the channel's agent scope,
+  so only the watchlist channels assigned to it are read (`RESEARCH_CHANNEL_NOT_AVAILABLE` for a named one it cannot see, before any write).
+- **Selection** from stored data only (no Data API call): one row per competitor video (views and `observedAt` from its newest snapshot;
+  title, publish date and duration from the newest row that has them), published within `days`; `shortsOnly` / `longOnly` by the stored
+  duration (≤ 180 s short; unknown duration left out by either; both together `validation_failed`); `sort` views (most first, unknown last,
+  ties by videoId) or publishedAt (newest first); `limit` after sorting. With `includeOwnChannel` our public synced videos follow, by the
+  same rules and up to `limit`. Numbers run 1..N in that order.
+- **Images** through the read gateway (`thumbnail-images.ts`, Data API reads toggle): `https://i.ytimg.com/vi/<videoId>/maxresdefault.jpg`,
+  else `hqdefault.jpg`; no redirects, 15 s per request, at most 2 MB, JPEG or WEBP signature, 4 at once. A stored id that is not
+  `^[A-Za-z0-9_-]{11}$` is never fetched. One failed image is that item's `error`: `invalid_video_id`, `not_found`, `not_an_image`,
+  `too_large`, `timeout`, `network_error`, `reads_disabled`, `write_failed`, `ledger_failed`.
+- **Files**, flat in `<workspace>/99 Data Exchange/From YTM/`: `competitor-thumbnails-<UTC>-<rand>-<NNN>-<videoId>.jpg|webp` and
+  `competitor-thumbnails-<UTC>-<rand>-index.csv|json`. Index columns: `number, fileName, videoId, channel, channelId, ownChannel, title,
+  publishedAt, observedAt, views, durationSeconds, outlierRatio, imageVariant, imageStatus, error` (CSV formula guard on `title` and
+  `channel`). `outlierRatio` = our own video's views ÷ the median views of our videos in the selection (≥ 3 known), 2 decimals; always empty
+  for competitor rows (`minRatio` and `sort: "ratio"` are refused with `competitor_ratio_not_available`: plan D6, YouTube policy III.E.4.h).
+- **Retention.** Every file is recorded in `workspace_export_files` (datasets `competitor_thumbnail_image` / `competitor_thumbnail_index`,
+  formats `jpg` / `webp` / `csv` / `json`) before it is written; the research export sweep deletes it at `expiresAt`: a competitor image 30
+  days after the oldest observation it took a value from (a non-API row counts as observed at export time), the index with its earliest
+  competitor row; our own images (and an own-only index) never expire.
+- **Errors:** `CHANNEL_NOT_ACTIVE`, `CHANNEL_NOT_BOUND`, `RESEARCH_EXPORT_WORKSPACE_NOT_CONFIGURED`, `RESEARCH_EXPORT_WORKSPACE_UNAVAILABLE`,
+  `RESEARCH_EXPORT_WRITE_FAILED` (the index could not be written: every file of the call is removed), `RESEARCH_CHANNEL_NOT_AVAILABLE`,
+  `data_api_reads_disabled` (nothing written), `competitor_ratio_not_available`, `validation_failed`, `operation_lock_held`,
+  `device_in_recovery_mode`, `target_unavailable`.
 
 ### Channel Workspaces API (Phase 11, `docs/roadmap/plans/PHASE_11_PLAN.md`)
 

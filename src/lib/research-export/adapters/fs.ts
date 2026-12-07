@@ -21,3 +21,8 @@ export function createNodeExportFs(): ResearchExportDeps["fs"] {
     unlink: (p) => unlink(p),
   };
 }
+
+/** BL-292: exclusive create of a binary file (a thumbnail image), same flags as `writeNewFile`. */
+export function writeNewBinaryFile(p: string, data: Uint8Array): Promise<void> {
+  return writeFile(p, data, { flag: "wx", mode: 0o644 });
+}

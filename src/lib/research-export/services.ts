@@ -57,7 +57,7 @@ export type ResearchExportDeps = {
 // media outputs needed the same folder; the names are re-exported here unchanged.
 export { DATA_EXCHANGE_DIR_NAME, FROM_YTM_DIR_NAME, SENT_TO_YTM_DIR_NAME };
 
-function stamp(date: Date): string {
+export function stamp(date: Date): string {
   return date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
 }
 
@@ -66,31 +66,39 @@ const RETENTION_NOTE =
 
 type Prepared = { dataset: ExportDataset; format: ExportFormat; fileName: string; content: string; rows: number; expiresAt: Date | null };
 
-export function createResearchExportServices(deps: ResearchExportDeps) {
-  /** Folder = <realpath(workspace)>/99 Data Exchange/From YTM, created if missing and proven (after symlink resolution) to still lie strictly inside the workspace. */
-  async function resolveExportsDir(channelId: string): Promise<string> {
-    const workspace = await deps.getWorkspacePath(channelId);
-    if (!workspace) {
-      throw new DomainError({
-        code: "RESEARCH_EXPORT_WORKSPACE_NOT_CONFIGURED",
-        message: "This channel has no workspace folder on this device. The operator sets it in Settings -> Channels; an export is written only there.",
-        details: { channelId },
-      });
-    }
-    const unavailable = (reason: string) =>
-      new DomainError({
-        code: "RESEARCH_EXPORT_WORKSPACE_UNAVAILABLE",
-        message: `The channel's workspace folder cannot be used for an export: ${reason}`,
-        details: { channelId, reason },
-      });
-    return resolveFromYtmDir({
-      workspace,
-      fs: deps.fs,
-      validateWorkspacePath: deps.validateWorkspacePath,
-      isPathInsideOrEqual: deps.isPathInsideOrEqual,
-      unavailable,
+/**
+ * Folder = <realpath(workspace)>/99 Data Exchange/From YTM, created if missing and proven (after symlink resolution) to still lie strictly
+ * inside the workspace. Shared by every export this module writes (the research files, BL-292's competitor thumbnails).
+ */
+export async function resolveResearchExportsDir(
+  deps: Pick<ResearchExportDeps, "getWorkspacePath" | "validateWorkspacePath" | "isPathInsideOrEqual" | "fs">,
+  channelId: string
+): Promise<string> {
+  const workspace = await deps.getWorkspacePath(channelId);
+  if (!workspace) {
+    throw new DomainError({
+      code: "RESEARCH_EXPORT_WORKSPACE_NOT_CONFIGURED",
+      message: "This channel has no workspace folder on this device. The operator sets it in Settings -> Channels; an export is written only there.",
+      details: { channelId },
     });
   }
+  const unavailable = (reason: string) =>
+    new DomainError({
+      code: "RESEARCH_EXPORT_WORKSPACE_UNAVAILABLE",
+      message: `The channel's workspace folder cannot be used for an export: ${reason}`,
+      details: { channelId, reason },
+    });
+  return resolveFromYtmDir({
+    workspace,
+    fs: deps.fs,
+    validateWorkspacePath: deps.validateWorkspacePath,
+    isPathInsideOrEqual: deps.isPathInsideOrEqual,
+    unavailable,
+  });
+}
+
+export function createResearchExportServices(deps: ResearchExportDeps) {
+  const resolveExportsDir = (channelId: string) => resolveResearchExportsDir(deps, channelId);
 
   async function writeAll(dir: string, prepared: Prepared[]): Promise<ExportedFile[]> {
     const written: string[] = [];

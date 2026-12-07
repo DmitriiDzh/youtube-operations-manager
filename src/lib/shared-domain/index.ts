@@ -569,6 +569,9 @@ export type DomainErrorCode =
   | "RESEARCH_EXPORT_WORKSPACE_NOT_CONFIGURED"
   | "RESEARCH_EXPORT_WORKSPACE_UNAVAILABLE"
   | "RESEARCH_EXPORT_WRITE_FAILED"
+  // BL-292 (COMPETITOR_THUMBNAILS_PLAN.md D6/D8): the competitor ratio is not built; a stored id that is not a video id never reaches a URL.
+  | "competitor_ratio_not_available"
+  | "invalid_video_id"
   // Phase 12 (docs/roadmap/plans/PHASE_12_PLAN.md) -- channel-bound agent sessions.
   // INVALID: missing/unknown/revoked token (never distinguishes which). CHANNEL_NOT_CONNECTED: the
   // operator tried to issue a token for a channel that is not connected. IDENTITY_MISMATCH: the
