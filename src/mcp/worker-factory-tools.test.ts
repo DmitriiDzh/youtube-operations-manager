@@ -382,6 +382,22 @@ test("BL-236: agent speech tools are pinned to the worker's channel; voice desig
   assert.ok(!calls.some((c) => c.startsWith("voices.design") || c.startsWith("voices.approve") || c.startsWith("voices.update")));
 });
 
+// BL-291 (FO-REQ-0067, Agent API 4.35.0): agent_speech_create_job takes `timestamps` as factory_speech_create_job does and passes it to
+// the speech module for the worker's own channel; another channel is still refused before the module.
+test("BL-291: agent_speech_create_job passes timestamps: true to the speech module for its own channel; another channel is refused", async () => {
+  const { deps, calls } = fakeDeps();
+  const tool = workerFactoryTools(() => deps, TROPICO, async () => undefined).find((entry) => entry.name === "agent_speech_create_job");
+  assert.ok(tool);
+  const take = { provider: "elevenlabs", channelId: TROPICO, voice: "Sumire", text: "こんにちは", timestamps: true };
+  const ok = (await tool.handler(take)) as { isError?: boolean };
+  assert.notEqual(ok.isError, true);
+  assert.deepEqual(calls, [`speech.createJob:${JSON.stringify(take)}`]);
+  const wrong = (await tool.handler({ ...take, channelId: JAPAN })) as { isError?: boolean; content: Array<{ text: string }> };
+  assert.equal(wrong.isError, true);
+  assert.equal(JSON.parse(wrong.content[0].text).error.code, "CHANNEL_NOT_ACTIVE");
+  assert.equal(calls.length, 1);
+});
+
 // BL-271 (WAIT_TOOLS_PLAN.md §3.2, AC-WT-10): agent_wait is pinned like every worker tool -- channelId put in when left out, another
 // channel refused before the core (CHANNEL_NOT_ACTIVE), and the core always gets the worker's channel as its scope.
 test("BL-271 AC-WT-10: the pinned wait puts the worker's channel in, refuses another, and passes the channel as the scope", async () => {

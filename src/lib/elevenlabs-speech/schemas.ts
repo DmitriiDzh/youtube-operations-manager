@@ -20,6 +20,8 @@ export const createJobInputSchema = z
     requestId: z.string().regex(ELEVENLABS_REQUEST_ID_PATTERN, "a request id: up to 120 letters, digits, '.', '_' or '-'").optional(),
     dryRun: z.boolean().optional(),
     videoNumber: z.string().regex(VIDEO_CODE_PATTERN, "a video code such as V49 or S14").optional(),
+    /** BL-291: true = the take also gets ElevenLabs' per-character timing, saved next to it as `<take>.alignment.json`. */
+    timestamps: z.boolean().optional(),
   })
   .strict();
 

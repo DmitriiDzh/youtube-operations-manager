@@ -153,9 +153,13 @@ export type ElevenlabsJobOutput = {
   durationSeconds: number | null;
   assetId: string | null;
   note: string | null;
+  /** BL-291: only for a take asked with `timestamps`: its timing sidecar, relative to From YTM (`elevenlabs/<jobId>/take-1.mp3.alignment.json`). */
+  alignmentPath?: string;
+  alignmentLocalPath?: string;
 };
 
-export type ElevenlabsSpeechParams = { voice: { voiceId: string; name: string; providerVoiceId: string }; outputFormat: ElevenlabsOutputFormat };
+/** BL-291: `timestamps` is present (true) only when the take was asked with its timing; absent otherwise (older jobs unchanged). */
+export type ElevenlabsSpeechParams = { voice: { voiceId: string; name: string; providerVoiceId: string }; outputFormat: ElevenlabsOutputFormat; timestamps?: true };
 /** BL-253: `text` of the job is the sound prompt. */
 export type ElevenlabsSfxParams = { durationSeconds: number | null; promptInfluence: number | null; loop: boolean; outputFormat: ElevenlabsOutputFormat };
 /** BL-253: `text` of the job is the music prompt. */
@@ -271,7 +275,28 @@ export type ElevenlabsJobManifest = {
   finishedAt: string;
   device: { deviceId: string | null; hostname: string | null };
   video: string | null;
-  outputs: Array<{ path: string; kind: "audio"; mimeType: string; bytes: number; sha256: string; sampleRateHz: number | null; durationSeconds: number | null; assetId: string | null; note: string | null }>;
+  outputs: Array<{ path: string; kind: "audio"; mimeType: string; bytes: number; sha256: string; sampleRateHz: number | null; durationSeconds: number | null; assetId: string | null; note: string | null; alignmentPath?: string }>;
+};
+
+/** BL-291: the sidecar format name; a reader refuses a different one. */
+export const ELEVENLABS_ALIGNMENT_FORMAT = "elevenlabs-alignment/1";
+export const ELEVENLABS_ALIGNMENT_SUFFIX = ".alignment.json";
+
+type AlignmentArrays = { characters: string[]; character_start_times_seconds: number[]; character_end_times_seconds: number[] };
+
+/**
+ * BL-291 (FO-REQ-0067): `<take file name>.alignment.json`, next to the take. `take_sha256` is the saved file's (for pcm_* the WAV's);
+ * `voice_id` the ElevenLabs voice id the take was spoken in; the alignments in ElevenLabs' own snake_case shape, times in seconds from
+ * the start of the take; `normalized_alignment` null when ElevenLabs sent none. Never the key.
+ */
+export type ElevenlabsAlignmentSidecar = {
+  format: typeof ELEVENLABS_ALIGNMENT_FORMAT;
+  take: string;
+  take_sha256: string;
+  voice_id: string;
+  model_id: string;
+  alignment: AlignmentArrays;
+  normalized_alignment: AlignmentArrays | null;
 };
 
 export function ownEntry<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {

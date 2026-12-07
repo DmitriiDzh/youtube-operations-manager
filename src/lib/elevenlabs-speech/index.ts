@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { writeFileAtomic } from "@/lib/atomic-json-file";
 import { createAssetCatalogCore } from "@/lib/asset-catalog";
@@ -72,6 +73,9 @@ function buildDeps(): ElevenlabsSpeechDeps {
       },
       async writeManifest(filePath, manifest) {
         await writeFileAtomic(filePath, `${JSON.stringify(manifest, null, 2)}\n`);
+      },
+      async removeOutput(filePath) {
+        await rm(filePath, { force: true });
       },
     },
     assets: {

@@ -62,7 +62,7 @@ export type ElevenlabsStore = {
   updateJob(jobId: string, fromStatus: ElevenlabsSpeechJobStatusValue, set: Partial<StoredElevenlabsSpeechJob>): Promise<boolean>;
 };
 
-export type ElevenlabsApiPort = Pick<ElevenlabsApiClient, "getSubscription" | "textToSpeech" | "designVoice" | "createVoiceFromDesign" | "soundGeneration" | "composeMusic">;
+export type ElevenlabsApiPort = Pick<ElevenlabsApiClient, "getSubscription" | "textToSpeech" | "textToSpeechWithTimestamps" | "designVoice" | "createVoiceFromDesign" | "soundGeneration" | "composeMusic">;
 
 export type ElevenlabsSpeechDeps = {
   store: ElevenlabsStore;
@@ -70,7 +70,12 @@ export type ElevenlabsSpeechDeps = {
   /** The ElevenLabs key's slot in this computer's shared secret store (hint: its last 4 characters). */
   secret: DeviceSecretSlot;
   workspace: { resolveOutputRoot(channelId: string): Promise<string> };
-  files: { writeOutput(filePath: string, data: Buffer): Promise<{ bytes: number; sha256: string }>; writeManifest(filePath: string, manifest: unknown): Promise<void> };
+  files: {
+    writeOutput(filePath: string, data: Buffer): Promise<{ bytes: number; sha256: string }>;
+    writeManifest(filePath: string, manifest: unknown): Promise<void>;
+    /** BL-291 (review): takes a timing sidecar away again when its take could not be written (a missing file is no error). */
+    removeOutput(filePath: string): Promise<void>;
+  };
   assets: {
     register(input: { channelId: string; assetType: "generated_audio"; referenceKind: "local_path"; referenceValue: string; title: string; provenance: Record<string, unknown> }): Promise<{ assetId: string }>;
     findByLocalPath(channelId: string, localPath: string): Promise<{ assetId: string } | null>;
@@ -155,7 +160,8 @@ export function jobView(row: StoredElevenlabsSpeechJob): ElevenlabsJobView {
 }
 
 function requestHash(input: CreateJobInput, model: string, outputFormat: string): string {
-  const canonical = { channelId: input.channelId, voice: input.voice, text: input.text, model, outputFormat, ...(input.videoNumber ? { videoNumber: input.videoNumber } : {}) };
+  // BL-291: `timestamps` only when true, so a take without it hashes exactly as before.
+  const canonical = { channelId: input.channelId, voice: input.voice, text: input.text, model, outputFormat, ...(input.videoNumber ? { videoNumber: input.videoNumber } : {}), ...(input.timestamps ? { timestamps: true } : {}) };
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 }
 
@@ -557,7 +563,7 @@ export function createElevenlabsSpeechServices(deps: ElevenlabsSpeechDeps) {
         if (input.dryRun) return { dryRun: true, chars, estimateUsd, allowed: refusal === null, refusal, usage: current };
         if (refusal) throw new DomainError({ code: refusal.code, message: refusal.message, details: refusal.details });
         const at = now();
-        const params: ElevenlabsSpeechParams = { voice: voice!, outputFormat };
+        const params: ElevenlabsSpeechParams = { voice: voice!, outputFormat, ...(input.timestamps ? { timestamps: true as const } : {}) };
         const row: StoredElevenlabsSpeechJob = {
           jobId: `el_${deps.generateId()}`,
           channelId: input.channelId,

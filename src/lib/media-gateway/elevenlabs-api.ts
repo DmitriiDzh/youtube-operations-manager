@@ -18,6 +18,13 @@ import { asNumber, asRecord, asString } from "./json";
 // `POST /v1/text-to-voice` (`voice_name`, `voice_description`, `generated_voice_id` → `voice_id`) and
 // `GET /v1/user/subscription` (`tier`, `character_count`, `character_limit`, `next_character_count_reset_unix`). The parsers
 // accept camelCase twins and missing fields.
+// BL-291 (FO-REQ-0067, ADR 0057 Amendment 3), equally UNVERIFIED until the first real call: `POST /v1/text-to-speech/{voice_id}/with-timestamps`
+// (same `text`, `model_id`, `?output_format=`) answers JSON `{ audio_base64, alignment, normalized_alignment }`, each alignment
+// `{ characters[], character_start_times_seconds[], character_end_times_seconds[] }` (public API reference, read 2026-12-06: both
+// alignments optional and nullable). Here `alignment` is required (the timing is the point) and `normalized_alignment` may be absent
+// (null); either one present but malformed (arrays missing, of other lengths, a character not a string, a time not a finite number) refuses
+// the whole answer -- nothing is returned, so nothing is saved -- as `elevenlabs_unavailable` with outcome "unknown" (it was charged:
+// never retried).
 //
 // Deliberately absent: any voice cloning (the voices "add" endpoint, instant or professional cloning, speech-to-speech). The owner
 // allows designed voices only; `no-clone.test.ts` fails the suite if such a function appears in any gateway child.
@@ -34,12 +41,18 @@ export const ELEVENLABS_MAX_AUDIO_BYTES = 100 * 1024 * 1024;
 
 export type ElevenlabsSpeechRequest = { voiceId: string; text: string; modelId: string; outputFormat: string };
 
+/** BL-291: ElevenLabs' per-character timing of a take, as it answered it (seconds from the take's start). */
+export type ElevenlabsCharacterAlignment = { characters: string[]; characterStartTimesSeconds: number[]; characterEndTimesSeconds: number[] };
+
 export type ElevenlabsSpeechResult = {
   audio: { mimeType: string; data: Buffer };
   /** The characters ElevenLabs says it charged (its `character-cost` / `x-character-count` header), or null when it gave none. */
   chargedChars: number | null;
   requestId: string | null;
 };
+
+/** BL-291: a take with its timing (`/with-timestamps`). `normalizedAlignment` null when ElevenLabs sent none. */
+export type ElevenlabsTimedSpeechResult = ElevenlabsSpeechResult & { alignment: ElevenlabsCharacterAlignment; normalizedAlignment: ElevenlabsCharacterAlignment | null };
 
 /** BL-253: a sound effect (POST /v1/sound-generation). Duration null = ElevenLabs picks it from the prompt. */
 export type ElevenlabsSoundRequest = { text: string; modelId: string; outputFormat: string; durationSeconds: number | null; promptInfluence: number | null; loop: boolean };
@@ -58,6 +71,39 @@ export type ElevenlabsVoiceDesignResult = {
 export type ElevenlabsSubscription = { tier: string | null; characterCount: number | null; characterLimit: number | null; nextResetAt: string | null };
 
 type Fetch = typeof fetch;
+
+/** BL-291: base64 is 4/3 of the audio; the alignment arrays are small beside it. An answer over this is never read whole. */
+export const ELEVENLABS_MAX_TIMED_ANSWER_BYTES = Math.ceil((ELEVENLABS_MAX_AUDIO_BYTES * 4) / 3) + 16 * 1024 * 1024;
+
+/**
+ * BL-291: one alignment of a `/with-timestamps` answer (snake_case or camelCase), or a reason it is unusable. `undefined` / `null` in
+ * = `{ absent: true }`. Every array must be there with the same length, characters strings, times finite numbers. Deliberately no
+ * ordering or sign check (the reference says only "list of doubles"): a charged take is not thrown away over a rounding quirk.
+ */
+export function parseElevenlabsAlignment(value: unknown): { alignment: ElevenlabsCharacterAlignment } | { absent: true } | { invalid: string } {
+  if (value === undefined || value === null) return { absent: true };
+  if (typeof value !== "object" || Array.isArray(value)) return { invalid: "not an object" };
+  const record = value as Record<string, unknown>;
+  const characters = record.characters;
+  const starts = record.character_start_times_seconds ?? record.characterStartTimesSeconds;
+  const ends = record.character_end_times_seconds ?? record.characterEndTimesSeconds;
+  if (!Array.isArray(characters) || !Array.isArray(starts) || !Array.isArray(ends)) return { invalid: "characters, character_start_times_seconds and character_end_times_seconds must all be arrays" };
+  if (starts.length !== characters.length || ends.length !== characters.length) return { invalid: `array lengths differ (characters ${characters.length}, starts ${starts.length}, ends ${ends.length})` };
+  if (!characters.every((c) => typeof c === "string")) return { invalid: "a character is not a string" };
+  const time = (n: unknown) => typeof n === "number" && Number.isFinite(n);
+  for (let i = 0; i < characters.length; i++) {
+    if (!time(starts[i]) || !time(ends[i])) return { invalid: `character ${i} has no valid time` };
+  }
+  return { alignment: { characters: [...(characters as string[])], characterStartTimesSeconds: [...(starts as number[])], characterEndTimesSeconds: [...(ends as number[])] } };
+}
+
+/** BL-291: strict base64 (standard alphabet, padded or not); null when it is not, or decodes to nothing. */
+function decodeBase64(text: string): Buffer | null {
+  const compact = text.replace(/\s+/g, "");
+  if (!compact || compact.length % 4 === 1 || !/^[A-Za-z0-9+/]+={0,2}$/.test(compact)) return null;
+  const data = Buffer.from(compact, "base64");
+  return data.length > 0 ? data : null;
+}
 
 /** ElevenLabs' error body: `{ detail: { status, message } }` or `{ detail: "text" }`. */
 function elevenlabsError(body: unknown): { status: string | null; message: string | null } {
@@ -176,6 +222,62 @@ export function createElevenlabsApiClient(args: { fetchImpl?: Fetch; authorize?:
     return { audio: { mimeType: contentType.split(";")[0] || "audio/mpeg", data }, chargedChars: charged, requestId: response.headers.get("request-id") };
   }
 
+  /**
+   * BL-291: a POST whose 200 answer is JSON carrying the audio in base64 and its timing (`/with-timestamps`). The same caps and errors
+   * as `audioCall`; an answer that cannot be used whole is refused (outcome "unknown": it was made and charged).
+   */
+  async function timedAudioCall(apiKey: string, url: string, body: Record<string, unknown>, context: Record<string, unknown>, outputFormat: string): Promise<ElevenlabsTimedSpeechResult> {
+    await authorized(context);
+    let response: Response;
+    try {
+      response = await fetchImpl(url, {
+        method: "POST",
+        headers: { accept: "application/json", "xi-api-key": apiKey, "content-type": "application/json" },
+        body: JSON.stringify(body),
+        redirect: "error",
+        signal: AbortSignal.timeout(ELEVENLABS_SPEECH_TIMEOUT_MS),
+      });
+    } catch (error) {
+      throw unavailable(context)("request", error instanceof Error ? error.message : String(error), undefined, error);
+    }
+    const unusable = (detail: string, extra: Record<string, unknown> = {}) =>
+      new DomainError({ code: "elevenlabs_unavailable", message: `ElevenLabs answered the timed take but it cannot be used (${detail}); nothing was saved (it may have been charged).`, details: { ...context, outcome: "unknown", status: response.status, ...extra } });
+    const declared = Number(response.headers.get("content-length") ?? "");
+    if (response.ok && Number.isFinite(declared) && declared > ELEVENLABS_MAX_TIMED_ANSWER_BYTES) {
+      await response.body?.cancel().catch(() => undefined);
+      throw unusable(`${declared} bytes, over the ${ELEVENLABS_MAX_TIMED_ANSWER_BYTES}-byte limit`, { oversized: true });
+    }
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (error) {
+      throw unavailable(context)("read", error instanceof Error ? error.message : String(error), response.status, error);
+    }
+    let said: unknown = null;
+    try {
+      said = JSON.parse(text);
+    } catch {
+      said = null;
+    }
+    if (!response.ok) throw failure({ status: response.status, body: said }, context);
+    if (Buffer.byteLength(text) > ELEVENLABS_MAX_TIMED_ANSWER_BYTES) throw unusable("over the size limit", { oversized: true });
+    if (said === null || typeof said !== "object" || Array.isArray(said)) throw unusable("the answer is not a JSON object");
+    const answer = said as Record<string, unknown>;
+    const encoded = asString(answer.audio_base64) ?? asString(answer.audioBase64);
+    const data = encoded ? decodeBase64(encoded) : null;
+    if (!data) throw unusable("audio_base64 is missing or not base64");
+    if (data.length > ELEVENLABS_MAX_AUDIO_BYTES) throw unusable(`the audio is ${data.length} bytes, over the ${ELEVENLABS_MAX_AUDIO_BYTES}-byte limit`, { oversized: true });
+    const alignment = parseElevenlabsAlignment(answer.alignment);
+    if ("absent" in alignment) throw unusable("alignment is missing");
+    if ("invalid" in alignment) throw unusable(`alignment: ${alignment.invalid}`);
+    const normalized = parseElevenlabsAlignment(answer.normalized_alignment ?? answer.normalizedAlignment);
+    if ("invalid" in normalized) throw unusable(`normalized_alignment: ${normalized.invalid}`);
+    const charged = count(response.headers.get("character-cost") ?? response.headers.get("x-character-count"));
+    // The JSON answer names no audio type: an mp3 format is audio/mpeg; pcm_* is wrapped by the caller from the format it asked.
+    const mimeType = outputFormat.startsWith("mp3_") ? "audio/mpeg" : outputFormat.startsWith("pcm_") ? "audio/pcm" : "application/octet-stream";
+    return { audio: { mimeType, data }, chargedChars: charged, requestId: response.headers.get("request-id"), alignment: alignment.alignment, normalizedAlignment: "alignment" in normalized ? normalized.alignment : null };
+  }
+
   return {
     /** The key check and the account's character usage in one free read. 401/403 → `elevenlabs_key_invalid`. */
     async getSubscription(apiKey: string): Promise<ElevenlabsSubscription> {
@@ -194,6 +296,16 @@ export function createElevenlabsApiClient(args: { fetchImpl?: Fetch; authorize?:
       const context = { call: "text_to_speech", model: request.modelId, outputFormat: request.outputFormat };
       const url = `${baseUrl}/v1/text-to-speech/${encodeURIComponent(request.voiceId)}?output_format=${encodeURIComponent(request.outputFormat)}`;
       return audioCall(apiKey, url, { text: request.text, model_id: request.modelId }, context);
+    },
+
+    /**
+     * BL-291: one take with its per-character timing (`/with-timestamps`): the same request as `textToSpeech`, a JSON answer. Never
+     * retried here; an unusable answer is refused whole (nothing returned to save).
+     */
+    async textToSpeechWithTimestamps(apiKey: string, request: ElevenlabsSpeechRequest): Promise<ElevenlabsTimedSpeechResult> {
+      const context = { call: "text_to_speech.with_timestamps", model: request.modelId, outputFormat: request.outputFormat };
+      const url = `${baseUrl}/v1/text-to-speech/${encodeURIComponent(request.voiceId)}/with-timestamps?output_format=${encodeURIComponent(request.outputFormat)}`;
+      return timedAudioCall(apiKey, url, { text: request.text, model_id: request.modelId }, context, request.outputFormat);
     },
 
     /** BL-253: one sound effect; the answer is the audio itself. Never retried here. */

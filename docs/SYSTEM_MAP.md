@@ -118,7 +118,7 @@ YouTube Read Gateway (src/lib/youtube-read-gateway/, googleapis) + Write Gateway
 | 2.9ba | Разовые одобрения платных вызовов через тему «System» группы HUB | IMPLEMENTED, влито в `dev` 2026-10-27 (… | `docs/system/agent-operations.md` |
 | 2.9bb | Закрытые репозитории GitHub в средах пода | IMPLEMENTED, влито в `dev` 2026-10-27 (… | `docs/system/media-generation.md` |
 | 2.9bc | «Собрать неделю»: сборка недели фабрики из Web UI | IMPLEMENTED на ветке `feature/bl-231-bu… | `docs/system/publishing.md` |
-| 2.9bd | Речь голосами канала: Gemini TTS, реестр голосов, ElevenLabs | IMPLEMENTED на ветке `feature/bl-236-su… | `docs/system/media-review.md` |
+| 2.9bd | Речь голосами канала: Gemini TTS, реестр голосов, ElevenLabs | IMPLEMENTED, влито в `dev` 2026-10-29 (… | `docs/system/media-review.md` |
 | 2.9be | Гигиена диска: временные папки тестов, кэш сборки, резервные копии ми… | IMPLEMENTED на ветке `feature/bl-237-di… | `docs/system/disk-hygiene.md` |
 | 2.9bf | Удаление локального mp4 после загрузки | IMPLEMENTED на ветке `feature/fo-req-00… | `docs/system/publishing.md` |
 | 2.9bg | Клипы на проверку | IMPLEMENTED | `docs/system/media-review.md` |
