@@ -1,4 +1,7 @@
 import { cachedForFile, statFileStamp, type FileStamp, type FileValueStore } from "@/lib/file-fingerprint";
+import { isTallImage, TALL_PREVIEW_ASPECT } from "./tall";
+
+export { isTallImage, TALL_IMAGE_RATIO, TALL_PREVIEW_ASPECT } from "./tall";
 
 // ---------------------------------------------------------------------------
 // BL-175 (FO-REQ-0018 §B, docs/roadmap/plans/VISUAL_REVIEW_PLAN.md §2.7): small JPEG previews of images for the review grid,
@@ -15,7 +18,9 @@ const LIMIT_INPUT_PIXELS = 268_402_689;
 
 type SharpPipeline = {
   rotate(): SharpPipeline;
-  resize(options: { width: number; height: number; fit: "inside"; withoutEnlargement: boolean }): SharpPipeline;
+  resize(options: { width: number; height: number; fit: "inside"; withoutEnlargement: boolean } | { width: number; height: number; fit: "cover"; position: "top" }): SharpPipeline;
+  /** The header's size (before the EXIF rotation); used only by a previewer with `tallTop`. */
+  metadata?(): Promise<{ width?: number; height?: number; orientation?: number }>;
   jpeg(options: { quality: number }): SharpPipeline;
   toBuffer(): Promise<Uint8Array>;
 };
@@ -30,6 +35,11 @@ export type ImagePreviewerDeps = {
   now?(): number;
   maxSide?: number;
   entries?: number;
+  /**
+   * BL-294: a tall image (`isTallImage`) becomes its top part at 16:9, at most `maxSide` wide (never enlarged) -- readable in a grid
+   * tile instead of a narrow squashed strip. Any other image is fitted inside `maxSide` as usual. Off by default.
+   */
+  tallTop?: boolean;
 };
 
 export function createImagePreviewer(deps: ImagePreviewerDeps) {
@@ -68,6 +78,21 @@ export function createImagePreviewer(deps: ImagePreviewerDeps) {
           compute: async () => {
             const sharp = await deps.loadSharp();
             if (!sharp) throw new Error("sharp is not available"); // null to the caller, nothing cached
+            if (deps.tallTop) {
+              const meta = await sharp(path, { failOn: "none", limitInputPixels: LIMIT_INPUT_PIXELS }).metadata?.();
+              // EXIF orientations 5-8 turn the picture a quarter: its shown width is the header's height.
+              const turned = (meta?.orientation ?? 1) >= 5;
+              const width = (turned ? meta?.height : meta?.width) ?? 0;
+              const height = (turned ? meta?.width : meta?.height) ?? 0;
+              if (isTallImage(width, height)) {
+                const topWidth = Math.min(maxSide, width);
+                return sharp(path, { failOn: "none", limitInputPixels: LIMIT_INPUT_PIXELS })
+                  .rotate()
+                  .resize({ width: topWidth, height: Math.max(1, Math.round(topWidth / TALL_PREVIEW_ASPECT)), fit: "cover", position: "top" })
+                  .jpeg({ quality: 80 })
+                  .toBuffer();
+              }
+            }
             return sharp(path, { failOn: "none", limitInputPixels: LIMIT_INPUT_PIXELS })
               .rotate()
               .resize({ width: maxSide, height: maxSide, fit: "inside", withoutEnlargement: true })
@@ -109,20 +134,23 @@ export const LARGE_PREVIEW_MAX_SIDE = 960;
 const LARGE_PREVIEW_CACHE_ENTRIES = 120;
 const LARGE_PRODUCTION_KEY = Symbol.for("youtube-operations-manager.media-preview.large");
 
-/** BL-272: the process's previewer of large grid thumbnails (its own cache, so the small previews keep theirs). */
+/** BL-272: the process's previewer of large grid thumbnails (its own cache, so the small previews keep theirs); BL-294: a tall sheet's top part. */
 export function createLargeImagePreviewerForProduction(): ImagePreviewer {
   const holder = globalThis as unknown as Record<symbol, ImagePreviewer | undefined>;
-  return (holder[LARGE_PRODUCTION_KEY] ??= createImagePreviewer({ loadSharp: loadSharpForProduction, stat: statForProduction, maxSide: LARGE_PREVIEW_MAX_SIDE, entries: LARGE_PREVIEW_CACHE_ENTRIES }));
+  return (holder[LARGE_PRODUCTION_KEY] ??= createImagePreviewer({ loadSharp: loadSharpForProduction, stat: statForProduction, maxSide: LARGE_PREVIEW_MAX_SIDE, entries: LARGE_PREVIEW_CACHE_ENTRIES, tallTop: true }));
 }
 
 /** BL-272: an image's real format and size as `sharp` reads its header (not its extension); null when it is not an image here. */
 export async function readImageInfo(path: string): Promise<{ format: string; width: number; height: number } | null> {
   try {
-    const sharp = (await loadSharpForProduction()) as unknown as ((input: string, options: { failOn: "none"; limitInputPixels: number }) => { metadata(): Promise<{ format?: string; width?: number; height?: number }> }) | null;
+    const sharp = (await loadSharpForProduction()) as unknown as ((input: string, options: { failOn: "none"; limitInputPixels: number }) => { metadata(): Promise<{ format?: string; width?: number; height?: number; orientation?: number }> }) | null;
     if (!sharp) return null;
     const meta = await sharp(path, { failOn: "none", limitInputPixels: LIMIT_INPUT_PIXELS }).metadata();
     if (!meta.format || !meta.width || !meta.height) return null;
-    return { format: meta.format, width: meta.width, height: meta.height };
+    // BL-294: the size as the picture is shown -- EXIF orientations 5-8 turn it a quarter (the same swap as the large previewer's
+    // tall check), so the browser's tall rule sees the same shape the preview was made from.
+    const turned = (meta.orientation ?? 1) >= 5;
+    return { format: meta.format, width: turned ? meta.height : meta.width, height: turned ? meta.width : meta.height };
   } catch {
     return null;
   }

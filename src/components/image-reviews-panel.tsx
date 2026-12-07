@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { isTallImage, isWideStrip } from "@/lib/media-preview/tall";
 import type { UiTextKey } from "@/lib/ui-text";
 import { ActionButton, SkeletonLines } from "./busy-feedback";
-import { answerReady, batchesOf, canApprove, fullSrcOf, previewSrcOf, versionsOf, viewerKeyAction, type ImageAction, type ImageBatch, type ImageDto, type ImageStatus } from "./image-reviews-model";
+import { answerReady, batchesOf, canApprove, chooseViewerMode, defaultViewerMode, fullSrcOf, previewSrcOf, versionsOf, viewerKeyAction, viewerModeKeys, type ImageAction, type ImageBatch, type ImageDto, type ImageStatus, type ViewerMode } from "./image-reviews-model";
 import { useT, useUiText } from "./ui-text-provider";
 import { useDialogFocus } from "./use-dialog-focus";
 import { useUserTimezone } from "./use-user-timezone";
@@ -14,6 +15,9 @@ import { useUserTimezone } from "./use-user-timezone";
 // scroll and PageUp / PageDown switch), and his answer on each still:
 // «Одобрить», «С заметкой» (approved; the note is required and is applied when the clip is made) or «Вернуть» (a comment required)
 // -- each confirmed inside the card or the viewer, never in a browser dialog. Answered batches fold below.
+// BL-294 (owner TG 5443/5444): a tall sheet (a storyboard page, `isTallImage`) shows its top part in the grid with a «высокий лист»
+// marker and opens fitted to the width with vertical scroll; any still can be shown «Вписать», «По ширине» or «100 %» (a shorter
+// page is read by width too). Outside the fitted view the size and path fold, the Producer's note and the answer bar stay in sight.
 
 const STATUS_STYLES: Record<ImageStatus, string> = {
   pending: "bg-amber-500/15 text-amber-300 ring-amber-500/30",
@@ -202,6 +206,7 @@ export function ImageReviewsPanel({ channelId, visible }: { channelId: string | 
             className="w-full rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1 text-base text-zinc-100 placeholder:text-zinc-600 sm:text-sm"
           />
         )}
+        {spec.placeholder && isTallImage(image.width, image.height) && <p className="text-xs text-zinc-400">{t("imageReviews.tall.shotHint")}</p>}
         <div className="flex flex-wrap items-center gap-2">
           <ActionButton
             busy={rowBusy}
@@ -253,13 +258,32 @@ export function ImageReviewsPanel({ channelId, visible }: { channelId: string | 
       <button
         type="button"
         onClick={() => setViewer({ batchKey: batch.key, imageId: image.imageId })}
-        aria-label={t("imageReviews.open", { scene: image.sceneId })}
+        // The tall marker is drawn over the picture; a screen reader hears it in the button's name.
+        aria-label={isTallImage(image.width, image.height) ? `${t("imageReviews.open", { scene: image.sceneId })} — ${t("imageReviews.tall.short")}` : t("imageReviews.open", { scene: image.sceneId })}
         className="group relative block aspect-video w-full overflow-hidden bg-black"
       >
         {image.file === "missing" ? (
           <span className="flex h-full w-full items-center justify-center px-3 text-center text-xs text-zinc-500">{t("imageReviews.file.missing")}</span>
         ) : (
-          <StillImage key={previewSrcOf(base!, image)} src={previewSrcOf(base!, image)} alt="" lazy className="h-full w-full object-cover transition group-hover:opacity-90" fallback={<span className="flex h-full w-full items-center justify-center px-3 text-center text-xs text-zinc-500">{t("imageReviews.noPreview")}</span>} />
+          <StillImage
+            key={previewSrcOf(base!, image)}
+            src={previewSrcOf(base!, image)}
+            alt=""
+            lazy
+            // A tall sheet: its top (the server sends the top part; the original, when no preview is made, is cut at its top too).
+            // A wide one-row strip is shown whole (contain), never cut at its sides.
+            className={`h-full w-full transition group-hover:opacity-90 ${isWideStrip(image.width, image.height) ? "object-contain" : isTallImage(image.width, image.height) ? "object-cover object-top" : "object-cover"}`}
+            fallback={<span className="flex h-full w-full items-center justify-center px-3 text-center text-xs text-zinc-500">{t("imageReviews.noPreview")}</span>}
+          />
+        )}
+        {image.file !== "missing" && isTallImage(image.width, image.height) && (
+          <>
+            {/* The page goes on below: a fade at the tile's foot, and the marker saying so in words. */}
+            <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/90 to-transparent" />
+            <span className="pointer-events-none absolute bottom-1.5 left-2 rounded bg-black/75 px-1.5 py-0.5 text-[11px] font-medium text-zinc-100 ring-1 ring-white/20">
+              {t("imageReviews.tall.badge", { width: image.width, height: image.height })}
+            </span>
+          </>
         )}
       </button>
       <div className="flex min-w-0 flex-1 flex-col gap-2 p-3">
@@ -342,6 +366,7 @@ export function ImageReviewsPanel({ channelId, visible }: { channelId: string | 
         <ImageViewer
           image={viewerBatch.images[viewerIndex]}
           src={fullSrcOf(base!, viewerBatch.images[viewerIndex])}
+          tall={isTallImage(viewerBatch.images[viewerIndex].width, viewerBatch.images[viewerIndex].height)}
           index={viewerIndex}
           total={viewerBatch.images.length}
           onMove={(step) => {
@@ -363,9 +388,9 @@ export function ImageReviewsPanel({ channelId, visible }: { channelId: string | 
               {fileBadge(viewerBatch.images[viewerIndex])}
             </>
           }
-          footer={
+          note={viewerBatch.images[viewerIndex].note ? <p className="whitespace-pre-wrap break-words text-sm text-zinc-300">{viewerBatch.images[viewerIndex].note}</p> : null}
+          meta={
             <div className="space-y-2">
-              {viewerBatch.images[viewerIndex].note && <p className="whitespace-pre-wrap break-words text-sm text-zinc-300">{viewerBatch.images[viewerIndex].note}</p>}
               <p className="text-xs text-zinc-500">
                 {t("imageReviews.size", { width: viewerBatch.images[viewerIndex].width, height: viewerBatch.images[viewerIndex].height, megabytes: formatNumber(viewerBatch.images[viewerIndex].sizeBytes / 1_048_576, { maximumFractionDigits: 1 }) })}
                 {" · "}
@@ -377,6 +402,10 @@ export function ImageReviewsPanel({ channelId, visible }: { channelId: string | 
                   {viewerBatch.images[viewerIndex].imagePath}
                 </span>
               </p>
+            </div>
+          }
+          actions={
+            <div className="space-y-2">
               {renderDecided(viewerBatch.images[viewerIndex])}
               {renderAnswer(viewerBatch.images[viewerIndex], false)}
               {actionError?.imageId === viewerBatch.images[viewerIndex].imageId && <p className="text-sm text-red-400">{actionError.text}</p>}
@@ -393,10 +422,15 @@ export function ImageReviewsPanel({ channelId, visible }: { channelId: string | 
  * (`viewerKeyAction`): ← / → or PageUp / PageDown through the batch; at 100 % the arrows scroll the image and PageUp / PageDown
  * switch; Esc cancels an open confirmation (or the typing in it) first, otherwise closes. The focus stays inside while it is open
  * and goes back where it was.
+ * BL-294: three views -- fitted into the window, fitted to the WIDTH (scrolled vertically, ↑ / ↓ too) and 100 %; a tall sheet opens
+ * by width, any other still fitted. Each still starts at its top; the previous / next buttons sit in the top bar in every view
+ * (never over the page, and the keyboard focus stays on them when the view changes); outside the fitted view the size and path
+ * fold under one button, so the note and the answer bar stay in sight on a laptop and on a phone.
  */
 function ImageViewer({
   image,
   src,
+  tall,
   index,
   total,
   onMove,
@@ -405,10 +439,13 @@ function ImageViewer({
   saving,
   onCancelConfirm,
   header,
-  footer,
+  note,
+  meta,
+  actions,
 }: {
   image: ImageDto;
   src: string;
+  tall: boolean;
   index: number;
   total: number;
   onMove: (step: -1 | 1) => void;
@@ -417,17 +454,33 @@ function ImageViewer({
   saving: boolean;
   onCancelConfirm: () => void;
   header: ReactNode;
-  footer: ReactNode;
+  /** The Producer's note: always shown (it says what to look at). */
+  note: ReactNode;
+  /** Size, when and where it was sent, the path: folded outside the fitted view. */
+  meta: ReactNode;
+  actions: ReactNode;
 }) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [actual, setActual] = useState(false);
+  // The owner's choice holds while he walks the batch; until he chooses, each still opens in its own default (a tall sheet by width).
+  // Picking the shown still's own default clears the choice (`chooseViewerMode`), so a tall sheet after «100 %» → «Вписать» on a
+  // landscape still still opens by width.
+  const [chosen, setChosen] = useState<ViewerMode | null>(null);
+  const [showDetails, setShowDetails] = useState(false);
+  const mode: ViewerMode = chosen ?? defaultViewerMode(image);
+  const { actual, fitWidth } = viewerModeKeys(mode);
+  const compact = mode !== "fit";
+  const defaultMode = defaultViewerMode(image);
   useDialogFocus(ref, { initial: "container" });
+  // Each still starts at its top-left (the scroll box stays mounted between stills).
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0, left: 0 });
+  }, [src]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const typing = event.target instanceof HTMLElement && (event.target.tagName === "TEXTAREA" || event.target.tagName === "INPUT" || event.target.isContentEditable);
-      const action = viewerKeyAction({ key: event.key, typing, confirming, saving, actual });
+      const action = viewerKeyAction({ key: event.key, typing, confirming, saving, actual, fitWidth });
       if (!action) return;
       event.preventDefault();
       if (action.type === "cancel_confirm") onCancelConfirm();
@@ -437,37 +490,80 @@ function ImageViewer({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, onMove, onCancelConfirm, confirming, saving, actual]);
+  }, [onClose, onMove, onCancelConfirm, confirming, saving, actual, fitWidth]);
+  const stepButton = (step: -1 | 1, className: string) => (
+    <button
+      type="button"
+      disabled={step < 0 ? index === 0 : index >= total - 1}
+      onClick={() => onMove(step)}
+      aria-label={t(step < 0 ? "imageReviews.viewer.previous" : "imageReviews.viewer.next")}
+      className={className}
+    >
+      {step < 0 ? "‹" : "›"}
+    </button>
+  );
+  const scrollClass = actual ? "overflow-auto" : fitWidth ? "overflow-y-auto overflow-x-hidden overscroll-contain" : "flex items-center justify-center overflow-hidden p-2";
+  // By width: up to the window's width, never enlarged past the file's own width.
+  const imageClass = actual ? "max-w-none" : fitWidth ? "mx-auto block h-auto w-auto max-w-full" : "max-h-full max-w-full object-contain";
   return (
     <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("imageReviews.viewer.label", { scene: image.sceneId })} className="fixed inset-0 z-50 flex flex-col bg-black outline-none">
-      <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-zinc-800 bg-zinc-950 px-4 py-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">{header}</div>
+      <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-zinc-800 bg-zinc-950 px-4 py-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+          {header}
+          {tall && <span className="shrink-0 rounded-full bg-zinc-700/50 px-2 py-0.5 text-[11px] text-zinc-200 ring-1 ring-zinc-600/60">{t("imageReviews.tall.short")}</span>}
+        </div>
+        {stepButton(-1, "min-h-9 shrink-0 rounded-md border border-zinc-700 px-3 text-lg leading-none text-zinc-100 hover:bg-zinc-800 disabled:opacity-30")}
         <span className="shrink-0 text-xs tabular-nums text-zinc-400">{t("imageReviews.viewer.position", { index: index + 1, total })}</span>
-        <button type="button" onClick={() => setActual((v) => !v)} aria-pressed={actual} className="shrink-0 rounded-md border border-zinc-700 px-2 py-1 text-xs text-zinc-200 hover:bg-zinc-800">
-          {t(actual ? "imageReviews.viewer.fit" : "imageReviews.viewer.actual")}
-        </button>
-        <button type="button" onClick={onClose} className="shrink-0 rounded-md border border-zinc-700 px-3 py-1 text-sm text-zinc-200 hover:bg-zinc-800">
+        {stepButton(1, "min-h-9 shrink-0 rounded-md border border-zinc-700 px-3 text-lg leading-none text-zinc-100 hover:bg-zinc-800 disabled:opacity-30")}
+        <div role="group" aria-label={t("imageReviews.viewer.zoom")} className="flex shrink-0 overflow-hidden rounded-md border border-zinc-700">
+          {(
+            [
+              ["fit", "imageReviews.viewer.fit"],
+              ["width", "imageReviews.viewer.fitWidth"],
+              ["actual", "imageReviews.viewer.actual"],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              onClick={() => setChosen(chooseViewerMode(value, defaultMode))}
+              aria-pressed={mode === value}
+              className={`min-h-9 px-2 py-1 text-xs ${mode === value ? "bg-zinc-700 text-zinc-50" : "text-zinc-300 hover:bg-zinc-800"}`}
+            >
+              {t(label)}
+            </button>
+          ))}
+        </div>
+        <button type="button" onClick={onClose} className="min-h-9 shrink-0 rounded-md border border-zinc-700 px-3 py-1 text-sm text-zinc-200 hover:bg-zinc-800">
           {t("imageReviews.viewer.close")}
         </button>
       </div>
       <div className="relative min-h-0 flex-1">
-        <div ref={scrollRef} className={`h-full w-full ${actual ? "overflow-auto" : "flex items-center justify-center overflow-hidden p-2"}`}>
+        <div ref={scrollRef} className={`h-full w-full ${scrollClass}`}>
           {image.file === "missing" ? (
             <p className="p-6 text-center text-sm text-zinc-400">{t("imageReviews.file.missingHelp")}</p>
           ) : (
-            <StillImage key={src} src={src} alt={image.sceneId} className={actual ? "max-w-none" : "max-h-full max-w-full object-contain"} fallback={<p className="p-6 text-center text-sm text-zinc-400">{t("imageReviews.file.missingHelp")}</p>} />
+            <StillImage key={src} src={src} alt={image.sceneId} className={imageClass} fallback={<p className="p-6 text-center text-sm text-zinc-400">{t("imageReviews.file.missingHelp")}</p>} />
           )}
         </div>
-        <button type="button" disabled={index === 0} onClick={() => onMove(-1)} aria-label={t("imageReviews.viewer.previous")} className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-zinc-900/80 px-3 py-2 text-lg text-zinc-100 hover:bg-zinc-800 disabled:hidden">
-          ‹
-        </button>
-        <button type="button" disabled={index >= total - 1} onClick={() => onMove(1)} aria-label={t("imageReviews.viewer.next")} className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-zinc-900/80 px-3 py-2 text-lg text-zinc-100 hover:bg-zinc-800 disabled:hidden">
-          ›
-        </button>
       </div>
       <div className="max-h-[45vh] overflow-y-auto border-t border-zinc-800 bg-zinc-950 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        {footer}
-        <p className="mt-2 hidden text-[11px] text-zinc-500 sm:block">{t(actual ? "imageReviews.viewer.keysActual" : "imageReviews.viewer.keys")}</p>
+        <div className="space-y-2">
+          {note}
+          {compact ? (
+            <>
+              <button type="button" onClick={() => setShowDetails((v) => !v)} aria-expanded={showDetails} className="flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200">
+                <span aria-hidden>{showDetails ? "▾" : "▸"}</span>
+                {t(showDetails ? "imageReviews.viewer.hideDetails" : "imageReviews.viewer.showDetails")}
+              </button>
+              {showDetails && meta}
+            </>
+          ) : (
+            meta
+          )}
+          {actions}
+        </div>
+        <p className="mt-2 hidden text-[11px] text-zinc-500 sm:block">{t(actual ? "imageReviews.viewer.keysActual" : fitWidth ? "imageReviews.viewer.keysWidth" : "imageReviews.viewer.keys")}</p>
       </div>
     </div>
   );

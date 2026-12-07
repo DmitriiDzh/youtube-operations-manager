@@ -1,3 +1,5 @@
+import { isTallImage } from "@/lib/media-preview/tall";
+
 // BL-272 (ADR 0076): the pure rules of Медиа → «Кадры» -- the image as the owner's route sends it, how images form batches (one
 // grid per batch), which version of its scene an image is, and when each of the three answers can be sent. Kept apart from the
 // panel so it is tested without a browser.
@@ -102,9 +104,11 @@ export type ViewerKeyAction = { type: "cancel_confirm" } | { type: "close" } | {
  * - Typing: nothing else (the text field keeps its keys).
  * - PageUp / PageDown: the previous / next still in the batch, in both views.
  * - ← / →: the previous / next still in the fitted view; in the 100 % view the arrows (↑ / ↓ too) scroll the image.
+ * - BL-294 `fitWidth` (a tall sheet fitted to the width, scrolled vertically; only when not at 100 %): ↑ / ↓ scroll the sheet,
+ *   ← / → and PageUp / PageDown still switch stills (as in the fitted view, so the switch keys never change with the image).
  */
-export function viewerKeyAction(input: { key: string; typing: boolean; confirming: boolean; saving: boolean; actual: boolean }): ViewerKeyAction {
-  const { key, typing, confirming, saving, actual } = input;
+export function viewerKeyAction(input: { key: string; typing: boolean; confirming: boolean; saving: boolean; actual: boolean; fitWidth?: boolean }): ViewerKeyAction {
+  const { key, typing, confirming, saving, actual, fitWidth = false } = input;
   if (key === "Escape") {
     if (typing || confirming) return saving ? null : { type: "cancel_confirm" };
     return { type: "close" };
@@ -121,5 +125,27 @@ export function viewerKeyAction(input: { key: string; typing: boolean; confirmin
   }
   if (key === "ArrowLeft") return { type: "move", step: -1 };
   if (key === "ArrowRight") return { type: "move", step: 1 };
+  if (fitWidth && key === "ArrowUp") return { type: "scroll", dx: 0, dy: -VIEWER_SCROLL_STEP };
+  if (fitWidth && key === "ArrowDown") return { type: "scroll", dx: 0, dy: VIEWER_SCROLL_STEP };
   return null;
+}
+
+/**
+ * BL-294: how the viewer shows a still -- fitted into the window, fitted to its width (vertical scroll) or at 100 %. Any still can
+ * be put in any of the three (a 1980 x 3000 page is read by width as well); a tall sheet opens by width, any other still fitted.
+ */
+export type ViewerMode = "fit" | "width" | "actual";
+
+export function defaultViewerMode(image: Pick<ImageDto, "width" | "height">): Exclude<ViewerMode, "actual"> {
+  return isTallImage(image.width, image.height) ? "width" : "fit";
+}
+
+/** The choice to keep when the owner picks `picked` on a still whose own default is `defaultMode`: picking the default keeps none. */
+export function chooseViewerMode(picked: ViewerMode, defaultMode: ViewerMode): ViewerMode | null {
+  return picked === defaultMode ? null : picked;
+}
+
+/** The `viewerKeyAction` flags of a mode. */
+export function viewerModeKeys(mode: ViewerMode): { actual: boolean; fitWidth: boolean } {
+  return { actual: mode === "actual", fitWidth: mode === "width" };
 }

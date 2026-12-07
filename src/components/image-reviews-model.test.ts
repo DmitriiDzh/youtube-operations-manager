@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { answerReady, batchesOf, canApprove, fullSrcOf, previewSrcOf, versionsOf, viewerKeyAction, VIEWER_SCROLL_STEP, type ImageDto } from "./image-reviews-model";
+import { answerReady, batchesOf, canApprove, chooseViewerMode, defaultViewerMode, fullSrcOf, previewSrcOf, versionsOf, viewerKeyAction, viewerModeKeys, VIEWER_SCROLL_STEP, type ImageDto } from "./image-reviews-model";
 
 // BL-272 (ADR 0076; coordinator brief item 2): a batch is shown as one grid -- the images sharing a batchId, in the order the Producer
 // sent them; batches with something waiting come first, newest first, then the answered ones; the images sent without a batch form
@@ -106,4 +106,60 @@ test("BL-272 (review): 100 % view -- the arrows scroll the image, PageUp / PageD
   assert.deepEqual(key("ArrowDown"), { type: "scroll", dx: 0, dy: 80 });
   assert.deepEqual(key("PageUp"), { type: "move", step: -1 });
   assert.deepEqual(key("PageDown"), { type: "move", step: 1 });
+});
+
+// BL-294 (owner TG 5443/5444; brief item 2): a tall sheet opens fitted to the width with vertical scroll; ← / → (and PageUp /
+// PageDown) still go to the previous / next still of the batch, ↑ / ↓ scroll the sheet, Esc keeps its rule; at 100 % the keys are
+// those of the 100 % view. Expected values by hand.
+test("BL-294: fit-width view of a tall sheet -- ↑ / ↓ scroll it, ← / → and PageUp / PageDown switch stills, Esc closes", () => {
+  const key = (k: string, over: Partial<Parameters<typeof viewerKeyAction>[0]> = {}) => viewerKeyAction({ key: k, typing: false, confirming: false, saving: false, actual: false, fitWidth: true, ...over });
+  assert.deepEqual(key("ArrowUp"), { type: "scroll", dx: 0, dy: -80 });
+  assert.deepEqual(key("ArrowDown"), { type: "scroll", dx: 0, dy: 80 });
+  assert.deepEqual(key("ArrowLeft"), { type: "move", step: -1 });
+  assert.deepEqual(key("ArrowRight"), { type: "move", step: 1 });
+  assert.deepEqual(key("PageUp"), { type: "move", step: -1 });
+  assert.deepEqual(key("PageDown"), { type: "move", step: 1 });
+  assert.deepEqual(key("Escape"), { type: "close" });
+  assert.deepEqual(key("Escape", { confirming: true }), { type: "cancel_confirm" });
+  for (const k of ["ArrowUp", "ArrowDown", "ArrowLeft"]) assert.equal(key(k, { typing: true }), null, "typing keeps its keys");
+  // At 100 % the sheet's keys are the 100 % view's: the arrows move around, PageUp / PageDown switch.
+  assert.deepEqual(key("ArrowLeft", { actual: true }), { type: "scroll", dx: -80, dy: 0 });
+  assert.deepEqual(key("ArrowDown", { actual: true }), { type: "scroll", dx: 0, dy: 80 });
+  assert.deepEqual(key("PageDown", { actual: true }), { type: "move", step: 1 });
+  // A still that is not tall: ↑ / ↓ do nothing in the fitted view.
+  assert.equal(key("ArrowDown", { fitWidth: false }), null);
+});
+
+// BL-294 (brief item 2): a Respawn page is 380 to 7 400 px tall at 1980 px wide; every page must be readable at full width with
+// vertical scroll -- also one under the 2x tall rule (1980 x 3000, 1980 x 3960). A tall sheet opens by width, any other still fitted.
+test("BL-294: a tall sheet opens by width, any other still fitted; a mid-height page put by width scrolls with ↑ / ↓", () => {
+  assert.equal(defaultViewerMode({ width: 1980, height: 7400 }), "width");
+  assert.equal(defaultViewerMode({ width: 1980, height: 3961 }), "width");
+  assert.equal(defaultViewerMode({ width: 1980, height: 3960 }), "fit");
+  assert.equal(defaultViewerMode({ width: 1980, height: 3000 }), "fit");
+  assert.equal(defaultViewerMode({ width: 1920, height: 1080 }), "fit");
+  assert.deepEqual(viewerModeKeys("fit"), { actual: false, fitWidth: false });
+  assert.deepEqual(viewerModeKeys("width"), { actual: false, fitWidth: true });
+  assert.deepEqual(viewerModeKeys("actual"), { actual: true, fitWidth: false });
+  // The owner switched a 1980 x 3000 page to "by width": the keys are the by-width ones.
+  const byWidth = (k: string) => viewerKeyAction({ key: k, typing: false, confirming: false, saving: false, ...viewerModeKeys("width") });
+  assert.deepEqual(byWidth("ArrowDown"), { type: "scroll", dx: 0, dy: 80 });
+  assert.deepEqual(byWidth("ArrowUp"), { type: "scroll", dx: 0, dy: -80 });
+  assert.deepEqual(byWidth("ArrowRight"), { type: "move", step: 1 });
+});
+
+// BL-294 review: picking a still's own default keeps no choice, so the next tall sheet still opens by width (the owner must never
+// get a tall sheet squashed into the window because he once went «100 %» → «Вписать» on a landscape still).
+test("BL-294 (review): a choice equal to the still's default does not stick; any other choice does", () => {
+  const landscape = defaultViewerMode({ width: 1920, height: 1080 });
+  const tall = defaultViewerMode({ width: 1980, height: 7400 });
+  assert.equal(chooseViewerMode("fit", landscape), null, "«Вписать» on a landscape still is its default");
+  assert.equal(chooseViewerMode("width", tall), null, "«По ширине» on a tall sheet is its default");
+  assert.equal(chooseViewerMode("actual", landscape), "actual");
+  assert.equal(chooseViewerMode("width", landscape), "width", "a landscape still read by width: the choice holds");
+  assert.equal(chooseViewerMode("fit", tall), "fit", "a tall sheet fitted on purpose: the choice holds");
+  // «100 %» then «Вписать» on a landscape still, then the next still is a tall sheet: it opens by width.
+  let chosen = chooseViewerMode("actual", landscape);
+  chosen = chooseViewerMode("fit", landscape);
+  assert.equal(chosen ?? tall, "width");
 });
