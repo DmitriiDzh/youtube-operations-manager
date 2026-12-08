@@ -40,12 +40,15 @@ import { useDialogFocus } from "./use-dialog-focus";
 const CHIP_STYLES: Record<ShotStatus, string> = {
   unseen: "bg-zinc-700/40 text-zinc-300 ring-zinc-600/40",
   ok: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30",
+  // A carried-over «ок» (stage 3): the same green, outlined only, so it reads as «ок» not yet confirmed by «Одобрить сцену».
+  carried: "bg-transparent text-emerald-300 ring-emerald-500/40",
   comment: "bg-amber-500/15 text-amber-300 ring-amber-500/30",
   sent: "bg-sky-500/15 text-sky-300 ring-sky-500/30",
 };
 const CHIP_KEYS: Record<ShotStatus, UiTextKey> = {
   unseen: "scriptReviews.chip.unseen",
   ok: "scriptReviews.chip.ok",
+  carried: "scriptReviews.chip.carried",
   comment: "scriptReviews.chip.comment",
   sent: "scriptReviews.chip.sent",
 };
@@ -470,7 +473,9 @@ function ConfirmBox({ text, yes, busy, onYes, onNo }: { text: string; yes: strin
 function SceneBar({ group, unsaved, paragraphs, busy, confirming, onConfirming, onSend }: { group: SceneGroup; unsaved: string[]; paragraphs: boolean; busy: boolean; confirming: Confirming; onConfirming: (value: Confirming) => void; onSend: (request: SendRequest) => void }) {
   const t = useT();
   const name = paragraphs ? t("scriptReviews.textScene") : group.sceneId;
-  const progress = t("scriptReviews.scene.progress", { scene: name, marked: group.counts.ok + group.counts.comment, total: group.counts.total, ok: group.counts.ok, comment: group.counts.comment, unseen: group.counts.unseen });
+  const progressValues = { scene: name, marked: group.counts.ok + group.counts.comment, total: group.counts.total, ok: group.counts.ok, comment: group.counts.comment, unseen: group.counts.unseen };
+  // Stage 3: with carried-over «ок» the progress says how many of the «ок» came from an earlier version.
+  const progress = group.counts.carried > 0 ? t("scriptReviews.scene.progressCarried", { ...progressValues, carried: group.counts.carried }) : t("scriptReviews.scene.progress", progressValues);
   const approvable = canApproveScene(group);
   const held = unsaved.length > 0;
   return (
@@ -694,7 +699,8 @@ function Answer({
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <StatusChip status={status} />
+        <StatusChip status={status} version={shot.carriedFromVersion} />
+        {status === "carried" && <span className="text-xs text-zinc-500">{t("scriptReviews.carried.help")}</span>}
         {shot.mark && (
           <button type="button" disabled={busy} onClick={() => onMark(null)} className="text-xs text-zinc-400 underline-offset-2 hover:text-zinc-200 hover:underline disabled:opacity-40">
             {t("scriptReviews.mark.clear")}
@@ -737,9 +743,14 @@ function Answer({
   );
 }
 
-function StatusChip({ status }: { status: ShotStatus }) {
+/** A shot's chip; `version` names the earlier version of a carried-over «ок» («ок · из v1»). */
+function StatusChip({ status, version }: { status: ShotStatus; version?: number | null }) {
   const t = useT();
-  return <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${CHIP_STYLES[status]}`}>{t(CHIP_KEYS[status])}</span>;
+  return (
+    <span data-testid={`chip-${status}`} className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${CHIP_STYLES[status]}`}>
+      {t(CHIP_KEYS[status], { version: version ?? 0 })}
+    </span>
+  );
 }
 
 /**
@@ -843,7 +854,7 @@ export function ShotList({
                             </span>
                             <span className="block truncate text-xs text-zinc-500">{textPreviewOf(shot) || t("scriptReviews.shot.noText")}</span>
                           </span>
-                          <StatusChip status={shotStatusOf(shot)} />
+                          <StatusChip status={shotStatusOf(shot)} version={shot.carriedFromVersion} />
                         </button>
                       </li>
                     ))}

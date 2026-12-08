@@ -20,7 +20,7 @@ import {
   type ScriptShotResultView,
   type ScriptSourceKind,
 } from "./contracts";
-import { decidingSceneRecord, firstSpeakerOf, firstUnseenShotId, reviewViewOf, sceneStatusOf, scenesOfReview, sentSceneOf, shotReadoutOf, shotTextOf, sortReviewViews, startLabelOf } from "./model";
+import { carryOverOf, decidingSceneRecord, firstSpeakerOf, firstUnseenShotId, reviewViewOf, sceneStatusOf, scenesOfReview, sentSceneOf, shotReadoutOf, shotTextOf, sortReviewViews, startLabelOf } from "./model";
 import { getScriptReviewInputSchema, listScriptReviewsInputSchema, saveScriptDraftInputSchema, sendScriptScenesInputSchema, submitScriptReviewInputSchema, withdrawScriptReviewInputSchema } from "./schemas";
 import { contentHashOf, parseShotCardsJson, splitParagraphs, type ParsedScript } from "./shot-cards";
 
@@ -46,11 +46,16 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
     return workspace;
   }
 
-  async function requireReview(channelId: string, reviewId: string): Promise<{ review: ScriptReviewRecord; decisions: ScriptReviewDecision[] }> {
+  async function requireReview(channelId: string, reviewId: string): Promise<{ review: ScriptReviewRecord; decisions: ScriptReviewDecision[]; carried: Map<string, number> }> {
     const snapshot = await ports.store.read(channelId);
     const review = Object.hasOwn(snapshot.reviews, reviewId) ? snapshot.reviews[reviewId] : undefined;
     if (!review || review.channelId !== channelId) throw new DomainError({ code: "script_review_not_found", message: `No script review ${reviewId} in this channel`, details: { channelId, reviewId } });
-    return { review, decisions: Object.values(snapshot.decisions).filter((d) => d.reviewId === reviewId) };
+    return {
+      review,
+      decisions: Object.values(snapshot.decisions).filter((d) => d.reviewId === reviewId),
+      // Stage 3: the earlier «ок» answers of this episode in this channel's document only (never another channel or episode).
+      carried: carryOverOf(review, Object.values(snapshot.reviews), Object.values(snapshot.decisions)),
+    };
   }
 
   async function views(channelId: string): Promise<ScriptReviewView[]> {
@@ -277,6 +282,12 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
     return null;
   }
 
+  /** Stage 3: the version a shot's carried-over «ок» comes from, only where an «ок» is possible here (the submitted frame, or none). */
+  function carriedVersionOf(carried: ReadonlyMap<string, number>, shot: ScriptReviewRecord["shots"][number], frame: ScriptFileState | "none"): number | null {
+    if (frame !== "ok" && frame !== "none") return null;
+    return carried.get(shot.contentHash) ?? null;
+  }
+
   async function marksOf(channelId: string, reviewId: string): Promise<{ marks: Map<string, ScriptDraftMark>; stamp: string | null }> {
     const rows = await ports.drafts.list(channelId, reviewId);
     const marks = new Map<string, ScriptDraftMark>();
@@ -302,7 +313,7 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
 
   /** One review on the owner's screen: the text from YTM's pinned copy, each frame's state here, his marks, what was sent. */
   async function ownerGet(channelId: string, reviewId: string): Promise<OwnerScriptReviewView> {
-    const { review, decisions } = await requireReview(channelId, reviewId);
+    const { review, decisions, carried } = await requireReview(channelId, reviewId);
     const view = reviewViewOf(review, decisions);
     const { state, copy } = await readCopy(review);
     const { marks, stamp: draftStamp } = await marksOf(channelId, reviewId);
@@ -313,20 +324,23 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
       const text = textOf.get(shot.shotId);
       if (!text) return { review: view, copy: "changed", kind: null, shots: [], draftStamp, firstUnseenShotId: null };
       const sent = sentSceneOf(decidingSceneRecord(reviewId, shot.sceneId, decisions), shot.sceneId)?.shots.find((s) => s.shotId === shot.shotId) ?? null;
+      const frame = (await frameStateOf(review, shot)).state;
       shots.push({
         ...text,
-        frame: (await frameStateOf(review, shot)).state,
+        frame,
         contentHash: shot.contentHash,
         mark: sent ? null : (marks.get(shot.shotId) ?? null),
         sent,
         startLabel: startLabelOf(text),
         speaker: firstSpeakerOf(text),
         textMode: shotTextOf(text).mode,
+        carriedFromVersion: sent ? null : carriedVersionOf(carried, shot, frame),
       });
     }
     const first = firstUnseenShotId(
       shots.map((s) => s.shotId),
-      new Set(shots.filter((s) => s.mark).map((s) => s.shotId)),
+      // A carried-over «ок» is not unseen: the review opens on the first shot that changed (AC-SR-25c).
+      new Set(shots.filter((s) => s.mark || s.carriedFromVersion !== null).map((s) => s.shotId)),
       new Set(shots.filter((s) => s.sent).map((s) => s.shotId))
     );
     return { review: view, copy: "ok", kind: copy.kind, shots, draftStamp, firstUnseenShotId: first };
@@ -381,13 +395,15 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
    * The owner's send (Web UI only): one immutable record for the chosen scenes. «Отправить сцену» sends a scene as it is (approved
    * only when every shot is «ок», else returned; shots without a mark are `unseen`); «Одобрить сцену» (`approve`) refuses unless every
    * shot is «ок»; «Отправить серию» (`all`) sends every unsent scene with at least one mark. Each commented shot carries its start and
-   * text from YTM's pinned copy. A refusal writes nothing.
+   * text from YTM's pinned copy. A refusal writes nothing. Stage 3: a shot without a mark of his own but with a carried-over «ок» counts
+   * as «ок» (so «Одобрить сцену» confirms a scene of only carried-over shots), yet only his own marks choose the scenes of `all`: a scene
+   * of only carried-over shots is never swept out by «Отправить серию», it still needs «Одобрить сцену» (plan §7 item 3).
    */
   async function send(channelId: string, reviewId: string, input: unknown, userId: string): Promise<{ review: ScriptReviewView; decision: ScriptReviewDecision }> {
     const parsed = parseWithSchema(sendScriptScenesInputSchema, input, "script review send");
     await requireReview(channelId, reviewId);
     return ports.withLock(async () => {
-      const { review, decisions } = await requireReview(channelId, reviewId);
+      const { review, decisions, carried } = await requireReview(channelId, reviewId);
       const copy = await requireCopy(review);
       const textOf = new Map(copy.shots.map((s) => [s.shotId, s]));
       const { marks } = await marksOf(channelId, reviewId);
@@ -413,11 +429,13 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
             const refusal = frameRefusal(shot.shotId, (await frameStateOf(review, shot)).state);
             if (refusal) throw refusal;
           }
+          // Stage 3: without a mark of his own, a carried-over «ок» (shown «ок · из v<n>» on his screen) goes out as «ок».
+          const carriedOk = !mark && carried.has(shot.contentHash) && carriedVersionOf(carried, shot, (await frameStateOf(review, shot)).state) !== null;
           const text = textOf.get(shot.shotId);
           const commented = mark?.verdict === "return";
           shots.push({
             shotId: shot.shotId,
-            verdict: mark ? mark.verdict : "unseen",
+            verdict: mark ? mark.verdict : carriedOk ? "ok" : "unseen",
             comment: commented ? mark.comment : null,
             contentHash: shot.contentHash,
             imageless: shot.image === null,

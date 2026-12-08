@@ -9,13 +9,17 @@ export type ScriptReviewDto = OwnerScriptReviewView;
 export type ScriptShotDto = OwnerScriptShotView;
 export type ScriptReviewSummary = ScriptReviewView;
 
-/** The chip of a shot in the list (plan §4): «не смотрел / ок / комментарий / отправлено». */
-export type ShotStatus = "unseen" | "ok" | "comment" | "sent";
+/**
+ * The chip of a shot in the list (plan §4): «не смотрел / ок / комментарий / отправлено»; stage 3 adds «ок · из v<n>» (`carried`): an
+ * «ок» of an earlier version on the same content, while the owner has no mark of his own on the shot (his mark always wins).
+ */
+export type ShotStatus = "unseen" | "ok" | "carried" | "comment" | "sent";
 
-export function shotStatusOf(shot: Pick<ScriptShotDto, "mark" | "sent">): ShotStatus {
+export function shotStatusOf(shot: Pick<ScriptShotDto, "mark" | "sent" | "carriedFromVersion">): ShotStatus {
   if (shot.sent) return "sent";
   if (shot.mark?.verdict === "ok") return "ok";
   if (shot.mark?.verdict === "return") return "comment";
+  if (shot.carriedFromVersion !== null) return "carried";
   return "unseen";
 }
 
@@ -24,7 +28,8 @@ export type SceneGroup = {
   /** The scene's shots with their index in the review (the array order is the shot order). */
   shots: Array<{ shot: ScriptShotDto; index: number }>;
   status: ScriptSceneStatus;
-  counts: { total: number; ok: number; comment: number; unseen: number };
+  /** `ok` counts every «ок», the carried-over ones included; `carried` is how many of them are carried over (stage 3). */
+  counts: { total: number; ok: number; carried: number; comment: number; unseen: number };
   /** Sent or withdrawn: nothing can be marked or sent (what was sent is shown). */
   readOnly: boolean;
 };
@@ -37,20 +42,26 @@ export function sceneGroupsOf(review: Pick<ScriptReviewDto, "shots" | "review">)
     let group = groups.get(shot.sceneId);
     if (!group) {
       const status = statusOf.get(shot.sceneId) ?? "pending";
-      group = { sceneId: shot.sceneId, shots: [], status, counts: { total: 0, ok: 0, comment: 0, unseen: 0 }, readOnly: status !== "pending" };
+      group = { sceneId: shot.sceneId, shots: [], status, counts: { total: 0, ok: 0, carried: 0, comment: 0, unseen: 0 }, readOnly: status !== "pending" };
       groups.set(shot.sceneId, group);
     }
     group.shots.push({ shot, index });
     group.counts.total += 1;
     const status = shotStatusOf(shot);
     if (status === "ok") group.counts.ok += 1;
-    else if (status === "comment") group.counts.comment += 1;
+    else if (status === "carried") {
+      group.counts.ok += 1;
+      group.counts.carried += 1;
+    } else if (status === "comment") group.counts.comment += 1;
     else if (status === "unseen") group.counts.unseen += 1;
   });
   return [...groups.values()];
 }
 
-/** «Одобрить сцену» works only on a waiting scene whose every shot is marked «ок» (plan §4, open question 2: unseen shots are not marked for him). */
+/**
+ * «Одобрить сцену» works only on a waiting scene whose every shot is marked «ок» (plan §4, open question 2: unseen shots are not marked
+ * for him). A carried-over «ок» counts (plan §7 item 3, open question 7): pressing «Одобрить сцену» is how he confirms them.
+ */
 export function canApproveScene(group: SceneGroup): boolean {
   return !group.readOnly && group.counts.total > 0 && group.counts.ok === group.counts.total;
 }
@@ -60,9 +71,12 @@ export function canSendScene(group: SceneGroup): boolean {
   return !group.readOnly;
 }
 
-/** «Отправить серию»: every waiting scene with at least one mark, and what that send carries. */
+/**
+ * «Отправить серию»: every waiting scene with at least one mark of his own, and what that send carries (carried-over «ок» included in
+ * `ok`). A scene of only carried-over shots is not chosen: it still needs «Одобрить сцену» (plan §7 item 3; the server's rule too).
+ */
 export function seriesSendOf(groups: readonly SceneGroup[]): { scenes: string[]; ok: number; comment: number; unseen: number } {
-  const chosen = groups.filter((g) => !g.readOnly && g.counts.ok + g.counts.comment > 0);
+  const chosen = groups.filter((g) => !g.readOnly && g.counts.ok - g.counts.carried + g.counts.comment > 0);
   return {
     scenes: chosen.map((g) => g.sceneId),
     ok: chosen.reduce((n, g) => n + g.counts.ok, 0),

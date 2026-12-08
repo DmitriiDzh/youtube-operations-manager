@@ -124,3 +124,37 @@ export function sortReviewViews<T extends Pick<ScriptReviewView, "status" | "sub
 export function firstUnseenShotId(shotIds: readonly string[], marked: ReadonlySet<string>, sent: ReadonlySet<string>): string | null {
   return shotIds.find((id) => !marked.has(id) && !sent.has(id)) ?? shotIds[0] ?? null;
 }
+
+/**
+ * Stage 3, carry-over (plan §7 item 3, AC-SR-25c, open question 7): which «ок» of an earlier version of the same episode still holds
+ * for a new version, by content hash -> the version it comes from. Only reviews of the same channel and `episodeId` with a LOWER version
+ * count, and in them only each scene's deciding owner send (an unsent draft, a later non-deciding send, a withdrawal or a pending scene
+ * never does). Per hash the newest earlier version that answered it decides: «ок» carries from that version, «вернуть» carries nothing;
+ * a shot sent `unseen` is no answer, so an older answer of that hash still holds. Within one version a «вернуть» beats an «ок» (two shots
+ * with the same text and frame, e.g. identical paragraphs). Derived on read, never stored: a v1 send that arrives by sync after v2 exists
+ * counts at once.
+ */
+export function carryOverOf(
+  review: Pick<ScriptReviewRecord, "reviewId" | "channelId" | "episodeId" | "version">,
+  reviews: readonly ScriptReviewRecord[],
+  decisions: readonly ScriptReviewDecision[]
+): Map<string, number> {
+  const earlier = reviews
+    .filter((r) => r.reviewId !== review.reviewId && r.channelId === review.channelId && r.episodeId === review.episodeId && r.version < review.version)
+    .sort((a, b) => a.version - b.version || a.reviewId.localeCompare(b.reviewId));
+  const latest = new Map<string, { verdict: "ok" | "return"; version: number }>();
+  for (const older of earlier) {
+    for (const sceneId of scenesOfReview(older)) {
+      const sent = sentSceneOf(decidingSceneRecord(older.reviewId, sceneId, decisions), sceneId);
+      for (const shot of sent?.shots ?? []) {
+        if (shot.verdict !== "ok" && shot.verdict !== "return") continue;
+        const known = latest.get(shot.contentHash);
+        if (known && known.version === older.version && known.verdict === "return") continue;
+        latest.set(shot.contentHash, { verdict: shot.verdict, version: older.version });
+      }
+    }
+  }
+  const out = new Map<string, number>();
+  for (const [hash, answer] of latest) if (answer.verdict === "ok") out.set(hash, answer.version);
+  return out;
+}

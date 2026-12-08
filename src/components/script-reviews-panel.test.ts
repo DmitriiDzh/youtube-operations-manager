@@ -90,6 +90,21 @@ test("AC-SR-19: «Одобрить сцену» is disabled while any shot of th
   assert.match(all, />Отправить сцену</);
 });
 
+test("AC-SR-25c: a carried-over shot shows «ок · из v1» in the shot view and in the list; a scene of only such shots can be approved; «ок» / «вернуть» stay", () => {
+  const review = reviewOf([shotOf("SC-01.01", { carriedFromVersion: 1 }), shotOf("SC-01.02", { carriedFromVersion: 2 })]);
+  const out = screen(review);
+  assert.match(out, />ок · из v1</);
+  assert.match(out, /SC-01 · 2 из 2 · ок 2 \(из прошлой версии 2\) · комментарий 0 · не смотрел 0/);
+  assert.doesNotMatch(tagOf(out, "approve-scene") ?? "missing", /disabled=""/);
+  assert.doesNotMatch(tagOf(out, "mark-ok") ?? "missing", /disabled=""/);
+  assert.ok(tagOf(out, "mark-return"), "«вернуть» is there to change the carried mark");
+  assert.doesNotMatch(out, /Снять отметку/, "a carried «ок» is not his own mark: nothing to clear");
+  const list = html(createElement(ShotList, { review, base: BASE, groups: sceneGroupsOf(review), current: 0, paragraphs: false, onPick: () => undefined, onClose: () => undefined }));
+  assert.match(list, />ок · из v1</);
+  assert.match(list, />ок · из v2</);
+  assert.match(list, /2 из 2/);
+});
+
 test("AC-SR-20: a sent scene is read-only -- what was sent is shown, no comment field, no «ок» / «вернуть», no approve or send", () => {
   const sent = shotOf("SC-01.01", { sent: { shotId: "SC-01.01", verdict: "return", comment: "дольше держать кадр", contentHash: "h", imageless: false, start: "0:02", text: "x" } });
   const out = screen(reviewOf([sent, shotOf("SC-01.02", { sent: { shotId: "SC-01.02", verdict: "unseen", comment: null, contentHash: "h", imageless: false, start: null, text: null } })], { "SC-01": "returned" }));

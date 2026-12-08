@@ -20,6 +20,7 @@ export function shotOf(shotId: string, extra: Partial<OwnerScriptShotView> = {})
     startLabel: "0:02",
     speaker: null,
     textMode: "note",
+    carriedFromVersion: null,
     ...extra,
   };
 }

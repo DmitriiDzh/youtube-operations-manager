@@ -138,6 +138,12 @@ export type OwnerScriptShotView = ScriptShot & {
   speaker: string | null;
   /** Which text the shot shows: its `lines` / `action`, its `note` verbatim, or none («без текста»). */
   textMode: "structured" | "note" | "none";
+  /**
+   * Stage 3 (plan §7 item 3): the earlier version whose «ок» on the same content (text + frame) still holds -- shown «ок · из v<n>» and
+   * counted as «ок» while the owner has no mark of his own on the shot (his mark always wins; clearing it brings this back). Null when
+   * no earlier «ок» matches, the scene was sent, or «ок» is not possible here (the frame is missing or changed on this computer).
+   */
+  carriedFromVersion: number | null;
 };
 
 export type OwnerScriptReviewView = {

@@ -112,8 +112,8 @@ test("scenes in order of first appearance, shots in array order with their revie
   assert.deepEqual(
     groups.map((g) => [g.sceneId, g.shots.map((s) => [s.shot.shotId, s.index]), g.counts]),
     [
-      ["SC-02", [["SC-02.01", 0], ["SC-02.02", 2]], { total: 2, ok: 1, comment: 1, unseen: 0 }],
-      ["SC-01", [["SC-01.01", 1], ["SC-01.02", 3]], { total: 2, ok: 1, comment: 0, unseen: 1 }],
+      ["SC-02", [["SC-02.01", 0], ["SC-02.02", 2]], { total: 2, ok: 1, carried: 0, comment: 1, unseen: 0 }],
+      ["SC-01", [["SC-01.01", 1], ["SC-01.02", 3]], { total: 2, ok: 1, carried: 0, comment: 0, unseen: 1 }],
     ]
   );
 });
@@ -121,6 +121,31 @@ test("scenes in order of first appearance, shots in array order with their revie
 test("AC-SR-22: «Отправить серию» carries every waiting scene with at least one mark -- not a sent one, not one without marks", () => {
   const review = reviewOf([ok("SC-01.01"), shotOf("SC-01.02"), shotOf("SC-02.01"), commented("SC-03.01"), ok("SC-03.02"), ok("SC-04.01")], { "SC-04": "approved" });
   assert.deepEqual(seriesSendOf(sceneGroupsOf(review)), { scenes: ["SC-01", "SC-03"], ok: 2, comment: 1, unseen: 1 });
+});
+
+// Stage 3 (plan §7 item 3, AC-SR-25c, open question 7): a carried-over «ок» shows «ок · из v<n>», counts as «ок» for «Одобрить
+// сцену» (that button is the confirmation), yields to the owner's own mark, and never makes «Отправить серию» pick a scene by itself.
+const carried = (id: string, version = 1) => shotOf(id, { carriedFromVersion: version });
+
+test("AC-SR-25c: a carried-over «ок» is its own chip while he has no mark; his mark or a send wins over it", () => {
+  assert.equal(shotStatusOf(carried("A")), "carried");
+  assert.equal(shotStatusOf({ ...carried("A"), mark: { shotId: "A", verdict: "return", comment: "x", updatedAt: "2026-12-08T10:00:00.000Z" } }), "comment");
+  assert.equal(shotStatusOf({ ...carried("A"), mark: { shotId: "A", verdict: "ok", comment: null, updatedAt: "2026-12-08T10:00:00.000Z" } }), "ok");
+  assert.equal(shotStatusOf(shotOf("A")), "unseen");
+});
+
+test("AC-SR-25c: a scene of only carried-over shots can be approved; one changed (unseen) shot blocks «Одобрить сцену»", () => {
+  const [allCarried, oneChanged] = sceneGroupsOf(reviewOf([carried("SC-01.01"), carried("SC-01.02", 2), carried("SC-02.01"), shotOf("SC-02.02")]));
+  assert.deepEqual(allCarried.counts, { total: 2, ok: 2, carried: 2, comment: 0, unseen: 0 });
+  assert.equal(canApproveScene(allCarried), true);
+  assert.deepEqual(oneChanged.counts, { total: 2, ok: 1, carried: 1, comment: 0, unseen: 1 });
+  assert.equal(canApproveScene(oneChanged), false);
+});
+
+test("AC-SR-25c: «Отправить серию» picks scenes by his own marks only; carried shots of a picked scene count as «ок»", () => {
+  const review = reviewOf([carried("SC-01.01"), carried("SC-01.02"), carried("SC-02.01"), ok("SC-02.02"), shotOf("SC-02.03")]);
+  assert.deepEqual(seriesSendOf(sceneGroupsOf(review)), { scenes: ["SC-02"], ok: 2, comment: 0, unseen: 1 });
+  assert.deepEqual(seriesSendOf(sceneGroupsOf(reviewOf([carried("SC-01.01")]))), { scenes: [], ok: 0, comment: 0, unseen: 0 });
 });
 
 test("AC-SR-29: 516 shots in 22 scenes form 22 groups holding all 516 shots -- no cap", () => {
