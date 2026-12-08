@@ -68,7 +68,8 @@ test("negatives of the guard: the draft prefix in any case, padded, malformed or
 // editorial profile's conflict routes; stage 4 (§7.5) opens every remaining `draft` folder -- the requirement changed with the stage
 // (plan §4.1: these are the production surfaces a draft uses), not the guard.
 test("stage 4 opens exactly every draft folder; a draft id is still refused on every youtube_only folder, an unclassified or empty one", () => {
-  const draftFolders = ["clip-reviews", "editorial-profile", "image-reviews", "music-library", "package-reviews", "publishing-plans", "storyboard-settings", "storyboards", "video-costs", "video-projects", "voices", "weekly-build"];
+  // BL-295 (SCRIPT_SHOT_REVIEW_PLAN.md §2, changed requirement): the owner's script review is one more production surface a draft uses.
+  const draftFolders = ["clip-reviews", "editorial-profile", "image-reviews", "music-library", "package-reviews", "publishing-plans", "script-reviews", "storyboard-settings", "storyboards", "video-costs", "video-projects", "voices", "weekly-build"];
   assert.deepEqual([...DRAFT_OPEN_CHANNEL_ROUTES].sort(), draftFolders);
   for (const folder of draftFolders) {
     assert.deepEqual(draftChannelRouteDecision(`/api/channels/${DRAFT}/${folder}`), { refuse: false }, folder);

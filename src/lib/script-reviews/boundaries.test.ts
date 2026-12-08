@@ -60,12 +60,14 @@ test("AC-SR-15: no MCP server, agent endpoint, MCP route or agent-operations fil
   assert.deepEqual(offenders, []);
 });
 
-test("AC-SR-15: the owner's surface is created only by the module's index (stage 1: no route yet)", async () => {
+// Plan §6: the owner routes are the only callers of the owner core. Stage 1 had no route (only the index); stage 2 adds the Web UI's
+// route handlers, the one file every owner route takes its handlers from.
+test("AC-SR-15: the owner's surface is created only by the module's index and the owner routes' handlers", async () => {
   const callers: string[] = [];
   for (const file of await files(SRC)) {
     if ((await readFile(file, "utf8")).includes(OWNER_CORE)) callers.push(path.relative(SRC, file).split(path.sep).join("/"));
   }
-  assert.deepEqual(callers.sort(), ["lib/script-reviews/index.ts"]);
+  assert.deepEqual(callers.sort(), ["app/api/channels/[channelId]/script-reviews/handlers.ts", "lib/script-reviews/index.ts"]);
 });
 
 test("ADR 0034 Amendment 13: the script review tools are the Producer's only -- no channel worker or factory tool; all four open for a draft", () => {

@@ -138,6 +138,21 @@ test("proxy gates the video-details apply route like any other real mutation", a
   }
 });
 
+// BL-295 (SCRIPT_SHOT_REVIEW_PLAN.md §2, AC-SR-13): the owner's marks and sends of a script review are real local mutations -- behind
+// the device mutation gate like image review's decision, never exempt; reading a review or a frame is not gated.
+test("proxy gates the script-review draft and send routes like any other real mutation; their reads pass", async () => {
+  await acquireOperationLock(rawSqlClient, "import");
+  try {
+    assert.equal((await proxy(putRequest("/api/channels/chan-1/script-reviews/scr_1/draft"))).status, 409);
+    assert.equal((await proxy(mutatingRequest("/api/channels/chan-1/script-reviews/scr_1/send"))).status, 409);
+    for (const p of ["/api/channels/chan-1/script-reviews", "/api/channels/chan-1/script-reviews/scr_1", "/api/channels/chan-1/script-reviews/scr_1/shots/SC-01.01/image"]) {
+      assert.notEqual((await proxy(readRequest(p))).status, 409, p);
+    }
+  } finally {
+    await releaseOperationLock(rawSqlClient);
+  }
+});
+
 // Phase 8 (BL-058): analytics/collect is a real local-state mutation (writes video_metrics_daily
 // rows) -- unlike ai-localization's own `generate` (exempted because it persists nothing), this
 // must stay behind the ordinary gate, not be added to EXEMPT_READ_ONLY_PATH_SUFFIXES.

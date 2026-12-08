@@ -23,6 +23,8 @@ export const API_CHANNEL_ROUTE_CLASSES: Readonly<Record<string, ApiChannelRouteC
   "music-library": { class: "draft", opensInStage: 4 },
   "package-reviews": { class: "draft", opensInStage: 3 },
   "publishing-plans": { class: "draft", opensInStage: 4 },
+  // BL-295 (ADR 0080, SCRIPT_SHOT_REVIEW_PLAN.md §2): the owner's script-by-shot review works on a draft as image review does.
+  "script-reviews": { class: "draft", opensInStage: 4 },
   "storyboard-settings": { class: "draft", opensInStage: 3 },
   storyboards: { class: "draft", opensInStage: 3 },
   "video-costs": { class: "draft", opensInStage: 4 },
@@ -69,6 +71,9 @@ export const DRAFT_OPEN_CHANNEL_ROUTES: ReadonlySet<string> = new Set<string>([
   "clip-reviews",
   "music-library",
   "publishing-plans",
+  // BL-295: the script-reviews module accepts an active draft as "connected here" (`isChannelAvailableHere`); every route checks
+  // `assertActiveChannel` in its `handlers.ts`.
+  "script-reviews",
   "video-costs",
   "video-projects",
   "voices",
