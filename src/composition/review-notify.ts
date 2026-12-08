@@ -258,8 +258,13 @@ export function voiceNoticesOf(channel: Channel, snapshot: VoiceCastingsSnapshot
           ...(casting.note ? [{ label: "Producer's note", value: casting.note }] : []),
         ]
       : [{ label: "Picked variant", value: decision.variantId ?? "(none)" }];
-    if (VOICE_NEXT[decision.kind]) context.push({ label: "Next", value: VOICE_NEXT[decision.kind] });
-    if (deciding && deciding.id !== decision.id) context.push({ label: "Counts", value: `no: an earlier owner answer (${deciding.id}, ${deciding.kind}) decides this casting` });
+    // Review fix 2: only the deciding answer says what to do next; a later answer that does not count points at the one that does.
+    if (deciding && deciding.id !== decision.id) {
+      context.push({ label: "Counts", value: `no: an earlier owner answer (${deciding.id}, ${deciding.kind}) decides this casting` });
+      context.push({ label: "Next", value: `follow the deciding answer ${deciding.id} (its own REVIEW-DECISION-voice file; producer_voice_casting_get shows it), not this one` });
+    } else if (VOICE_NEXT[decision.kind]) {
+      context.push({ label: "Next", value: VOICE_NEXT[decision.kind] });
+    }
     out.push({
       kind: "voice",
       channelId: channel.channelId,

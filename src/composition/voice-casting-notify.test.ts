@@ -96,4 +96,10 @@ test("AC-VC-10/11: an owner answer that an earlier answer from the other compute
   const early = notices.find((n) => n.decisionId === "early");
   assert.ok(late?.context.some((l) => l.label === "Counts" && l.value.includes("early")));
   assert.equal(early?.context.some((l) => l.label === "Counts"), false);
+  // Review fix 2: the answer that does not count never tells the Producer to use its pick; it points at the deciding answer.
+  const lateNext = late?.context.filter((l) => l.label === "Next").map((l) => l.value) ?? [];
+  assert.equal(lateNext.length, 1);
+  assert.ok(!lateNext[0].includes("use exactly the picked variant"), lateNext[0]);
+  assert.ok(lateNext[0].includes("early"));
+  assert.ok(early?.context.some((l) => l.label === "Next" && l.value.includes("submit a new casting")));
 });
