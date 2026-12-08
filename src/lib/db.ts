@@ -2199,6 +2199,25 @@ export const clipReviewDrafts = sqliteTable(
 );
 
 /**
+ * SCHEMA_MIGRATIONS version 136 (BL-295, SCRIPT_SHOT_REVIEW_PLAN.md §3, ADR 0080 decision 4): the owner's working marks on a script
+ * review, one row per (channel, review, shot) -- «ок» or «вернуть» with his comment -- until the shot's scene is sent. Device-local,
+ * never synced, never in a snapshot (the v126 / v135 precedent); a scene's rows go when it is sent, a review's when it no longer waits.
+ */
+export const scriptReviewDrafts = sqliteTable(
+  "script_review_drafts",
+  {
+    channelId: text("channel_id").notNull(),
+    reviewId: text("review_id").notNull(),
+    shotId: text("shot_id").notNull(),
+    /** `ok` or `return`, as the script-reviews module checked it. */
+    verdict: text("verdict").notNull(),
+    comment: text("comment"),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.channelId, table.reviewId, table.shotId] })]
+);
+
+/**
  * SCHEMA_MIGRATIONS version 131 (BL-281 stage 1, ADR 0078 §5, REVIEW_CHANGES_PLAN.md §5.2): this computer's index of media
  * fingerprints, one row per mp4 SHA-256. The body is a file `<app data>/media-fingerprints/<file_name>` (never a blob). `state`:
  * queued | running | ready | failed; `attempts` counts failed extractions (bounded retries); `last_seen_at` -- when a package last
@@ -6667,6 +6686,22 @@ export const SCHEMA_MIGRATIONS: SchemaMigration[] = [
       )`);
     },
   },
+  {
+    version: 136,
+    description:
+      "script_review_drafts -- BL-295 (SCRIPT_SHOT_REVIEW_PLAN.md §3, ADR 0080 decision 4; owner TG 3080/3090): the owner's working marks («ок» / «вернуть» with a comment) per (channel, script review, shot) until the shot's scene is sent, as clip_review_drafts (v135). Additive (one new table), device-local",
+    apply: async (client) => {
+      await client.execute(`CREATE TABLE IF NOT EXISTS script_review_drafts (
+        channel_id TEXT NOT NULL,
+        review_id TEXT NOT NULL,
+        shot_id TEXT NOT NULL,
+        verdict TEXT NOT NULL,
+        comment TEXT,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (channel_id, review_id, shot_id)
+      )`);
+    },
+  },
 ];
 
 const CREATIVE_ASSET_COLUMNS = "id, channel_id, asset_type, reference_kind, reference_value, title, description, linked_video_id, provenance_json, created_at";
@@ -9595,10 +9630,10 @@ export async function getGatewayTrafficLast24h(
   }));
 }
 
-export type SyncFamily = "change_drafts" | "editorial_profile" | "ai_connections" | "media_sessions" | "generation_plans" | "media_settings" | "agent_tokens" | "live_streams" | "channel_language_settings" | "channel_publishing_settings" | "publishing_uploads" | "storyboards" | "media_jobs" | "gemini_spend" | "gemini_settings" | "video_reservations" | "video_costs" | "live_analytics" | "publishing_plans" | "elevenlabs_spend" | "elevenlabs_settings" | "clip_reviews" | "package_reviews" | "image_reviews" | "draft_channels";
+export type SyncFamily = "change_drafts" | "editorial_profile" | "ai_connections" | "media_sessions" | "generation_plans" | "media_settings" | "agent_tokens" | "live_streams" | "channel_language_settings" | "channel_publishing_settings" | "publishing_uploads" | "storyboards" | "media_jobs" | "gemini_spend" | "gemini_settings" | "video_reservations" | "video_costs" | "live_analytics" | "publishing_plans" | "elevenlabs_spend" | "elevenlabs_settings" | "clip_reviews" | "package_reviews" | "image_reviews" | "script_reviews" | "draft_channels";
 
 /** Every sync family this build knows (BL-287: exported for the draft-channel inventory test). */
-export const SYNC_FAMILIES: readonly SyncFamily[] = ["change_drafts", "editorial_profile", "ai_connections", "media_sessions", "generation_plans", "media_settings", "agent_tokens", "live_streams", "channel_language_settings", "channel_publishing_settings", "publishing_uploads", "storyboards", "media_jobs", "gemini_spend", "gemini_settings", "video_reservations", "video_costs", "live_analytics", "publishing_plans", "elevenlabs_spend", "elevenlabs_settings", "clip_reviews", "package_reviews", "image_reviews", "draft_channels"];
+export const SYNC_FAMILIES: readonly SyncFamily[] = ["change_drafts", "editorial_profile", "ai_connections", "media_sessions", "generation_plans", "media_settings", "agent_tokens", "live_streams", "channel_language_settings", "channel_publishing_settings", "publishing_uploads", "storyboards", "media_jobs", "gemini_spend", "gemini_settings", "video_reservations", "video_costs", "live_analytics", "publishing_plans", "elevenlabs_spend", "elevenlabs_settings", "clip_reviews", "package_reviews", "image_reviews", "script_reviews", "draft_channels"];
 
 export type SyncFamilyStatusRow = {
   family: SyncFamily;
@@ -11867,6 +11902,61 @@ export async function pruneClipReviewDrafts(channelId: string, keepClipIds: read
   const ofChannel = and(eq(clipReviewDrafts.channelId, channelId), lt(clipReviewDrafts.updatedAt, untouchedSince));
   const where = keepClipIds.length > 0 ? and(ofChannel, notInArray(clipReviewDrafts.clipId, [...keepClipIds])) : ofChannel;
   const result = await database.delete(clipReviewDrafts).where(where);
+  return Number(result.rowsAffected ?? 0);
+}
+
+// --- BL-295 (ADR 0080, schema 136): the owner's working marks on a script review ------------------------------------------------
+
+export type ScriptReviewDraftRow = { shotId: string; verdict: string; comment: string | null; updatedAt: Date };
+
+/** The owner's marks on one review (any order). */
+export async function listScriptReviewDrafts(channelId: string, reviewId: string, database: AppDb = db): Promise<ScriptReviewDraftRow[]> {
+  return database
+    .select({ shotId: scriptReviewDrafts.shotId, verdict: scriptReviewDrafts.verdict, comment: scriptReviewDrafts.comment, updatedAt: scriptReviewDrafts.updatedAt })
+    .from(scriptReviewDrafts)
+    .where(and(eq(scriptReviewDrafts.channelId, channelId), eq(scriptReviewDrafts.reviewId, reviewId)));
+}
+
+/**
+ * Sets (`verdict` given) or removes (`verdict` null) each listed shot's mark, in one transaction; every remaining row of the review then
+ * carries `updatedAt`, so the review's stamp (its newest `updatedAt`) moves on every save -- a removal included.
+ */
+export async function writeScriptReviewDrafts(
+  channelId: string,
+  reviewId: string,
+  marks: ReadonlyArray<{ shotId: string; verdict: string | null; comment: string | null }>,
+  updatedAt: Date,
+  database: AppDb = db
+): Promise<void> {
+  await database.transaction(async (tx) => {
+    for (const mark of marks) {
+      const key = and(eq(scriptReviewDrafts.channelId, channelId), eq(scriptReviewDrafts.reviewId, reviewId), eq(scriptReviewDrafts.shotId, mark.shotId));
+      if (mark.verdict === null) {
+        await tx.delete(scriptReviewDrafts).where(key);
+      } else {
+        await tx
+          .insert(scriptReviewDrafts)
+          .values({ channelId, reviewId, shotId: mark.shotId, verdict: mark.verdict, comment: mark.comment, updatedAt })
+          .onConflictDoUpdate({ target: [scriptReviewDrafts.channelId, scriptReviewDrafts.reviewId, scriptReviewDrafts.shotId], set: { verdict: mark.verdict, comment: mark.comment, updatedAt } });
+      }
+    }
+    await tx.update(scriptReviewDrafts).set({ updatedAt }).where(and(eq(scriptReviewDrafts.channelId, channelId), eq(scriptReviewDrafts.reviewId, reviewId)));
+  });
+}
+
+/** Removes the listed shots' marks of one review (its sent scenes' shots). */
+export async function deleteScriptReviewDraftShots(channelId: string, reviewId: string, shotIds: readonly string[], database: AppDb = db): Promise<void> {
+  if (shotIds.length === 0) return;
+  await database
+    .delete(scriptReviewDrafts)
+    .where(and(eq(scriptReviewDrafts.channelId, channelId), eq(scriptReviewDrafts.reviewId, reviewId), inArray(scriptReviewDrafts.shotId, [...shotIds])));
+}
+
+/** Removes the channel's marks on reviews not in `keepReviewIds` (no longer waiting); returns how many rows. */
+export async function pruneScriptReviewDrafts(channelId: string, keepReviewIds: readonly string[], database: AppDb = db): Promise<number> {
+  const ofChannel = eq(scriptReviewDrafts.channelId, channelId);
+  const where = keepReviewIds.length > 0 ? and(ofChannel, notInArray(scriptReviewDrafts.reviewId, [...keepReviewIds])) : ofChannel;
+  const result = await database.delete(scriptReviewDrafts).where(where);
   return Number(result.rowsAffected ?? 0);
 }
 

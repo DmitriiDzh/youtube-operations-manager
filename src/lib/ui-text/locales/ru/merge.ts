@@ -25,6 +25,7 @@ export const merge: Record<keyof typeof en, string> = {
   "handoff.family.clipReviews": "Клипы на проверку",
   "handoff.family.packageReviews": "Видео на проверку",
   "handoff.family.imageReviews": "Кадры на проверку",
+  "handoff.family.scriptReviews": "Сценарии на проверку",
   "handoff.family.draftChannels": "Черновые каналы",
 
   "handoff.requestFailed": "Запрос к {url} не выполнен ({status})",

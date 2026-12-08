@@ -197,6 +197,9 @@ export { createPackageReviewsSyncRunnerForProduction } from "./package-reviews-s
 export { createImageReviewsCoreForProduction, createImageReviewsCore, emptyDocument as emptyImageReviewsDocument, IMAGE_REVIEW_APPROVED_KINDS, IMAGE_REVIEW_OWNER_KINDS } from "./image-reviews";
 export type { ImageReviewDecision, ImageReviewDecisionKind, ImageReviewImage, ImageReviewsCore, ImageReviewsDocument, ImageReviewsSnapshot } from "./image-reviews";
 export { createImageReviewsSyncRunnerForProduction } from "./image-reviews-sync";
+export { createScriptReviewsCoreForProduction, createScriptReviewsCore, emptyDocument as emptyScriptReviewsDocument } from "./script-reviews";
+export type { ScriptReviewDecision, ScriptReviewRecord, ScriptReviewSentScene, ScriptReviewSentShot, ScriptReviewShotRecord, ScriptReviewSourceKind, ScriptReviewsCore, ScriptReviewsDocument, ScriptReviewsSnapshot, ScriptShotVerdict } from "./script-reviews";
+export { createScriptReviewsSyncRunnerForProduction } from "./script-reviews-sync";
 // BL-287 (ADR 0079): the draft channel registry (one global document) and its sync cycle.
 export { createDraftChannelsRegistryCoreForProduction, createDraftChannelsRegistryCore, emptyDocument as emptyDraftChannelsDocument, genesisDocument as draftChannelsGenesisDocument, projectDraftChannels } from "./draft-channels";
 export type { DraftChannelRecord, DraftChannelsDocument, DraftChannelsRegistryCore, DraftChannelsSnapshot } from "./draft-channels";

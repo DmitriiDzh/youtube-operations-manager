@@ -449,6 +449,33 @@ export type DomainErrorCode =
   | "image_review_request_conflict"
   | "image_review_file_missing"
   | "image_review_file_changed"
+  // BL-295 (ADR 0080, SCRIPT_SHOT_REVIEW_PLAN.md §2) -- script-by-shot reviews. Submit: WORKSPACE_UNAVAILABLE, FILE_UNAVAILABLE (the
+  // source missing, not a regular file or too large), PATH_OUTSIDE (the source or a frame escapes the channel folder: details.shot),
+  // CARDS_INVALID (details: index, shot, field), NO_SHOTS (an empty cards file), EMPTY (a text without paragraphs), IMAGE_INVALID (a
+  // frame that is not PNG/JPEG by its header or of an odd size: details.shot), DUPLICATE / TOO_MANY_PENDING / REQUEST_CONFLICT. The
+  // owner: NOT_FOUND, NOT_PENDING (withdrawn), SHOT_NOT_FOUND, SOURCE_CHANGED (YTM's copy is not the pinned one), IMAGE_CHANGED /
+  // IMAGE_MISSING (an «ок» while this computer's frame is not the submitted one), DRAFT_CHANGED (a save on a stale stamp),
+  // SCENE_ALREADY_SENT, SCENE_NOT_ALL_OK («Одобрить сцену» with a shot not «ок»), NOTHING_TO_SEND.
+  | "script_review_not_found"
+  | "script_review_not_pending"
+  | "script_review_workspace_unavailable"
+  | "script_review_file_unavailable"
+  | "script_review_path_outside"
+  | "script_review_cards_invalid"
+  | "script_review_no_shots"
+  | "script_review_empty"
+  | "script_review_image_invalid"
+  | "script_review_duplicate"
+  | "script_review_too_many_pending"
+  | "script_review_request_conflict"
+  | "script_review_shot_not_found"
+  | "script_review_source_changed"
+  | "script_review_image_changed"
+  | "script_review_image_missing"
+  | "script_review_draft_changed"
+  | "script_review_scene_already_sent"
+  | "script_review_scene_not_all_ok"
+  | "script_review_nothing_to_send"
   // BL-257 (ADR 0070, PACKAGE_REVIEW_PLAN.md) -- the owner's review of a final release package. NOT_FOUND: no package of the channel
   // with this manifest SHA-256 here; UPLOADED: already on YouTube (nothing to review); NO_SHA256: the manifest states no video
   // `sha256`; VIDEO_MISSING / VIDEO_MISMATCH: this computer's mp4 is not there or does not hash to it; THUMBNAIL_MISSING: no default

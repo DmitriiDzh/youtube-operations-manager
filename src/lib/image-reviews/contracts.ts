@@ -1,4 +1,5 @@
 import { DomainError, isDomainError } from "@/lib/shared-domain";
+import { REVIEW_IMAGE_FILE_TYPES } from "@/lib/review-items";
 import type { ImageReviewDecision, ImageReviewImage, ImageReviewsSnapshot } from "@/lib/sync-gateway";
 
 export { DomainError, isDomainError };
@@ -29,12 +30,8 @@ export const IMAGE_REVIEW_LIMITS = Object.freeze({
   listMax: 200,
 });
 
-/** The image kinds a still may be, by extension, with the format its header must have and the type the browser is told. */
-export const IMAGE_FILE_TYPES: Readonly<Record<string, { format: "png" | "jpeg"; type: string }>> = Object.freeze({
-  ".png": { format: "png", type: "image/png" },
-  ".jpg": { format: "jpeg", type: "image/jpeg" },
-  ".jpeg": { format: "jpeg", type: "image/jpeg" },
-});
+/** The image kinds a still may be (BL-295: the shared `review-items` constant, re-exported unchanged). */
+export const IMAGE_FILE_TYPES = REVIEW_IMAGE_FILE_TYPES;
 
 export type ImageReviewStatus = "pending" | "approved" | "approved_with_note" | "returned" | "withdrawn";
 
