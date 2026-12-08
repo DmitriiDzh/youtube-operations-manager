@@ -2,6 +2,11 @@
 
 ## 4. Статус компонентов
 
+### 2.9cb2 Сценарий на проверку по кадрам (BL-295, ADR 0080) — **этапы 1–3 IMPLEMENTED на ветке `feature/bl-295-script-shot-review`, не влиты**
+- Модуль `src/lib/script-reviews/`, семейство `script_reviews`, черновик отметок `script_review_drafts` (v136), Producer API 1.46.0,
+  вкладка Медиа → «Сценарий», перенос «ок · из v<n>» (подробно `docs/system/media-review.md` §2.9cb). Живая приёмка на файле EP-01 —
+  после влития и перезапуска.
+
 ### 2.9bs vidIQ (BL-278, ADR 0077) — **этап 1 IMPLEMENTED (в `dev` cb2812fd); этапы 2–3 IMPLEMENTED на ветке `feature/vidiq-stage2-3`, не влиты**
 - Шлюз `src/lib/vidiq-gateway/`, модуль `src/lib/vidiq-research/`, ключ в слоте `vidiq` (только Мак), журнал `vidiq_ledger` (v127),
   бюджет и снимок баланса, карточка в Настройки → Облачные API (подробно `docs/system/vidiq-research.md` §2.9bt).

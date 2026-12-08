@@ -1,7 +1,7 @@
 # Script-by-shot review: the owner reads an episode one shot at a time and answers per shot (BL-295)
 
-Status: **plan, stage 0** (no code yet). Branch `feature/bl-295-script-shot-review` from `dev` ad935eb4. ADR 0080 (Proposed) and
-ADR 0034 Amendment 13 (Proposed) record the decisions below.
+Status: **stages 1–4 built** on `feature/bl-295-script-shot-review` (from `dev` ad935eb4), not merged (needs «да, мерджи»). ADR 0080
+and ADR 0034 Amendment 13 (Accepted) record the decisions below; what the build changed against this plan is in §12.
 
 Sources:
 - Owner TG 3080 (via the Respawn Producer): a "script-by-shot" review of an animated episode: shot id + board frame + speaker + line +
@@ -242,7 +242,8 @@ Not built: text editing, attachments to a shot comment, comments at moments insi
 
 Contract and submit:
 - **AC-SR-01** The real EP-01 file (516 cards, 22 scenes, 12 `approx`) submits: 516 shots in file order, scenes SC-01… in order of
-  first appearance, no cap error; `ignoredFields` empty.
+  first appearance, no cap error. *(Updated at stage 4: the real files carry `episodeId` / `requestId`, which are not card fields, so
+  `ignoredFields` lists them and is not empty.)*
 - **AC-SR-02** 3000 cards submit; 3001 → `script_review_cards_invalid` (count). 40 and 41 cards both submit (image review's cap does
   not apply).
 - **AC-SR-03** A card with only `note` shows the note verbatim (including `PLAYER-A:` lines and `[action]`), never split into speaker /
@@ -334,3 +335,25 @@ writer; the Producer's files are never changed.
   joining `note`). Until then every shot shows its `note` verbatim and the speaker column / list speaker is empty.
 - Submit with `episodeId` and a `requestId`; resend only reworked scenes as a new version; withdraw an old pending version when a newer
   one replaces it.
+
+## 12. As built: deviations from this plan (recorded at stage 4)
+
+- **«Отправить сцену» without comments:** a scene is sent `approved` only when every shot is «ок»; with unseen shots and no comment it
+  is sent `returned` (§4 named only the commented case).
+- **Unsaved comments block sending:** text typed in a comment field but not saved with «вернуть» holds «Одобрить сцену», «Отправить
+  сцену» and «Отправить серию» until saved or cleared (a send carries saved marks only).
+- **«Одобрить сцену» has no confirmation** (it needs every shot «ок» already); «Отправить сцену» and «Отправить серию» confirm in the page.
+- **Arrow keys** are blocked only while a text field (textarea / input / select / editable) has focus, not on a focused button.
+- **`ownerGet` display fields:** each shot also has `startLabel`, `speaker` (first speaker), `textMode` (structured / note / none) and,
+  since stage 3, `carriedFromVersion`, so the browser re-implements no text rule.
+- **Send records** mark a shot without a frame at submit with `imageless: true` (not `image: null`).
+- **Extra error codes** beyond §2: `script_review_not_found`, `script_review_not_pending`, `script_review_shot_not_found`,
+  `script_review_source_changed`, `script_review_image_changed`, `script_review_image_missing`, `script_review_draft_changed`,
+  `script_review_scene_already_sent`, `script_review_scene_not_all_ok`, `script_review_nothing_to_send`, and the frame route's
+  `script_review_frame_missing` (404).
+- **Carry-over (stage 3), as §7 item 3 and open question 7 say:** a carried «ок» counts as «ок» for «Одобрить сцену» (that click is the
+  confirmation; no separate «подтвердить все»), never sends by itself, and «Отправить серию» picks scenes by the owner's own marks only, so
+  a scene of only carried shots still needs «Одобрить сцену». Source: per content hash the newest lower version of the same episode and
+  channel whose deciding send answered it; «вернуть» ends the carry, `unseen` is no answer, within one version a return wins. Not carried
+  where this computer's frame is missing or changed. Derived on read; the send record (`ScriptReviewSentShot`) is unchanged, so the
+  Producer sees carried shots as plain «ок».

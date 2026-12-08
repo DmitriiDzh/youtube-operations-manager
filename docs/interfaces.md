@@ -1721,7 +1721,9 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
 
 - **Transport:** as the factory endpoint, with `Authorization: Bearer ytom_pr_...` (the same checks and codes; a channel or factory token is
   401 `AGENT_TOKEN_INVALID` here, and a producer token on `/api/mcp` and `/api/mcp/factory`). Re-verified on every tool call.
-- **Producer API version:** `1.45.0` (BL-293, owner TG 5440-5442, ADR 0061 amendment 1; additive: `producer_clip_review_submit` accepts
+- **Producer API version:** `1.46.0` (BL-295, owner TG 3080/3090, ADR 0080 / ADR 0034 Amendment 13; additive: the four script review
+  tools, `scriptReviewTools` in `producer_get_capabilities`, review-notify kind `script` -- «Script review tools» below; Factory and Agent
+  API unchanged); `1.45.0` (BL-293, owner TG 5440-5442, ADR 0061 amendment 1; additive: `producer_clip_review_submit` accepts
   5-2700 s (was 5-300 s); every clip of the clip review tools gains `timedComments`, and the clip decision file in the Inbox lists them --
   «Clip review tools» below; Factory and Agent API unchanged); `1.44.0` (BL-292, owner TG 5433/5435, ADR 0019 amendment BL-292; additive:
   `producer_competitor_thumbnails_export`, the permission `RESEARCH_EXPORT` and `researchExportTools` -- «Competitor thumbnail export» below;
@@ -2040,6 +2042,43 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
   comment? }` (a note-approval and a return need a comment, a plain approval takes none; 409 `image_review_not_pending` /
   `image_review_file_missing` / `image_review_file_changed`); `GET .../[imageId]/image` (full size) and `.../[imageId]/preview` (a JPEG up
   to 960 px, else the original) -- this computer's copy, to the owner's browser only (403 otherwise; 404 `image_review_file_missing`).
+- **Script review tools (BL-295, ADR 0080, `docs/roadmap/plans/SCRIPT_SHOT_REVIEW_PLAN.md`; Producer 1.46.0).** `producer-only`; submit
+  and withdraw are DRAFT, list and get READ; open for an active draft channel (BL-287). Only the owner marks shots and sends scenes (Web
+  UI, Медиа → «Сценарий»); no tool can. Nothing reaches YouTube.
+  - `producer_script_review_submit` `{ channelId, episodeId (1-40, ^[A-Za-z0-9][A-Za-z0-9._-]*$), source: { kind: shot_cards | text,
+    path (≤ 500, relative to the channel folder) }, title? (≤ 120), note? (≤ 2000), requestId? }` (strict) → `{ review, replayed,
+    ignoredFields, missingImages }`. The cards contract (plan §1): a bare array or `{ format: "ytm-shot-cards/1", cards }`, ≤ 8 MiB,
+    1-3000 cards; a text source is `.md` / `.txt`, ≤ 1 MiB, split into paragraphs `P-001`…. `version` = 1 + the episode's highest; a new
+    version's shots whose content (text + frame) is unchanged since an earlier version's sent «ок» open pre-marked «ок · из v<n>» for the
+    owner (he still sends the scene). Errors: `validation_failed`, `CHANNEL_NOT_ACTIVE`, `script_review_workspace_unavailable` 409,
+    `script_review_file_unavailable` 422, `script_review_path_outside` 422 (`details.shot`), `script_review_cards_invalid` 422
+    (`details.index` / `shot` / `field`), `script_review_no_shots` 422, `script_review_empty` 422, `script_review_image_invalid` 422,
+    `script_review_duplicate` 409, `script_review_too_many_pending` 409 (20 per channel), `script_review_request_conflict` 409,
+    `operation_lock_held` / `device_in_recovery_mode`.
+  - `producer_script_review_list` `{ channelId, episodeId?, status? (pending | answered | withdrawn), limit? (1-200, default 50) }` →
+    `{ reviews, pending }`; `producer_script_review_get` `{ channelId, reviewId, sceneId? }` → `{ review, scenes: [{ sceneId, status,
+    sentAt, device, decisionId, shots: [{ shotId, sceneId, verdict: ok | return | unseen | null, comment, contentHash, text }] }],
+    missingImages }` (`script_review_not_found`); `producer_script_review_withdraw` `{ channelId, reviewId }` → `{ review }` (scenes not
+    yet sent become withdrawn; `script_review_not_pending`).
+  - A review: `{ reviewId, channelId, episodeId, version, title, note, source { kind, path, sizeBytes, sha256 }, copy { path, sizeBytes,
+    sha256 } (YTM's copy under `99 Data Exchange/From YTM/script-reviews/<reviewId>/cards.json`), shotCount, scenes [{ sceneId, shots,
+    status: pending | approved | returned | withdrawn, decisionId, decidedAt, decidedOn }], missingImages, status: pending | answered |
+    withdrawn, submittedAt, device, requestId }`. A scene's answer is its earliest send. Each owner send writes
+    `REVIEW-DECISION-script-<reviewId>-<sendId>.md` (ADR 0066, kind `script`: per scene the commented shots with start, speaker, text
+    and comment, the «ок» ids, the unseen ids).
+- **Script review owner routes (Web session + active channel; the review must belong to it, else `script_review_not_found` 404):**
+  `GET /api/channels/[channelId]/script-reviews` → `{ reviews, waiting }` (`?view=count` → `{ waiting }` from the document only);
+  `GET .../[reviewId]` → `{ review, copy: ok | missing | changed, kind, shots, draftStamp, firstUnseenShotId }`, each shot the copy's
+  card (`shotId, sceneId, imagePath, seconds, startSeconds, approx, lines, action, note`) plus `frame: ok | missing | changed | none`,
+  `contentHash`, `mark` (this computer's `{ verdict: ok | return, comment, updatedAt }` or null), `sent` (the deciding send's shot or
+  null), `startLabel` («≈2:24»), `speaker` (first speaker), `textMode: structured | note | none`, `carriedFromVersion` (stage 3; null when
+  none); `PUT .../[reviewId]/draft` `{ stamp, marks: [{ shotId, verdict: ok | return | null, comment? }] }` → `{ draftStamp, marks }`;
+  `POST .../[reviewId]/send` `{ sceneIds, approve? } | { all: true }` → `{ review, decision }` (each sent shot `{ shotId, verdict,
+  comment, contentHash, imageless, start, text }`); `GET .../[reviewId]/shots/[shotId]/image` -- this computer's frame when it is the
+  submitted file, to the owner's browser only (403; 404 `script_review_frame_missing`). Codes besides the submit ones:
+  `script_review_shot_not_found` 404, `script_review_source_changed` 409, `script_review_image_changed` 409,
+  `script_review_image_missing` 409, `script_review_draft_changed` 409, `script_review_scene_already_sent` 409,
+  `script_review_scene_not_all_ok` 409, `script_review_nothing_to_send` 409, `script_review_not_pending` 409.
 
 ### Owner review of final release packages (BL-257, ADR 0070, `docs/roadmap/plans/PACKAGE_REVIEW_PLAN.md`)
 

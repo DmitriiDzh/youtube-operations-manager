@@ -375,6 +375,32 @@ On branch `feature/bl-229-music-library`. No schema change; no YouTube call; not
   with a later owner approval in the document (either arrival order) adds one notice per overridden approval: status `approval_overturned`, decision id
   `<approvalId>-overturned-by-<returnId>`, dated as the approval; the return's own notice carries an "Overturns" line.
 
+## BL-295 — script-by-shot review (ADR 0080, `docs/roadmap/plans/SCRIPT_SHOT_REVIEW_PLAN.md`)
+
+- **Module:** `src/lib/script-reviews/` -- `contracts.ts` (ports, limits, views), `schemas.ts` (strict tool inputs; the owner's draft and
+  send inputs), `shot-cards.ts` (the one parser of the cards contract, the paragraph splitter, `contentHashOf` = SHA-256 of the shot's
+  normalized lines / action / note + its frame's SHA-256), `model.ts` (pure: text readout and labels, deciding send per scene, review
+  status, first unseen shot, `carryOverOf`), `services.ts` (the Producer surface `submit/withdraw/list/get`, the owner surface
+  `ownerList/ownerWaiting/ownerGet/saveDraft/send/shotImage`), `adapters/` (`copies.ts` YTM's copy under `From YTM` through
+  `workspace-exchange.resolveFromYtmFolder`, temp name, re-hash, rename; `drafts.ts` the schema 136 table), `index.ts` (production wiring:
+  one lock per process, `isChannelAvailableHere`, `media-preview` header probe, audit `script:<reviewId>`, `review-notify` nudge). It
+  imports neither image-reviews nor clip-reviews (source scan); shared: `review-items` (file rule, hash cache raised to 4000, deciding rule,
+  image kinds), `timed-comments.clockOf`, `local-file-response`.
+- **Store:** sync family `script_reviews` (`sync-gateway/script-reviews`, `-sync`; reviews written once, decisions under fresh ids; the
+  text stays in YTM's pinned copy, a send carries the text of each commented shot). Owner marks: `script_review_drafts` (v136, this
+  computer only, stamp-guarded, removed on send, pruned when the review no longer waits).
+- **Carry-over (stage 3):** derived on read, never stored. `carryOverOf` takes the reviews of the same channel and `episodeId` with a
+  lower version and only each scene's deciding owner send; per content hash the newest earlier version that answered it decides («ок»
+  carries that version, «вернуть» nothing, `unseen` is no answer; within one version a return wins). `ownerGet` returns
+  `carriedFromVersion` per shot (null when sent or when this computer's frame is missing / changed); `send` treats a shot without the
+  owner's own mark but with a carried «ок» as «ок»; `{ all: true }` picks scenes by the owner's own marks only. `ScriptReviewSentShot`
+  is unchanged.
+- **Surfaces:** Producer API 1.46.0 (`producer-tools.ts`, `server.ts`; the draft gate admits the four tools); owner routes under
+  `/api/channels/[channelId]/script-reviews` (`handlers.ts`, the only callers of `createScriptReviewsOwnerCore`); frames only to
+  `isOwnerBrowserRequest`. Screen: Media → «Сценарий» (`MEDIA_TABS` value `script`, after «Кадры»), own error boundary.
+- **Wake:** review-notify kind `script` (`composition/review-notify.ts` `scriptNoticesOf`, optional `scriptScenes` section in
+  `review-notify/render.ts`; other kinds byte-identical).
+
 ## BL-277 — file-stamp caches safe on whole-second file systems
 
 - **Module:** `src/lib/file-fingerprint/` (neutral, no DB): `cachedForFile({store, scope, stamp, now, compute, restat?})` keys a value

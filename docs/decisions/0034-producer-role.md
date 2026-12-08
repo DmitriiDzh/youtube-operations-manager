@@ -175,7 +175,7 @@ every channel's reads without a worker per channel, and nothing else.
   Каналы → «Черновые каналы» («Создан Продюсером · <computer> · <date>») and the Producer-issued key as «выдан Продюсером». Channel
   agents, draft workers and the Factory Operator get neither tool. The residual is RISK-167: the Producer can read the file it asked for.
 
-## Amendment 13 — script-by-shot review (BL-295, owner TG 3080/3090 via the Producer, 2026-12-08; ADR 0080) — Proposed
+## Amendment 13 — script-by-shot review (BL-295, owner TG 3080/3090 via the Producer, 2026-12-08; ADR 0080) — Accepted (built and verified on the branch with ADR 0080, 2026-12-08; merge pending the owner)
 
 - Producer API 1.46.0 adds four `producer-only` tools: `producer_script_review_submit` and `producer_script_review_withdraw` (DRAFT) and
   `producer_script_review_list` / `producer_script_review_get` (READ). The input is the episode's resolved shot-cards file (or a script

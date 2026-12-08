@@ -1,6 +1,6 @@
 # 0080. Script-by-shot review: the Producer submits an episode's resolved shot cards, the owner answers per shot and sends per scene
 
-Status: Proposed (owner TG 3080/3090 via the Respawn Producer, queue TG 5444/5445, 2026-12-08). Builds on ADR 0076 (image reviews),
+Status: Accepted (built and verified on `feature/bl-295-script-shot-review`, stages 1–4, 2026-12-08; merge into `dev` needs the owner's «да, мерджи»). Requested by owner TG 3080/3090 via the Respawn Producer, queue TG 5444/5445, 2026-12-08. Builds on ADR 0076 (image reviews),
 ADR 0061 and its amendment 1 (clip reviews, the device-local draft), ADR 0066 (decisions wake the Producer); amends ADR 0034 (the
 Producer's tools) as its Amendment 13.
 
@@ -24,7 +24,10 @@ wants one shot at a time with the text as real UI text, the whole episode in one
    `99 Data Exchange/From YTM/script-reviews/<reviewId>/cards.json` (the Producer's resolver overwrites its own file name on every
    run) and stores that copy's size and SHA-256, plus per shot the frame's SHA-256 and a content hash; a changed copy blocks answering.
    Each send record carries the text of the shots it reports with a comment. A new version (`episodeId` + 1, whole episode or only
-   the reworked scenes) may pre-mark shots whose content hash matches an earlier «ок» (shown, changeable).
+   the reworked scenes) pre-marks «ок · из v<n>» every shot whose content hash matches a shot of a lower version of the same episode
+   and channel whose scene's deciding send said «ок» (the newest such answer counts; a «вернуть», an unsent draft or a frame missing
+   here gives none). Derived on read, never stored; changeable; it counts as «ок» for «Одобрить сцену», which confirms it, and never
+   sends by itself («Отправить серию» picks scenes by the owner's own marks only).
 4. **Working marks are a device-local draft** (schema 136 `script_review_drafts`, the v126 / v135 precedent); **a send is an immutable
    decision** per scene (or several scenes at once); a scene's earliest send decides (ADR 0061 §5); sent scenes are read-only.
 5. **Only the owner marks and sends** (Медиа → «Сценарий», session + active channel, audit `script:<reviewId>`). The Producer gets four
