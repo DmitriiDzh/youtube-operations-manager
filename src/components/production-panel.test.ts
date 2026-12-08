@@ -34,7 +34,9 @@ test("AC-SM-01: Servers' tabs are Sessions, Models, Workflow templates (work, le
     // Producer, 2026-11-23): the scenes' master stills are reviewed in Media too -- «Кадры» right before «Клипы» (step 1, then step 2).
     // Changed requirement (BL-295, ADR 0080, owner TG 3080/3090 via the Producer, 2026-12-08): the script read shot by shot gets its
     // own tab «Сценарий», next to «Кадры».
-    ["Music", "Images", "Storyboards", "Video", "Stills", "Script", "Clips", "Videos for review"]
+    // Changed requirement (BL-296, ADR 0081, owner TG 5443/5444, stage 5 of the series approvals): a character's candidate voices get
+    // their own tab «Кастинг», after «Сценарий».
+    ["Music", "Images", "Storyboards", "Video", "Stills", "Script", "Casting", "Clips", "Videos for review"]
   );
 });
 

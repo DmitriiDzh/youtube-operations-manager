@@ -24,6 +24,7 @@ export const shell = {
   "tabs.media.video": "Video",
   "tabs.media.stills": "Stills",
   "tabs.media.script": "Script",
+  "tabs.media.casting": "Casting",
   "tabs.media.clips": "Clips",
   "tabs.media.review": "Videos for review",
   "tabs.research.inbox": "Inbox",

@@ -24,6 +24,7 @@ export const shell: Record<keyof typeof en, string> = {
   "tabs.media.video": "Видео",
   "tabs.media.stills": "Кадры",
   "tabs.media.script": "Сценарий",
+  "tabs.media.casting": "Кастинг",
   "tabs.media.clips": "Клипы",
   "tabs.media.review": "Видео на проверку",
   "tabs.research.inbox": "Входящие",
