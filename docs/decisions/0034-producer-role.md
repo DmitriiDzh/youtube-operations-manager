@@ -174,3 +174,11 @@ every channel's reads without a worker per channel, and nothing else.
   owner package review stays forced on for a Producer-created draft (AC-PD-04, AC-DC-54). The owner sees the creator in Settings →
   Каналы → «Черновые каналы» («Создан Продюсером · <computer> · <date>») and the Producer-issued key as «выдан Продюсером». Channel
   agents, draft workers and the Factory Operator get neither tool. The residual is RISK-167: the Producer can read the file it asked for.
+
+## Amendment 13 — script-by-shot review (BL-295, owner TG 3080/3090 via the Producer, 2026-12-08; ADR 0080) — Proposed
+
+- Producer API 1.46.0 adds four `producer-only` tools: `producer_script_review_submit` and `producer_script_review_withdraw` (DRAFT) and
+  `producer_script_review_list` / `producer_script_review_get` (READ). The input is the episode's resolved shot-cards file (or a script
+  text file) already in the channel's folder; only the owner marks shots and sends scenes, in the Web UI.
+- `producer_get_capabilities` lists `scriptReviewTools`; `draftTools` gains submit and withdraw; permissions unchanged.
+- **Not changed:** the closed list of channel tools, the per-call channel scope; channel agents and the factory get none of these tools.
