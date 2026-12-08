@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasControlCharacters, reviewTextSchema } from "@/lib/review-items";
 import { IMAGE_REVIEW_LIMITS } from "./contracts";
 
 // BL-272 (ADR 0076): what the Producer sends and what the owner sends from the Web UI. Strict: an unknown field is refused, so a
@@ -8,18 +9,8 @@ const channelId = z.string().min(1).max(64);
 export const imageIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/);
 /** The Producer's own keys (batch, request): letters, digits and `_ - . :`. */
 const key = z.string().regex(new RegExp(`^[A-Za-z0-9_.:-]{1,${IMAGE_REVIEW_LIMITS.key}}$`));
-/** Trimmed, at least one character, no control characters (a line break is allowed in a note or comment). */
-const text = (max: number, allowLineBreaks: boolean) =>
-  z
-    .string()
-    .transform((value) => value.trim())
-    .pipe(
-      z
-        .string()
-        .min(1)
-        .max(max)
-        .refine((value) => !(allowLineBreaks ? /[\u0000-\u0009\u000b-\u001f\u007f]/ : /[\u0000-\u001f\u007f]/).test(value), { message: "must not contain control characters" })
-    );
+/** Trimmed, at least one character, no control characters (a line break is allowed in a note or comment) -- BL-295: the shared rule. */
+const text = (max: number, allowLineBreaks: boolean) => reviewTextSchema(max, allowLineBreaks);
 
 export const submitImageInputSchema = z
   .object({
@@ -59,6 +50,6 @@ export const ownerImageDecisionInputSchema = z
     const comment = (value.comment ?? "").trim();
     if (value.action !== "approve" && !comment) ctx.addIssue({ code: "custom", path: ["comment"], message: `${value.action} needs a comment` });
     if (value.action === "approve" && comment) ctx.addIssue({ code: "custom", path: ["comment"], message: "a plain approval has no comment (approve_with_note carries one)" });
-    if (/[\u0000-\u0009\u000b-\u001f\u007f]/.test(comment)) ctx.addIssue({ code: "custom", path: ["comment"], message: "must not contain control characters" });
+    if (hasControlCharacters(comment, true)) ctx.addIssue({ code: "custom", path: ["comment"], message: "must not contain control characters" });
   });
 export type OwnerImageDecisionInput = z.infer<typeof ownerImageDecisionInputSchema>;

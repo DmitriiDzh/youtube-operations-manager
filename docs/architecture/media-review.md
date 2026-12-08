@@ -375,6 +375,39 @@ On branch `feature/bl-229-music-library`. No schema change; no YouTube call; not
   with a later owner approval in the document (either arrival order) adds one notice per overridden approval: status `approval_overturned`, decision id
   `<approvalId>-overturned-by-<returnId>`, dated as the approval; the return's own notice carries an "Overturns" line.
 
+## BL-295 — script-by-shot review (ADR 0080, `docs/roadmap/plans/SCRIPT_SHOT_REVIEW_PLAN.md`)
+
+- **Module:** `src/lib/script-reviews/` -- `contracts.ts` (ports, limits, views), `schemas.ts` (strict tool inputs; the owner's draft and
+  send inputs), `shot-cards.ts` (the one parser of the cards contract, the paragraph splitter, `contentHashOf` = SHA-256 of the shot's
+  normalized lines / action / note + its frame's SHA-256), `model.ts` (pure: text readout and labels, deciding send per scene, review
+  status, first unseen shot, `carryOverOf`), `services.ts` (the Producer surface `submit/withdraw/list/get`, the owner surface
+  `ownerList/ownerWaiting/ownerGet/saveDraft/send/shotImage`; one workspace lookup per call, `shotImage` reads only the review, the
+  shot and the pinned file; a submit checks and hashes its frames before the process-wide lock and re-checks them under it), `adapters/` (`copies.ts` YTM's copy under `From YTM` through
+  `workspace-exchange.resolveFromYtmFolder`, temp name, re-hash, rename; `drafts.ts` the schema 136 table), `index.ts` (production wiring:
+  one lock per process, `isChannelAvailableHere`, `media-preview` header probe, audit `script:<reviewId>`, `review-notify` nudge). It
+  imports neither image-reviews nor clip-reviews (source scan); shared: `review-items` (file rule, hash cache raised to 4000, deciding rule,
+  image kinds), `timed-comments.clockOf`, `local-file-response`.
+- **Store:** sync family `script_reviews` (`sync-gateway/script-reviews`, `-sync`; reviews written once, decisions under fresh ids; the
+  text stays in YTM's pinned copy, a send carries the text of each commented shot). Owner marks: `script_review_drafts` (v136, this
+  computer only, stamp-guarded, removed on send -- a failing removal never fails a stored send; pruned by the owner's list when the
+  review no longer waits, with the waiting ids re-read under the lock and only marks untouched for 60 minutes, the clip-reviews rule).
+  A send is reported once its record is stored: the audit, the mark removal and the Inbox nudge after it only log a failure.
+- **Carry-over (stage 3):** derived on read, never stored. `carryOverOf` takes the reviews of the same channel and `episodeId` with a
+  lower version and only each scene's deciding owner send; per content hash the newest earlier version that answered it decides («ок»
+  carries that version, «вернуть» nothing, `unseen` is no answer; within one version a return wins). `ownerGet` returns
+  `carriedFromVersion` per shot (null unless the scene still waits -- a sent or withdrawn scene shows no pre-mark, his own mark
+  included -- and null where this computer's frame is missing / changed). A shot with no text and no frame never carries (they all
+  share one hash, `EMPTY_SHOT_CONTENT_HASH`); timing is not content. `send` treats a shot without the
+  owner's own mark but with a carried «ок» as «ок»; `{ all: true }` picks scenes by the owner's own marks only. Carry-over leaves
+  `ScriptReviewSentShot` unchanged; final fix 3 added its optional `parts` (lines read out, action, note) on commented shots, next to
+  `text`, for the Inbox file. A submit re-checks the device gate and the channel first thing under the lock.
+- **Surfaces:** Producer API 1.46.0 (`producer-tools.ts`, `server.ts`; the draft gate admits the four tools); owner routes under
+  `/api/channels/[channelId]/script-reviews` (`handlers.ts`, the only callers of `createScriptReviewsOwnerCore`); frames only to
+  `isOwnerBrowserRequest`. Screen: Media → «Сценарий» (`MEDIA_TABS` value `script`, after «Кадры»), own error boundary.
+- **Wake:** review-notify kind `script` (`composition/review-notify.ts` `scriptNoticesOf`, optional `scriptScenes` section in
+  `review-notify/render.ts`: per commented shot a `shotId · start` bullet with `Line:` / `Action:` / `Text:` / `Owner's comment:`
+  sub-bullets, continuation lines indented; other kinds byte-identical).
+
 ## BL-277 — file-stamp caches safe on whole-second file systems
 
 - **Module:** `src/lib/file-fingerprint/` (neutral, no DB): `cachedForFile({store, scope, stamp, now, compute, restat?})` keys a value

@@ -138,7 +138,11 @@
 // clip of 5-2700 s (was 5-300 s; e.g. a 21.5 min episode animatic); every clip _submit / _list / _get / _withdraw answers gains
 // `timedComments: [{ atSeconds, time, text }]` -- the owner's comments at moments sent with his answer ([] otherwise); a return may
 // carry only those, its comment then being their 'm:ss text' lines; the clip decision file in the Inbox lists them. Additive.
-export const PRODUCER_API_VERSION = "1.45.0";
+// 1.46.0 (BL-295, owner TG 3080/3090 via the Producer, SCRIPT_SHOT_REVIEW_PLAN.md, ADR 0080, ADR 0034 Amendment 13): the script-by-shot
+// review tools producer_script_review_submit / _withdraw (DRAFT) and _list / _get (READ) -- an episode's resolved shot-cards file (or
+// its script text) already in the channel folder; only the owner marks shots and sends scenes, in the Web UI; each send lands in the
+// Inbox as REVIEW-DECISION-script-<reviewId>-<sendId>.md. producer_get_capabilities lists scriptReviewTools. Additive.
+export const PRODUCER_API_VERSION = "1.46.0";
 
 /** The channel agent's READ tools the Producer gets; each call names its channel and runs in that channel's agent scope. */
 export const PRODUCER_CHANNEL_TOOLS: Readonly<Record<string, { capability: string }>> = Object.freeze({
@@ -244,6 +248,11 @@ export const PRODUCER_ONLY_TOOLS = [
   "producer_image_review_list",
   "producer_image_review_get",
   "producer_image_review_withdraw",
+  // BL-295 (ADR 0080): script-by-shot reviews (submit and withdraw DRAFT; only the owner marks and sends).
+  "producer_script_review_submit",
+  "producer_script_review_list",
+  "producer_script_review_get",
+  "producer_script_review_withdraw",
   "producer_video_thumbnail_replace",
   "producer_video_metadata_update",
   "producer_video_captions_add",
@@ -346,6 +355,12 @@ export const PRODUCER_CLIP_REVIEW_TOOLS = ["producer_clip_review_submit", "produ
 export const PRODUCER_IMAGE_REVIEW_TOOLS = ["producer_image_review_submit", "producer_image_review_list", "producer_image_review_get", "producer_image_review_withdraw"] as const;
 
 /**
+ * BL-295 (ADR 0080, ADR 0034 Amendment 13): the Producer's script-by-shot review tools -- exactly these four, the test pins the list.
+ * Submit and withdraw store a review or take back its unsent scenes; only the owner marks shots and sends scenes, in the Web UI.
+ */
+export const PRODUCER_SCRIPT_REVIEW_TOOLS = ["producer_script_review_submit", "producer_script_review_list", "producer_script_review_get", "producer_script_review_withdraw"] as const;
+
+/**
  * BL-163 (FO-REQ-0014 §C, ADR 0034 Amendment 1): the Producer's DRAFT tools -- exactly these two, the test pins the list. They store
  * a proposal, or mark a decided one read; neither changes the watchlist or the hypotheses. Approving, rejecting and applying are
  * Web-UI-only (`agent-proposal-approval-inventory.test.ts`). BL-241 adds the clip review submit and withdraw: a request for the owner,
@@ -361,6 +376,9 @@ export const PRODUCER_DRAFT_TOOLS = [
   // BL-272 (ADR 0076): a master still image for the owner's review, taken back while pending; only the owner decides it.
   "producer_image_review_submit",
   "producer_image_review_withdraw",
+  // BL-295 (ADR 0080): an episode's script for the owner's review by shot, taken back while scenes wait; only the owner marks and sends.
+  "producer_script_review_submit",
+  "producer_script_review_withdraw",
 ] as const;
 
 /** Every tool the Producer endpoint lists, in order. */

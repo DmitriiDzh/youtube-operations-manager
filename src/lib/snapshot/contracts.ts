@@ -175,6 +175,7 @@ export const SNAPSHOT_DEVICE_LOCAL_TABLES: Readonly<Record<string, string>> = Ob
   social_accounts: "cross-posting accounts with tokens sealed by this device's key (BL-252); each computer connects its own",
   transferred_change_counters: "this device's own change counters of the transferred tables (BL-270); only tells this device's sync that its data moved",
   clip_review_drafts: "the owner's unsent draft of comments at moments on a clip for review, on the computer he reviews on (BL-293)",
+  script_review_drafts: "the owner's unsent marks (ok / return with a comment) on a script review's shots, on the computer he reviews on (BL-295)",
   package_review_drafts: "the owner's unsent draft of timed comments on a release package, on the computer he reviews on (owner TG 4817)",
   vidiq_cache: "this computer's cache of vidIQ answers (at most 30 days); vidIQ's terms forbid redistributing them, and the key lives on this computer only (BL-278 stage 2, ADR 0077 decision 6)",
   media_fingerprints: "this computer's index of its own mp4 fingerprints; the bodies are files on this computer only (BL-281, ADR 0078 §5)",

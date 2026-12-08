@@ -101,6 +101,7 @@ import {
   PRODUCER_UPLOAD_QUEUE_TOOLS,
   PRODUCER_CLIP_REVIEW_TOOLS,
   PRODUCER_IMAGE_REVIEW_TOOLS,
+  PRODUCER_SCRIPT_REVIEW_TOOLS,
   PRODUCER_THUMBNAIL_TOOLS,
   PRODUCER_PLAN_TOOLS,
   PRODUCER_PLAN_MOVE_TOOLS,
@@ -570,6 +571,16 @@ export type ProducerSession = {
     get(input: { channelId: string; imageId: string }): Promise<Record<string, unknown>>;
   };
   /**
+   * BL-295 (ADR 0080): the Producer's side of the script-by-shot reviews -- submit, withdraw, list, get (`session-deps.ts` wires the
+   * script-reviews module's Producer surface; the owner's marks and sends are reachable only from the Web UI).
+   */
+  scriptReviews: {
+    submit(input: Record<string, unknown>): Promise<Record<string, unknown>>;
+    withdraw(input: { channelId: string; reviewId: string }): Promise<Record<string, unknown>>;
+    list(input: Record<string, unknown>): Promise<Record<string, unknown>>;
+    get(input: { channelId: string; reviewId: string; sceneId?: string }): Promise<Record<string, unknown>>;
+  };
+  /**
    * BL-255 (ADR 0069): replace a video's custom thumbnail through `src/lib/video-thumbnails/` (`session-deps.ts` wires it; nothing
    * else in src/mcp reaches the writer).
    */
@@ -763,6 +774,43 @@ export const producerImageReviewListInputSchema = z
   })
   .strict();
 export const producerImageReviewOneInputSchema = z.object({ channelId: producerImageChannelId, imageId: producerImageId }).strict();
+
+/**
+ * BL-295 (ADR 0080, SCRIPT_SHOT_REVIEW_PLAN.md §2): the Producer's script review tools' inputs. Plain shapes here (the MCP layer lists
+ * them); the script-reviews module checks them again with its own schemas and the rules beyond the shape. Strict: a submit can never
+ * carry a verdict.
+ */
+const producerScriptChannelId = z.string().min(1).max(64).describe("The channel of the review (one of producer_list_channels; an active draft channel too).");
+const producerScriptReviewId = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/).describe("The review's id (reviewId from producer_script_review_submit or _list).");
+const producerScriptKey = z.string().regex(/^[A-Za-z0-9_.:-]{1,80}$/);
+const producerScriptEpisodeId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/);
+export const producerScriptReviewSubmitInputSchema = z
+  .object({
+    channelId: producerScriptChannelId,
+    episodeId: producerScriptEpisodeId.describe("The episode, e.g. EP-01 (1-40: letters, digits, '.', '_', '-'). Each submit of the same episode is a new version (v1, v2...)."),
+    source: z
+      .object({
+        kind: z.enum(["shot_cards", "text"]).describe("shot_cards: the resolved shot-cards JSON; text: the script as .md / .txt (one paragraph = one item) when there are no shots yet."),
+        path: z.string().min(1).max(500).describe("The file, relative to the channel's workspace folder, '/' between folders, e.g. '99 Data Exchange/To Producer/2026-12-07-respawn-ep01-shot-cards.json'."),
+      })
+      .strict(),
+    title: z.string().min(1).max(120).optional().describe("Optional one-line title (1-120), e.g. 'Respawn EP-01 · board v2'."),
+    note: z.string().min(1).max(2000).optional().describe("Optional: what changed since the last version (1-2000)."),
+    requestId: producerScriptKey.optional().describe("Optional idempotency key: a retry with the same requestId answers the stored review (replayed: true); the same requestId for a different request is refused."),
+  })
+  .strict();
+export const producerScriptReviewListInputSchema = z
+  .object({
+    channelId: producerScriptChannelId,
+    episodeId: producerScriptEpisodeId.optional().describe("Only this episode's versions."),
+    status: z.enum(["pending", "answered", "withdrawn"]).optional(),
+    limit: z.number().int().min(1).max(200).optional().describe("At most this many reviews (default 50)."),
+  })
+  .strict();
+export const producerScriptReviewGetInputSchema = z
+  .object({ channelId: producerScriptChannelId, reviewId: producerScriptReviewId, sceneId: producerScriptEpisodeId.optional().describe("Only this scene (e.g. SC-03).") })
+  .strict();
+export const producerScriptReviewWithdrawInputSchema = z.object({ channelId: producerScriptChannelId, reviewId: producerScriptReviewId }).strict();
 
 /** BL-239 (ADR 0059): the Producer's upload queue tools' inputs. */
 const producerQueueChannelId = z.string().min(1).max(64).describe("The channel of the upload (one of producer_list_channels).");
@@ -3483,7 +3531,7 @@ export function createMcpServer(
     "producer_get_capabilities",
     {
       description:
-        "The Producer role's own report: its API version, its permissions (READ; DRAFT for its proposals only; UPLOAD_QUEUE for this computer's upload queue) and the tools it can call. Every channel tool needs `channelId` -- one of producer_list_channels -- and answers with `forChannelId`. No tool here writes to YouTube or spends money by itself -- except that producer_vidiq_call (VIDIQ_RESEARCH, vidiqTools, since 1.37.0) spends vidIQ credits within the owner's monthly vidIQ budget (a cached answer costs nothing; producer_vidiq_tools and producer_vidiq_balance are free): the DRAFT tools (draftTools) store a proposal or mark one read, and a proposal changes nothing until the owner approves it in YT Manager; the UPLOAD_QUEUE tools (uploadQueueTools) list, order, cancel and add rows of this computer's upload queue -- the app's own uploader then uploads a queued row as private, with its identity check, and only while the owner's Live writes switch is on; a date comes only from a weekly-plan slot the owner approved. The clip review tools (clipReviewTools) submit a clip already in a channel's folder for the owner to watch, and read his answer: only the owner approves or returns a clip, in YT Manager. The image review tools (imageReviewTools, since 1.28.0) do the same for a scene's master still image: only the owner approves it, approves it with a note, or returns it. THUMBNAIL_WRITE (thumbnailTools, since 1.20.0): producer_video_thumbnail_replace writes a video's custom thumbnail on YouTube (owner's decision, any video of a connected channel), with backup, identity check, Live writes, read-back and audit. METADATA_WRITE (metadataTools, since 1.24.0): producer_video_metadata_update writes an uploaded video's title / description / tags from its package's current manifest -- or, with localizations: true (since 1.31.0), its translations -- refusing any conflict, with the same safety steps. Since 1.35.0 metadataTools also has producer_video_category_fix: the category of the channel's package-uploaded videos set to its saved publishing setting, with the same safety steps. PLAN_MOVE (planMoveTools, since 1.25.0): producer_publishing_plan_move_slot moves a weekly-plan slot anywhere at once and, for a video already dated, writes the new date on YouTube with the same safety steps. CAPTIONS_WRITE (captionsTools, since 1.26.0): producer_video_captions_add puts a package's English captions onto its uploaded video (overwrite: true replaces the video's one English standard track), with the same safety steps. PLAYLIST_WRITE (playlistTools / playlistWriteTools, since 1.29.0): the channel's own playlist tools -- playlist_list reads; playlist_create, playlist_update (title, description, privacy: public, unlisted or private), playlist_add_videos (only the channel's own synced videos) and playlist_remove_videos write to YouTube on that channel's playlists, with the write-channel guardrail (expectedChannelId = channelId), the playlist's owner check and Live writes; no playlist delete. These are the only YouTube writes a Producer tool makes itself; producer_week_template_propose is a DRAFT the owner decides. DRAFT_CHANNEL_CREATE (draftChannelTools, since 1.43.0): producer_draft_channel_create makes a draft channel (no YouTube channel, nothing sent to YouTube) for an existing folder directly in the YouTube root, sets that folder on this computer and has YT Manager write the draft's key into its token file (the key is never in an answer); producer_draft_channel_rotate_key issues a new key for an active draft (the old one stops working everywhere) and writes it the same way. Binding, deleting or renaming a draft stays the owner's. RESEARCH_EXPORT (researchExportTools, since 1.44.0): producer_competitor_thumbnails_export writes competitor thumbnail images and their index into the channel's 99 Data Exchange/From YTM/ folder (named by YT Manager; no YouTube write, no Data API quota).",
+        "The Producer role's own report: its API version, its permissions (READ; DRAFT for its proposals only; UPLOAD_QUEUE for this computer's upload queue) and the tools it can call. Every channel tool needs `channelId` -- one of producer_list_channels -- and answers with `forChannelId`. No tool here writes to YouTube or spends money by itself -- except that producer_vidiq_call (VIDIQ_RESEARCH, vidiqTools, since 1.37.0) spends vidIQ credits within the owner's monthly vidIQ budget (a cached answer costs nothing; producer_vidiq_tools and producer_vidiq_balance are free): the DRAFT tools (draftTools) store a proposal or mark one read, and a proposal changes nothing until the owner approves it in YT Manager; the UPLOAD_QUEUE tools (uploadQueueTools) list, order, cancel and add rows of this computer's upload queue -- the app's own uploader then uploads a queued row as private, with its identity check, and only while the owner's Live writes switch is on; a date comes only from a weekly-plan slot the owner approved. The clip review tools (clipReviewTools) submit a clip already in a channel's folder for the owner to watch, and read his answer: only the owner approves or returns a clip, in YT Manager. The image review tools (imageReviewTools, since 1.28.0) do the same for a scene's master still image: only the owner approves it, approves it with a note, or returns it. The script review tools (scriptReviewTools, since 1.46.0) submit an episode's resolved shot cards (or its script text) for the owner to read shot by shot: only the owner marks shots and sends scenes. THUMBNAIL_WRITE (thumbnailTools, since 1.20.0): producer_video_thumbnail_replace writes a video's custom thumbnail on YouTube (owner's decision, any video of a connected channel), with backup, identity check, Live writes, read-back and audit. METADATA_WRITE (metadataTools, since 1.24.0): producer_video_metadata_update writes an uploaded video's title / description / tags from its package's current manifest -- or, with localizations: true (since 1.31.0), its translations -- refusing any conflict, with the same safety steps. Since 1.35.0 metadataTools also has producer_video_category_fix: the category of the channel's package-uploaded videos set to its saved publishing setting, with the same safety steps. PLAN_MOVE (planMoveTools, since 1.25.0): producer_publishing_plan_move_slot moves a weekly-plan slot anywhere at once and, for a video already dated, writes the new date on YouTube with the same safety steps. CAPTIONS_WRITE (captionsTools, since 1.26.0): producer_video_captions_add puts a package's English captions onto its uploaded video (overwrite: true replaces the video's one English standard track), with the same safety steps. PLAYLIST_WRITE (playlistTools / playlistWriteTools, since 1.29.0): the channel's own playlist tools -- playlist_list reads; playlist_create, playlist_update (title, description, privacy: public, unlisted or private), playlist_add_videos (only the channel's own synced videos) and playlist_remove_videos write to YouTube on that channel's playlists, with the write-channel guardrail (expectedChannelId = channelId), the playlist's owner check and Live writes; no playlist delete. These are the only YouTube writes a Producer tool makes itself; producer_week_template_propose is a DRAFT the owner decides. DRAFT_CHANNEL_CREATE (draftChannelTools, since 1.43.0): producer_draft_channel_create makes a draft channel (no YouTube channel, nothing sent to YouTube) for an existing folder directly in the YouTube root, sets that folder on this computer and has YT Manager write the draft's key into its token file (the key is never in an answer); producer_draft_channel_rotate_key issues a new key for an active draft (the old one stops working everywhere) and writes it the same way. Binding, deleting or renaming a draft stays the owner's. RESEARCH_EXPORT (researchExportTools, since 1.44.0): producer_competitor_thumbnails_export writes competitor thumbnail images and their index into the channel's 99 Data Exchange/From YTM/ folder (named by YT Manager; no YouTube write, no Data API quota).",
       inputSchema: z.object({}).strict(),
     },
     async () =>
@@ -3497,6 +3545,7 @@ export function createMcpServer(
         uploadQueueTools: [...PRODUCER_UPLOAD_QUEUE_TOOLS],
         clipReviewTools: [...PRODUCER_CLIP_REVIEW_TOOLS],
         imageReviewTools: [...PRODUCER_IMAGE_REVIEW_TOOLS],
+        scriptReviewTools: [...PRODUCER_SCRIPT_REVIEW_TOOLS],
         thumbnailTools: [...PRODUCER_THUMBNAIL_TOOLS],
         metadataTools: [...PRODUCER_METADATA_TOOLS],
         captionsTools: [...PRODUCER_CAPTIONS_TOOLS],
@@ -3514,7 +3563,7 @@ export function createMcpServer(
     "producer_list_channels",
     {
       description:
-        "Every channel connected on this computer (Settings → Channels), with its title and the production-workspace folder set for it on this computer (null when none is set). These are the channels the other Producer tools accept as `channelId`. A local read, no YouTube call. Since 1.42.0 (BL-287) every entry has `bound`: true for a YouTube channel; the owner's active draft channels follow with `bound: false` -- a channel idea with no YouTube channel yet, id `ytmdraft-` + 22 characters. A draft id is accepted only by the tools open for drafts (agent_get_channel_workspace, producer_image_review_*, producer_review_changes_check, producer_wait -- the owner reviews a draft's stills and release packages, and its package review is always on); every other tool answers CHANNEL_NOT_BOUND for it, and nothing is ever read from or written to YouTube for a draft. Since 1.43.0 (BL-290) a draft entry also has createdBy (owner | producer; null when the draft registry could not be read) and language (the tag given at create, or null).",
+        "Every channel connected on this computer (Settings → Channels), with its title and the production-workspace folder set for it on this computer (null when none is set). These are the channels the other Producer tools accept as `channelId`. A local read, no YouTube call. Since 1.42.0 (BL-287) every entry has `bound`: true for a YouTube channel; the owner's active draft channels follow with `bound: false` -- a channel idea with no YouTube channel yet, id `ytmdraft-` + 22 characters. A draft id is accepted only by the tools open for drafts (agent_get_channel_workspace, producer_image_review_*, producer_script_review_* (since 1.46.0), producer_review_changes_check, producer_wait -- the owner reviews a draft's stills and release packages, and its package review is always on); every other tool answers CHANNEL_NOT_BOUND for it, and nothing is ever read from or written to YouTube for a draft. Since 1.43.0 (BL-290) a draft entry also has createdBy (owner | producer; null when the draft registry could not be read) and language (the tag given at create, or null).",
       inputSchema: z.object({}).strict(),
     },
     async () =>
@@ -3798,6 +3847,48 @@ export function createMcpServer(
       inputSchema: producerImageReviewOneInputSchema,
     },
     async (args: z.infer<typeof producerImageReviewOneInputSchema>) => toolSuccessResult(await producerSession!.imageReviews.withdraw(args))
+  );
+
+  // BL-295 (ADR 0080, ADR 0034 Amendment 13; owner TG 3080/3090 via the Producer): script-by-shot reviews. These tools reach only the
+  // session's `scriptReviews` (the script-reviews module's Producer surface); the owner's marks and sends are Web-UI-only.
+  const scriptReviewViewFields =
+    "reviewId, channelId, episodeId, version (1 + the episode's highest), title, note, source { kind, path, sizeBytes, sha256 } (your file as submitted), copy { path, sizeBytes, sha256 } (YT Manager's own validated copy under 99 Data Exchange/From YTM/script-reviews/<reviewId>/cards.json -- the owner reads this one, so your file may be overwritten by your next resolver run), shotCount, scenes [{ sceneId, shots, status (pending | approved | returned | withdrawn), decisionId, decidedAt, decidedOn }] (in order of first appearance), missingImages (shots whose frame was not there at submit), status (pending while a scene waits | answered | withdrawn), submittedAt, device, requestId";
+  registerTool(
+    "producer_script_review_submit",
+    {
+      description:
+        "Ask the owner to read an episode's script shot by shot (or, before there are shots, paragraph by paragraph) and answer each shot «ок» or «вернуть» with a comment -- he answers in YT Manager (Медиа → «Сценарий»), one shot at a time, and sends per scene or the whole episode; each send lands in your Inbox as REVIEW-DECISION-script-<reviewId>-<sendId>.md. No text editing in YT Manager: comments only. source.kind shot_cards: the resolved shot-cards file you already write (a JSON array of cards, or { format: 'ytm-shot-cards/1', cards }; at most 8 MiB, 1-3000 cards, file order = shot order, never sorted). A card: shot and scene (^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$, shot unique), imagePath (relative to the channel folder, PNG/JPEG), seconds (0-600), startSeconds (number >= 0) or start ('m:ss' / 'h:mm:ss'; startSeconds wins when both are given; starts need not increase), optional approx (shown «≈»), lines [{ speaker (string or null), text (1-2000), kind (a label up to 20, e.g. dialogue / voiceover / series / vocal / insert), delivery (string up to 80 or null) }] (at most 20), action (up to 4000; '' = none), note (up to 4000, shown verbatim only when there are no lines and no action). Unknown fields (e.g. episodeId or requestId inside a card) are ignored and named once in ignoredFields. source.kind text: a .md / .txt script (UTF-8, at most 1 MiB) split on blank lines into paragraphs P-001, P-002... A path that escapes the channel folder (absolute, '..', a symlink out, another channel's folder) refuses the whole submit; a frame that is not there does NOT refuse: the shot is stored without it (missingImages) and the owner answers its text. Frames and YT Manager's copy are pinned by size and SHA-256. A new version of the same episodeId may hold the whole episode or only the reworked scenes; the same unchanged file of a pending episode is refused. In a new version every shot whose text and frame are unchanged since an earlier version where the owner sent it «ок» opens pre-marked «ок · из v<n>» on his screen; he still confirms the scene, and such shots reach you as ok in his send. Returns { review, replayed, ignoredFields, missingImages } and forChannelId. Errors: CHANNEL_NOT_ACTIVE (not available here), script_review_workspace_unavailable, script_review_file_unavailable (the source missing, not a regular file or too large), script_review_path_outside (details.shot or details.path), script_review_cards_invalid (details: index, shot, field, reason), script_review_no_shots (an empty cards file: submit the text instead), script_review_empty (a text without paragraphs), script_review_image_invalid (details.shot: not PNG/JPEG by its header, a side outside 16-16384 px, over 50 MB), script_review_duplicate (details.reviewId), script_review_too_many_pending (20 per channel), script_review_request_conflict, validation_failed, operation_lock_held / device_in_recovery_mode. Nothing reaches YouTube; nothing unlocks an upload, a package or a clip.",
+      inputSchema: producerScriptReviewSubmitInputSchema,
+    },
+    async (args: z.infer<typeof producerScriptReviewSubmitInputSchema>) => toolSuccessResult(await producerSession!.scriptReviews.submit(args))
+  );
+
+  registerTool(
+    "producer_script_review_list",
+    {
+      description: `One channel's script reviews: pending first (oldest first), then the rest newest first; optional \`episodeId\` and \`status\` filters and \`limit\` (default 50, at most 200). Each review: ${scriptReviewViewFields}. Also \`pending\` (how many wait). Errors: CHANNEL_NOT_ACTIVE.`,
+      inputSchema: producerScriptReviewListInputSchema,
+    },
+    async (args: z.infer<typeof producerScriptReviewListInputSchema>) => toolSuccessResult(await producerSession!.scriptReviews.list(args))
+  );
+
+  registerTool(
+    "producer_script_review_get",
+    {
+      description: `One script review with the owner's answers: { review, scenes, missingImages } -- review: ${scriptReviewViewFields}; scenes [{ sceneId, status, sentAt, device, decisionId, shots [{ shotId, sceneId, verdict (ok | return | unseen; null while the scene is pending or withdrawn), comment (the owner's words on a returned shot), contentHash, text (the shot's lines / action / note as the owner read them, on a returned shot) }] }]; optional \`sceneId\` gives one scene. A scene's answer is its earliest send (two computers sending the same scene offline: the earlier counts). Errors: script_review_not_found (no such review or scene in that channel), CHANNEL_NOT_ACTIVE.`,
+      inputSchema: producerScriptReviewGetInputSchema,
+    },
+    async (args: z.infer<typeof producerScriptReviewGetInputSchema>) => toolSuccessResult(await producerSession!.scriptReviews.get(args))
+  );
+
+  registerTool(
+    "producer_script_review_withdraw",
+    {
+      description:
+        "Take back a script review that still waits (e.g. a newer version replaces it): its scenes not yet sent become withdrawn and leave the owner's screen; scenes he already sent stay answered. Returns { review } and forChannelId. Errors: script_review_not_found, script_review_not_pending (details.status), CHANNEL_NOT_ACTIVE, operation_lock_held / device_in_recovery_mode.",
+      inputSchema: producerScriptReviewWithdrawInputSchema,
+    },
+    async (args: z.infer<typeof producerScriptReviewWithdrawInputSchema>) => toolSuccessResult(await producerSession!.scriptReviews.withdraw(args))
   );
 
   // BL-271 (WAIT_TOOLS_PLAN.md §3.2, ADR 0075; Q6): the Producer waits on an upload of this computer (any channel, as the queue list

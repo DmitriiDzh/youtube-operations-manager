@@ -1,6 +1,5 @@
-import path from "node:path";
-import { decidingImageRecord, imageStatusFrom } from "@/lib/review-items";
-import { IMAGE_FILE_TYPES, type ImageReviewDecision, type ImageReviewImage, type ImageReviewStatus, type ImageReviewView } from "./contracts";
+import { decidingImageRecord, imageStatusFrom, reviewImageFileTypeOf } from "@/lib/review-items";
+import { type ImageReviewDecision, type ImageReviewImage, type ImageReviewStatus, type ImageReviewView } from "./contracts";
 
 // BL-272 (ADR 0076): pure rules. The status is derived from the decisions, never stored (ADR 0061 §5): the earliest owner decision
 // counts, a Producer withdrawal only without one -- the shared `review-items` image status rule (one owner: the clips' link uses it too).
@@ -42,5 +41,5 @@ export function sortImageViews<T extends Pick<ImageReviewView, "status" | "submi
 
 /** The image's kind by its extension (the format its header must have, the browser type), or null for anything else. */
 export function imageFileTypeOf(filePath: string): { format: "png" | "jpeg"; type: string } | null {
-  return IMAGE_FILE_TYPES[path.extname(filePath).toLowerCase()] ?? null;
+  return reviewImageFileTypeOf(filePath);
 }

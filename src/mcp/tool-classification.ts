@@ -210,6 +210,11 @@ export const MCP_TOOL_CLASSIFICATION: Readonly<Record<string, McpToolClass>> = O
   producer_image_review_list: "producer-only",
   producer_image_review_get: "producer-only",
   producer_image_review_withdraw: "producer-only",
+  // BL-295 (ADR 0080): script-by-shot reviews -- the Producer's only; no channel worker or factory tool reviews scripts.
+  producer_script_review_submit: "producer-only",
+  producer_script_review_list: "producer-only",
+  producer_script_review_get: "producer-only",
+  producer_script_review_withdraw: "producer-only",
   // BL-271 (ADR 0075): the Producer's wait -- uploads and restarts only, on its endpoint only.
   producer_wait: "producer-only",
   // Package playlists (owner TG 4858/4859): a video's playlists on its channel -- a read, on the Producer's endpoint only.

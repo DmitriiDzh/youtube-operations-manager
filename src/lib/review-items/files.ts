@@ -1,3 +1,5 @@
+import { lstat, realpath } from "node:fs/promises";
+import path from "node:path";
 import { cachedSha256OfFile } from "@/lib/file-fingerprint";
 import { isPathInsideOrEqual, validateOperatorDirectoryPath } from "@/lib/local-path-validation";
 import { createExchangeFs, resolveWorkspaceFile } from "@/lib/workspace-exchange";
@@ -38,8 +40,11 @@ export async function resolveReviewFile(workspace: string, relativePath: string)
   }
 }
 
-/** How many file hashes the process remembers (least recently used dropped first). */
-export const REVIEW_HASH_CACHE_MAX = 500;
+/**
+ * How many file hashes the process remembers (least recently used dropped first). BL-295 (SCRIPT_SHOT_REVIEW_PLAN.md §2): 4000, was
+ * 500 -- one episode's script review alone has 516 frames (an entry is ~100 bytes; clips and stills are unaffected).
+ */
+export const REVIEW_HASH_CACHE_MAX = 4000;
 // The key changed from the earlier clear-all Map so a process still holding one (dev hot reload) starts a fresh cache.
 const HASH_KEY = Symbol.for("ytom.reviewItems.hashesLru");
 type Holder = typeof globalThis & { [HASH_KEY]?: LruCache<string> };
@@ -48,4 +53,51 @@ const holder = globalThis as Holder;
 /** The file's SHA-256 (hex), cached per path and file stamp by the `file-fingerprint` rule (LRU, `REVIEW_HASH_CACHE_MAX` entries). */
 export async function hashReviewFile(absolutePath: string): Promise<string> {
   return cachedSha256OfFile({ store: (holder[HASH_KEY] ??= createLruCache<string>(REVIEW_HASH_CACHE_MAX)), absolutePath });
+}
+
+/**
+ * Why a review file could not be used, as a kind the caller can act on (BL-295, SCRIPT_SHOT_REVIEW_PLAN.md §2):
+ * - `outside`: not a plain relative path (absolute, `..`, `.`, empty segment, backslash, drive letter), or its real path -- or the
+ *   real path of the nearest folder of it that exists -- is not strictly inside the workspace's real path (a symlink out, another
+ *   channel's folder), or a link that cannot be resolved (fail closed: where it points is unknown);
+ * - `missing`: provably nothing at that path, and the nearest existing folder of it is inside the workspace;
+ * - `not_file`: something is there but it is not a regular file;
+ * - `workspace`: the workspace folder itself cannot be used here.
+ */
+export type ReviewFileProblem = "outside" | "missing" | "not_file" | "workspace";
+
+function isPlainRelative(relative: string): boolean {
+  if (!relative || relative.length > 500 || relative.startsWith("/") || /^[A-Za-z]:/.test(relative) || relative.includes("\\")) return false;
+  return !relative.split("/").some((s) => s === "" || s === "." || s === "..");
+}
+
+/**
+ * `resolveReviewFile` with the failure classified (the shared rule decides first; the classification never admits a file the rule
+ * refused). Read-only.
+ */
+export async function locateReviewFile(workspace: string, relativePath: string): Promise<({ ok: true } & ResolvedReviewFile) | { ok: false; problem: ReviewFileProblem; reason: string }> {
+  if (!isPlainRelative(relativePath)) {
+    return { ok: false, problem: "outside", reason: `"${relativePath}" is not a path relative to the channel workspace (use / between folders, no .. or absolute paths)` };
+  }
+  const resolved = await resolveReviewFile(workspace, relativePath);
+  if (resolved.ok) return resolved;
+  const validation = await validateOperatorDirectoryPath(workspace);
+  if (!validation.ok) return { ok: false, problem: "workspace", reason: resolved.reason };
+  const realWorkspace = await realpath(workspace).catch(() => null);
+  if (!realWorkspace) return { ok: false, problem: "workspace", reason: resolved.reason };
+  const inside = (real: string) => real !== realWorkspace && isPathInsideOrEqual(realWorkspace, real);
+  const lexical = path.join(realWorkspace, ...relativePath.split("/"));
+  if (await lstat(lexical).catch(() => null)) {
+    // Something is there: a link that does not resolve, a link out, or not a regular file.
+    const real = await realpath(lexical).catch(() => null);
+    if (!real || !inside(real)) return { ok: false, problem: "outside", reason: resolved.reason };
+    return { ok: false, problem: "not_file", reason: resolved.reason };
+  }
+  // Nothing at the path itself: its nearest existing folder decides (a folder linked out of the workspace is outside, never missing).
+  let folder = path.dirname(lexical);
+  while (folder !== realWorkspace && folder.length > realWorkspace.length && !(await lstat(folder).catch(() => null))) folder = path.dirname(folder);
+  if (folder === realWorkspace) return { ok: false, problem: "missing", reason: resolved.reason };
+  const realFolder = await realpath(folder).catch(() => null);
+  if (!realFolder || !inside(realFolder)) return { ok: false, problem: "outside", reason: resolved.reason };
+  return { ok: false, problem: "missing", reason: resolved.reason };
 }

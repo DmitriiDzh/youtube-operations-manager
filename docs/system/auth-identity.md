@@ -78,6 +78,9 @@
   отказывает id черновика и его агентскому пользователю, `channel-sync` / `video-metadata` — до учётных данных; `creative_assets` без
   внешнего ключа на `channels` (v134); сбой чтения реестра не останавливает списки настоящих каналов (синхронизация, Inbox); проекция
   пропускает испорченные записи пиров; ошибка базы при закрытии черновика на входе не роняет вход.
+- **Проверка сценария по кадрам (BL-295, своя ветка):** открыта черновику так же — порт script-reviews через `isChannelAvailableHere`,
+  папка маршрутов `script-reviews` (класс `draft`), семейство `script_reviews` через `withActiveDraftIds` (`draft_per_channel`), таблица
+  отметок `script_review_drafts` (класс `draft`), MCP `producer_script_review_*`; тесты `draft-channels/script-reviews.production.test.ts`.
 - **Ещё нет:** редактор редакционного профиля черновика (маршрут `ai-localization/profile` — папка YouTube рядом с ИИ-переводом; до
   привязки его никто не читает), исследование и «оценка ниши» (5), удаление (6), привязка (7).
 
