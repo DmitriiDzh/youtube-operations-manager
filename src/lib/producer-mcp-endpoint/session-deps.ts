@@ -26,6 +26,7 @@ import { createPackageCaptionsCore, createPackageCategoryCore, createPackageLoca
 import { createVideoPlaylistMembershipCore } from "@/lib/video-playlist-membership";
 import { createClipReviewsProducerCore } from "@/lib/clip-reviews";
 import { createImageReviewsProducerCore } from "@/lib/image-reviews";
+import { createScriptReviewsProducerCore } from "@/lib/script-reviews";
 import type { AgentTokenFiles } from "@/lib/agent-token-files";
 import type { ProducerMcpSession } from "./index";
 import type { PublishingPlansProducerSurface } from "@/lib/publishing-plans";
@@ -317,6 +318,14 @@ export function createProducerSessionDeps(
       withdraw: async (input) => ({ ...(await createImageReviewsProducerCore().withdraw(input)) }),
       list: async (input) => ({ ...(await createImageReviewsProducerCore().list(input)) }),
       get: async (input) => ({ ...(await createImageReviewsProducerCore().get(input)) }),
+    },
+    // BL-295 (ADR 0080): the script-by-shot reviews -- the module's Producer surface only (submit, withdraw, list, get); the owner's
+    // marks and sends are reachable only from the Web UI (script-reviews/boundaries.test.ts).
+    scriptReviews: {
+      submit: async (input) => ({ ...(await createScriptReviewsProducerCore().submit(input, { tokenId: session.tokenId })) }),
+      withdraw: async (input) => ({ ...(await createScriptReviewsProducerCore().withdraw(input)) }),
+      list: async (input) => ({ ...(await createScriptReviewsProducerCore().list(input)) }),
+      get: async (input) => ({ ...(await createScriptReviewsProducerCore().get(input)) }),
     },
     // Package playlists (owner TG 4858/4859): a video's playlists on its channel -- read-only; the channel must be connected here
     // and the video that channel's (checked before any YouTube call), then the identity check on the channel's grant.

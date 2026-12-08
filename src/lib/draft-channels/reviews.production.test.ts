@@ -272,7 +272,8 @@ test("AC-DC-54 / §2.1a: a draft package with no other problem waits for the own
 // Stage 4 (DRAFT_CHANNEL_PLAN.md §7.5) adds clip_reviews and publishing_plans: all six per-channel D families of §5.2 now enumerate drafts.
 test("the six per-channel families a draft uses (§5.2 D) enumerate the active drafts; the three YouTube-only ones do not", async () => {
   const src = (family: string) => readFile(path.join(process.cwd(), "src", "lib", "sync-gateway", `${family}-sync`, "index.ts"), "utf8");
-  for (const family of ["package-reviews", "image-reviews", "storyboards", "editorial-profile", "clip-reviews", "publishing-plans"]) {
+  // BL-295 (SCRIPT_SHOT_REVIEW_PLAN.md §2): + script-reviews, a per-channel family a draft uses as image reviews.
+  for (const family of ["package-reviews", "image-reviews", "storyboards", "editorial-profile", "clip-reviews", "publishing-plans", "script-reviews"]) {
     assert.match(await src(family), /listChannelIds: async \(\) => withActiveDraftIds\(/, family);
   }
   for (const family of ["change-drafts", "channel-language-settings", "channel-publishing-settings"]) {

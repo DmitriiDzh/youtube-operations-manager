@@ -91,6 +91,7 @@ const KIND_TITLE: Record<ReviewNoticeKind, string> = {
   package: "final release package (owner's package review)",
   template: "week template (dates by template)",
   image: "master still image",
+  script: "script review by shot (scenes sent)",
 };
 
 function frontMatter(fields: Array<[string, string | number | null]>): string {
@@ -134,6 +135,17 @@ export function renderDecisionNotice(notice: ReviewDecisionNotice): string {
     ...((notice.timedComments ?? []).length > 0
       ? ["## Timed comments (moments of the video, in seconds and m:ss)", "", ...(notice.timedComments ?? []).map((c) => `- ${c.atSeconds} s (${c.time}): ${oneLine(c.text)}`), ""]
       : []),
+    // BL-295 (SCRIPT_SHOT_REVIEW_PLAN.md §5): a section per sent scene, only on a script send (every other notice stays byte-identical).
+    ...(notice.scriptScenes ?? []).flatMap((scene) => [
+      `## Scene ${code(scene.sceneId)} -- ${oneLine(scene.status)}`,
+      "",
+      ...(scene.returned.length > 0
+        ? scene.returned.map((shot) => `- ${code(shot.shotId)}${shot.start ? ` · ${oneLine(shot.start)}` : ""} · ${oneLine(shot.text ?? "(no text)")} — ${oneLine(shot.comment)}`)
+        : ["- (no commented shots)"]),
+      `- ok: ${scene.ok.length > 0 ? scene.ok.map((id) => code(id)).join(", ") : "(none)"}`,
+      `- unseen: ${scene.unseen.length > 0 ? scene.unseen.map((id) => code(id)).join(", ") : "(none)"}`,
+      "",
+    ]),
     // Owner TG 4846 (AC-IS-07): the issues, only when there are some (every other notice stays byte-identical).
     ...((notice.issues ?? []).length > 0
       ? [

@@ -38,7 +38,8 @@ export const REVIEW_NOTICE_FILE_PREFIX = "REVIEW-DECISION";
 // BL-257 (ADR 0070): + "package" -- the owner approved or returned a final release package in Media → «Видео на проверку».
 // BL-267 (AC-WT-04): + "template" -- the owner's decision on a week template (his edit, an accepted or rejected proposal, withdrawn).
 // BL-272 (ADR 0076): + "image" -- the owner approved, approved with a note, or returned a master still image in Media → «Кадры».
-export type ReviewNoticeKind = "clip" | "storyboard" | "render" | "plan" | "slot" | "package" | "template" | "image";
+// BL-295 (ADR 0080): + "script" -- the owner sent one or more scenes of a script-by-shot review in Media → «Сценарий».
+export type ReviewNoticeKind = "clip" | "storyboard" | "render" | "plan" | "slot" | "package" | "template" | "image" | "script";
 export type SingleNoticeKind = Exclude<ReviewNoticeKind, "plan">;
 
 /** One line of an item's context in the file ("Scene: Tobacco Field Barn"). */
@@ -78,6 +79,18 @@ export type ReviewDecisionNotice = {
    * Owner TG 4846 (PACKAGE_REVIEW_PLAN.md AC-IS-07): the video's issues as of this decision -- id, the moment now, state (open |
    * resolved | noted) and the thread (owner and agent turns, oldest first). Absent or [] when none (no such section).
    */
+  /**
+   * BL-295 (SCRIPT_SHOT_REVIEW_PLAN.md §5, ADR 0080): the scenes of a script review this send decided -- per scene its status, every
+   * commented shot (id, start, its text as the owner read it, his comment), the ids of the «ок» shots and of the unseen ones. Absent
+   * or [] on every other kind (no such section, as before).
+   */
+  scriptScenes?: Array<{
+    sceneId: string;
+    status: string;
+    returned: Array<{ shotId: string; start: string | null; text: string | null; comment: string }>;
+    ok: string[];
+    unseen: string[];
+  }>;
   issues?: Array<{
     id: string;
     atSeconds: number;

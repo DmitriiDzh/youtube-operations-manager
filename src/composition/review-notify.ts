@@ -4,6 +4,7 @@ import { clipSourceOf, decidingRecordOf, wellFormedAttachments } from "@/lib/cli
 import { commentIsTimedText as commentIsClipTimedText, timedCommentsReadout as clipTimedReadout, wellFormedTimedComments as wellFormedClipTimed } from "@/lib/timed-comments";
 import { listActiveDraftChannelsOrNone } from "@/lib/draft-channels/active";
 import { decidingImageRecordOf } from "@/lib/image-reviews";
+import { decidingSceneRecord } from "@/lib/script-reviews";
 import { commentIsTimedText, decisionsOfVideo, issuesOf, issuesReadout, ownerReviewStateOf, standingDecision, timedCommentsReadout, wellFormedTimedComments } from "@/lib/package-reviews";
 import {
   deleteReviewNotifyLedgerBefore,
@@ -42,6 +43,8 @@ import {
   createClipReviewsCoreForProduction,
   createGenerationPlansShareCoreForProduction,
   createImageReviewsCoreForProduction,
+  createScriptReviewsCoreForProduction,
+  type ScriptReviewsSnapshot,
   IMAGE_REVIEW_APPROVED_KINDS,
   IMAGE_REVIEW_OWNER_KINDS,
   type ImageReviewDecision,
@@ -212,6 +215,62 @@ export function imageNoticesOf(channel: Channel, snapshot: ImageReviewsSnapshot,
       ...(deciding && deciding.id !== decision.id ? [{ label: "Counts", value: `no: an earlier owner decision (${deciding.id}) decides this image` }] : []),
     ];
     out.push({ ...common, decisionId: decision.id, status: decision.kind, comment: decision.comment, decidedAt: decision.at, decidedOn: decision.device, context });
+  }
+  return out;
+}
+
+// --- script-by-shot reviews (BL-295, ADR 0080) -----------------------------------------------------------------------------
+
+/**
+ * BL-295 (SCRIPT_SHOT_REVIEW_PLAN.md §5): ONE notice per owner send of a script review (one or more scenes), never the Producer's
+ * withdrawal. Everything comes from the synced document -- the send record carries each commented shot's start and text -- so the file
+ * is the same on either computer and after YTM's copy is gone. A scene of the send that an EARLIER send of the other computer already
+ * decided is named as not counting (ADR 0061 §5: the earliest send decides).
+ */
+export function scriptNoticesOf(channel: Channel, snapshot: ScriptReviewsSnapshot, sinceMs: number): ReviewDecisionNotice[] {
+  const all = Object.values(snapshot.decisions);
+  const out: ReviewDecisionNotice[] = [];
+  for (const send of all) {
+    if (send.by !== "owner" || send.kind !== "sent" || !after(send.at, sinceMs)) continue;
+    const review = Object.hasOwn(snapshot.reviews, send.reviewId) ? snapshot.reviews[send.reviewId] : undefined;
+    const scriptScenes = send.scenes.map((scene) => {
+      const deciding = decidingSceneRecord(send.reviewId, scene.sceneId, all);
+      const counts = !deciding || deciding.id === send.id;
+      return {
+        sceneId: scene.sceneId,
+        status: counts ? scene.status : `${scene.status} (does not count: the earlier send ${deciding.id} at ${deciding.at}${deciding.device ? ` on ${deciding.device}` : ""} decides this scene)`,
+        returned: scene.shots.filter((s) => s.verdict === "return").map((s) => ({ shotId: s.shotId, start: s.start, text: s.text, comment: s.comment ?? "" })),
+        ok: scene.shots.filter((s) => s.verdict === "ok").map((s) => s.shotId),
+        unseen: scene.shots.filter((s) => s.verdict === "unseen").map((s) => s.shotId),
+      };
+    });
+    const shots = send.scenes.flatMap((s) => s.shots);
+    out.push({
+      kind: "script",
+      channelId: channel.channelId,
+      channelName: channel.name,
+      itemId: send.reviewId,
+      decisionId: send.id,
+      status: send.scenes.every((s) => s.status === "approved") ? "approved" : "returned",
+      comment: null,
+      decidedAt: send.at,
+      decidedOn: send.device,
+      context: [
+        ...(review
+          ? [
+              { label: "Episode", value: `${review.episodeId} v${review.version}${review.title ? ` (${review.title})` : ""}` },
+              { label: "Source", value: `${review.source.path} (sha256 ${review.source.sha256})` },
+              { label: "YTM copy", value: `${review.copy.path} (sha256 ${review.copy.sha256})` },
+            ]
+          : []),
+        { label: "Scenes", value: send.scenes.map((s) => `${s.sceneId} ${s.status}`).join(", ") },
+        { label: "Shots", value: `${shots.length} sent: ${shots.filter((s) => s.verdict === "ok").length} ok, ${shots.filter((s) => s.verdict === "return").length} returned with a comment, ${shots.filter((s) => s.verdict === "unseen").length} unseen` },
+      ],
+      attachments: [],
+      ytmPlace: "Медиа → «Сценарий»",
+      readTool: `producer_script_review_get ${json({ channelId: channel.channelId, reviewId: send.reviewId })}`,
+      scriptScenes,
+    });
   }
   return out;
 }
@@ -688,6 +747,11 @@ function createProductionReviewNotify(): ReviewNotify {
       {
         name: "images",
         list: (since) => perChannel(async (ch) => imageNoticesOf(ch, await readDocument(paths.imageReviewsDocDir, ch.channelId, () => createImageReviewsCoreForProduction().read(ch.channelId)), Date.parse(since))),
+      },
+      {
+        // BL-295 (ADR 0080): each owner send of a script review's scenes.
+        name: "scripts",
+        list: (since) => perChannel(async (ch) => scriptNoticesOf(ch, await readDocument(paths.scriptReviewsDocDir, ch.channelId, () => createScriptReviewsCoreForProduction().read(ch.channelId)), Date.parse(since))),
       },
       {
         name: "storyboards",

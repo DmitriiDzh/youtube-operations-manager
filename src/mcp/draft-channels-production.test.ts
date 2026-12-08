@@ -108,6 +108,8 @@ const STAGE4_PRODUCER_ONLY = [
   "producer_week_template_get",
   "producer_week_template_propose",
 ];
+// BL-295 (SCRIPT_SHOT_REVIEW_PLAN.md §2, AC-SR-25a): the script-by-shot reviews work on an active draft as image review does.
+const BL295_PRODUCER_ONLY = ["producer_script_review_submit", "producer_script_review_list", "producer_script_review_get", "producer_script_review_withdraw"];
 const STORYBOARD = ["create", "update", "get", "list", "submit", "reply", "attach_render"];
 
 // -- The open lists, exactly ------------------------------------------------------------------------------------------------------
@@ -116,7 +118,7 @@ test("stage 4 opens exactly these tools for a draft on each endpoint", () => {
   assert.deepEqual([...DRAFT_OPEN_PRODUCER_CHANNEL_TOOLS].sort(), ["agent_get_channel_workspace", "agent_get_generation_plan", "agent_list_generation_plans"]);
   assert.deepEqual(
     [...DRAFT_OPEN_PRODUCER_ONLY_TOOLS].sort(),
-    ["producer_image_review_get", "producer_image_review_list", "producer_image_review_submit", "producer_image_review_withdraw", "producer_review_changes_check", "producer_wait", ...STAGE4_PRODUCER_ONLY].sort()
+    ["producer_image_review_get", "producer_image_review_list", "producer_image_review_submit", "producer_image_review_withdraw", "producer_review_changes_check", "producer_wait", ...STAGE4_PRODUCER_ONLY, ...BL295_PRODUCER_ONLY].sort()
   );
   assert.deepEqual([...DRAFT_OPEN_FACTORY_TOOLS].sort(), [...STORYBOARD.map((t) => `factory_storyboard_${t}`), "factory_review_changes_check", "factory_wait", ...STAGE4_FACTORY].sort());
   assert.deepEqual(

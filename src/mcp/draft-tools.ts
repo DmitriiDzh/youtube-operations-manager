@@ -109,6 +109,11 @@ export const DRAFT_OPEN_PRODUCER_ONLY_TOOLS: readonly string[] = Object.freeze([
   "producer_image_review_list",
   "producer_image_review_get",
   "producer_image_review_withdraw",
+  // BL-295 (ADR 0080, SCRIPT_SHOT_REVIEW_PLAN.md §2): the script-by-shot reviews (the owner reviews a draft's episode script).
+  "producer_script_review_submit",
+  "producer_script_review_list",
+  "producer_script_review_get",
+  "producer_script_review_withdraw",
   "producer_review_changes_check",
   "producer_wait",
   // Stage 4: clip reviews, the weekly plan reads and the week template (read and proposal; the owner decides in the Web UI). Not the
