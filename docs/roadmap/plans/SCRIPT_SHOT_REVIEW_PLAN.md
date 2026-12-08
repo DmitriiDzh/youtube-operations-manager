@@ -38,7 +38,7 @@ or an envelope `{ "format": "ytm-shot-cards/1", "cards": [...] }`; anything else
 | `shot` | yes | `^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$` (`SC-01.01`, `SC-07.03b`); unique in the file |
 | `scene` | yes | same pattern (`SC-01`) |
 | `imagePath` | yes | relative to the channel root, ≤ 500 chars, resolved by the shared rule (§2) |
-| `seconds` | yes | duration, finite, 0 < s ≤ 600 |
+| `seconds` | yes | duration, finite, 0 ≤ s ≤ 600 (`run.py` falls back to `0.0` when no timing is known; such a card is also `approx`) |
 | `startSeconds` or `start` | one of them | number ≥ 0, or `m:ss` / `h:mm:ss` (today's file has `start`) |
 | `approx` | no | boolean, default false; shown as «≈» before start and duration |
 | `lines` | no | ≤ 20 items `{ speaker: string \| null, text, kind?, delivery? }`: `text` 1–2000 chars, `speaker` ≤ 80, `kind` ≤ 20 (`dialogue`, `series`, `vocal`, `insert`…, shown as a small label), `delivery` ≤ 80 |
@@ -64,6 +64,10 @@ range refuses the whole submit (`script_review_cards_invalid`, details: card ind
 **Bounds.** 1–3000 cards (a safety bound, ~6× today's 516; there is **no batch cap** like image review's 40), control characters
 refused except a line break in `text` / `action` / `note`.
 
+**Checked against the real file (2026-12-08, read-only `python3 -I` pass over the 516 cards):** every `shot` and `scene` matches the id
+pattern (`SC-07.03b` included), every `start` is `m:ss`, no duplicate shot, `seconds` 0.5–6.0, all seven fields present on every card,
+`note` at most 602 characters. So AC-SR-01 is expected to pass on today's file without a resolver change.
+
 **0 shots.** A cards file with an empty array is refused (`script_review_no_shots`, details hint "submit the episode text with
 `source.kind: text`"): there is no text in it to fall back to.
 
@@ -73,6 +77,37 @@ in order (stable for the same file); 1–3000 paragraphs, each ≤ 8000 chars; z
 (a `#` heading is just text, no markdown rendering), one group «Текст», no frame column.
 
 ## 2. Validation at submit and when shown
+
+**Submit input** (`producer_script_review_submit`, strict -- an unknown field is `validation_failed`, so a submit can never carry a
+verdict):
+
+```text
+{ channelId,
+  episodeId,            // 1–40, ^[A-Za-z0-9][A-Za-z0-9._-]*$ ("EP-01")
+  source: { kind: "shot_cards" | "text", path },   // path relative to the channel root, ≤ 500 chars
+  title?,               // ≤ 120, one line ("Respawn EP-01 · board v2")
+  note?,                // ≤ 2000, what changed since the last version
+  requestId? }          // ^[A-Za-z0-9_.:-]{1,80}$, idempotency
+```
+
+Answer: `{ review (the view), replayed, ignoredFields, missingImages }`. Error codes: `validation_failed`, `CHANNEL_NOT_ACTIVE`,
+`script_review_workspace_unavailable`, `script_review_file_unavailable` (source missing / not a regular file / over 8 MiB or 1 MiB),
+`script_review_path_outside`, `script_review_cards_invalid`, `script_review_no_shots`, `script_review_empty`,
+`script_review_image_invalid`, `script_review_duplicate`, `script_review_too_many_pending`, `script_review_request_conflict`, the
+device mutation gate's refusal. Withdraw / list / get take `{ channelId, reviewId }` / `{ channelId, episodeId?, status?, limit? }` /
+`{ channelId, reviewId, sceneId? }`.
+
+**Versions and rework.** `version` is assigned by YTM: 1 + the highest version of the same `episodeId` in the channel. A new version
+may hold the whole episode or **only the reworked scenes** (a smaller cards file -- the usual answer to a «вернуть»). An older pending
+version stays answerable until the Producer withdraws it. The same `episodeId` with the same source SHA-256 already pending is
+`script_review_duplicate`; a changed file under the same name is simply a new version.
+
+**YTM's own copy (why the Producer's file may change afterwards).** `run.py` writes a fixed name (`<prefix>-shot-cards.json`), so a
+re-run overwrites the file the owner is reading. At submit YTM therefore writes the validated, normalized cards (or paragraphs) once
+to the channel's `99 Data Exchange/From YTM/script-reviews/<reviewId>/cards.json` (the shared `workspace-exchange.resolveFromYtmFolder`,
+as clip attachments since BL-246; temporary name, re-hash, rename) and pins **that** copy (size + SHA-256). The screen and the
+Inbox file read the copy; the Producer's original can be overwritten freely. The copy travels with the channel folder, so the owner's
+other computer reads it there.
 
 - Mutation gate (device handoff / recovery), the channel **available here** through `draft-channels.isChannelAvailableHere` (a
   connected channel or an active draft of this computer; Respawn works as either) → `CHANNEL_NOT_ACTIVE`; workspace set here →
@@ -86,13 +121,19 @@ in order (stable for the same file); 1–3000 paragraphs, each ≤ 8000 chars; z
   header, or is outside 16–16384 px / 50 MiB, refuses the submit (`script_review_image_invalid`, details: shot).
 - At submit YTM stores the source file's size and SHA-256 and, per shot, the image's size and SHA-256 and a `contentHash` (SHA-256 of
   the shot's normalized text fields + image SHA-256). 516 images of ~100 KB are hashed once.
-- **When shown** the source file is re-read; size and SHA-256 must match, else the review is shown «файл изменён после отправки» and
-  nothing can be marked or sent (the owner answers exactly what was submitted; the Producer submits a new version). Each frame is
+- **When shown** YTM's copy (above) is re-read; size and SHA-256 must match, else the review is shown «файл изменён» and nothing can
+  be marked or sent (only a hand edit of YTM's own copy can cause this; the Producer submits a new version). Each frame is
   re-resolved and served only if its SHA-256 matches («кадр изменён» / «кадра нет на этом компьютере» otherwise). «ок» on a shot
   needs this computer's frame to match (as image review's approvals), unless the shot had no frame at submit (`image: null`, then the
   «ок» is on the text only and the send says so); «вернуть» is always allowed.
-- At most 20 pending reviews per channel (`script_review_too_many_pending`); the same source path pending twice →
-  `script_review_duplicate`; `requestId` idempotency exactly as image review (same request → the stored review, `replayed: true`).
+- At most 20 pending reviews per channel (`script_review_too_many_pending`); duplicates as above; `requestId` idempotency exactly as
+  image review (same request → the stored review, `replayed: true`).
+- **Draft channels (BL-287; Respawn may be one).** The review must work on an active draft exactly as image review does there, so
+  stage 1 touches each draft point by name: `draft-channels/inventory.ts` lists the family `script_reviews` as `draft_per_channel`;
+  `src/mcp/draft-tools.ts` admits the four `producer_script_review_*` tools through the MCP draft gate (`CHANNEL_NOT_BOUND` stays for
+  every YouTube tool); the "connected here" port is `isChannelAvailableHere`; the owner routes work under the open-draft overlay
+  (`users.open_draft_id`) like `/image-reviews`; the review-notify writer uses the draft-aware Inbox root. The draft production tests
+  (`draft-channels/reviews.production.test.ts`, `mcp/draft-channels-reviews.test.ts`) get the new family and tools.
 - **Wrong channel → fail closed.** Every owner route checks the session's active channel equals `[channelId]` and the review belongs
   to that channel's document; a review id of another channel is `not_found`. The Producer's tools act on one channel per call inside
   its scope (ADR 0034).
@@ -102,12 +143,13 @@ in order (stable for the same file); 1–3000 paragraphs, each ≤ 8000 chars; z
 ## 3. Storage
 
 - **New sync family `script_reviews`** (sync-gateway `script-reviews`, Syncthing subfolder `script-reviews`, one Automerge document per
-  channel, fixed genesis actor; the image-reviews shape): `reviews` (written once at submit: id, episodeId, version, source
-  `{kind, path, sizeBytes, sha256}`, `shots: [{ shotId, sceneId, image: {path, sizeBytes, sha256} | null, contentHash }]`, submittedAt,
-  device, requestId) and `decisions` (fresh ids: the owner's sends and the Producer's withdrawal).
-- **The text is not copied into the document.** It stays in the pinned source file (size + SHA-256): an episode's 185 KB per version
-  would grow the synced document forever. What the owner saw is guaranteed by the pin; every send record carries the text of each shot it
-  reports with a comment (§5), so the Producer receives the words the owner commented on even after the file is gone.
+  channel, fixed genesis actor; the image-reviews shape): `reviews` (written once at submit: id, episodeId, version, title, note,
+  source `{kind, path, sha256}` (the Producer's file as submitted), copy `{path, sizeBytes, sha256}` (YTM's copy, §2),
+  `shots: [{ shotId, sceneId, image: {path, sizeBytes, sha256} | null, contentHash }]`, submittedAt, device, requestId) and `decisions`
+  (fresh ids: the owner's sends and the Producer's withdrawal).
+- **The text is not copied into the document.** It stays in YTM's pinned copy in the channel folder (§2): an episode's 185 KB per
+  version would grow the synced document forever. Every send record carries the text of each shot it reports with a comment (§5), so
+  the Producer receives the words the owner commented on even if the copy is later removed.
 - **The owner's working marks are a device-local draft** (the BL-293 / v126 precedent): table `script_review_drafts` (**schema 136**,
   additive) `(channel_id, review_id, shot_id, verdict ok|return, comment, updated_at)`, stamp-guarded (`script_review_draft_changed`),
   removed when its scene is sent, pruned when the review is no longer pending. Marks change freely until the scene is sent. The phone
@@ -136,10 +178,10 @@ in order (stable for the same file); 1–3000 paragraphs, each ≤ 8000 chars; z
   when any shot has a comment; unseen shots are reported as `unseen`). «Отправить серию» in the header sends every unsent scene that has
   at least one mark, one send record, with a confirmation in the page that names the counts (no browser dialog).
 - **List** (navigation only): a button «Все кадры» opens a side panel (a full-screen layer on the phone) grouped by scene, scenes
-  collapsible with their progress and sent status; rows: mini thumbnail (the 480×270 file itself, `loading="lazy"`), speaker, the
-  start of the first line (or of the action / note), status chip «не смотрел / ок / комментарий / отправлено». Clicking a row opens
-  that shot; the list never replaces the one-shot view. 516 rows plus scene headers render without a cap (open question 5 on
-  virtualization).
+  collapsible with their progress and sent status; rows: mini thumbnail (the 480×270 file itself, `loading="lazy"`), shot id, speaker,
+  the start of the first line (or of the action / note), status chip «не смотрел / ок / комментарий / отправлено». Clicking a row
+  opens that shot; the list never replaces the one-shot view. 516 rows plus scene headers render without a cap (collapsed scenes and
+  lazy images keep it light; virtualization only if the build measures it slow).
 - **Phone:** the text goes below the frame; the list is a layer.
 - **Paragraph mode:** the same screen without the frame column: «Абзац 12 из 140», the paragraph text, comment, «ок / вернуть»; one
   group «Текст» (so «Отправить сцену» = the whole text).
@@ -152,7 +194,8 @@ in order (stable for the same file); 1–3000 paragraphs, each ≤ 8000 chars; z
   `REVIEW-DECISION-script-<reviewId>-<sendId>.md`, nudged by the send. Context lines: episode, version, source path and SHA-256, scenes
   and their status, counts. A section per scene: every commented shot as `shotId · start · speaker: text — comment` (the shot's text
   from the pinned file at send time), the ids of «ок» shots on one line, the `unseen` ids on another. Read tool:
-  `producer_script_review_get <reviewId>`.
+  `producer_script_review_get <reviewId>`. This needs one additive optional field on `ReviewDecisionNotice` (`scriptScenes?`, like
+  `timedComments?` for BL-293) and its section in `review-notify/render.ts`; files of other kinds are unchanged.
 - **Producer tools (Producer API 1.46.0, `producer-only`)**: `producer_script_review_submit` and `_withdraw` (DRAFT), `_list` and
   `_get` (READ). `_get` returns the review, per scene the deciding send (status, sentAt, device) and per shot `{ shotId, sceneId,
   verdict, comment, contentHash, text? }` (`text` = the lines / action / note as sent for commented shots), plus `missingImages`.
@@ -180,13 +223,18 @@ in order (stable for the same file); 1–3000 paragraphs, each ≤ 8000 chars; z
 
 ## 7. Stages (one branch; merge after the owner's «да, мерджи»)
 
-1. **Core:** `shot-cards.ts` + tests from §1/§8, the sync family, schema 136 draft table, services, Producer tools (1.46.0), review-notify
-   kind `script`, the shared-rule moves into `review-items`, cache bound 4000.
+1. **Core:** `shot-cards.ts` + tests from §1/§8, the sync family, YTM's copy in `From YTM`, schema 136 draft table, services, Producer
+   tools (1.46.0), review-notify kind `script` (+ `scriptScenes?` and its render section), the shared-rule moves into `review-items`,
+   cache bound 4000, the draft-channel touchpoints of §2.
 2. **Owner screen:** routes, the tab, one-shot view, scene bar, list panel, paragraph mode, ui-text en + ru.
-3. **Docs and review:** SYSTEM_MAP row + `docs/system/media-review.md`, ARCHITECTURE row + `docs/architecture/media-review.md`,
-   AGENT_OPERATIONS_INTERFACE (tools), ADR 0080 / 0034 Amd 13 → Accepted on merge, independent review.
-4. **Later, separately approved:** a new version of the same episode pre-marks as «ок (из v<n>)» every shot whose `contentHash` equals a
-   shot sent «ок» in an earlier version (visible, changeable), so 5 reworked shots do not mean re-reading 511.
+3. **Carry-over of unchanged answers** (recommended inside this branch, open question 7): a new version of the same episode pre-marks
+   as «ок · из v<n>» every shot whose `contentHash` equals a shot whose deciding send said «ок» in an earlier version; shown as such,
+   changeable, a scene of only carried-over shots still needs «Одобрить сцену». So 5 reworked shots do not mean re-reading 511.
+4. **Docs and review** (DEVELOPMENT_PLAYBOOK §6.12): `docs/system/media-review.md` section + its `docs/SYSTEM_MAP.md` row,
+   `docs/system/component-status.md`, `docs/architecture/media-review.md` + its `docs/ARCHITECTURE.md` row,
+   `docs/architecture/persistence-tests.md` (schema 136), `docs/interfaces.md` (the Producer tools and the owner routes),
+   `docs/AGENT_OPERATIONS_INTERFACE.md` if it lists Producer tools, ADR 0080 / 0034 Amd 13 → Accepted on merge, BACKLOG and
+   ROADMAP_STATUS, independent review.
 
 Not built: text editing, attachments to a shot comment, comments at moments inside a shot, migrating the 99 «Кадры» cards (§10).
 
@@ -200,8 +248,9 @@ Contract and submit:
 - **AC-SR-03** A card with only `note` shows the note verbatim (including `PLAYER-A:` lines and `[action]`), never split into speaker /
   text; a card with `lines` shows each speaker and text separately and ignores `note`.
 - **AC-SR-04** A card with an unknown field `camera` submits; `ignoredFields: ["camera"]`; `_get` never returns `camera`.
-- **AC-SR-05** `seconds: "2.5"` (string), `seconds: 0`, a duplicate `shot`, `shot: "SC 01"` and `lines: [{ speaker: "A", text: "" }]`
-  each refuse the whole submit with card index and field; nothing is stored.
+- **AC-SR-05** `seconds: "2.5"` (string), `seconds: -1`, `seconds: 601`, a duplicate `shot`, `shot: "SC 01"` and
+  `lines: [{ speaker: "A", text: "" }]` each refuse the whole submit with card index and field; nothing is stored. `seconds: 0` with
+  `approx: true` is accepted.
 - **AC-SR-06** `start: "2:24"` and `startSeconds: 144` give the same start; `approx: true` shows «≈2:24 · ≈0.7 s».
 - **AC-SR-07** A card with no `lines`, `action` or `note` (or `note: "   "`) is accepted and shown «без текста».
 - **AC-SR-08** An empty array → `script_review_no_shots`; a text source with only blank lines → `script_review_empty`.
@@ -218,8 +267,8 @@ Contract and submit:
 Owner surface:
 - **AC-SR-15** Wrong channel fails closed: the owner route with another channel active, or a review id of channel B under channel A,
   answers `not_found` / `CHANNEL_NOT_ACTIVE` and reveals nothing; no Producer or worker MCP tool can mark or send (source scan).
-- **AC-SR-16** The source file changed after submit (one byte) → the review shows «файл изменён», draft save and send refuse
-  `script_review_source_changed`.
+- **AC-SR-16** The Producer's own cards file overwritten after submit → the review still shows and sends the submitted text (YTM's
+  copy). YTM's copy changed by one byte → the review shows «файл изменён», draft save and send refuse `script_review_source_changed`.
 - **AC-SR-17** A frame changed after submit → that frame is not served and «ок» on that shot refuses `script_review_image_changed`;
   «вернуть» is allowed.
 - **AC-SR-18** «вернуть» without a comment refuses; «ок» with a non-empty comment refuses; a 2001-char comment refuses.
@@ -235,6 +284,13 @@ Owner surface:
   refuses.
 - **AC-SR-25** The draft survives a page reload; a stale save (older stamp) → `script_review_draft_changed`; sending a scene removes its
   draft rows.
+- **AC-SR-25a** On an **active draft channel** (BL-287): submit through the Producer's draft key succeeds, the owner (draft open) marks
+  and sends a scene, and the REVIEW-DECISION file lands in the draft's Inbox; the same on a deleted or bound draft → `CHANNEL_NOT_ACTIVE`
+  / `CHANNEL_NOT_BOUND` as for image review.
+- **AC-SR-25b** Rework: after SC-03 is returned, a cards file with only SC-03 submits as v2 of the same `episodeId`; v1 stays as sent;
+  the same unchanged file again → `script_review_duplicate`.
+- **AC-SR-25c** Carry-over (stage 3): in v2, a shot with the same `contentHash` as a shot sent «ок» in v1 opens pre-marked «ок · из v1»;
+  a shot whose text or frame changed opens unseen; the owner can change a carried-over mark before sending.
 
 Screen:
 - **AC-SR-26** The start screen is one shot (the first unseen), never the list; the list opens only from «Все кадры».
@@ -249,8 +305,9 @@ Screen:
 ## 9. Compatibility
 
 Additive: a new sync family (older builds ignore it), schema 136 (one new table), Producer API 1.46.0 (new tools only), a new
-review-notify kind. Agent API and Factory API unchanged. No YouTube call, no channel file written (the Inbox file is the existing
-review-notify writer's).
+review-notify kind. Agent API and Factory API unchanged. No YouTube call. The only channel files YTM writes are its own copy under
+`99 Data Exchange/From YTM/script-reviews/` (the From YTM area, as clip attachments) and the Inbox file of the existing review-notify
+writer; the Producer's files are never changed.
 
 ## 10. Open questions for the owner (plain words, with the default we build if there is no answer)
 
@@ -266,3 +323,14 @@ review-notify writer's).
    episode there and withdraws the unanswered ones in «Кадры»; your answers already given there stay where they are.*
 6. **Paragraph mode.** *Default: when an episode has no shots yet, the Producer sends the script text and you see one paragraph at a
    time, the same way.*
+7. **Re-checking a reworked episode.** *Default: the Producer resends only the returned scenes, and inside them the shots that did not
+   change come pre-marked «ок · из v1» for you to confirm with «Одобрить сцену»; changed shots start unseen.*
+8. **«ок» with a remark.** *Default: «ок» means "no remarks"; any remark goes with «вернуть». Say if you want «ок, но…» (approved with a
+   note, as in «Кадры»).*
+
+## 11. Asks to the Producer (not the owner)
+
+- Add `lines: [{ speaker, text, kind, delivery }]`, `action` and `startSeconds` to `run.py`'s cards (it already builds them before
+  joining `note`). Until then every shot shows its `note` verbatim and the speaker column / list speaker is empty.
+- Submit with `episodeId` and a `requestId`; resend only reworked scenes as a new version; withdraw an old pending version when a newer
+  one replaces it.

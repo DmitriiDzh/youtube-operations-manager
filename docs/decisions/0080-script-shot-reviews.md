@@ -20,8 +20,11 @@ wants one shot at a time with the text as real UI text, the whole episode in one
 2. **The input is the Producer's resolved shot-cards file** (`ytm-shot-cards/1` or today's bare array), validated by one pure parser
    (`shot-cards.ts`). Structured `lines[]` / `action` are shown when present; otherwise `note` is shown verbatim, never parsed. Unknown
    fields are ignored and reported. A text file is the fallback when there are no shots (paragraphs). No batch cap; a 3000-card safety bound.
-3. **The text is pinned, not copied:** the review stores the source file's size and SHA-256 and per shot the frame's SHA-256 and a
-   content hash; a changed source blocks answering. Each send record carries the text of the shots it reports with a comment.
+3. **The text is pinned, not put into the synced document:** at submit YTM writes its validated copy once to the channel's
+   `99 Data Exchange/From YTM/script-reviews/<reviewId>/cards.json` (the Producer's resolver overwrites its own file name on every
+   run) and stores that copy's size and SHA-256, plus per shot the frame's SHA-256 and a content hash; a changed copy blocks answering.
+   Each send record carries the text of the shots it reports with a comment. A new version (`episodeId` + 1, whole episode or only
+   the reworked scenes) may pre-mark shots whose content hash matches an earlier «ок» (shown, changeable).
 4. **Working marks are a device-local draft** (schema 136 `script_review_drafts`, the v126 / v135 precedent); **a send is an immutable
    decision** per scene (or several scenes at once); a scene's earliest send decides (ADR 0061 §5); sent scenes are read-only.
 5. **Only the owner marks and sends** (Медиа → «Сценарий», session + active channel, audit `script:<reviewId>`). The Producer gets four
@@ -31,7 +34,9 @@ wants one shot at a time with the text as real UI text, the whole episode in one
 
 ## Consequences
 
-- A new version of the cards is a new review; carrying unchanged approvals over (by content hash) is a later, separately approved stage.
+- A new version of the cards is a new review; the older one stays answerable until the Producer withdraws it.
+- It works on draft channels (BL-287) through the same touchpoints as image review (inventory, MCP draft gate, open-draft overlay,
+  draft-aware Inbox root).
 - Unsent marks are not visible on the owner's other computer (the phone uses the Mac's server and sees them).
 - The 99 stopgap cards in «Кадры» are not migrated.
 
