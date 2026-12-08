@@ -69,6 +69,7 @@ export const scriptReviews = {
   "scriptReviews.series.confirm": "Send {scenes, plural, one {# scene} other {# scenes}} with marks to the Producer: ok {ok} · comment {comment} · not seen {unseen}? They can't be changed afterwards.",
   "scriptReviews.series.confirmYes": "Send all",
   "scriptReviews.sending": "Sending…",
+  "scriptReviews.unsaved": "Unsaved comment on {shots}: press «return» to keep it, or clear the field — then send.",
   "scriptReviews.cancel": "Cancel",
   "scriptReviews.list.open": "All shots",
   "scriptReviews.list.openParagraphs": "All paragraphs",

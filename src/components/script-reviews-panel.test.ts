@@ -20,7 +20,7 @@ function html(node: ReactNode, language: UiLanguage = "ru"): string {
   return renderToStaticMarkup(createElement(UiTextProvider, providerProps));
 }
 
-function screen(review: OwnerScriptReviewView, options: { index?: number; comment?: string; listOpen?: boolean; confirming?: Confirming } = {}): string {
+function screen(review: OwnerScriptReviewView, options: { index?: number; comment?: string; fields?: Record<string, string>; listOpen?: boolean; confirming?: Confirming } = {}): string {
   return html(
     createElement(ScriptReviewScreen, {
       review,
@@ -29,6 +29,7 @@ function screen(review: OwnerScriptReviewView, options: { index?: number; commen
       keysActive: true,
       onMove: () => undefined,
       comment: options.comment ?? "",
+      fields: options.fields ?? {},
       onComment: () => undefined,
       onMark: () => undefined,
       onSend: () => undefined,
@@ -227,4 +228,16 @@ test("AC-SR-31: the screen renders in English too (every key exists in both lang
   assert.match(out, /Shot 1 of 1 · SC-01/);
   assert.match(out, /No frame/);
   assert.match(out, /Approve scene/);
+});
+
+test("a comment typed but not saved holds «Одобрить сцену», «Отправить сцену» and «Отправить серию», naming the shot (it would be lost at send)", () => {
+  const review = reviewOf([shotOf("SC-01.01", { mark: { shotId: "SC-01.01", verdict: "ok", comment: null, updatedAt: "t" } }), shotOf("SC-01.02", { mark: { shotId: "SC-01.02", verdict: "ok", comment: null, updatedAt: "t" } })]);
+  const held = screen(review, { fields: { "SC-01.02": "фон темнее" } });
+  assert.match(tagOf(held, "approve-scene") ?? "", /disabled=""/);
+  assert.match(tagOf(held, "send-scene") ?? "", /disabled=""/);
+  assert.match(held, /Несохранённый комментарий: SC-01\.02/);
+  assert.doesNotMatch(screen(review, { fields: { "SC-01.02": "фон темнее" }, confirming: { type: "series" } }), /Отправить Продюсеру 1 сцену/);
+  const free = screen(review, { fields: { "SC-01.02": "" } });
+  assert.doesNotMatch(tagOf(free, "approve-scene") ?? "missing", /disabled=""/);
+  assert.equal(tagOf(free, "unsaved-comments"), null);
 });

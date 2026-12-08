@@ -14,6 +14,7 @@ import {
   shotStatusOf,
   startIndexOf,
   textPreviewOf,
+  unsavedCommentsOf,
 } from "./script-reviews-model";
 import { episodeOf, reviewOf, shotOf } from "@/test-support/script-reviews-screen-fixtures";
 
@@ -147,4 +148,16 @@ test("the tab shows the chosen review while it exists, else the first waiting on
   assert.equal(pickReview(list, null), "b");
   assert.equal(pickReview([{ reviewId: "a", status: "answered" }], null), "a");
   assert.equal(pickReview([], null), null);
+});
+
+test("a comment typed but not saved with «вернуть» (or edited after) holds the send: the shot is named; a saved, cleared or untouched field is not", () => {
+  const groups = sceneGroupsOf(
+    reviewOf([commented("SC-01.01"), ok("SC-01.02"), shotOf("SC-01.03"), shotOf("SC-01.04"), commented("SC-02.01")], { "SC-02": "returned" })
+  );
+  // SC-01.01 saved «дольше» and the field shows it; SC-01.02 «ок» with an empty field; SC-01.03 typed, not saved; SC-01.04 untouched;
+  // SC-02.01 typed in a sent scene (read-only, nothing to send).
+  assert.deepEqual(unsavedCommentsOf(groups, { "SC-01.01": " дольше ", "SC-01.02": "", "SC-01.03": "убрать прохожего", "SC-02.01": "x" }), ["SC-01.03"]);
+  assert.deepEqual(unsavedCommentsOf(groups, { "SC-01.01": "дольше держать" }), ["SC-01.01"]);
+  assert.deepEqual(unsavedCommentsOf(groups, { "SC-01.02": "но фон темнее" }), ["SC-01.02"]);
+  assert.deepEqual(unsavedCommentsOf(groups, {}), []);
 });

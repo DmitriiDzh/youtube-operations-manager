@@ -129,6 +129,25 @@ export function returnReady(comment: string, sceneReadOnly: boolean): boolean {
   return !sceneReadOnly && text.length > 0 && comment.length <= COMMENT_MAX;
 }
 
+/**
+ * Shots of a waiting scene whose comment field holds text that is not the saved mark's comment (typed but «вернуть» not pressed, or
+ * edited afterwards). A send carries only saved marks, so such text would be lost or go out stale: the screen holds the scene's send
+ * until each is saved with «вернуть» or cleared. `fields` holds only fields the owner touched.
+ */
+export function unsavedCommentsOf(groups: readonly SceneGroup[], fields: Readonly<Record<string, string>>): string[] {
+  const out: string[] = [];
+  for (const group of groups) {
+    if (group.readOnly) continue;
+    for (const { shot } of group.shots) {
+      if (!Object.hasOwn(fields, shot.shotId)) continue;
+      const typed = fields[shot.shotId].trim();
+      const saved = shot.mark?.verdict === "return" ? (shot.mark.comment ?? "").trim() : "";
+      if (typed !== saved) out.push(shot.shotId);
+    }
+  }
+  return out;
+}
+
 /** The start of the shot's text for its list row: the first line, else the action, else the note (one line, cut). */
 export function textPreviewOf(shot: Pick<ScriptShotDto, "lines" | "action" | "note" | "textMode">, max = 90): string {
   const raw = shot.textMode === "structured" ? (shot.lines[0]?.text ?? shot.action ?? "") : shot.textMode === "note" ? (shot.note ?? "") : "";

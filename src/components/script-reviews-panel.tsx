@@ -19,6 +19,7 @@ import {
   shotStatusOf,
   startIndexOf,
   textPreviewOf,
+  unsavedCommentsOf,
   type SceneGroup,
   type ScriptReviewDto,
   type ScriptReviewSummary,
@@ -270,6 +271,7 @@ export function ScriptReviewsPanel({ channelId, visible }: { channelId: string |
           keysActive={visible}
           onMove={setIndex}
           comment={comment}
+          fields={comments}
           onComment={(text) => shot && setComments((current) => ({ ...current, [shot.shotId]: text }))}
           onMark={(verdict) => {
             if (!shot) return;
@@ -302,6 +304,7 @@ export function ScriptReviewScreen({
   keysActive,
   onMove,
   comment,
+  fields = {},
   onComment,
   onMark,
   onSend,
@@ -319,6 +322,8 @@ export function ScriptReviewScreen({
   keysActive: boolean;
   onMove: (index: number) => void;
   comment: string;
+  /** The comment fields the owner touched, per shot (to hold a send that would lose typed text). */
+  fields?: Readonly<Record<string, string>>;
   onComment: (text: string) => void;
   onMark: (verdict: "ok" | "return" | null) => void;
   onSend: (request: SendRequest) => void;
@@ -337,6 +342,8 @@ export function ScriptReviewScreen({
   const group = shot ? (groups.find((g) => g.sceneId === shot.sceneId) ?? null) : null;
   const paragraphs = review.kind === "text";
   const series = seriesSendOf(groups);
+  const unsaved = unsavedCommentsOf(groups, fields);
+  const seriesUnsaved = unsaved.filter((id) => series.scenes.includes(review.shots.find((s) => s.shotId === id)?.sceneId ?? ""));
 
   useEffect(() => {
     if (!keysActive || listOpen || confirming !== null || total === 0) return;
@@ -377,7 +384,7 @@ export function ScriptReviewScreen({
           {!paragraphs && (
             <button
               type="button"
-              disabled={busy || series.scenes.length === 0}
+              disabled={busy || series.scenes.length === 0 || seriesUnsaved.length > 0}
               onClick={() => onConfirming({ type: "series" })}
               className="min-h-9 rounded-md border border-violet-700 px-3 py-1 text-sm text-violet-200 hover:bg-violet-950/50 disabled:opacity-40"
             >
@@ -386,7 +393,8 @@ export function ScriptReviewScreen({
           )}
         </div>
       </div>
-      {confirming?.type === "series" && (
+      {seriesUnsaved.length > 0 && <UnsavedNote shots={seriesUnsaved} />}
+      {confirming?.type === "series" && seriesUnsaved.length === 0 && (
         <ConfirmBox
           text={t("scriptReviews.series.confirm", { scenes: series.scenes.length, ok: series.ok, comment: series.comment, unseen: series.unseen })}
           yes={t("scriptReviews.series.confirmYes")}
@@ -395,7 +403,7 @@ export function ScriptReviewScreen({
           onNo={() => onConfirming(null)}
         />
       )}
-      <SceneBar group={group} paragraphs={paragraphs} busy={busy} confirming={confirming} onConfirming={onConfirming} onSend={onSend} />
+      <SceneBar group={group} unsaved={unsaved.filter((id) => group.shots.some((s) => s.shot.shotId === id))} paragraphs={paragraphs} busy={busy} confirming={confirming} onConfirming={onConfirming} onSend={onSend} />
       {notice && (
         <p role="alert" className="rounded-md border border-red-900 bg-red-950/40 px-3 py-2 text-sm text-red-200">
           {notice}
@@ -433,6 +441,16 @@ function ReviewHeading({ review }: { review: ScriptReviewDto }) {
   );
 }
 
+/** A send is held while a comment field holds text that is not saved (it would be lost or go out stale). */
+function UnsavedNote({ shots }: { shots: string[] }) {
+  const t = useT();
+  return (
+    <p data-testid="unsaved-comments" className="rounded-md border border-amber-800 bg-amber-950/40 px-3 py-2 text-sm text-amber-200">
+      {t("scriptReviews.unsaved", { shots: shots.join(", ") })}
+    </p>
+  );
+}
+
 function ConfirmBox({ text, yes, busy, onYes, onNo }: { text: string; yes: string; busy: boolean; onYes: () => void; onNo: () => void }) {
   const t = useT();
   return (
@@ -449,11 +467,12 @@ function ConfirmBox({ text, yes, busy, onYes, onNo }: { text: string; yes: strin
 }
 
 /** The scene's progress and its two buttons; a sent or withdrawn scene says so instead (read-only). */
-function SceneBar({ group, paragraphs, busy, confirming, onConfirming, onSend }: { group: SceneGroup; paragraphs: boolean; busy: boolean; confirming: Confirming; onConfirming: (value: Confirming) => void; onSend: (request: SendRequest) => void }) {
+function SceneBar({ group, unsaved, paragraphs, busy, confirming, onConfirming, onSend }: { group: SceneGroup; unsaved: string[]; paragraphs: boolean; busy: boolean; confirming: Confirming; onConfirming: (value: Confirming) => void; onSend: (request: SendRequest) => void }) {
   const t = useT();
   const name = paragraphs ? t("scriptReviews.textScene") : group.sceneId;
   const progress = t("scriptReviews.scene.progress", { scene: name, marked: group.counts.ok + group.counts.comment, total: group.counts.total, ok: group.counts.ok, comment: group.counts.comment, unseen: group.counts.unseen });
   const approvable = canApproveScene(group);
+  const held = unsaved.length > 0;
   return (
     <div className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-950/60 px-3 py-2">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -468,7 +487,7 @@ function SceneBar({ group, paragraphs, busy, confirming, onConfirming, onSend }:
             <button
               type="button"
               data-testid="approve-scene"
-              disabled={busy || !approvable}
+              disabled={busy || !approvable || held}
               title={approvable ? undefined : t("scriptReviews.scene.approveHint")}
               onClick={() => onSend({ sceneIds: [group.sceneId], approve: true })}
               className="min-h-9 rounded-md bg-emerald-600 px-3 py-1 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-40"
@@ -478,7 +497,7 @@ function SceneBar({ group, paragraphs, busy, confirming, onConfirming, onSend }:
             <button
               type="button"
               data-testid="send-scene"
-              disabled={busy || !canSendScene(group)}
+              disabled={busy || !canSendScene(group) || held}
               onClick={() => onConfirming({ type: "scene", sceneId: group.sceneId })}
               className="min-h-9 rounded-md border border-zinc-600 px-3 py-1 text-sm text-zinc-200 hover:bg-zinc-800 disabled:opacity-40"
             >
@@ -488,7 +507,8 @@ function SceneBar({ group, paragraphs, busy, confirming, onConfirming, onSend }:
         )}
       </div>
       {!group.readOnly && !approvable && <p className="text-xs text-zinc-500">{t("scriptReviews.scene.approveHint")}</p>}
-      {confirming?.type === "scene" && confirming.sceneId === group.sceneId && !group.readOnly && (
+      {!group.readOnly && held && <UnsavedNote shots={unsaved} />}
+      {confirming?.type === "scene" && confirming.sceneId === group.sceneId && !group.readOnly && !held && (
         <ConfirmBox
           text={t("scriptReviews.scene.confirm", { scene: name, ok: group.counts.ok, comment: group.counts.comment, unseen: group.counts.unseen })}
           yes={t("scriptReviews.scene.confirmYes")}

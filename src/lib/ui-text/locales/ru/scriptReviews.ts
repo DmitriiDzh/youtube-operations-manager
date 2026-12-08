@@ -71,6 +71,7 @@ export const scriptReviews: Record<keyof typeof en, string> = {
   "scriptReviews.series.confirm": "Отправить Продюсеру {scenes, plural, one {# сцену} few {# сцены} many {# сцен} other {# сцены}} с отметками: ок {ok} · комментарий {comment} · не смотрел {unseen}? После отправки их не изменить.",
   "scriptReviews.series.confirmYes": "Отправить всё",
   "scriptReviews.sending": "Отправляю…",
+  "scriptReviews.unsaved": "Несохранённый комментарий: {shots}. Нажмите «вернуть», чтобы его сохранить, или очистите поле — потом отправляйте.",
   "scriptReviews.cancel": "Отмена",
   "scriptReviews.list.open": "Все кадры",
   "scriptReviews.list.openParagraphs": "Все абзацы",
