@@ -29,6 +29,8 @@ export const API_CHANNEL_ROUTE_CLASSES: Readonly<Record<string, ApiChannelRouteC
   storyboards: { class: "draft", opensInStage: 3 },
   "video-costs": { class: "draft", opensInStage: 4 },
   "video-projects": { class: "draft", opensInStage: 4 },
+  // BL-296 (ADR 0081, VOICE_CASTING_REVIEW_PLAN.md §2): the owner's voice casting works on a draft as image review does.
+  "voice-castings": { class: "draft", opensInStage: 4 },
   voices: { class: "draft", opensInStage: 4 },
   "weekly-build": { class: "draft", opensInStage: 4 },
   // YouTube surfaces a draft never reaches (plan §4.2).
@@ -76,6 +78,9 @@ export const DRAFT_OPEN_CHANNEL_ROUTES: ReadonlySet<string> = new Set<string>([
   "script-reviews",
   "video-costs",
   "video-projects",
+  // BL-296: the voice-castings module accepts an active draft as "connected here" (`isChannelAvailableHere`); every route checks
+  // `assertActiveChannel` in its `handlers.ts`.
+  "voice-castings",
   "voices",
   "weekly-build",
 ]);

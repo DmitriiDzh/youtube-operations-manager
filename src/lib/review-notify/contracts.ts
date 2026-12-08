@@ -39,7 +39,8 @@ export const REVIEW_NOTICE_FILE_PREFIX = "REVIEW-DECISION";
 // BL-267 (AC-WT-04): + "template" -- the owner's decision on a week template (his edit, an accepted or rejected proposal, withdrawn).
 // BL-272 (ADR 0076): + "image" -- the owner approved, approved with a note, or returned a master still image in Media → «Кадры».
 // BL-295 (ADR 0080): + "script" -- the owner sent one or more scenes of a script-by-shot review in Media → «Сценарий».
-export type ReviewNoticeKind = "clip" | "storyboard" | "render" | "plan" | "slot" | "package" | "template" | "image" | "script";
+// BL-296 (ADR 0081): + "voice" -- the owner picked one candidate voice of a casting, or returned it, in Media → «Кастинг».
+export type ReviewNoticeKind = "clip" | "storyboard" | "render" | "plan" | "slot" | "package" | "template" | "image" | "script" | "voice";
 export type SingleNoticeKind = Exclude<ReviewNoticeKind, "plan">;
 
 /** One line of an item's context in the file ("Scene: Tobacco Field Barn"). */

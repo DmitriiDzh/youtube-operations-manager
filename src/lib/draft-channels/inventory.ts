@@ -187,6 +187,7 @@ export const DRAFT_SYNC_FAMILY_CLASSES: Readonly<Record<SyncFamily, DraftSyncFam
   storyboards: "draft_per_channel",
   image_reviews: "draft_per_channel",
   script_reviews: "draft_per_channel",
+  voice_castings: "draft_per_channel",
   clip_reviews: "draft_per_channel",
   package_reviews: "draft_per_channel",
   publishing_plans: "draft_per_channel",

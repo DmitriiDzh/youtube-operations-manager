@@ -102,6 +102,7 @@ import {
   PRODUCER_CLIP_REVIEW_TOOLS,
   PRODUCER_IMAGE_REVIEW_TOOLS,
   PRODUCER_SCRIPT_REVIEW_TOOLS,
+  PRODUCER_VOICE_CASTING_TOOLS,
   PRODUCER_THUMBNAIL_TOOLS,
   PRODUCER_PLAN_TOOLS,
   PRODUCER_PLAN_MOVE_TOOLS,
@@ -581,6 +582,16 @@ export type ProducerSession = {
     get(input: { channelId: string; reviewId: string; sceneId?: string }): Promise<Record<string, unknown>>;
   };
   /**
+   * BL-296 (ADR 0081): the Producer's side of the voice castings -- submit, withdraw, list, get (`session-deps.ts` wires the
+   * voice-castings module's Producer surface; the owner's pick or return is reachable only from the Web UI).
+   */
+  voiceCastings: {
+    submit(input: Record<string, unknown>): Promise<Record<string, unknown>>;
+    withdraw(input: { channelId: string; castingId: string }): Promise<Record<string, unknown>>;
+    list(input: Record<string, unknown>): Promise<Record<string, unknown>>;
+    get(input: { channelId: string; castingId: string }): Promise<Record<string, unknown>>;
+  };
+  /**
    * BL-255 (ADR 0069): replace a video's custom thumbnail through `src/lib/video-thumbnails/` (`session-deps.ts` wires it; nothing
    * else in src/mcp reaches the writer).
    */
@@ -811,6 +822,50 @@ export const producerScriptReviewGetInputSchema = z
   .object({ channelId: producerScriptChannelId, reviewId: producerScriptReviewId, sceneId: producerScriptEpisodeId.optional().describe("Only this scene (e.g. SC-03).") })
   .strict();
 export const producerScriptReviewWithdrawInputSchema = z.object({ channelId: producerScriptChannelId, reviewId: producerScriptReviewId }).strict();
+
+/**
+ * BL-296 (ADR 0081, VOICE_CASTING_REVIEW_PLAN.md §2): the Producer's voice casting tools' inputs. Plain shapes here (the MCP layer
+ * lists them); the voice-castings module checks them again with its own schemas (trimming, control characters, the limits) and the
+ * rules beyond the shape. Strict: a submit can never carry a pick.
+ */
+const producerVoiceChannelId = z.string().min(1).max(64).describe("The channel of the casting (one of producer_list_channels; an active draft channel too).");
+const producerVoiceCastingId = z.string().regex(/^[A-Za-z0-9_-]{1,40}$/).describe("The casting's id (castingId from producer_voice_casting_submit or _list).");
+export const producerVoiceCastingSubmitInputSchema = z
+  .object({
+    channelId: producerVoiceChannelId,
+    character: z.string().min(1).max(80).describe("The character the voice is cast for, e.g. PLAYER-A (1-80 characters, one line). A new round for the same character uses the same name."),
+    testText: z.string().min(1).max(4000).optional().describe("Optional: the test lines every variant reads (1-4000, line breaks kept), shown to the owner as text."),
+    note: z.string().min(1).max(2000).optional().describe("Optional: what to listen for (1-2000)."),
+    variants: z
+      .array(
+        z
+          .object({
+            audioPath: z
+              .string()
+              .min(1)
+              .max(500)
+              .describe("The audio file, relative to the channel's workspace folder, '/' between folders, e.g. '08 Voices/PLAYER-A/nova.mp3'. .mp3, .wav, .m4a or .aac."),
+            label: z.string().min(1).max(80).optional().describe("Optional label shown with the variant, e.g. 'Nova' (1-80, one line)."),
+            text: z.string().min(1).max(4000).optional().describe("Optional: this variant's own text when it differs from testText (1-4000)."),
+            note: z.string().min(1).max(1000).optional().describe("Optional note on this variant (1-1000)."),
+          })
+          .strict()
+      )
+      .min(2)
+      .max(4)
+      .describe("2-4 candidate voices in the order the owner sees them (A, B, C, D)."),
+    requestId: z.string().regex(/^[A-Za-z0-9_.:-]{1,80}$/).optional().describe("Optional idempotency key: a retry with the same requestId answers the stored casting (replayed: true); the same requestId for a different request is refused."),
+  })
+  .strict();
+export const producerVoiceCastingListInputSchema = z
+  .object({
+    channelId: producerVoiceChannelId,
+    status: z.enum(["pending", "picked", "returned", "withdrawn"]).optional(),
+    character: z.string().min(1).max(80).optional().describe("Only this character's castings (compared trimmed, any case)."),
+    limit: z.number().int().min(1).max(200).optional().describe("At most this many castings (default 50)."),
+  })
+  .strict();
+export const producerVoiceCastingOneInputSchema = z.object({ channelId: producerVoiceChannelId, castingId: producerVoiceCastingId }).strict();
 
 /** BL-239 (ADR 0059): the Producer's upload queue tools' inputs. */
 const producerQueueChannelId = z.string().min(1).max(64).describe("The channel of the upload (one of producer_list_channels).");
@@ -3531,7 +3586,7 @@ export function createMcpServer(
     "producer_get_capabilities",
     {
       description:
-        "The Producer role's own report: its API version, its permissions (READ; DRAFT for its proposals only; UPLOAD_QUEUE for this computer's upload queue) and the tools it can call. Every channel tool needs `channelId` -- one of producer_list_channels -- and answers with `forChannelId`. No tool here writes to YouTube or spends money by itself -- except that producer_vidiq_call (VIDIQ_RESEARCH, vidiqTools, since 1.37.0) spends vidIQ credits within the owner's monthly vidIQ budget (a cached answer costs nothing; producer_vidiq_tools and producer_vidiq_balance are free): the DRAFT tools (draftTools) store a proposal or mark one read, and a proposal changes nothing until the owner approves it in YT Manager; the UPLOAD_QUEUE tools (uploadQueueTools) list, order, cancel and add rows of this computer's upload queue -- the app's own uploader then uploads a queued row as private, with its identity check, and only while the owner's Live writes switch is on; a date comes only from a weekly-plan slot the owner approved. The clip review tools (clipReviewTools) submit a clip already in a channel's folder for the owner to watch, and read his answer: only the owner approves or returns a clip, in YT Manager. The image review tools (imageReviewTools, since 1.28.0) do the same for a scene's master still image: only the owner approves it, approves it with a note, or returns it. The script review tools (scriptReviewTools, since 1.46.0) submit an episode's resolved shot cards (or its script text) for the owner to read shot by shot: only the owner marks shots and sends scenes. THUMBNAIL_WRITE (thumbnailTools, since 1.20.0): producer_video_thumbnail_replace writes a video's custom thumbnail on YouTube (owner's decision, any video of a connected channel), with backup, identity check, Live writes, read-back and audit. METADATA_WRITE (metadataTools, since 1.24.0): producer_video_metadata_update writes an uploaded video's title / description / tags from its package's current manifest -- or, with localizations: true (since 1.31.0), its translations -- refusing any conflict, with the same safety steps. Since 1.35.0 metadataTools also has producer_video_category_fix: the category of the channel's package-uploaded videos set to its saved publishing setting, with the same safety steps. PLAN_MOVE (planMoveTools, since 1.25.0): producer_publishing_plan_move_slot moves a weekly-plan slot anywhere at once and, for a video already dated, writes the new date on YouTube with the same safety steps. CAPTIONS_WRITE (captionsTools, since 1.26.0): producer_video_captions_add puts a package's English captions onto its uploaded video (overwrite: true replaces the video's one English standard track), with the same safety steps. PLAYLIST_WRITE (playlistTools / playlistWriteTools, since 1.29.0): the channel's own playlist tools -- playlist_list reads; playlist_create, playlist_update (title, description, privacy: public, unlisted or private), playlist_add_videos (only the channel's own synced videos) and playlist_remove_videos write to YouTube on that channel's playlists, with the write-channel guardrail (expectedChannelId = channelId), the playlist's owner check and Live writes; no playlist delete. These are the only YouTube writes a Producer tool makes itself; producer_week_template_propose is a DRAFT the owner decides. DRAFT_CHANNEL_CREATE (draftChannelTools, since 1.43.0): producer_draft_channel_create makes a draft channel (no YouTube channel, nothing sent to YouTube) for an existing folder directly in the YouTube root, sets that folder on this computer and has YT Manager write the draft's key into its token file (the key is never in an answer); producer_draft_channel_rotate_key issues a new key for an active draft (the old one stops working everywhere) and writes it the same way. Binding, deleting or renaming a draft stays the owner's. RESEARCH_EXPORT (researchExportTools, since 1.44.0): producer_competitor_thumbnails_export writes competitor thumbnail images and their index into the channel's 99 Data Exchange/From YTM/ folder (named by YT Manager; no YouTube write, no Data API quota).",
+        "The Producer role's own report: its API version, its permissions (READ; DRAFT for its proposals only; UPLOAD_QUEUE for this computer's upload queue) and the tools it can call. Every channel tool needs `channelId` -- one of producer_list_channels -- and answers with `forChannelId`. No tool here writes to YouTube or spends money by itself -- except that producer_vidiq_call (VIDIQ_RESEARCH, vidiqTools, since 1.37.0) spends vidIQ credits within the owner's monthly vidIQ budget (a cached answer costs nothing; producer_vidiq_tools and producer_vidiq_balance are free): the DRAFT tools (draftTools) store a proposal or mark one read, and a proposal changes nothing until the owner approves it in YT Manager; the UPLOAD_QUEUE tools (uploadQueueTools) list, order, cancel and add rows of this computer's upload queue -- the app's own uploader then uploads a queued row as private, with its identity check, and only while the owner's Live writes switch is on; a date comes only from a weekly-plan slot the owner approved. The clip review tools (clipReviewTools) submit a clip already in a channel's folder for the owner to watch, and read his answer: only the owner approves or returns a clip, in YT Manager. The image review tools (imageReviewTools, since 1.28.0) do the same for a scene's master still image: only the owner approves it, approves it with a note, or returns it. The script review tools (scriptReviewTools, since 1.46.0) submit an episode's resolved shot cards (or its script text) for the owner to read shot by shot: only the owner marks shots and sends scenes. The voice casting tools (voiceCastingTools, since 1.47.0) submit a character's 2-4 candidate voices (audio files in the channel folder) for the owner to listen to: only the owner picks one or returns them. THUMBNAIL_WRITE (thumbnailTools, since 1.20.0): producer_video_thumbnail_replace writes a video's custom thumbnail on YouTube (owner's decision, any video of a connected channel), with backup, identity check, Live writes, read-back and audit. METADATA_WRITE (metadataTools, since 1.24.0): producer_video_metadata_update writes an uploaded video's title / description / tags from its package's current manifest -- or, with localizations: true (since 1.31.0), its translations -- refusing any conflict, with the same safety steps. Since 1.35.0 metadataTools also has producer_video_category_fix: the category of the channel's package-uploaded videos set to its saved publishing setting, with the same safety steps. PLAN_MOVE (planMoveTools, since 1.25.0): producer_publishing_plan_move_slot moves a weekly-plan slot anywhere at once and, for a video already dated, writes the new date on YouTube with the same safety steps. CAPTIONS_WRITE (captionsTools, since 1.26.0): producer_video_captions_add puts a package's English captions onto its uploaded video (overwrite: true replaces the video's one English standard track), with the same safety steps. PLAYLIST_WRITE (playlistTools / playlistWriteTools, since 1.29.0): the channel's own playlist tools -- playlist_list reads; playlist_create, playlist_update (title, description, privacy: public, unlisted or private), playlist_add_videos (only the channel's own synced videos) and playlist_remove_videos write to YouTube on that channel's playlists, with the write-channel guardrail (expectedChannelId = channelId), the playlist's owner check and Live writes; no playlist delete. These are the only YouTube writes a Producer tool makes itself; producer_week_template_propose is a DRAFT the owner decides. DRAFT_CHANNEL_CREATE (draftChannelTools, since 1.43.0): producer_draft_channel_create makes a draft channel (no YouTube channel, nothing sent to YouTube) for an existing folder directly in the YouTube root, sets that folder on this computer and has YT Manager write the draft's key into its token file (the key is never in an answer); producer_draft_channel_rotate_key issues a new key for an active draft (the old one stops working everywhere) and writes it the same way. Binding, deleting or renaming a draft stays the owner's. RESEARCH_EXPORT (researchExportTools, since 1.44.0): producer_competitor_thumbnails_export writes competitor thumbnail images and their index into the channel's 99 Data Exchange/From YTM/ folder (named by YT Manager; no YouTube write, no Data API quota).",
       inputSchema: z.object({}).strict(),
     },
     async () =>
@@ -3546,6 +3601,7 @@ export function createMcpServer(
         clipReviewTools: [...PRODUCER_CLIP_REVIEW_TOOLS],
         imageReviewTools: [...PRODUCER_IMAGE_REVIEW_TOOLS],
         scriptReviewTools: [...PRODUCER_SCRIPT_REVIEW_TOOLS],
+        voiceCastingTools: [...PRODUCER_VOICE_CASTING_TOOLS],
         thumbnailTools: [...PRODUCER_THUMBNAIL_TOOLS],
         metadataTools: [...PRODUCER_METADATA_TOOLS],
         captionsTools: [...PRODUCER_CAPTIONS_TOOLS],
@@ -3563,7 +3619,7 @@ export function createMcpServer(
     "producer_list_channels",
     {
       description:
-        "Every channel connected on this computer (Settings → Channels), with its title and the production-workspace folder set for it on this computer (null when none is set). These are the channels the other Producer tools accept as `channelId`. A local read, no YouTube call. Since 1.42.0 (BL-287) every entry has `bound`: true for a YouTube channel; the owner's active draft channels follow with `bound: false` -- a channel idea with no YouTube channel yet, id `ytmdraft-` + 22 characters. A draft id is accepted only by the tools open for drafts (agent_get_channel_workspace, producer_image_review_*, producer_script_review_* (since 1.46.0), producer_review_changes_check, producer_wait -- the owner reviews a draft's stills and release packages, and its package review is always on); every other tool answers CHANNEL_NOT_BOUND for it, and nothing is ever read from or written to YouTube for a draft. Since 1.43.0 (BL-290) a draft entry also has createdBy (owner | producer; null when the draft registry could not be read) and language (the tag given at create, or null).",
+        "Every channel connected on this computer (Settings → Channels), with its title and the production-workspace folder set for it on this computer (null when none is set). These are the channels the other Producer tools accept as `channelId`. A local read, no YouTube call. Since 1.42.0 (BL-287) every entry has `bound`: true for a YouTube channel; the owner's active draft channels follow with `bound: false` -- a channel idea with no YouTube channel yet, id `ytmdraft-` + 22 characters. A draft id is accepted only by the tools open for drafts (agent_get_channel_workspace, producer_image_review_*, producer_script_review_* (since 1.46.0), producer_voice_casting_* (since 1.47.0), producer_review_changes_check, producer_wait -- the owner reviews a draft's stills and release packages, and its package review is always on); every other tool answers CHANNEL_NOT_BOUND for it, and nothing is ever read from or written to YouTube for a draft. Since 1.43.0 (BL-290) a draft entry also has createdBy (owner | producer; null when the draft registry could not be read) and language (the tag given at create, or null).",
       inputSchema: z.object({}).strict(),
     },
     async () =>
@@ -3889,6 +3945,48 @@ export function createMcpServer(
       inputSchema: producerScriptReviewWithdrawInputSchema,
     },
     async (args: z.infer<typeof producerScriptReviewWithdrawInputSchema>) => toolSuccessResult(await producerSession!.scriptReviews.withdraw(args))
+  );
+
+  // BL-296 (ADR 0081, ADR 0034 Amendment 14; owner TG 5443/5444): voice casting. These tools reach only the session's `voiceCastings`
+  // (the voice-castings module's Producer surface); the owner's pick or return is Web-UI-only.
+  const voiceCastingViewFields =
+    "castingId, channelId, character, round (1 + the earlier castings of the same character: the owner sees v<n>), testText, note, variants [{ variantId (v1, v2... in your order), letter (A, B, C, D), audioPath, label, text, note, sizeBytes, sha256, durationSeconds }], requestId, submittedAt, device (the computer it was submitted on), status (pending | picked | returned | withdrawn), pickedVariantId (on picked), comment (the owner's words: always on returned -- what to change --, when he wrote one on picked; null otherwise), decidedAt, decidedOn (the computer the answer was given on), decisionId";
+  registerTool(
+    "producer_voice_casting_submit",
+    {
+      description:
+        "Ask the owner to cast a character's voice: 2-4 candidate voices reading the same test lines, each an audio file already in the channel's own folder (you never write into a channel folder). He listens in YT Manager (Медиа → «Кастинг»: a player per variant with the text) and answers: pick exactly one variant (an optional comment) or return them all with a comment saying what to change; each answer lands in your Inbox as REVIEW-DECISION-voice-<castingId>-<decisionId>.md. Each `audioPath` is relative to the channel's workspace folder, '/' between folders, no '..' and no absolute path, the file's real path inside that channel's folder (a symlink out of it, or into another channel's folder, is refused); .mp3, .wav, .m4a or .aac (they play on the owner's phone too; send audio, not mp4), at most 50 MB, with an audio stream of 1-300 s by ffprobe (10-30 s is typical). Sizes and SHA-256 are stored: the owner picks exactly that file, so do not overwrite it while it waits (a changed file cannot be picked). One casting per character waits at a time (withdraw the old one to replace it); a new round after his answer is v2, v3... `requestId` makes the submit idempotent: a retry with the same requestId answers the stored casting with `replayed: true`; the same requestId with a different request is refused. Returns { casting, replayed } and forChannelId. Errors: CHANNEL_NOT_ACTIVE (not available here), voice_casting_workspace_unavailable (no workspace folder here), voice_casting_file_unavailable (details.variant A-D, details.reason: not in the folder, outside it, not a regular file, a bad path), voice_casting_not_audio (details.variant: another extension, no audio stream, unreadable, a duration outside 1-300 s, too large), voice_casting_probe_unavailable (no ffprobe on this computer), voice_casting_variant_duplicate (the same file twice), voice_casting_duplicate (this character already waits: details.castingId), voice_casting_too_many_pending (50 per channel), voice_casting_request_conflict (details.castingId), validation_failed (fewer than 2 or more than 4 variants...), operation_lock_held / device_in_recovery_mode. Nothing reaches YouTube; a pick unlocks nothing and does not touch the channel's designed voices.",
+      inputSchema: producerVoiceCastingSubmitInputSchema,
+    },
+    async (args: z.infer<typeof producerVoiceCastingSubmitInputSchema>) => toolSuccessResult(await producerSession!.voiceCastings.submit(args))
+  );
+
+  registerTool(
+    "producer_voice_casting_list",
+    {
+      description: `One channel's voice castings and the owner's answers: pending first (oldest first), then the rest newest first; optional \`status\` and \`character\` filters and \`limit\` (default 50, at most 200). Each casting: ${voiceCastingViewFields}. Also \`pending\` (how many wait, of that character when \`character\` is given). Two computers' answers merge: the first answer the owner gave counts. A local read that changes nothing. Errors: CHANNEL_NOT_ACTIVE.`,
+      inputSchema: producerVoiceCastingListInputSchema,
+    },
+    async (args: z.infer<typeof producerVoiceCastingListInputSchema>) => toolSuccessResult(await producerSession!.voiceCastings.list(args))
+  );
+
+  registerTool(
+    "producer_voice_casting_get",
+    {
+      description: `One voice casting by its castingId with the owner's answer: { casting } -- ${voiceCastingViewFields}. Errors: voice_casting_not_found (no such casting in that channel), CHANNEL_NOT_ACTIVE.`,
+      inputSchema: producerVoiceCastingOneInputSchema,
+    },
+    async (args: z.infer<typeof producerVoiceCastingOneInputSchema>) => toolSuccessResult(await producerSession!.voiceCastings.get(args))
+  );
+
+  registerTool(
+    "producer_voice_casting_withdraw",
+    {
+      description:
+        "Take back a casting that still waits for the owner (status pending): it leaves his screen (status withdrawn), e.g. to replace it with other variants. A casting he already answered is never withdrawn (voice_casting_not_pending, details.status). Returns { casting } and forChannelId. Errors: voice_casting_not_found, voice_casting_not_pending, CHANNEL_NOT_ACTIVE, operation_lock_held / device_in_recovery_mode.",
+      inputSchema: producerVoiceCastingOneInputSchema,
+    },
+    async (args: z.infer<typeof producerVoiceCastingOneInputSchema>) => toolSuccessResult(await producerSession!.voiceCastings.withdraw(args))
   );
 
   // BL-271 (WAIT_TOOLS_PLAN.md §3.2, ADR 0075; Q6): the Producer waits on an upload of this computer (any channel, as the queue list

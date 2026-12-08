@@ -24,6 +24,7 @@ import { createClipReviewsSyncRunnerForProduction } from "./clip-reviews-sync";
 import { createPackageReviewsSyncRunnerForProduction } from "./package-reviews-sync";
 import { createImageReviewsSyncRunnerForProduction } from "./image-reviews-sync";
 import { createScriptReviewsSyncRunnerForProduction } from "./script-reviews-sync";
+import { createVoiceCastingsSyncRunnerForProduction } from "./voice-castings-sync";
 import { createDraftChannelsSyncRunnerForProduction } from "./draft-channels-sync";
 
 /** Runs one family's cycle and unconditionally records its outcome to `sync_family_status`
@@ -55,7 +56,7 @@ async function runAndRecord<T>(
  * process-wide guard in `runAllSyncFamiliesOnce` below.
  */
 async function runAllOnce() {
-  const [changeDrafts, editorialProfile, aiConnections, mediaSessions, generationPlans, mediaSettings, agentTokens, liveStreams, channelLanguageSettings, channelPublishingSettings, publishingUploads, storyboards, mediaJobs, geminiSpend, geminiSettings, videoReservations, videoCosts, liveAnalytics, publishingPlans, elevenlabsSpend, elevenlabsSettings, clipReviews, packageReviews, imageReviews, scriptReviews, draftChannels] = await Promise.all([
+  const [changeDrafts, editorialProfile, aiConnections, mediaSessions, generationPlans, mediaSettings, agentTokens, liveStreams, channelLanguageSettings, channelPublishingSettings, publishingUploads, storyboards, mediaJobs, geminiSpend, geminiSettings, videoReservations, videoCosts, liveAnalytics, publishingPlans, elevenlabsSpend, elevenlabsSettings, clipReviews, packageReviews, imageReviews, scriptReviews, voiceCastings, draftChannels] = await Promise.all([
     runAndRecord("change_drafts", () => createChangeDraftsSyncCoreForProduction().runSyncCycle()),
     runAndRecord("editorial_profile", () => createEditorialProfileSyncRunnerForProduction().runSyncCycle()),
     runAndRecord("ai_connections", () => createAiConnectionsCatalogSyncRunnerForProduction().runSyncCycle()),
@@ -103,10 +104,12 @@ async function runAllOnce() {
     runAndRecord("image_reviews", () => createImageReviewsSyncRunnerForProduction().runSyncCycle()),
     // BL-295 (ADR 0080): each channel's script-by-shot reviews (the Producer's submissions, the owner's sends), the same everywhere.
     runAndRecord("script_reviews", () => createScriptReviewsSyncRunnerForProduction().runSyncCycle()),
+    // BL-296 (ADR 0081): each channel's voice castings for review (the Producer's submissions, the owner's answers), the same everywhere.
+    runAndRecord("voice_castings", () => createVoiceCastingsSyncRunnerForProduction().runSyncCycle()),
     // BL-287 (ADR 0079): the registry of draft channels (one global document), the same on every computer.
     runAndRecord("draft_channels", () => createDraftChannelsSyncRunnerForProduction().runSyncCycle()),
   ]);
-  return { changeDrafts, editorialProfile, aiConnections, mediaSessions, generationPlans, mediaSettings, agentTokens, liveStreams, channelLanguageSettings, channelPublishingSettings, publishingUploads, storyboards, mediaJobs, geminiSpend, geminiSettings, videoReservations, videoCosts, liveAnalytics, publishingPlans, elevenlabsSpend, elevenlabsSettings, clipReviews, packageReviews, imageReviews, scriptReviews, draftChannels };
+  return { changeDrafts, editorialProfile, aiConnections, mediaSessions, generationPlans, mediaSettings, agentTokens, liveStreams, channelLanguageSettings, channelPublishingSettings, publishingUploads, storyboards, mediaJobs, geminiSpend, geminiSettings, videoReservations, videoCosts, liveAnalytics, publishingPlans, elevenlabsSpend, elevenlabsSettings, clipReviews, packageReviews, imageReviews, scriptReviews, voiceCastings, draftChannels };
 }
 
 type AllFamiliesResult = Awaited<ReturnType<typeof runAllOnce>>;
