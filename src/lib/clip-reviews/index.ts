@@ -11,6 +11,8 @@ import { createClipReviewsCoreForProduction, createImageReviewsCoreForProduction
 import { createAttachmentFiles, createAttachmentStaging } from "./adapters/attachments";
 import { createClipSourceImageLookup } from "./adapters/source-image";
 import { hashClipFile, probeClipDurationSeconds, resolveClipFile } from "./adapters/files";
+import { clipEpisodeEntriesOf } from "./model";
+import type { EpisodeEntry } from "@/lib/review-items";
 import { createClipReviewsService, ownerSurface, producerSurface, type ClipReviewsOwnerSurface, type ClipReviewsProducerSurface, type ClipReviewsService } from "./services";
 import { isChannelAvailableHere } from "@/lib/draft-channels/active";
 
@@ -86,9 +88,18 @@ export function createClipReviewsOwnerCore(): ClipReviewsOwnerSurface {
   return ownerSurface(service());
 }
 
+/**
+ * BL-297 (ADR 0082 §3): the episode view's read-only reader -- the store's snapshot and the module's own status rule, nothing else
+ * (no file, no draft, no owner surface, no lock). Used by the episode-overview composition.
+ */
+export function createClipEpisodeReader(): { entries(channelId: string): Promise<EpisodeEntry[]> } {
+  const store = createClipReviewsCoreForProduction();
+  return { entries: async (channelId) => clipEpisodeEntriesOf(await store.read(channelId), channelId) };
+}
+
 export { createClipReviewsService, producerSurface, ownerSurface } from "./services";
 export type { ClipReviewsService, ClipReviewsProducerSurface, ClipReviewsOwnerSurface } from "./services";
-export { clipSourceOf, clipViewOf, decidingRecordOf, sortClipViews, clipVideoTypeOf, durationAccepted, wellFormedAttachments } from "./model";
+export { clipEpisodeEntriesOf, clipSourceOf, clipViewOf, decidingRecordOf, sortClipViews, clipVideoTypeOf, durationAccepted, wellFormedAttachments } from "./model";
 export { attachmentPathOf } from "./services";
 export { createClipSourceImageLookup } from "./adapters/source-image";
 export * from "./attachments";

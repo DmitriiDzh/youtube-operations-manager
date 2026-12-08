@@ -6,9 +6,10 @@ import { isChannelAvailableHere } from "@/lib/draft-channels/active";
 import { insertVideoEditAuditEvent, rawSqlClient } from "@/lib/db";
 import { assertDeviceAvailableForMutation } from "@/lib/device-mutation-gate";
 import { createLargeImagePreviewerForProduction, readImageInfo } from "@/lib/media-preview";
-import { hashReviewFile, resolveReviewFile } from "@/lib/review-items";
+import { hashReviewFile, resolveReviewFile, type EpisodeEntry } from "@/lib/review-items";
 import { nudgeReviewNotify } from "@/lib/review-notify";
 import { createImageReviewsCoreForProduction } from "@/lib/sync-gateway";
+import { imageEpisodeEntriesOf } from "./model";
 import { createImageReviewsService, ownerSurface, producerSurface, type ImageReviewsOwnerSurface, type ImageReviewsProducerSurface, type ImageReviewsService } from "./services";
 
 // BL-272 (ADR 0076): the image-reviews module of THIS server process. The write lock is one per process (keyed on globalThis: the
@@ -66,8 +67,17 @@ export function createImageReviewsOwnerCore(): ImageReviewsOwnerSurface {
   return ownerSurface(service());
 }
 
+/**
+ * BL-297 (ADR 0082 §3): the episode view's read-only reader -- the store's snapshot and the module's own status rule, nothing else
+ * (no file, no owner surface, no lock). Used by the episode-overview composition.
+ */
+export function createImageEpisodeReader(): { entries(channelId: string): Promise<EpisodeEntry[]> } {
+  const store = createImageReviewsCoreForProduction();
+  return { entries: async (channelId) => imageEpisodeEntriesOf(await store.read(channelId), channelId) };
+}
+
 export { createImageReviewsService, producerSurface, ownerSurface } from "./services";
 export type { ImageReviewsService, ImageReviewsProducerSurface, ImageReviewsOwnerSurface } from "./services";
-export { decidingImageRecordOf, imageViewOf, sortImageViews, imageFileTypeOf } from "./model";
+export { decidingImageRecordOf, imageEpisodeEntriesOf, imageViewOf, sortImageViews, imageFileTypeOf } from "./model";
 export * from "./contracts";
 export * from "./schemas";

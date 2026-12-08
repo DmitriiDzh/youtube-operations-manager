@@ -64,6 +64,14 @@ test("AC-PR-08: the owner's surface is created only by the composition file, whi
   assert.deepEqual([...recodeComposition.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']\.\/package-reviews["']/g)].map((m) => m[1].trim()), ["afterReviewCarried"]);
 });
 
+// BL-297 (ADR 0082 §3, EPISODE_PAGE_PLAN.md AC-EP-11): the episode view's composition reads stage 7 through `packageEpisodeEntries`
+// only -- never the owner's surface (the symbol scans above), never a decision.
+test("BL-297: the episode view's composition imports only packageEpisodeEntries from the package-review composition", async () => {
+  const episodeComposition = await readFile(path.join(SRC, "composition", "episode-overview.ts"), "utf8");
+  assert.deepEqual([...episodeComposition.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']\.\/package-reviews["']/g)].map((m) => m[1].trim()), ["packageEpisodeEntries"]);
+  for (const symbol of OWNER_SYMBOLS) assert.equal(episodeComposition.includes(symbol), false, symbol);
+});
+
 // Owner TG 4584 (BL-263 fix): the one writer outside the owner's surface -- the carry of the owner's existing decision to a recoded
 // package's new manifest. Only the recode's composition calls it; no MCP server, agent endpoint, route or other module names it.
 const CARRY = ["carryReviewDecision", "ForRecode"].join("");

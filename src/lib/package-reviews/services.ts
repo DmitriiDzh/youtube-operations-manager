@@ -1,4 +1,5 @@
 import { looksLikeDraftChannelId } from "@/lib/channel-identity";
+import { episodeKeyOf, type EpisodeEntry } from "@/lib/review-items";
 import { parseWithSchema, type DomainErrorCode } from "@/lib/shared-domain";
 import {
   DomainError,
@@ -161,7 +162,30 @@ export function createPackageReviewsService(deps: PackageReviewsDeps) {
         .map((c) => ({ id: c.id, comment: c.comment ?? "", at: c.at, device: c.device })),
       videoId: pkg.videoId ?? null,
       reviewChanges: pkg.uploaded ? null : changes,
+      episodeId: pkg.episodeId ?? null,
     };
+  }
+
+  /**
+   * BL-297 (ADR 0082 §3, EPISODE_PAGE_PLAN.md D5): the episode view's stage 7 -- each package naming an episode with the decision that
+   * stands for its media: uploaded or approved -> approved, returned -> returned, else pending (a package held for uncommented changes
+   * waits too). Read-only: no draft is pruned, no file hashed, no hold computed. Throws when the review document cannot be read or the
+   * workspace is not reachable (the page then shows the stage as unavailable); no workspace set -> no packages.
+   */
+  async function episodeEntries(channelId: string): Promise<EpisodeEntry[]> {
+    const snapshot = await snapshotOrUnreadable(channelId);
+    if (snapshot === "unreadable") throw new Error("The package review document cannot be read on this computer");
+    const gate = gateOf(channelId, snapshot, await aliasesFor(channelId, snapshot));
+    const found = await deps.packages(channelId);
+    if (found.status === "no_workspace") return [];
+    if (found.status !== "ok") throw new Error(`The channel's packages cannot be listed here: ${found.status}`);
+    return found.packages
+      .filter((pkg): pkg is ReviewPackage & { episodeId: string } => typeof pkg.episodeId === "string")
+      .map((pkg) => {
+        const latest = standingDecision(gate, { manifestSha256: pkg.manifestSha256, video: pkg.video, videoSha256: pkg.videoSha256, videoSizeBytes: pkg.videoSizeBytes });
+        const status = pkg.uploaded || latest?.kind === "approved" ? "approved" : latest?.kind === "returned" ? "returned" : "pending";
+        return { episodeId: pkg.episodeId, stage: "package" as const, subject: `${episodeKeyOf(pkg.episodeId)}|${pkg.manifestSha256}`, status };
+      });
   }
 
   /** BL-281: what the hold reads for this channel (only while the gate is on); never throws. */
@@ -505,7 +529,7 @@ export function createPackageReviewsService(deps: PackageReviewsDeps) {
     });
   }
 
-  return { ownerReviewState, view, waiting, setRequired, decide, mediaFile, carryDecision, draft, saveDraft };
+  return { ownerReviewState, view, waiting, setRequired, decide, mediaFile, carryDecision, draft, saveDraft, episodeEntries };
 }
 
 export type PackageReviewsService = ReturnType<typeof createPackageReviewsService>;

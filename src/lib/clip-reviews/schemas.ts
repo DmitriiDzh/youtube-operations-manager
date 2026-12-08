@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { decisionTimedCommentsInputSchema, draftTimedCommentsInputSchema } from "@/lib/timed-comments/schemas";
+import { CLIP_EPISODE_STAGES, episodeIdSchema, episodePairProblem } from "@/lib/review-items";
 import { CLIP_REVIEW_LIMITS } from "./contracts";
 
 // BL-241 (CLIP_REVIEWS_PLAN.md items 2-6): what the Producer sends and what the owner sends from the Web UI. Strict: an unknown field
@@ -31,8 +32,15 @@ export const submitClipInputSchema = z
     endSec: seconds.optional(),
     /** BL-272 (ADR 0076): the approved master still image of the same channel the clip was made from. */
     approvedImageId: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/).optional(),
+    // BL-297 (ADR 0082 §1): the episode and which of its two stages the clip serves (both or neither).
+    episodeId: episodeIdSchema.optional(),
+    episodeStage: z.enum(CLIP_EPISODE_STAGES).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    const problem = episodePairProblem(value);
+    if (problem) ctx.addIssue({ code: "custom", path: [value.episodeId === undefined ? "episodeId" : "episodeStage"], message: problem });
+  });
 export type SubmitClipInput = z.infer<typeof submitClipInputSchema>;
 
 export const listClipsInputSchema = z

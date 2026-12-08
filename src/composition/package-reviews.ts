@@ -1,8 +1,9 @@
-import { createPackageReviewsOwnerCore, OWNER_REVIEW_PROBLEM_CODES, wellFormedReplies, type PackageReviewsOwnerSurface, type ReviewPackage, type ReviewPackagesResult } from "@/lib/package-reviews";
+import { createPackageReviewsOwnerCore, OWNER_REVIEW_PROBLEM_CODES, readPackageEpisodeEntries, wellFormedReplies, type PackageReviewsOwnerSurface, type ReviewPackage, type ReviewPackagesResult } from "@/lib/package-reviews";
 import { createPackageScanCore, reviewChangesInputsFor, type PackageScanResult, type ScannedPackage } from "@/lib/publishing";
 import { createVideoProjectsServiceForProduction } from "@/lib/video-projects";
 import { invalidatePlanPackages } from "@/lib/publishing-plan-progress";
 import { nudgeReviewNotify } from "@/lib/review-notify";
+import type { EpisodeEntry } from "@/lib/review-items";
 import { nudgeFingerprintJob } from "./review-changes-production";
 
 // BL-257 (ADR 0070, AGENTS.md §M): the package-reviews owner surface composed at the app layer -- its packages and files come from the
@@ -35,6 +36,8 @@ export function reviewPackagesOf(scan: PackageScanResult): ReviewPackagesResult 
       ...(p.pkg.reviewReplies !== undefined ? { reviewReplies: wellFormedReplies(p.pkg.reviewReplies) } : {}),
       // BL-281 (ADR 0078 §3): the agent's change list as written; package-reviews reads it strictly for the hold.
       ...(p.pkg.reviewChanges !== undefined ? { reviewChanges: p.pkg.reviewChanges } : {}),
+      // BL-297 (ADR 0082 §1): the series episode the manifest names (the episode view's stage 7).
+      ...(p.pkg.episodeId !== undefined ? { episodeId: p.pkg.episodeId } : {}),
       otherProblems: p.problems.map((problem) => problem.code).filter((code) => !OWNER_REVIEW_PROBLEM_CODES.includes(code)),
     });
   }
@@ -55,6 +58,19 @@ type GlobalWithMemo = typeof globalThis & { [MEMO_KEY]?: Map<string, { at: numbe
 export function afterReviewCarried(channelId: string): void {
   (globalThis as GlobalWithMemo)[MEMO_KEY]?.delete(channelId);
   nudgeReviewNotify();
+}
+
+/**
+ * BL-297 (ADR 0082 §3): the episode view's stage 7 -- the channel's packages naming an episode, each with the decision that stands for
+ * it, from a fresh publishing scan. Read-only: never the owner's surface. Used by `src/composition/episode-overview.ts` only
+ * (package-reviews/boundaries.test.ts).
+ */
+export async function packageEpisodeEntries(channelId: string): Promise<EpisodeEntry[]> {
+  const scanCore = createPackageScanCore();
+  return readPackageEpisodeEntries(channelId, {
+    packages: async (id) => reviewPackagesOf(await scanCore.scan(id)),
+    recodeAliases: (id) => createVideoProjectsServiceForProduction().recodeAliasesOf(id),
+  });
 }
 
 export function packageReviewsForRoutes(): PackageReviewsOwnerSurface {

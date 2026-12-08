@@ -123,3 +123,16 @@ test("AC-WP-22: translations by the shared rules -- the package's own language, 
   // Exactly 100 characters and 5000 bytes are accepted.
   assert.deepEqual(problemsWith({ ja: { title: "x".repeat(100), description: "x".repeat(5000) } }), []);
 });
+
+// BL-297 (EPISODE_PAGE_PLAN.md D3, AC-EP-09): a v2 manifest may name its series episode; an invalid value is ignored and is never a
+// package problem; a v1 manifest's value is not read.
+test("AC-EP-09: v2 episodeId -- a valid one is read, an invalid one ignored without a problem, v1 ignores it", () => {
+  assert.equal(parseReleasePackage({ ...V2, episodeId: "EP-01" }).pkg?.episodeId, "EP-01");
+  for (const bad of ["EP 01", "-EP", "x".repeat(41), 7, null]) {
+    const parsed = parseReleasePackage({ ...V2, episodeId: bad });
+    assert.deepEqual(parsed.problems, [], String(bad));
+    assert.equal(parsed.pkg?.episodeId, undefined, String(bad));
+  }
+  assert.equal(parseReleasePackage({ ...V2 }).pkg?.episodeId, undefined);
+  assert.equal(parseReleasePackage({ ...V2, schema: "yt-release-package/1", localizations: undefined, slotId: undefined, containsSyntheticMedia: undefined, thumbnails: undefined, files: { video: "V64.mp4", thumbnail: "t.jpg" }, episodeId: "EP-01" }).pkg?.episodeId, undefined);
+});

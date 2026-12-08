@@ -1,4 +1,5 @@
-import { decidingImageRecord, imageStatusFrom, reviewImageFileTypeOf } from "@/lib/review-items";
+import { decidingImageRecord, imageStatusFrom, latestPerSubject, reviewImageFileTypeOf, type EpisodeEntry } from "@/lib/review-items";
+import type { ImageReviewsSnapshot } from "@/lib/sync-gateway";
 import { type ImageReviewDecision, type ImageReviewImage, type ImageReviewStatus, type ImageReviewView } from "./contracts";
 
 // BL-272 (ADR 0076): pure rules. The status is derived from the decisions, never stored (ADR 0061 §5): the earliest owner decision
@@ -29,7 +30,30 @@ export function imageViewOf(image: ImageReviewImage, decisions: readonly ImageRe
     comment: record?.by === "owner" ? record.comment : null,
     decidedAt: record?.at ?? null,
     decidedOn: record?.device ?? null,
+    episodeId: image.episodeId ?? null,
+    episodeStage: image.episodeStage ?? null,
   };
+}
+
+/**
+ * BL-297 (ADR 0082 §3, EPISODE_PAGE_PLAN.md D5): the episode view's entries -- per episode, stage and scene the latest image not
+ * withdrawn, with its status (approved_with_note counts as approved). Only images that name an episode. Pure: the store's snapshot
+ * only, no file is resolved or hashed.
+ */
+export function imageEpisodeEntriesOf(snapshot: ImageReviewsSnapshot, channelId: string): EpisodeEntry[] {
+  const decisions = Object.values(snapshot.decisions);
+  const candidates = Object.values(snapshot.images)
+    .filter((image) => image.channelId === channelId && image.episodeId && image.episodeStage)
+    .map((image) => {
+      const status = imageStatusFrom(decidingImageRecord(image.imageId, decisions));
+      return { image, status, subject: `${image.episodeId!.toUpperCase()}|${image.episodeStage}|${image.sceneId}`, at: image.submittedAt, key: image.imageId, withdrawn: status === "withdrawn" };
+    });
+  return latestPerSubject(candidates).map(({ image, status, subject }) => ({
+    episodeId: image.episodeId!,
+    stage: image.episodeStage!,
+    subject,
+    status: status === "pending" ? "pending" : status === "returned" ? "returned" : "approved",
+  }));
 }
 
 /** Pending first, oldest first (the queue); then the rest, newest first. */

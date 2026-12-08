@@ -1,6 +1,6 @@
 import path from "node:path";
-import { earliestDecidingRecord } from "@/lib/review-items";
-import { VOICE_CASTING_OWNER_KINDS } from "@/lib/sync-gateway";
+import { earliestDecidingRecord, latestPerSubject, type EpisodeEntry } from "@/lib/review-items";
+import { VOICE_CASTING_OWNER_KINDS, type VoiceCastingsSnapshot } from "@/lib/sync-gateway";
 import { VOICE_CASTING_AUDIO_TYPES, type VoiceCastingDecision, type VoiceCastingRecord, type VoiceCastingStatus, type VoiceCastingView } from "./contracts";
 
 // BL-296 (ADR 0081): pure rules. The status is derived from the decisions, never stored (ADR 0061 §5): the earliest owner decision
@@ -52,7 +52,28 @@ export function castingViewOf(casting: VoiceCastingRecord, decisions: readonly V
     decidedAt: record?.at ?? null,
     decidedOn: record?.device ?? null,
     decisionId: record?.id ?? null,
+    episodeId: typeof casting.episodeId === "string" ? casting.episodeId : null,
   };
+}
+
+/**
+ * BL-297 (ADR 0082 §3, EPISODE_PAGE_PLAN.md D5): the episode view's entries -- per episode and character the latest casting naming
+ * that episode and not withdrawn, with its status (`picked` counts as approved). Pure: the store's snapshot only.
+ */
+export function castingEpisodeEntriesOf(snapshot: VoiceCastingsSnapshot, channelId: string): EpisodeEntry[] {
+  const decisions = Object.values(snapshot.decisions);
+  const candidates = Object.values(snapshot.castings)
+    .filter((casting) => casting.channelId === channelId && typeof casting.episodeId === "string")
+    .map((casting) => {
+      const record = decidingCastingRecord(casting.castingId, decisions);
+      return { casting, kind: record?.kind ?? "pending", subject: `${casting.episodeId!.toUpperCase()}|${characterKey(casting.character)}`, at: casting.submittedAt, key: casting.castingId, withdrawn: record?.kind === "withdrawn" };
+    });
+  return latestPerSubject(candidates).map(({ casting, kind, subject }) => ({
+    episodeId: casting.episodeId!,
+    stage: "casting",
+    subject,
+    status: kind === "picked" ? "approved" : kind === "returned" ? "returned" : "pending",
+  }));
 }
 
 /** Pending first, oldest first (the queue); then the rest, newest first. */

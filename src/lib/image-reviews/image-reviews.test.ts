@@ -115,6 +115,9 @@ test("BL-272: a 1920×1080 PNG in the channel folder becomes a pending image wit
       comment: null,
       decidedAt: null,
       decidedOn: null,
+      // BL-297 (EPISODE_PAGE_PLAN.md AC-EP-08 -- new requirement: every image says its series episode): none given at submit -> null.
+      episodeId: null,
+      episodeStage: null,
     };
     assert.equal(replayed, false);
     assert.deepEqual(image, expected);
@@ -348,4 +351,37 @@ test("BL-272 (review): listing 600 answered images resolves and hashes nothing; 
   assert.equal(listed.images.slice(2).every((i) => i.status !== "pending" && i.file === null), true);
   assert.deepEqual(calls.resolve.sort(), ["03 Images/p1.png", "03 Images/p2.png"]);
   assert.deepEqual(calls.hash.sort(), ["/ws/03 Images/p1.png", "/ws/03 Images/p2.png"]);
+});
+
+// -- BL-297 (EPISODE_PAGE_PLAN.md AC-EP-03/04/07/08): the episode an image belongs to ---------------------------------------------------
+
+test("AC-EP-07/08: episodeId + episodeStage are stored and returned; one without the other, a bad id or an unknown stage is refused", async () => {
+  await withWorld(async (w) => {
+    await w.put(A, SCENE_PATH, await png());
+    await w.put(A, "03 Images/EP01/page-01.png", await png(1000, 3000));
+    // Without either: valid, both null (the earlier contract keeps working).
+    const plain = (await w.service.submit(submitInput(), producer)).image;
+    assert.equal(plain.episodeId, null);
+    assert.equal(plain.episodeStage, null);
+    assert.equal("episodeId" in w.store.snapshot(A).images[plain.imageId], false);
+    // Negative: one without the other, a bad pattern, an unknown stage -- nothing stored.
+    const page = { imagePath: "03 Images/EP01/page-01.png", sceneId: "EP01-p1" };
+    await refused(w.service.submit(submitInput({ ...page, episodeId: "EP-01" }), producer), "validation_failed");
+    await refused(w.service.submit(submitInput({ ...page, episodeStage: "storyboard" }), producer), "validation_failed");
+    await refused(w.service.submit(submitInput({ ...page, episodeId: "EP 01", episodeStage: "storyboard" }), producer), "validation_failed");
+    await refused(w.service.submit(submitInput({ ...page, episodeId: "-EP01", episodeStage: "storyboard" }), producer), "validation_failed");
+    await refused(w.service.submit(submitInput({ ...page, episodeId: "EP-01", episodeStage: "animatic" }), producer), "validation_failed");
+    assert.equal(Object.keys(w.store.snapshot(A).images).length, 1);
+    // Both: stored on the record and returned by submit, get and list.
+    const tagged = (await w.service.submit(submitInput({ ...page, episodeId: "EP-01", episodeStage: "storyboard", requestId: "rq-1" }), producer)).image;
+    assert.equal(tagged.episodeId, "EP-01");
+    assert.equal(tagged.episodeStage, "storyboard");
+    assert.equal((await w.service.get({ channelId: A, imageId: tagged.imageId })).image.episodeStage, "storyboard");
+    assert.equal((await w.service.list({ channelId: A })).images.find((i) => i.imageId === tagged.imageId)?.episodeId, "EP-01");
+    // A requestId replay compares the episode too: the same request replays, another episode is a conflict.
+    assert.equal((await w.service.submit(submitInput({ ...page, episodeId: "EP-01", episodeStage: "storyboard", requestId: "rq-1" }), producer)).replayed, true);
+    await refused(w.service.submit(submitInput({ ...page, episodeId: "EP-02", episodeStage: "storyboard", requestId: "rq-1" }), producer), "image_review_request_conflict");
+    await refused(w.service.submit(submitInput({ ...page, episodeId: "EP-01", episodeStage: "design", requestId: "rq-1" }), producer), "image_review_request_conflict");
+    await refused(w.service.submit(submitInput({ ...page, requestId: "rq-1" }), producer), "image_review_request_conflict");
+  });
 });

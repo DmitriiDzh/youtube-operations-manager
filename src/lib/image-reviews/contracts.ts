@@ -57,6 +57,9 @@ export type ImageReviewView = {
   decidedAt: string | null;
   /** The computer the deciding record was made on. */
   decidedOn: string | null;
+  /** BL-297 (ADR 0082): the episode and its stage the Producer named at submit, else null. */
+  episodeId: string | null;
+  episodeStage: "storyboard" | "design" | null;
 };
 
 /** This computer's copy of the image: the submitted file, missing here, or a different file now. */

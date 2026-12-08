@@ -68,6 +68,8 @@ export function createImageReviewsService(ports: ImageReviewsPorts) {
     const note = parsed.note ?? "";
     const batchId = parsed.batchId ?? null;
     const requestId = parsed.requestId ?? null;
+    const episodeId = parsed.episodeId ?? null;
+    const episodeStage = parsed.episodeStage ?? null;
     await ports.assertDeviceAvailable();
     await assertChannel(channelId);
     return ports.withLock(async () => {
@@ -77,7 +79,7 @@ export function createImageReviewsService(ports: ImageReviewsPorts) {
       if (requestId !== null) {
         const known = images.find((i) => i.requestId === requestId);
         if (known) {
-          if (known.sceneId !== parsed.sceneId || known.imagePath !== imagePath || known.note !== note || known.batchId !== batchId) {
+          if (known.sceneId !== parsed.sceneId || known.imagePath !== imagePath || known.note !== note || known.batchId !== batchId || (known.episodeId ?? null) !== episodeId || (known.episodeStage ?? null) !== episodeStage) {
             throw new DomainError({ code: "image_review_request_conflict", message: `requestId ${requestId} was already used for another submit (image ${known.imageId})`, details: { requestId, imageId: known.imageId } });
           }
           return { image: imageViewOf(known, decisions), replayed: true };
@@ -128,6 +130,7 @@ export function createImageReviewsService(ports: ImageReviewsPorts) {
         submittedAt: stamp(),
         submittedBy: producer.tokenId,
         device: await ports.deviceLabel(),
+        ...(episodeId !== null && episodeStage !== null ? { episodeId, episodeStage } : {}),
       };
       await ports.store.addImage(channelId, image);
       return { image: imageViewOf(image, []), replayed: false };

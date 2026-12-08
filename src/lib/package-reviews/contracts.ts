@@ -94,6 +94,8 @@ export type PackageReviewItem = {
    * недоступна» with its reason, or the agent's entries with what the program detected; null when not in review for a change.
    */
   reviewChanges: PackageReviewChangesView | null;
+  /** BL-297 (ADR 0082): the series episode the manifest names, else null (the episode view's filter). */
+  episodeId: string | null;
 };
 
 export type PackageReviewsView = {
@@ -138,6 +140,8 @@ export type ReviewPackage = {
   reviewChanges?: unknown;
   /** Problem codes of the scan other than this module's own. */
   otherProblems: string[];
+  /** BL-297 (ADR 0082 §1): the manifest's series episode, when it names one. */
+  episodeId?: string;
 };
 
 export type ReviewPackagesResult = { status: "ok"; packages: ReviewPackage[] } | { status: "no_workspace" | "workspace_unavailable" };

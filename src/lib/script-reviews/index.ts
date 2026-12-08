@@ -7,12 +7,13 @@ import { isChannelAvailableHere } from "@/lib/draft-channels/active";
 import { insertVideoEditAuditEvent, rawSqlClient } from "@/lib/db";
 import { assertDeviceAvailableForMutation } from "@/lib/device-mutation-gate";
 import { readImageInfo } from "@/lib/media-preview";
-import { hashReviewFile, locateReviewFile } from "@/lib/review-items";
+import { hashReviewFile, locateReviewFile, type EpisodeEntry } from "@/lib/review-items";
 import { nudgeReviewNotify } from "@/lib/review-notify";
 import { createDefaultLogger } from "@/lib/shared-logger";
 import { createScriptReviewsCoreForProduction } from "@/lib/sync-gateway";
 import { createScriptReviewCopies } from "./adapters/copies";
 import { createScriptReviewDrafts } from "./adapters/drafts";
+import { scriptEpisodeEntriesOf } from "./model";
 import { createScriptReviewsService, ownerSurface, producerSurface, type ScriptReviewsOwnerSurface, type ScriptReviewsProducerSurface, type ScriptReviewsService } from "./services";
 
 // BL-295 (ADR 0080): the script-reviews module of THIS server process. The write lock is one per process (keyed on globalThis: the MCP
@@ -63,6 +64,15 @@ function service(): ScriptReviewsService {
   });
 }
 
+/**
+ * BL-297 (ADR 0082 §3): the episode view's read-only reader -- the store's snapshot and the module's own scene rule, nothing else (no
+ * copy, no draft mark, no owner surface, no lock). Used by the episode-overview composition.
+ */
+export function createScriptEpisodeReader(): { entries(channelId: string): Promise<EpisodeEntry[]> } {
+  const store = createScriptReviewsCoreForProduction();
+  return { entries: async (channelId) => scriptEpisodeEntriesOf(await store.read(channelId), channelId) };
+}
+
 /** The Producer's surface (its MCP endpoint only): submit, withdraw, list, get -- no mark, no send. */
 export function createScriptReviewsProducerCore(): ScriptReviewsProducerSurface {
   return producerSurface(service());
@@ -76,7 +86,7 @@ export function createScriptReviewsOwnerCore(): ScriptReviewsOwnerSurface {
 export { createScriptReviewsService, producerSurface, ownerSurface } from "./services";
 export { createScriptReviewCopies } from "./adapters/copies";
 export type { ScriptReviewsService, ScriptReviewsProducerSurface, ScriptReviewsOwnerSurface } from "./services";
-export { decidingSceneRecord, firstSpeakerOf, lineReadoutOf, reviewViewOf, sceneViewsOf, shotReadoutOf, shotReadoutPartsOf, shotTextOf, startLabelOf } from "./model";
+export { scriptEpisodeEntriesOf, decidingSceneRecord, firstSpeakerOf, lineReadoutOf, reviewViewOf, sceneViewsOf, shotReadoutOf, shotReadoutPartsOf, shotTextOf, startLabelOf } from "./model";
 export { contentHashOf, parseShotCards, parseShotCardsJson, splitParagraphs, SHOT_CARDS_FORMAT, type ParsedScript } from "./shot-cards";
 export * from "./contracts";
 export * from "./schemas";
