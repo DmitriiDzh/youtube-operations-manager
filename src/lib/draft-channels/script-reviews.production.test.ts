@@ -77,6 +77,7 @@ test("AC-SR-25a: on an active draft the submit succeeds, the owner sends a scene
   assert.ok((await readdir(inbox)).includes(name), `${name} in the Inbox (${JSON.stringify(result)})`);
   const text = await readFile(path.join(inbox, name), "utf8");
   assert.ok(text.includes(RESPAWN), "the notice names the draft id");
-  assert.match(text, /`SC-01.02` · 0:02 · PIP \(dialogue\): line SC-01.02 — slower/);
+  // BL-295 final fix 3 (the Producer's request): the shot heads its bullet; its line and the comment are sub-bullets of their own.
+  assert.ok(text.includes("- `SC-01.02` · 0:02\n  - Line: PIP (dialogue): line SC-01.02\n  - Owner's comment: slower\n"), text);
   assert.equal(JSON.stringify(await getGatewayTrafficLast24h()), before, "no YouTube (or any gateway) call");
 });
