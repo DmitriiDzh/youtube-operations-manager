@@ -142,6 +142,8 @@ YouTube Read Gateway (src/lib/youtube-read-gateway/, googleapis) + Write Gateway
 | 2.9cb2 | Сценарий на проверку по кадрам (BL-295), статус компонента | этапы 1–3 IMPLEMENTED на ветке | `docs/system/component-status.md` |
 | 2.9cc | Кастинг голосов (BL-296): модуль `voice-castings`, семейство `voice_castings`, Producer API 1.47.0, Медиа → «Кастинг» (выбрать один вариант или вернуть), `REVIEW-DECISION-voice-…` | IMPLEMENTED на ветке `feature/bl-296-voice-casting-review` | `docs/system/media-review.md` |
 | 2.9cc2 | Кастинг голосов (BL-296), статус компонента | IMPLEMENTED на ветке | `docs/system/component-status.md` |
+| 2.9cd | Вид «Эпизоды» (BL-297): модуль `episode-overview` (только чтение, порт на модуль проверок), `episodeId`/`episodeStage` у отправок и в манифесте, Producer API 1.48.0, Медиа → «Эпизоды» у канала-сериала, 7 плашек открывают проверку с фильтром | IMPLEMENTED на ветке `feature/bl-297-episode-page` | `docs/system/media-review.md` |
+| 2.9cd2 | Вид «Эпизоды» (BL-297), статус компонента | IMPLEMENTED на ветке | `docs/system/component-status.md` |
 | 2.9bh | Решения владельца будят Продюсера | IMPLEMENTED, влито в `dev` (`b598da19`) | `docs/system/agent-operations.md` |
 | 2.9bo2 | Теги видео только на чтение | IMPLEMENTED | `docs/system/component-status.md` |
 | 2.9br2 | Настройки публикации канала: статус | IMPLEMENTED на ветке | `docs/system/component-status.md` |

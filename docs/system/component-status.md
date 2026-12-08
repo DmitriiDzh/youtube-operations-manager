@@ -2,6 +2,11 @@
 
 ## 4. Статус компонентов
 
+### 2.9cd2 Вид «Эпизоды» (BL-297, ADR 0082) — **IMPLEMENTED на ветке `feature/bl-297-episode-page`, не влито**
+- Модуль `src/lib/episode-overview/` (только чтение), читатели эпизодов в пяти модулях проверок, маршрут `/api/channels/[channelId]/episodes`,
+  Producer API 1.48.0, вкладка Медиа → «Эпизоды» только у канала-сериала (подробно `docs/system/media-review.md` §2.9cd). Схема не меняется.
+  Живая приёмка на Respawn — после влития, перезапуска и первых отправок Продюсера с `episodeId`.
+
 ### 2.9cc2 Кастинг голосов (BL-296, ADR 0081) — **IMPLEMENTED на ветке `feature/bl-296-voice-casting-review`, не влито**
 - Модуль `src/lib/voice-castings/`, семейство `voice_castings` (схема не меняется), Producer API 1.47.0, вкладка Медиа → «Кастинг»
   (подробно `docs/system/media-review.md` §2.9cc). Живая приёмка на голосах Respawn — после влития и перезапуска.

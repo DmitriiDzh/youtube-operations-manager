@@ -190,3 +190,10 @@ every channel's reads without a worker per channel, and nothing else.
   already in the channel's folder; only the owner picks one or returns them, in the Web UI.
 - `producer_get_capabilities` lists `voiceCastingTools`; `draftTools` gains submit and withdraw; permissions unchanged.
 - **Not changed:** the closed list of channel tools, the per-call channel scope; channel agents and the factory get none of these tools.
+
+## Amendment 15 — the episode a review belongs to (BL-297, owner TG 5440/5442/5443/5444, 2026-12-08; ADR 0082) — Accepted (built and verified on the branch with ADR 0082, 2026-12-08; merge pending the owner)
+
+- Producer API 1.48.0: `producer_image_review_submit` and `producer_clip_review_submit` accept optional `episodeId` + `episodeStage`
+  (images `storyboard` | `design`, clips `animatic` | `animation_test`; both or neither); `producer_voice_casting_submit` accepts an
+  optional `episodeId`. `_list` / `_get` return them (null when absent); a `requestId` replay compares them. Additive.
+- **Not changed:** the tools, permissions, `draftTools`, the channel scope; no new tool; the episode view is the owner's Web UI only.

@@ -1599,6 +1599,10 @@ A second agent role, separate from the channel agents. Technical contract only (
       (`docs/AGENT_ISOLATION_SETUP.md` §3); for longer waits use the Wait CLI (above).
     - Example: `factory_wait { "target": "media_job", "id": "mj_41", "timeoutSeconds": 50 }` →
       `{"target":"media_job","id":"mj_41","final":true,"outcome":"succeeded","status":"done","snapshot":{"jobId":"mj_41","channelId":"UC…","status":"done","outputs":[…],…},"waitedSeconds":35}`.
+  - **Manifest field `episodeId`** (BL-297, ADR 0082 §1; `yt-release-package/2`, optional): the series episode the package is, e.g.
+    `EP-01` (`^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$`, compared in any case). Read leniently: any other value is ignored and is never a
+    package problem; a v1 manifest's value is not read. Only the owner's episode view reads it (stage 7, «Финал и пакет»); no tool
+    output changes, so the Factory API version is unchanged.
   - **BL-281 changes check (Factory API 1.58.0, ADR 0078 §6, `docs/roadmap/plans/REVIEW_CHANGES_PLAN.md` §4, §5.4-§5.5).**
     - **Manifest field `reviewChanges`** (`yt-release-package/2`, optional, written by whoever re-packages after an owner decision).
       The list is the primary record of what changed: the agent adds an entry when it makes each edit; the program's detection is the
@@ -1721,7 +1725,11 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
 
 - **Transport:** as the factory endpoint, with `Authorization: Bearer ytom_pr_...` (the same checks and codes; a channel or factory token is
   401 `AGENT_TOKEN_INVALID` here, and a producer token on `/api/mcp` and `/api/mcp/factory`). Re-verified on every tool call.
-- **Producer API version:** `1.47.0` (BL-296, owner TG 5443/5444, ADR 0081 / ADR 0034 Amendment 14; additive: the four voice casting
+- **Producer API version:** `1.48.0` (BL-297, owner TG 5440/5442/5443/5444, ADR 0082 / ADR 0034 Amendment 15; additive:
+  `producer_image_review_submit` / `producer_clip_review_submit` take optional `episodeId` + `episodeStage` (images `storyboard` |
+  `design`, clips `animatic` | `animation_test`; both or neither), `producer_voice_casting_submit` an optional `episodeId`; `_list` /
+  `_get` return them (null when absent), a `requestId` replay compares them -- «Episode link» below; Factory and Agent API unchanged);
+  `1.47.0` (BL-296, owner TG 5443/5444, ADR 0081 / ADR 0034 Amendment 14; additive: the four voice casting
   tools, `voiceCastingTools` in `producer_get_capabilities`, review-notify kind `voice` -- «Voice casting tools» below; Factory and Agent
   API unchanged); `1.46.0` (BL-295, owner TG 3080/3090, ADR 0080 / ADR 0034 Amendment 13; additive: the four script review
   tools, `scriptReviewTools` in `producer_get_capabilities`, review-notify kind `script` -- «Script review tools» below; Factory and Agent
@@ -2081,6 +2089,15 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
   `script_review_shot_not_found` 404, `script_review_source_changed` 409, `script_review_image_changed` 409,
   `script_review_image_missing` 409, `script_review_draft_changed` 409, `script_review_scene_already_sent` 409,
   `script_review_scene_not_all_ok` 409, `script_review_nothing_to_send` 409, `script_review_not_pending` 409.
+- **Episode link (BL-297, ADR 0082, `docs/roadmap/plans/EPISODE_PAGE_PLAN.md`; Producer 1.48.0).** Optional on three submits, so the
+  owner's Медиа → «Эпизоды» view (Web UI only, read-only) can place an item in an episode's row: `producer_image_review_submit` and
+  `producer_clip_review_submit` take `episodeId` (the script reviews' pattern, 1-40) **with** `episodeStage` (images `storyboard` = stage
+  2 storyboard pages, `design` = stage 4 characters / sets / props; clips `animatic` = stage 3, `animation_test` = stage 6) -- one without
+  the other, a bad id or another stage is `validation_failed`; `producer_voice_casting_submit` takes `episodeId` (stage 5). Script reviews
+  (stage 1) already carry their `episodeId`; packages (stage 7) carry it in the manifest. Every image, clip and casting in `_list` /
+  `_get` gains `episodeId` (and `episodeStage`), null when not given; a `requestId` replay with another episode is
+  `*_request_conflict`. Without the field an item is not on the episode page. A channel shows the view once any script review, or any
+  image / clip / casting with an `episodeId`, exists.
 - **Voice casting tools (BL-296, ADR 0081, `docs/roadmap/plans/VOICE_CASTING_REVIEW_PLAN.md`; Producer 1.47.0).** `producer-only`;
   submit and withdraw are DRAFT; open for an active draft channel. Only the owner picks or returns, in the Web UI.
   - `producer_voice_casting_submit` `{ channelId, character (1-80, one line), testText? (1-4000), note? (1-2000), variants: 2-4 ×
