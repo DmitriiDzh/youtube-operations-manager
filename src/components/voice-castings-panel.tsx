@@ -219,13 +219,14 @@ export function CastingCard({ casting, base, selectedVariantId, onSelect, commen
             </div>
           )}
           <p className="text-xs text-zinc-500">
-            {selected && !canPick ? t("voiceCastings.hint.pickBlocked") : !selected && !canReturn ? t("voiceCastings.hint.choose") : !canReturn ? t("voiceCastings.hint.returnNeedsComment") : ""}
+            {selected && !canPick
+              ? t(selected.file === "missing" ? "voiceCastings.hint.pickBlockedMissing" : "voiceCastings.hint.pickBlockedChanged")
+              : !selected && !canReturn
+                ? t("voiceCastings.hint.choose")
+                : !canReturn
+                  ? t("voiceCastings.hint.returnNeedsComment")
+                  : ""}
           </p>
-          {error && (
-            <p role="alert" className="text-sm text-red-400">
-              {error}
-            </p>
-          )}
         </div>
       ) : (
         casting.decidedAt && (
@@ -242,6 +243,12 @@ export function CastingCard({ casting, base, selectedVariantId, onSelect, commen
             )}
           </div>
         )
+      )}
+      {/* Review fix 1: a refused answer stays visible whatever the casting's state now (e.g. answered on the other computer). */}
+      {error && (
+        <p role="alert" data-testid="casting-error" className="max-w-3xl rounded-md bg-red-950/40 px-3 py-2 text-sm text-red-300 ring-1 ring-red-900">
+          {error}
+        </p>
       )}
     </article>
   );
@@ -337,7 +344,10 @@ export function VoiceCastingsPanel({ channelId, visible }: { channelId: string |
   if (!channelId || !base) return null;
 
   const waiting = (castings ?? []).filter((c) => c.status === "pending");
-  const done = (castings ?? []).filter((c) => c.status !== "pending");
+  const answered = (castings ?? []).filter((c) => c.status !== "pending");
+  // Review fix 1: an answered casting whose answer from here was just refused stays in sight (not folded) with its error.
+  const refused = answered.filter((c) => errors[c.castingId]);
+  const done = answered.filter((c) => !errors[c.castingId]);
   const card = (casting: CastingDto) => (
     <CastingCard
       key={casting.castingId}
@@ -365,7 +375,14 @@ export function VoiceCastingsPanel({ channelId, visible }: { channelId: string |
           <h2 className="text-base font-semibold text-zinc-100">{t("voiceCastings.title")}</h2>
           <p className="max-w-3xl text-sm text-zinc-400">{t("voiceCastings.help")}</p>
         </div>
-        <button type="button" onClick={() => void load()} className="rounded-md border border-zinc-700 px-3 py-1 text-sm text-zinc-300 hover:bg-zinc-800">
+        <button
+          type="button"
+          onClick={() => {
+            setErrors({});
+            void load();
+          }}
+          className="rounded-md border border-zinc-700 px-3 py-1 text-sm text-zinc-300 hover:bg-zinc-800"
+        >
           {t("voiceCastings.refresh")}
         </button>
       </header>
@@ -376,6 +393,7 @@ export function VoiceCastingsPanel({ channelId, visible }: { channelId: string |
         <>
           <p className={`text-sm font-medium ${waiting.length > 0 ? "text-amber-300" : "text-zinc-400"}`}>{waiting.length > 0 ? t("voiceCastings.waiting", { count: waiting.length }) : t("voiceCastings.noneWaiting")}</p>
           {waiting.map(card)}
+          {refused.map(card)}
           {done.length > 0 && (
             <div className="space-y-3">
               <button type="button" aria-expanded={showDone} onClick={() => setShowDone((v) => !v)} className="text-sm text-zinc-400 hover:text-zinc-200">

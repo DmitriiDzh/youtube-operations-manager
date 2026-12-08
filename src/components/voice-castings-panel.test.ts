@@ -83,7 +83,7 @@ test("AC-VC-14: a comment enables «Вернуть»; a chosen variant whose fil
   const changed = card({ casting: castingOf({}, [variantOf(0), variantOf(1, { file: "changed" })]), selectedVariantId: "v2" });
   assert.match(tagOf(changed, "send-pick") ?? "", / disabled=""/);
   assert.ok(changed.includes("Файл изменён"));
-  assert.ok(changed.includes("выбрать его нельзя"));
+  assert.ok(changed.includes("Файл выбранного варианта здесь не тот, что прислан"));
   const missing = card({ casting: castingOf({}, [variantOf(0, { file: "missing" }), variantOf(1)]) });
   assert.ok(missing.includes("Нет на этом компьютере"));
 });
@@ -125,4 +125,23 @@ test("AC-VC-09/14: «Вернуть» asks once in the card before sending (a re
   assert.deepEqual(answers, [], "rendering never sends");
   // Without a comment there is nothing to confirm.
   assert.equal(tagOf(card({ comment: " ", confirmingReturn: true }), "confirm-return"), null);
+});
+
+test("review fix 5: the blocked-pick hint says which: the chosen file is missing here, or it is not the one sent", () => {
+  const missing = card({ casting: castingOf({}, [variantOf(0, { file: "missing" }), variantOf(1)]), selectedVariantId: "v1" });
+  assert.ok(missing.includes("Файла выбранного варианта ещё нет на этом компьютере"));
+  assert.ok(!missing.includes("здесь не тот, что прислан"));
+  const changed = card({ casting: castingOf({}, [variantOf(0, { file: "changed" }), variantOf(1)]), selectedVariantId: "v1" });
+  assert.ok(changed.includes("Файл выбранного варианта здесь не тот, что прислан"));
+});
+
+test("review fix 1: a refused answer stays visible on a casting that is no longer pending (answered on the other computer)", () => {
+  const out = card({
+    casting: castingOf({ status: "picked", pickedVariantId: "v1", decidedAt: "2026-12-08T11:00:00.000Z", decidedOn: "Windows" }),
+    error: "На этот кастинг уже есть ответ (возможно, с другого компьютера). Список обновлён.",
+  });
+  assert.ok(tagOf(out, "casting-error")?.includes('role="alert"'));
+  assert.ok(out.includes("На этот кастинг уже есть ответ"));
+  assert.ok(out.includes("Вы выбрали вариант A"), "the real outcome is shown next to the error");
+  assert.equal(tagOf(card({ casting: castingOf({ status: "withdrawn", decidedAt: "2026-12-08T11:00:00.000Z" }) }), "casting-error"), null);
 });
