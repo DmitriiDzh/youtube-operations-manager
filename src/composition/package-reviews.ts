@@ -60,16 +60,28 @@ export function afterReviewCarried(channelId: string): void {
   nudgeReviewNotify();
 }
 
+/** The channel's review packages, through the short-lived scan memo when `cached` (a fresh scan refreshes it). */
+async function memoPackages(scanCore: ReturnType<typeof createPackageScanCore>, channelId: string, cached: boolean): Promise<ReviewPackagesResult> {
+  const memo = ((globalThis as GlobalWithMemo)[MEMO_KEY] ??= new Map());
+  const hit = memo.get(channelId);
+  if (cached && hit && Date.now() - hit.at < MEDIA_SCAN_MS) return hit.result;
+  const result = reviewPackagesOf(await scanCore.scan(channelId));
+  memo.set(channelId, { at: Date.now(), result });
+  return result;
+}
+
 /**
  * BL-297 (ADR 0082 §3): the episode view's stage 7 -- the channel's packages naming an episode, each with the decision that stands for
- * it, from a fresh publishing scan. Read-only: never the owner's surface. Used by `src/composition/episode-overview.ts` only
- * (package-reviews/boundaries.test.ts).
+ * it, read through the same 30 s scan memo as the media routes (the page polls every minute; an owner decision drops the memo).
+ * Read-only: never the owner's surface. Used by `src/composition/episode-overview.ts` only (package-reviews/boundaries.test.ts).
  */
 export async function packageEpisodeEntries(channelId: string): Promise<EpisodeEntry[]> {
   const scanCore = createPackageScanCore();
   return readPackageEpisodeEntries(channelId, {
-    packages: async (id) => reviewPackagesOf(await scanCore.scan(id)),
+    packages: (id) => memoPackages(scanCore, id, true),
     recodeAliases: (id) => createVideoProjectsServiceForProduction().recodeAliasesOf(id),
+    // BL-281: the same hold input the review tab reads, so a held package is left out here as it is there.
+    reviewChanges: (id) => reviewChangesInputsFor(id, { required: true }),
   });
 }
 
@@ -77,13 +89,7 @@ export function packageReviewsForRoutes(): PackageReviewsOwnerSurface {
   const memo = ((globalThis as GlobalWithMemo)[MEMO_KEY] ??= new Map());
   const scanCore = createPackageScanCore();
   return createPackageReviewsOwnerCore({
-    async packages(channelId, options) {
-      const hit = memo.get(channelId);
-      if (options?.cached && hit && Date.now() - hit.at < MEDIA_SCAN_MS) return hit.result;
-      const result = reviewPackagesOf(await scanCore.scan(channelId));
-      memo.set(channelId, { at: Date.now(), result });
-      return result;
-    },
+    packages: (channelId, options) => memoPackages(scanCore, channelId, options?.cached === true),
     resolveFile: (channelId, relativePath) => scanCore.resolvePackageFile(channelId, relativePath),
     // BL-265 (ADR 0072 §1): a media decision follows the BL-263 recode alias (V -> S) the video list knows.
     recodeAliases: (channelId) => createVideoProjectsServiceForProduction().recodeAliasesOf(channelId),
