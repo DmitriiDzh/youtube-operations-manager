@@ -357,3 +357,16 @@ writer; the Producer's files are never changed.
   channel whose deciding send answered it; «вернуть» ends the carry, `unseen` is no answer, within one version a return wins. Not carried
   where this computer's frame is missing or changed. Derived on read; the send record (`ScriptReviewSentShot`) is unchanged, so the
   Producer sees carried shots as plain «ок».
+- **What counts as "the same content" for carry-over (owner, please check):** the shot's text (lines, action, note) and its frame's
+  bytes. Timing (start, duration, «≈») is not content: a re-timed shot with the same text and frame keeps «ок · из v<n>» (ADR 0080 "the
+  same content"). A shot with no text at all AND no frame never carries an «ок» -- every such shot would otherwise match every other one.
+- **Review fixes (2026-12-08, independent review):** (1) a withdrawn (or sent) scene shows no pre-mark -- no carried «ок», no leftover
+  mark of the owner -- in the chip, the counts or the progress line; (2) a send is successful once its record is stored: the audit is
+  written first, then the marks are removed and the Inbox nudged, and a failure of any of these three is only logged (a retry of that
+  scene is refused as already sent); (3) the owner's list prunes marks the clip-reviews way: under the lock, with the waiting reviews
+  read again inside it, and only marks untouched for 60 minutes; (4) cost at 516 shots: one workspace lookup per call, a lean frame path
+  (review, shot, pinned file; no carry-over), one frame check per shot in a send, and a submit checks and hashes its frames before the
+  process-wide lock, then under it locates each frame again and re-probes only a frame whose size or SHA-256 changed (measured, 516
+  shots × 10 versions, ~256 KB frames: lock held by a submit ~350 → ~200 ms cold, ~175 → ~85 ms with cached hashes; ownerGet ~80-115
+  ms, a frame ~4 ms, a mark ~7-14 ms, a scene send ~10 ms); (5) the empty-shot rule above; (6) the network error on the screen is a
+  translated text, the unused `durationLabelOf` is removed (the screen formats the duration in the owner's language).

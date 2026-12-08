@@ -2661,6 +2661,10 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
   `/api/channels/…`): they still accept the stored real channel as well as the open draft -- local production only, no YouTube call;
   existing GPU sessions or plans of a draft deleted later (stage 6) are reached by their ids without a channel argument -- stage 6
   must stop or close them on delete.
+- **Script reviews (BL-295, built on `feature/bl-295-script-shot-review`, 2026-12-08):** open for a draft the same way -- the
+  script-reviews port through `isChannelAvailableHere`, the `script-reviews` route folder (class `draft`), the `script_reviews` family
+  through `withActiveDraftIds` (`draft_per_channel`), the owner's marks table `script_review_drafts` (class `draft`), and on MCP
+  `producer_script_review_*`; negatives in `src/lib/draft-channels/script-reviews.production.test.ts`.
 - **Gate(s):** none for YouTube writes (a draft never writes; bind writes nothing to YouTube). **Re-evaluate:** at each
   stage's review; when a new channel-scoped table, family or review surface lands (it must be classified); before the
   first real bind.
