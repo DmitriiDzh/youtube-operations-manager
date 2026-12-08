@@ -18,28 +18,38 @@ import { useT } from "./ui-text-provider";
 // BL-297 (ADR 0082, EPISODE_PAGE_PLAN.md §4): Медиа → «Эпизоды» -- one compact row per episode of an animated series with its 7
 // approval stages; a chip opens that stage's review filtered to the episode. Read-only: nothing is decided here.
 
+const FLAG_POLL_MS = 5 * 60_000;
+const FLAG_RETRY_MS = 15_000;
+
 /** BL-297 (D4): whether the active channel is a series (a review of it names an episode); null while unknown. Its own cheap read. */
 export function useSeriesChannel(channelId: string | null): boolean | null {
   const [series, setSeries] = useState<{ channelId: string; value: boolean } | null>(null);
   useEffect(() => {
     if (!channelId) return;
     let cancelled = false;
-    const read = () =>
-      fetch(`/api/channels/${encodeURIComponent(channelId)}/episodes?view=flag`)
-        .then((res) => (res.ok ? (res.json() as Promise<{ series?: unknown; complete?: unknown }>) : null))
-        .then((body) => {
-          if (cancelled || !body) return;
-          const value = body.series === true;
-          // A "no" while a review module could not be read keeps what was known (a series' tab never blinks away on a failed read).
-          setSeries((current) => (!value && body.complete === false && current?.channelId === channelId ? current : { channelId, value }));
-        })
-        .catch(() => undefined);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    // A full answer: again in 5 minutes (a first episode-linked item arriving by sync turns the view on without a reload). A failed or
+    // incomplete read: again soon (FLAG_RETRY_MS), so `/media/episodes` does not wait minutes behind a loading line.
+    const read = async () => {
+      let next = FLAG_POLL_MS;
+      try {
+        const res = await fetch(`/api/channels/${encodeURIComponent(channelId)}/episodes?view=flag`);
+        if (!res.ok) throw new Error(String(res.status));
+        const body = (await res.json()) as { series?: unknown; complete?: unknown };
+        if (cancelled) return;
+        const value = body.series === true;
+        if (body.complete === false) next = FLAG_RETRY_MS;
+        // A "no" while a review module could not be read keeps what was known (a series' tab never blinks away on a failed read).
+        setSeries((current) => (!value && body.complete === false && current?.channelId === channelId ? current : { channelId, value }));
+      } catch {
+        next = FLAG_RETRY_MS;
+      }
+      if (!cancelled) timer = setTimeout(() => void read(), next);
+    };
     void read();
-    // A first episode-linked item arriving by sync turns the view on without a reload.
-    const id = setInterval(read, 5 * 60_000);
     return () => {
       cancelled = true;
-      clearInterval(id);
+      if (timer) clearTimeout(timer);
     };
   }, [channelId]);
   return channelId && series?.channelId === channelId ? series.value : null;

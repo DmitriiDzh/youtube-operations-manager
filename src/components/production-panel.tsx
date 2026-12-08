@@ -35,6 +35,7 @@ import { PlansPanel } from "./generation-plans-panel";
 
 import { MEDIA_DEFAULT_TAB, MEDIA_TABS, mediaTabsFor, SERVERS_TABS, type MediaTab, type ServersTab } from "./section-tabs";
 import { EpisodesPanel, useSeriesChannel } from "./episodes-panel";
+import { SkeletonLines } from "./busy-feedback";
 import { EPISODE_STAGE_TABS, type EpisodeFilter } from "./episodes-model";
 import { ServersAnalyticsPanel } from "./servers-analytics-panel";
 import type { PlanMediaKind } from "@/lib/generation-plans/contracts";
@@ -358,6 +359,8 @@ export function MediaPanel({
       <NowRunningLine activeChannelId={activeChannelId} sessionsHref={sessionsHref} />
       <TabBar tabs={mediaTabsFor(series === true)} current={tab} onSelect={selectTab} badges={badges} />
       {/* BL-297 (ADR 0082, AGENTS.md §M): the episode view in its own boundary -- every review tab works without it. */}
+      {/* While the series flag is still being read, `/media/episodes` shows a loading line instead of an empty Медиа. */}
+      {series === null && tab === "episodes" ? <SkeletonLines lines={3} /> : null}
       {series === true ? (
         <div className={tab === "episodes" ? "space-y-6" : "hidden"}>
           <FeatureErrorBoundary label={`${t("nav.media")} — ${t("tabs.media.episodes")}`}>
