@@ -65,7 +65,7 @@ no draft pruning, no owner surface), one entry per **subject** at its **latest n
 | 2 / 4 images | (stage, `sceneId`) — the latest submit | `approved`, `approved_with_note` | `pending` | `returned` |
 | 3 / 6 clips | (stage, `sceneId`) — the latest submit | `approved` | `pending` | `returned` |
 | 5 casting | `character` — the latest casting | `picked` | `pending` | `returned` |
-| 7 package | each package of the channel naming the episode | `approved`, `uploaded` | `pending` (also held: changes not commented / checking) | `returned` |
+| 7 package | each package naming the episode **that the review tab lists** (a package held for uncommented / checking changes and an older decided upload are left out, as there) | `approved`, `uploaded`; an undecided one while the review switch is off (nothing waits for the owner) | undecided, review switch on | `returned` |
 
 A withdrawn item counts as absent (the previous version, if any, then decides). Per episode and stage:
 - no entry → **нет материалов**; any `returned` → **возвращено** (the Producer has something to fix, even if another item waits);
@@ -104,7 +104,9 @@ Counts (approved / total) are shown in the chip's tooltip and the screen-reader 
   mixed sets (returned + pending → returned; approved + pending → pending; all approved → approved).
 - **AC-EP-03** Latest version wins: image v1 returned, v2 (same stage + scene) approved → approved; script v1 returned, v2 pending →
   pending; casting v1 returned, v2 picked → approved; a withdrawn latest falls back to the earlier version; only withdrawn → none.
-- **AC-EP-04** `approved_with_note` and `picked` count as approved; package `uploaded` counts as approved.
+- **AC-EP-04** `approved_with_note` and `picked` count as approved; package `uploaded` counts as approved. Review fix: the stage-7
+  chip agrees with the tab it opens -- with the review switch off an undecided package is approved, never «ждёт»; a held package and
+  an undecided upload are not counted (the tab does not list them); filtered to an episode, the tab's «N ждут» counts that episode.
 - **AC-EP-05** One module's reader throws → that stage `unavailable` in every row, the other stages and rows unchanged; all fail →
   the route still answers 200 with every stage unavailable.
 - **AC-EP-06** Series signal: a channel with no episode-linked item → `series: false` (the tab is not shown); one script review, or one

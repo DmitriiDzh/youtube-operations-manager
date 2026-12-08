@@ -28,7 +28,7 @@ knew their episode; YTM has no channel type.
    own channel registry (AGENTS.md §B). The package scan never decides it (cost). An explicit switch is an owner question.
 3. **Read-only aggregation, one port per module.** Each review module exports an **episode reader** (`create…EpisodeReader`) that reads
    only its store snapshot and applies its own status rule: one entry per subject at its latest non-withdrawn version (script: the
-   episode's latest version, per scene; images and clips: per stage + scene; castings: per character; packages: per manifest with the
+   episode's latest version, per scene; images and clips: per stage + scene; castings: per character; packages: per manifest the review tab lists -- held ones and older decided uploads left out -- with the
    decision that stands for its media). No file hashing, draft pruning, lock or owner surface; package review exposes
    `readPackageEpisodeEntries` (composition: `packageEpisodeEntries`, used only by the episode composition). The new feature module
    `src/lib/episode-overview/` imports no review module; a failing port marks its stages **unavailable** in every row, the rest still
@@ -44,6 +44,9 @@ knew their episode; YTM has no channel type.
 
 - Until the Producer (and the factory, for manifests) sends `episodeId`, those stages show «нет материалов».
 - Items that belong to the whole series (castings, character designs) appear only when tagged with an episode.
-- The package stage runs one publishing scan per page load (the page is opened rarely; the series flag does not scan).
+- The package stage reads the publishing scan through the package-review media routes' 30 s memo (the page polls once a minute; an
+  owner decision drops the memo); the series flag does not scan.
+- With the package-review switch off (bound channels only; a draft's is always on) an undecided package counts as approved: nothing
+  waits for the owner, as on the review tab.
 - Rejected: inferring the stage from image or clip shape (a guess); a channel-type column (schema change and a manual step for an
   existing channel); building the page from the owner list calls (capped at 200, and they hash files and prune drafts).

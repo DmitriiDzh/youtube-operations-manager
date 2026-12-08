@@ -418,8 +418,9 @@ On branch `feature/bl-229-music-library`. No schema change; no YouTube call; not
   Views return them null when absent; replays compare them. Producer API 1.48.0 (`server.ts` schemas `producerEpisodeId`).
 - **Readers:** `createScriptEpisodeReader` / `createImageEpisodeReader` / `createClipEpisodeReader` / `createVoiceEpisodeReader` in each
   module's `index.ts` call the pure `…EpisodeEntriesOf(snapshot, channelId)` on the store's `read` only (source scan AC-EP-11);
-  package review: `service.episodeEntries` (standing decision per manifest; no prune, hash or hold) via `readPackageEpisodeEntries`
-  and the composition's `packageEpisodeEntries` (fresh scan), imported only by `composition/episode-overview.ts` (boundaries test).
+  package review: `service.episodeEntries` (standing decision per manifest over `listedPackages`, the one selection `view` uses too --
+  held packages and older decided uploads left out; undecided = approved while the switch is off; no prune) via `readPackageEpisodeEntries`
+  and the composition's `packageEpisodeEntries` (through the routes' 30 s scan memo, `memoPackages`), imported only by `composition/episode-overview.ts` (boundaries test).
 - **Module:** `src/lib/episode-overview/` (`model.ts` rows and the stage rule, `service.ts` `overview` / `isSeries` over
   `EpisodeSource` ports, `Promise.allSettled`, a failure -> its stages `unavailable` and one `episode_overview.module_unavailable`
   log line). It imports only `review-items`. `isSeries` asks only the store-backed sources (`signalsSeries`), never the package scan.

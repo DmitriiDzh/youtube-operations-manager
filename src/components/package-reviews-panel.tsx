@@ -317,6 +317,8 @@ export function PackageReviewsPanel({
   const isExpanded = (item: PackageReviewDto) => (item.state === "pending" && !gateOff ? !open.has(item.manifestSha256) : open.has(item.manifestSha256));
   // BL-297: filtered to one episode, only its packages are listed.
   const shownItems = filterByEpisode(data?.items ?? [], episodeFilter);
+  // The «N ждут» line counts what is shown: the episode's packages while filtered (the server's count is the whole channel's).
+  const shownWaiting = episodeFilter ? (data && data.required ? shownItems.filter((i) => i.state === "pending").length : 0) : (data?.waiting ?? 0);
   // Owner TG 4856: with one video open, its watching keys work without clicking it first.
   const openCount = shownItems.filter(isExpanded).length;
   const toggle = (manifest: string) =>
@@ -537,8 +539,8 @@ export function PackageReviewsPanel({
           <EpisodeFilterBar filter={episodeFilter} onClear={onClearEpisodeFilter} empty={data.items.length > 0 && shownItems.length === 0} />
           {shownItems.length > 0 && (
             <>
-              <p className={`text-sm font-medium ${data.waiting > 0 ? "text-amber-300" : "text-zinc-400"}`}>
-                {gateOff ? t("packageReviews.gateOff") : data.waiting > 0 ? t("packageReviews.waiting", { count: data.waiting }) : t("packageReviews.noneWaiting")}
+              <p className={`text-sm font-medium ${shownWaiting > 0 ? "text-amber-300" : "text-zinc-400"}`}>
+                {gateOff ? t("packageReviews.gateOff") : shownWaiting > 0 ? t("packageReviews.waiting", { count: shownWaiting }) : t("packageReviews.noneWaiting")}
               </p>
               <ul className="space-y-2">{shownItems.map(renderCard)}</ul>
             </>

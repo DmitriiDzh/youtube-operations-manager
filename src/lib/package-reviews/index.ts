@@ -88,10 +88,10 @@ export function readOwnerReviewState(channelId: string, ports: Pick<PackageRevie
 
 /**
  * BL-297 (ADR 0082 §3): the episode view's stage 7 -- each package naming a series episode with the decision that stands for it.
- * Read-only (no owner surface, no lock, no draft, no hold): `packages` -- the caller's package list (the publishing scan, wired outside
- * this module); `recodeAliases` as for the gate. Throws when the review document or the packages cannot be read here.
+ * Read-only (no owner surface, no lock, no draft): `packages` -- the caller's package list (the publishing scan, wired outside this
+ * module); `recodeAliases` as for the gate; `reviewChanges` as for the screen (a held package is left out, as the tab leaves it out). Throws when the review document or the packages cannot be read here.
  */
-export function readPackageEpisodeEntries(channelId: string, ports: Pick<PackageReviewsDeps, "packages" | "recodeAliases">): Promise<EpisodeEntry[]> {
+export function readPackageEpisodeEntries(channelId: string, ports: Pick<PackageReviewsDeps, "packages" | "recodeAliases" | "reviewChanges">): Promise<EpisodeEntry[]> {
   return service({ ...NO_PACKAGES, ...ports }).episodeEntries(channelId);
 }
 

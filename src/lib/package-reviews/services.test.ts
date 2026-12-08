@@ -554,6 +554,10 @@ test("AC-EP-04/11: only packages naming an episode; pending -> pending, returned
     ],
   });
   const statuses = async () => (await h.service.episodeEntries(CH)).map((e) => `${e.episodeId}|${e.stage}|${e.status}`).sort();
+  await h.service.setRequired(CH, { required: true });
+  // Review fix (item 2): an upload the owner never decided is not on the review tab, so it is not on the stage either.
+  assert.deepEqual(await statuses(), ["EP-01|package|pending", "EP-02|package|pending"]);
+  h.seed({ id: "pr_up", manifestSha256: UPLOADED_SHA, video: "V13", thumbnailSha256: null, kind: "approved", comment: null, by: "owner", device: "Mac", at: "2026-11-14T10:00:00.000Z", videoSha256: "d".repeat(64), videoSizeBytes: 1000 });
   assert.deepEqual(await statuses(), ["EP-01|package|pending", "EP-02|package|pending", "EP-03|package|approved"]);
   await h.service.decide(CH, { manifestSha256: MANIFEST, kind: "approved" });
   await h.service.decide(CH, { manifestSha256: OTHER_SHA, kind: "returned", comment: "the intro is cut" });
@@ -569,4 +573,23 @@ test("AC-EP-04/11: only packages naming an episode; pending -> pending, returned
 test("AC-EP-05: an unreadable review document fails the stage (the page shows it unavailable); another channel has none", async () => {
   await assert.rejects(harness({ unreadable: true, packages: [pkg({ episodeId: "EP-01" })] }).service.episodeEntries(CH));
   assert.deepEqual(await harness({ packages: [pkg({ episodeId: "EP-01" })] }).service.episodeEntries("UC_other"), []);
+});
+
+// Review fix (coordinator, BL-297 item 2): the stage-7 chip agrees with the tab it opens.
+test("AC-EP-04: with the review switch off an undecided package waits for nobody (approved); a returned one stays returned", async () => {
+  const OTHER_SHA = "b".repeat(64);
+  const h = harness({ packages: [pkg({ episodeId: "EP-01" }), pkg({ manifestSha256: OTHER_SHA, video: "V12", videoSha256: "e".repeat(64), episodeId: "EP-01" })] });
+  await h.service.decide(CH, { manifestSha256: OTHER_SHA, kind: "returned", comment: "the intro is cut" });
+  const view = await h.service.view(CH);
+  assert.equal(view.required, false);
+  assert.equal(view.waiting, 0);
+  assert.deepEqual((await h.service.episodeEntries(CH)).map((e) => e.status).sort(), ["approved", "returned"]);
+});
+
+test("AC-EP-04: a package held for an uncommented change is left out of the stage, as the review tab leaves it out", async () => {
+  const h = harness({ packages: [pkg({ episodeId: "EP-01" })], reviewChanges: changesInputs([{ fromSeconds: 3, toSeconds: 8, kinds: ["picture"] }]) });
+  await h.service.setRequired(CH, { required: true });
+  h.seed(returnedOldMp4);
+  assert.deepEqual((await h.service.view(CH)).items, []);
+  assert.deepEqual(await h.service.episodeEntries(CH), []);
 });

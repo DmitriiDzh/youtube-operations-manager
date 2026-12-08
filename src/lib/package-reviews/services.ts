@@ -167,10 +167,30 @@ export function createPackageReviewsService(deps: PackageReviewsDeps) {
   }
 
   /**
-   * BL-297 (ADR 0082 §3, EPISODE_PAGE_PLAN.md D5): the episode view's stage 7 -- each package naming an episode with the decision that
-   * stands for its media: uploaded or approved -> approved, returned -> returned, else pending (a package held for uncommented changes
-   * waits too). Read-only: no draft is pruned, no file hashed, no hold computed. Throws when the review document cannot be read or the
-   * workspace is not reachable (the page then shows the stage as unavailable); no workspace set -> no packages.
+   * The packages the owner's screen lists (one rule for `view` and `episodeEntries`, so the episode chip agrees with the tab it opens):
+   * every package not uploaded, the last decided uploads, and never one held ahead of the owner (BL-281).
+   */
+  function listedPackages(packages: readonly ReviewPackage[], decisions: readonly unknown[], gate: OwnerReviewState, inputs: ReviewChangesInputs | null) {
+    const decided = new Set(decisions.map((d) => (d as { manifestSha256?: unknown }).manifestSha256));
+    // The scan lists packages by planned date (oldest first): the decided uploads kept are the latest ones.
+    const uploadedKept = new Set(packages.filter((p) => p.uploaded && decided.has(p.manifestSha256)).slice(-PACKAGE_REVIEW_LIMITS.uploadedShown));
+    const listed: Array<{ pkg: ReviewPackage; changes: ReviewChangesState | null }> = [];
+    for (const pkg of packages) {
+      if (pkg.uploaded && !uploadedKept.has(pkg)) continue;
+      // BL-281: held ahead of the owner -- not listed, so not counted in `waiting`, the bell or the Media badge.
+      const changes = changesStateOf(gate, pkg, inputs);
+      if (changes !== null && reviewChangesHoldOf(changes) !== null) continue;
+      listed.push({ pkg, changes });
+    }
+    return listed;
+  }
+
+  /**
+   * BL-297 (ADR 0082 §3, EPISODE_PAGE_PLAN.md D5): the episode view's stage 7 -- the packages naming an episode that the review tab
+   * lists (`listedPackages`: a held package and an older decided upload are left out, as there), each with the decision that stands
+   * for its media: uploaded or approved -> approved, returned -> returned; an undecided one waits (pending) only while the review is on
+   * -- with the switch off nothing waits for the owner, so it counts as approved. No draft is pruned. Throws when the review document
+   * cannot be read or the workspace is not reachable (the page then shows the stage as unavailable); no workspace set -> no packages.
    */
   async function episodeEntries(channelId: string): Promise<EpisodeEntry[]> {
     const snapshot = await snapshotOrUnreadable(channelId);
@@ -179,12 +199,16 @@ export function createPackageReviewsService(deps: PackageReviewsDeps) {
     const found = await deps.packages(channelId);
     if (found.status === "no_workspace") return [];
     if (found.status !== "ok") throw new Error(`The channel's packages cannot be listed here: ${found.status}`);
-    return found.packages
-      .filter((pkg): pkg is ReviewPackage & { episodeId: string } => typeof pkg.episodeId === "string")
-      .map((pkg) => {
+    const tagged = found.packages.filter((pkg) => typeof pkg.episodeId === "string");
+    if (tagged.length === 0) return [];
+    const listed = listedPackages(found.packages, Object.values(snapshot.decisions), gate, await changesInputs(channelId, gate));
+    return listed
+      .filter(({ pkg }) => typeof pkg.episodeId === "string")
+      .map(({ pkg }) => {
+        const episodeId = pkg.episodeId as string;
         const latest = standingDecision(gate, { manifestSha256: pkg.manifestSha256, video: pkg.video, videoSha256: pkg.videoSha256, videoSizeBytes: pkg.videoSizeBytes });
-        const status = pkg.uploaded || latest?.kind === "approved" ? "approved" : latest?.kind === "returned" ? "returned" : "pending";
-        return { episodeId: pkg.episodeId, stage: "package" as const, subject: `${episodeKeyOf(pkg.episodeId)}|${pkg.manifestSha256}`, status };
+        const status = pkg.uploaded || latest?.kind === "approved" ? "approved" : latest?.kind === "returned" ? "returned" : gate.required ? "pending" : "approved";
+        return { episodeId, stage: "package" as const, subject: `${episodeKeyOf(episodeId)}|${pkg.manifestSha256}`, status };
       });
   }
 
@@ -252,16 +276,9 @@ export function createPackageReviewsService(deps: PackageReviewsDeps) {
     // Review fix 5: a draft of a package the channel no longer has (re-packaged, removed) would never show again -- pruned here.
     // Only drafts untouched for DRAFT_PRUNE_DAYS: a package missing from one scan (its manifest being rewritten) keeps its draft.
     await deps.drafts?.prune?.(channelId, found.packages.map((p) => p.manifestSha256), new Date(deps.now().getTime() - DRAFT_PRUNE_DAYS * 86_400_000)).catch(() => 0);
-    const decided = new Set(decisions.map((d) => (d as { manifestSha256?: unknown }).manifestSha256));
-    // The scan lists packages by planned date (oldest first): the decided uploads kept are the latest ones.
-    const uploadedKept = new Set(found.packages.filter((p) => p.uploaded && decided.has(p.manifestSha256)).slice(-PACKAGE_REVIEW_LIMITS.uploadedShown));
     const inputs = await changesInputs(channelId, gate);
     const items: PackageReviewItem[] = [];
-    for (const pkg of found.packages) {
-      if (pkg.uploaded && !uploadedKept.has(pkg)) continue;
-      // BL-281: held ahead of the owner -- not listed, so not counted in `waiting`, the bell or the Media badge.
-      const changes = changesStateOf(gate, pkg, inputs);
-      if (changes !== null && reviewChangesHoldOf(changes) !== null) continue;
+    for (const { pkg, changes } of listedPackages(found.packages, decisions, gate, inputs)) {
       items.push(await itemOf(pkg, gate, comments, changesViewOf(gate, pkg, inputs, changes)));
     }
     items.sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state]);
