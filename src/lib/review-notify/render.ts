@@ -102,6 +102,33 @@ function channelLine(channelName: string | null, channelId: string): string {
   return channelName ? `${oneLine(channelName)} (${code(channelId)})` : code(channelId);
 }
 
+/**
+ * A sub-bullet whose value may span lines (BL-295 final fix 3): the first line after the label, every further line indented to the
+ * bullet's content (4 spaces), so a line break, a leading `- ` or `## ` inside the text stays inside this bullet.
+ */
+function subBullet(label: string, value: string): string[] {
+  const [first, ...rest] = value.replace(/\r\n?/g, "\n").split("\n");
+  return [`  - ${label}: ${first}`, ...rest.map((line) => (line.trim() === "" ? "" : `    ${line}`))];
+}
+
+type ReturnedShot = NonNullable<ReviewDecisionNotice["scriptScenes"]>[number]["returned"][number];
+
+/**
+ * BL-295 final fix 3 (the Producer's request): a commented shot is never one line joined with « — » (a dash inside a line or an action
+ * blurred where the comment starts). The shot id and start head the bullet; under it one «Line:» per line, «Action:» only when there is
+ * one, «Text:» for the verbatim note (or the whole text of a send recorded before the parts), and the owner's comment last.
+ */
+function returnedShotLines(shot: ReturnedShot): string[] {
+  const head = `- ${code(shot.shotId)}${shot.start ? ` · ${oneLine(shot.start)}` : ""}`;
+  const parts = shot.parts ?? null;
+  const body = parts
+    ? parts.lines.length > 0 || parts.action !== null
+      ? [...parts.lines.flatMap((line) => subBullet("Line", line)), ...(parts.action !== null ? subBullet("Action", parts.action) : [])]
+      : subBullet("Text", parts.note ?? "(no text)")
+    : subBullet("Text", shot.text ?? "(no text)");
+  return [head, ...body, ...subBullet("Owner's comment", shot.comment)];
+}
+
 /** The Markdown of one single decision (REVIEW_NOTIFY_PLAN.md §7). */
 export function renderDecisionNotice(notice: ReviewDecisionNotice): string {
   const decidedAt = utcOf(notice.decidedAt);
@@ -140,7 +167,7 @@ export function renderDecisionNotice(notice: ReviewDecisionNotice): string {
       `## Scene ${code(scene.sceneId)} -- ${oneLine(scene.status)}`,
       "",
       ...(scene.returned.length > 0
-        ? scene.returned.map((shot) => `- ${code(shot.shotId)}${shot.start ? ` · ${oneLine(shot.start)}` : ""} · ${oneLine(shot.text ?? "(no text)")} — ${oneLine(shot.comment)}`)
+        ? scene.returned.flatMap(returnedShotLines)
         : ["- (no commented shots)"]),
       `- ok: ${scene.ok.length > 0 ? scene.ok.map((id) => code(id)).join(", ") : "(none)"}`,
       `- unseen: ${scene.unseen.length > 0 ? scene.unseen.map((id) => code(id)).join(", ") : "(none)"}`,

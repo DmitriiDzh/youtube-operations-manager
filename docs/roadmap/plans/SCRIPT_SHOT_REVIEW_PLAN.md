@@ -192,7 +192,7 @@ other computer reads it there.
 
 - **Inbox file** (ADR 0066, `review-notify` new kind `script`, `composition/review-notify.ts` `scriptNoticesOf`): one file per send
   `REVIEW-DECISION-script-<reviewId>-<sendId>.md`, nudged by the send. Context lines: episode, version, source path and SHA-256, scenes
-  and their status, counts. A section per scene: every commented shot as `shotId · start · speaker: text — comment` (the shot's text
+  and their status, counts. A section per scene: every commented shot as a `shotId · start` bullet with sub-bullets `Line:` (one per line), `Action:` (only when there is one), `Text:` (a verbatim note) and `Owner's comment:` (§12 final fix 3; the shot's text
   from the pinned file at send time), the ids of «ок» shots on one line, the `unseen` ids on another. Read tool:
   `producer_script_review_get <reviewId>`. This needs one additive optional field on `ReviewDecisionNotice` (`scriptScenes?`, like
   `timedComments?` for BL-293) and its section in `review-notify/render.ts`; files of other kinds are unchanged.
@@ -374,3 +374,9 @@ writer; the Producer's files are never changed.
   call); a frame ~4-5 ms, a mark ~7-14 ms, a scene send ~10-11 ms, unchanged; (5) the empty-shot rule above; (6) the network error
   on the screen is a translated text, the unused `durationLabelOf` is removed (the screen formats the duration in the owner's
   language).
+- **Final fixes (2026-12-08, follow-up review and the Producer):** (1) a submit checks the device gate and the channel again as the
+  first step under the lock (the frame pass before it can take minutes), so a refusal there writes no copy and no review; (2) a failed
+  send audit logs its whole detail (by, copy SHA-256, episode, version, per-scene counts); (3) the Inbox file of kind `script` gives a
+  commented shot its own bullet with `Line:` / `Action:` / `Text:` / `Owner's comment:` sub-bullets (English, as the rest of the file),
+  continuation lines indented inside their bullet, never one line joined with « — »; the send record carries the text in parts
+  (`ScriptReviewSentShot.parts`, optional, alongside `text`) for that, and a send recorded without them shows its `text` as `Text:`.

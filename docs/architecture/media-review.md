@@ -398,13 +398,15 @@ On branch `feature/bl-229-music-library`. No schema change; no YouTube call; not
   `carriedFromVersion` per shot (null unless the scene still waits -- a sent or withdrawn scene shows no pre-mark, his own mark
   included -- and null where this computer's frame is missing / changed). A shot with no text and no frame never carries (they all
   share one hash, `EMPTY_SHOT_CONTENT_HASH`); timing is not content. `send` treats a shot without the
-  owner's own mark but with a carried «ок» as «ок»; `{ all: true }` picks scenes by the owner's own marks only. `ScriptReviewSentShot`
-  is unchanged.
+  owner's own mark but with a carried «ок» as «ок»; `{ all: true }` picks scenes by the owner's own marks only. Carry-over leaves
+  `ScriptReviewSentShot` unchanged; final fix 3 added its optional `parts` (lines read out, action, note) on commented shots, next to
+  `text`, for the Inbox file. A submit re-checks the device gate and the channel first thing under the lock.
 - **Surfaces:** Producer API 1.46.0 (`producer-tools.ts`, `server.ts`; the draft gate admits the four tools); owner routes under
   `/api/channels/[channelId]/script-reviews` (`handlers.ts`, the only callers of `createScriptReviewsOwnerCore`); frames only to
   `isOwnerBrowserRequest`. Screen: Media → «Сценарий» (`MEDIA_TABS` value `script`, after «Кадры»), own error boundary.
 - **Wake:** review-notify kind `script` (`composition/review-notify.ts` `scriptNoticesOf`, optional `scriptScenes` section in
-  `review-notify/render.ts`; other kinds byte-identical).
+  `review-notify/render.ts`: per commented shot a `shotId · start` bullet with `Line:` / `Action:` / `Text:` / `Owner's comment:`
+  sub-bullets, continuation lines indented; other kinds byte-identical).
 
 ## BL-277 — file-stamp caches safe on whole-second file systems
 

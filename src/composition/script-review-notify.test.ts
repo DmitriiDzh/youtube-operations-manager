@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
-import { createInboxWriter, createReviewNotify, isDirectory, sweepInboxTemp, type ReviewLedgerEntry } from "@/lib/review-notify";
+import { createInboxWriter, createReviewNotify, isDirectory, renderDecisionNotice, sweepInboxTemp, type ReviewLedgerEntry } from "@/lib/review-notify";
 import type { ScriptReviewDecision, ScriptReviewsSnapshot } from "@/lib/sync-gateway";
 import { CH, cardOf, harness } from "@/test-support/script-reviews-harness";
 import { scriptNoticesOf } from "./review-notify";
@@ -66,8 +66,10 @@ test("AC-SR-22/23: «Отправить серию» writes ONE Inbox file with 
     assert.match(text, /Episode: EP-01 v1/);
     // SC-03 had no mark: not part of «Отправить серию».
     assert.match(text, /Scenes: SC-01 returned, SC-02 returned/);
-    assert.match(text, /## Scene `SC-01` -- returned\s+- `SC-01.01` · ≈2:24 · PIP \(dialogue, curious\): Wait\. It swings left-handed\. — louder, please\s+- ok: `SC-01.02`\s+- unseen: \(none\)/);
-    assert.match(text, /## Scene `SC-02` -- returned\s+- `SC-02.02` · 0:02 · PLAYER-A: Left! \[action\] runs — wrong side\s+- ok: \(none\)\s+- unseen: `SC-02.01`/);
+    // BL-295 final fix 3 (the Producer's request replaced the one-line « — » shape): the shot heads its bullet, each part is a sub-bullet.
+    assert.ok(text.includes("## Scene `SC-01` -- returned\n\n- `SC-01.01` · ≈2:24\n  - Line: PIP (dialogue, curious): Wait. It swings left-handed.\n  - Owner's comment: louder, please\n- ok: `SC-01.02`\n- unseen: (none)\n"), text);
+    // A verbatim note keeps its line break inside its «Text:» bullet.
+    assert.ok(text.includes("## Scene `SC-02` -- returned\n\n- `SC-02.02` · 0:02\n  - Text: PLAYER-A: Left!\n    [action] runs\n  - Owner's comment: wrong side\n- ok: (none)\n- unseen: `SC-02.01`\n"), text);
     assert.doesNotMatch(text, /SC-03/);
   } finally {
     await rm(h.root, { recursive: true, force: true });
@@ -91,4 +93,68 @@ test("AC-SR-21: a later send of the same scene from the other computer still get
   const later = notices.find((n) => n.decisionId === "s_mac")!;
   assert.match(later.scriptScenes?.[0].status ?? "", /does not count: the earlier send s_win/);
   assert.equal(notices.find((n) => n.decisionId === "s_win")!.scriptScenes?.[0].status, "returned");
+});
+
+// BL-295 final fix 3 (the Producer's request, written from it by hand): a commented shot is never joined onto one line with « — »;
+// under the shot's id and start, one «Line:» bullet per line, «Action:» only when the shot has one, «Text:» for a verbatim note, and
+// the owner's comment in a bullet of its own; a value spanning lines keeps its continuation lines indented inside its bullet.
+test("final fix 3: a two-line shot with dashes in its text and action, and a multi-line comment, keeps every part in its own bullet", async () => {
+  const h = await harness();
+  try {
+    await h.writeEpisode([
+      cardOf("SC-06.27", {
+        start: "0:42",
+        note: null,
+        lines: [
+          { speaker: "PLAYER-BIGSWORD", text: "Pull! Pull!", kind: "dialogue", delivery: "excited, O.S." },
+          { speaker: "PIP", text: "Wait — not yet", kind: null, delivery: null },
+        ],
+        action: "Pip lunges at the rope —",
+      }),
+      cardOf("SC-06.28", { start: "0:45", note: null, lines: [{ speaker: "PIP", text: "Got it — I think." }] }),
+    ]);
+    const { review } = await h.service.submit({ channelId: CH, episodeId: "EP-06", source: { kind: "shot_cards", path: "99 Data Exchange/To Producer/ep01-shot-cards.json" } }, { tokenId: "tok" });
+    h.tick(60_000);
+    await h.service.saveDraft(CH, review.reviewId, {
+      stamp: null,
+      marks: [
+        { shotId: "SC-06.27", verdict: "return", comment: "Too fast — hold the beat.\n- and the rope should snap\n## not a heading" },
+        { shotId: "SC-06.28", verdict: "return", comment: "fine — but louder" },
+      ],
+    });
+    await h.service.send(CH, review.reviewId, { sceneIds: ["SC-06"] }, "owner");
+    const [notice] = scriptNoticesOf(CHANNEL, h.snap(CH), Date.parse("2026-12-08T00:00:00.000Z"));
+    const text = renderDecisionNotice(notice);
+    const section = text.slice(text.indexOf("## Scene `SC-06`"), text.indexOf("## Attachments"));
+    assert.equal(
+      section,
+      [
+        "## Scene `SC-06` -- returned",
+        "",
+        "- `SC-06.27` · 0:42",
+        "  - Line: PLAYER-BIGSWORD (dialogue, excited, O.S.): Pull! Pull!",
+        "  - Line: PIP: Wait — not yet",
+        "  - Action: Pip lunges at the rope —",
+        "  - Owner's comment: Too fast — hold the beat.",
+        "    - and the rope should snap",
+        "    ## not a heading",
+        "- `SC-06.28` · 0:45",
+        "  - Line: PIP: Got it — I think.",
+        "  - Owner's comment: fine — but louder",
+        "- ok: (none)",
+        "- unseen: (none)",
+        "",
+        "",
+      ].join("\n")
+    );
+  } finally {
+    await rm(h.root, { recursive: true, force: true });
+  }
+});
+
+test("final fix 3: a send recorded before the parts shows its whole text in one «Text:» bullet; CRLF in a comment stays inside", () => {
+  const shot = { shotId: "SC-01.01", verdict: "return" as const, comment: "first\r\nsecond", contentHash: "h", imageless: false, start: "0:02", text: "PIP: hi\nAction: waves —" };
+  const snapshot: ScriptReviewsSnapshot = { reviews: {}, decisions: { a: { id: "s1", reviewId: "scr_1", kind: "sent", by: "owner", at: "2026-12-08T10:00:00.000Z", device: "Mac", scenes: [{ sceneId: "SC-01", status: "returned", shots: [shot] }] } } };
+  const text = renderDecisionNotice(scriptNoticesOf(CHANNEL, snapshot, 0)[0]);
+  assert.ok(text.includes("- `SC-01.01` · 0:02\n  - Text: PIP: hi\n    Action: waves —\n  - Owner's comment: first\n    second\n- ok: (none)\n"), text);
 });

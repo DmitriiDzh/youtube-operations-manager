@@ -17,17 +17,30 @@ export function shotTextOf(shot: Pick<ScriptShot, "lines" | "action" | "note">):
   return { mode: "none" };
 }
 
+/** One line of a shot as read out: `SPEAKER (kind, delivery): text`, `(kind, delivery) text` without a speaker, else the text. */
+export function lineReadoutOf(line: ScriptShot["lines"][number]): string {
+  const labels = [line.kind, line.delivery].filter((v): v is string => v !== null);
+  const who = line.speaker ? `${line.speaker}${labels.length > 0 ? ` (${labels.join(", ")})` : ""}: ` : labels.length > 0 ? `(${labels.join(", ")}) ` : "";
+  return `${who}${line.text}`;
+}
+
+/**
+ * BL-295 final fix 3: the shot's text in parts, as a send record carries them for the Inbox file -- each line read out on its own, the
+ * action, or (only without lines and action) the note verbatim. A shot with no text has no parts at all.
+ */
+export function shotReadoutPartsOf(shot: Pick<ScriptShot, "lines" | "action" | "note">): { lines: string[]; action: string | null; note: string | null } {
+  const text = shotTextOf(shot);
+  if (text.mode === "structured") return { lines: text.lines.map(lineReadoutOf), action: text.action, note: null };
+  return { lines: [], action: null, note: text.mode === "note" ? text.note : null };
+}
+
 /** The shot's text as one plain block (the send record and the Inbox file): `SPEAKER (delivery): text` lines, `Action: …`, or the note. */
 export function shotReadoutOf(shot: Pick<ScriptShot, "lines" | "action" | "note">): string {
   const text = shotTextOf(shot);
   if (text.mode === "note") return text.note;
   if (text.mode === "none") return "(no text)";
-  const lines = text.lines.map((line) => {
-    const labels = [line.kind, line.delivery].filter((v): v is string => v !== null);
-    const who = line.speaker ? `${line.speaker}${labels.length > 0 ? ` (${labels.join(", ")})` : ""}: ` : labels.length > 0 ? `(${labels.join(", ")}) ` : "";
-    return `${who}${line.text}`;
-  });
-  return [...lines, ...(text.action !== null ? [`Action: ${text.action}`] : [])].join("\n");
+  const parts = shotReadoutPartsOf(shot);
+  return [...parts.lines, ...(parts.action !== null ? [`Action: ${parts.action}`] : [])].join("\n");
 }
 
 /** The first speaker of the shot (the list row and the Inbox line), or null. */

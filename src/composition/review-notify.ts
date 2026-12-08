@@ -239,7 +239,7 @@ export function scriptNoticesOf(channel: Channel, snapshot: ScriptReviewsSnapsho
       return {
         sceneId: scene.sceneId,
         status: counts ? scene.status : `${scene.status} (does not count: the earlier send ${deciding.id} at ${deciding.at}${deciding.device ? ` on ${deciding.device}` : ""} decides this scene)`,
-        returned: scene.shots.filter((s) => s.verdict === "return").map((s) => ({ shotId: s.shotId, start: s.start, text: s.text, comment: s.comment ?? "" })),
+        returned: scene.shots.filter((s) => s.verdict === "return").map((s) => ({ shotId: s.shotId, start: s.start, text: s.text, parts: s.parts ?? null, comment: s.comment ?? "" })),
         ok: scene.shots.filter((s) => s.verdict === "ok").map((s) => s.shotId),
         unseen: scene.shots.filter((s) => s.verdict === "unseen").map((s) => s.shotId),
       };

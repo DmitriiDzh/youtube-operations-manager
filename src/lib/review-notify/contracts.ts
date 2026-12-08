@@ -87,7 +87,8 @@ export type ReviewDecisionNotice = {
   scriptScenes?: Array<{
     sceneId: string;
     status: string;
-    returned: Array<{ shotId: string; start: string | null; text: string | null; comment: string }>;
+    /** `parts` (final fix 3): each line, the action, the note -- one bullet each; null on a send recorded before it (`text` then). */
+    returned: Array<{ shotId: string; start: string | null; text: string | null; parts?: { lines: string[]; action: string | null; note: string | null } | null; comment: string }>;
     ok: string[];
     unseen: string[];
   }>;

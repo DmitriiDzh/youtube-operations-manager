@@ -52,6 +52,12 @@ export type ScriptReviewSentShot = {
   start: string | null;
   /** The shot's text as the owner read it (lines, action or note), on a commented shot. */
   text: string | null;
+  /**
+   * BL-295 final fix 3: the same text in parts, on a commented shot -- each line read out (`SPEAKER (kind, delivery): text`), the
+   * action, and the verbatim note only when there are no lines and no action -- so the Inbox file gives each its own bullet (a dash or
+   * a line break inside the text never blurs where the comment starts). Null on other shots; absent on a send recorded before it.
+   */
+  parts?: { lines: string[]; action: string | null; note: string | null } | null;
 };
 
 export type ScriptReviewSentScene = { sceneId: string; status: "approved" | "returned"; shots: ScriptReviewSentShot[] };
