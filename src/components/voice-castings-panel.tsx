@@ -5,6 +5,8 @@ import type { UiTextKey } from "@/lib/ui-text";
 import { ActionButton, SkeletonLines } from "./busy-feedback";
 import { audioSrcOf, decisionBody, durationLabel, errorTextKeyOf, pauseOthers, pickedVariantOf, pickReady, returnReady, type CastingDto, type CastingStatus, type VariantDto } from "./voice-castings-model";
 import { useT, useUiText } from "./ui-text-provider";
+import { filterByEpisode, type EpisodeFilter } from "./episodes-model";
+import { EpisodeFilterBar } from "./episodes-panel";
 import { useUserTimezone } from "./use-user-timezone";
 
 // BL-296 (ADR 0081, VOICE_CASTING_REVIEW_PLAN.md §3; owner TG 5443/5444): Медиа → «Кастинг». The questions the owner brings, in order:
@@ -254,7 +256,18 @@ export function CastingCard({ casting, base, selectedVariantId, onSelect, commen
   );
 }
 
-export function VoiceCastingsPanel({ channelId, visible }: { channelId: string | null; visible: boolean }) {
+export function VoiceCastingsPanel({
+  channelId,
+  visible,
+  episodeFilter = null,
+  onClearEpisodeFilter,
+}: {
+  channelId: string | null;
+  visible: boolean;
+  /** BL-297 (D8): only this episode's castings, under a bar with «Показать все». */
+  episodeFilter?: EpisodeFilter | null;
+  onClearEpisodeFilter?: () => void;
+}) {
   const t = useT();
   const { language } = useUiText();
   const ownerZone = useUserTimezone();
@@ -343,8 +356,9 @@ export function VoiceCastingsPanel({ channelId, visible }: { channelId: string |
 
   if (!channelId || !base) return null;
 
-  const waiting = (castings ?? []).filter((c) => c.status === "pending");
-  const answered = (castings ?? []).filter((c) => c.status !== "pending");
+  const shown = filterByEpisode(castings ?? [], episodeFilter);
+  const waiting = shown.filter((c) => c.status === "pending");
+  const answered = shown.filter((c) => c.status !== "pending");
   // Review fix 1: an answered casting whose answer from here was just refused stays in sight (not folded) with its error.
   const refused = answered.filter((c) => errors[c.castingId]);
   const done = answered.filter((c) => !errors[c.castingId]);
@@ -386,6 +400,7 @@ export function VoiceCastingsPanel({ channelId, visible }: { channelId: string |
           {t("voiceCastings.refresh")}
         </button>
       </header>
+      <EpisodeFilterBar filter={episodeFilter} onClear={onClearEpisodeFilter} empty={castings !== null && shown.length === 0} />
       {loadError && <p className="text-sm text-red-400">{loadError}</p>}
       {!castings && !loadError && <SkeletonLines lines={3} />}
       {castings && castings.length === 0 && <p className="text-sm text-zinc-500">{t("voiceCastings.empty")}</p>}
@@ -396,10 +411,13 @@ export function VoiceCastingsPanel({ channelId, visible }: { channelId: string |
           {refused.map(card)}
           {done.length > 0 && (
             <div className="space-y-3">
-              <button type="button" aria-expanded={showDone} onClick={() => setShowDone((v) => !v)} className="text-sm text-zinc-400 hover:text-zinc-200">
-                {showDone ? t("voiceCastings.decidedHide") : t("voiceCastings.decidedShow", { count: done.length })}
-              </button>
-              {showDone && done.map(card)}
+              {episodeFilter ? null : (
+                <button type="button" aria-expanded={showDone} onClick={() => setShowDone((v) => !v)} className="text-sm text-zinc-400 hover:text-zinc-200">
+                  {showDone ? t("voiceCastings.decidedHide") : t("voiceCastings.decidedShow", { count: done.length })}
+                </button>
+              )}
+              {/* BL-297: filtered to one episode, its answered castings are shown open (the owner came from the episode row). */}
+              {(showDone || episodeFilter) && done.map(card)}
             </div>
           )}
         </>

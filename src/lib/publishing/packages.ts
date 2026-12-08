@@ -9,7 +9,8 @@ import { DESCRIPTION_MAX_BYTES, hasAngleBrackets, TAGS_MAX_CHARACTERS, tagsLengt
 import { validateLocalizationSet, type LocalizationSetLimits } from "@/lib/shared-localization-set";
 import { isReadableVideoCode, READABLE_VIDEO_CODE_SOURCE } from "@/lib/shared-video-code";
 import { CAPTIONS_LANGUAGE, CAPTIONS_MAX_BYTES, captionFormatOfName, captionNameProblem, type CaptionFileCheck } from "@/lib/video-captions/caption-file";
-import { EPISODE_ID_PATTERN } from "@/lib/review-items";
+// BL-297: the pure episode rule only (this file is also bundled for the browser; the review-items barrel reaches the database).
+import { EPISODE_ID_PATTERN } from "@/lib/review-items/episodes";
 import { PLAYLIST_ID_PATTERN } from "./settings";
 
 /** Package playlists (owner TG 4858/4859): at most this many playlist ids in a v2 package's `playlists`. */

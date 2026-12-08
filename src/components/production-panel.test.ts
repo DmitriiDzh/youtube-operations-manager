@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { createTranslator, translate } from "@/lib/ui-text";
 import { describeBalance, MEDIA_TABS, SERVERS_TABS } from "./production-panel";
+import { mediaTabsFor } from "./section-tabs";
 
 // AC-P14-26 (PHASE_14_PLAN.md §5.2; owner, Telegram 2026-10-05, msg 1549): Settings keeps only the RunPod connection
 // (sub-tab renamed "RunPod"); a Production section right after Content holds the work, its tabs ordered by frequency
@@ -36,7 +37,9 @@ test("AC-SM-01: Servers' tabs are Sessions, Models, Workflow templates (work, le
     // own tab «Сценарий», next to «Кадры».
     // Changed requirement (BL-296, ADR 0081, owner TG 5443/5444, stage 5 of the series approvals): a character's candidate voices get
     // their own tab «Кастинг», after «Сценарий».
-    ["Music", "Images", "Storyboards", "Video", "Stills", "Script", "Casting", "Clips", "Videos for review"]
+    // Changed requirement (BL-297, ADR 0082, owner TG 5440-5444): an animated series' episodes get «Эпизоды» before the review tabs --
+    // shown only for a series channel (`mediaTabsFor`, AC-EP-12 below); every other channel's tabs stay the list above without it.
+    ["Music", "Images", "Storyboards", "Video", "Episodes", "Stills", "Script", "Casting", "Clips", "Videos for review"]
   );
 });
 
@@ -126,4 +129,16 @@ test("onlyChangedSettings: only fields that differ from the settings the card sh
   assert.deepEqual(onlyChangedSettings({ maxUsdPerDay: 5, idleMinutes: 15, gpuFallbackIds: ["L4"] }, loaded), { idleMinutes: 15 });
   assert.deepEqual(onlyChangedSettings({ gpuFallbackIds: ["A40", "L4"] }, loaded), { gpuFallbackIds: ["A40", "L4"] });
   assert.deepEqual(onlyChangedSettings({ gpuTypeId: "A40" }, loaded, ["gpuTypeId"]), { gpuTypeId: "A40" });
+});
+
+// BL-297 (EPISODE_PAGE_PLAN.md AC-EP-12, §4 / D4): music and ordinary channels look exactly as before -- «Эпизоды» only for a series.
+test("AC-EP-12: a non-series channel's Media tabs are exactly the earlier nine; a series channel gets «Episodes» after «Video»", () => {
+  assert.deepEqual(
+    mediaTabsFor(false).map((tab) => translate("en", tab.labelKey)),
+    ["Music", "Images", "Storyboards", "Video", "Stills", "Script", "Casting", "Clips", "Videos for review"]
+  );
+  assert.deepEqual(
+    mediaTabsFor(true).map((tab) => tab.value),
+    ["music", "images", "storyboards", "video", "episodes", "stills", "script", "casting", "clips", "packages"]
+  );
 });

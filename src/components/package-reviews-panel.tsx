@@ -23,6 +23,8 @@ import {
   type PackageReviewsDto,
 } from "./package-reviews-model";
 import { ToggleSwitch } from "./toggle-switch";
+import { filterByEpisode, type EpisodeFilter } from "./episodes-model";
+import { EpisodeFilterBar } from "./episodes-panel";
 import { useT, useUiText } from "./ui-text-provider";
 import { useUserTimezone } from "./use-user-timezone";
 
@@ -69,7 +71,20 @@ const DIALOG_KEYS: Record<DecisionKind, { title: UiTextKey; description: UiTextK
   packaging_comment: { title: "packageReviews.comment.title", description: "packageReviews.comment.description", confirm: "packageReviews.comment.confirm", placeholder: "packageReviews.comment.placeholder" },
 };
 
-export function PackageReviewsPanel({ channelId, visible, onWaiting }: { channelId: string | null; visible: boolean; onWaiting?: (count: number) => void }) {
+export function PackageReviewsPanel({
+  channelId,
+  visible,
+  onWaiting,
+  episodeFilter = null,
+  onClearEpisodeFilter,
+}: {
+  channelId: string | null;
+  visible: boolean;
+  onWaiting?: (count: number) => void;
+  /** BL-297 (D8): only the packages of this episode, under a bar with «Показать все» (the badge still counts every package). */
+  episodeFilter?: EpisodeFilter | null;
+  onClearEpisodeFilter?: () => void;
+}) {
   const t = useT();
   const { language } = useUiText();
   const ownerZone = useUserTimezone();
@@ -300,8 +315,10 @@ export function PackageReviewsPanel({ channelId, visible, onWaiting }: { channel
   const gateOff = data !== null && data.readable && !data.required;
   // A waiting video is open by default (that is what the owner came for); the others fold until opened.
   const isExpanded = (item: PackageReviewDto) => (item.state === "pending" && !gateOff ? !open.has(item.manifestSha256) : open.has(item.manifestSha256));
+  // BL-297: filtered to one episode, only its packages are listed.
+  const shownItems = filterByEpisode(data?.items ?? [], episodeFilter);
   // Owner TG 4856: with one video open, its watching keys work without clicking it first.
-  const openCount = (data?.items ?? []).filter(isExpanded).length;
+  const openCount = shownItems.filter(isExpanded).length;
   const toggle = (manifest: string) =>
     setOpen((current) => {
       const next = new Set(current);
@@ -517,12 +534,13 @@ export function PackageReviewsPanel({ channelId, visible, onWaiting }: { channel
           {data.packages === "no_workspace" && <p className="text-sm text-zinc-500">{t("packageReviews.noWorkspace")}</p>}
           {data.packages === "workspace_unavailable" && <p className="text-sm text-orange-300">{t("packageReviews.workspaceUnavailable")}</p>}
           {data.packages === "ok" && data.items.length === 0 && <p className="text-sm text-zinc-500">{t("packageReviews.empty")}</p>}
-          {data.items.length > 0 && (
+          <EpisodeFilterBar filter={episodeFilter} onClear={onClearEpisodeFilter} empty={data.items.length > 0 && shownItems.length === 0} />
+          {shownItems.length > 0 && (
             <>
               <p className={`text-sm font-medium ${data.waiting > 0 ? "text-amber-300" : "text-zinc-400"}`}>
                 {gateOff ? t("packageReviews.gateOff") : data.waiting > 0 ? t("packageReviews.waiting", { count: data.waiting }) : t("packageReviews.noneWaiting")}
               </p>
-              <ul className="space-y-2">{data.items.map(renderCard)}</ul>
+              <ul className="space-y-2">{shownItems.map(renderCard)}</ul>
             </>
           )}
         </>

@@ -23,6 +23,8 @@ export type VariantDto = {
 
 export type CastingDto = {
   castingId: string;
+  /** BL-297: the series episode the Producer named, else null (absent from an older server). */
+  episodeId?: string | null;
   channelId: string;
   character: string;
   round: number;

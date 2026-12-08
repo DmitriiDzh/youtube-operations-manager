@@ -26,6 +26,9 @@ export type ImageDto = {
   comment: string | null;
   decidedAt: string | null;
   decidedOn: string | null;
+  /** BL-297: the series episode and stage the Producer named, else null (absent from an older server). */
+  episodeId?: string | null;
+  episodeStage?: "storyboard" | "design" | null;
   /** This computer's copy -- checked only while the image is pending (the only one the owner can approve); null otherwise. */
   file: ImageFileState | null;
 };

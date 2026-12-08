@@ -26,6 +26,8 @@ import {
   type SourceImageStatus,
 } from "./clip-reviews-model";
 import type { DraftSaveState } from "./timed-comments-model";
+import { filterByEpisode, type EpisodeFilter } from "./episodes-model";
+import { EpisodeFilterBar } from "./episodes-panel";
 import { useT, useUiText } from "./ui-text-provider";
 import { useUserTimezone } from "./use-user-timezone";
 
@@ -78,7 +80,18 @@ const OPEN_GROUPS_KEY = "ytm.clipReviews.openGroups";
 
 type Confirm = { clipId: string; action: "approve" | "return" } | null;
 
-export function ClipReviewsPanel({ channelId, visible }: { channelId: string | null; visible: boolean }) {
+export function ClipReviewsPanel({
+  channelId,
+  visible,
+  episodeFilter = null,
+  onClearEpisodeFilter,
+}: {
+  channelId: string | null;
+  visible: boolean;
+  /** BL-297 (D8): only this episode's clips of this stage (the animatic or the animation tests), under a bar with «Показать все». */
+  episodeFilter?: EpisodeFilter | null;
+  onClearEpisodeFilter?: () => void;
+}) {
   const t = useT();
   const { language, formatNumber } = useUiText();
   const ownerZone = useUserTimezone();
@@ -264,7 +277,7 @@ export function ClipReviewsPanel({ channelId, visible }: { channelId: string | n
     }
   }
 
-  const scenes = useMemo(() => scenesOf(clips ?? []), [clips]);
+  const scenes = useMemo(() => scenesOf(filterByEpisode(clips ?? [], episodeFilter)), [clips, episodeFilter]);
 
   // BL-293: an open row of a waiting clip loads its draft once (a reload brings it back from the server). A scene's row shows its
   // latest version; an earlier version's row (open by its clipId) only inside its open scene.
@@ -498,6 +511,7 @@ export function ClipReviewsPanel({ channelId, visible }: { channelId: string | n
           {t("clipReviews.refresh")}
         </button>
       </header>
+      <EpisodeFilterBar filter={episodeFilter} onClear={onClearEpisodeFilter} empty={clips !== null && scenes.length === 0} />
       {error && <p className="text-sm text-red-400">{error}</p>}
       {!clips && !error && <SkeletonLines lines={3} />}
       {clips && clips.length === 0 && <p className="text-sm text-zinc-500">{t("clipReviews.empty")}</p>}
@@ -509,7 +523,8 @@ export function ClipReviewsPanel({ channelId, visible }: { channelId: string | n
             <div className="space-y-2">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">{t("clipReviews.decidedHeading")}</h3>
               {answeredGroups.map((group) => {
-                const groupOpen = openGroups.has(group.status);
+                // BL-297: filtered to one episode, its answered groups are open (the owner came from the episode row).
+                const groupOpen = openGroups.has(group.status) || episodeFilter !== null;
                 return (
                   <div key={group.status} className="space-y-1.5">
                     <button

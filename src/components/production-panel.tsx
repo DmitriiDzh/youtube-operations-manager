@@ -33,7 +33,9 @@ import { PlansPanel } from "./generation-plans-panel";
 // day-to-day work, the setup tab on the right. BL-157 (SERVERS_MEDIA_PLAN.md, FO-REQ-0009): split into Servers (shared) and
 // Media (the active channel's). The Servers header shows the RunPod balance and today's spend; the keys stay in Settings.
 
-import { MEDIA_TABS, SERVERS_TABS, type MediaTab, type ServersTab } from "./section-tabs";
+import { MEDIA_DEFAULT_TAB, MEDIA_TABS, mediaTabsFor, SERVERS_TABS, type MediaTab, type ServersTab } from "./section-tabs";
+import { EpisodesPanel, useSeriesChannel } from "./episodes-panel";
+import { EPISODE_STAGE_TABS, type EpisodeFilter } from "./episodes-model";
 import { ServersAnalyticsPanel } from "./servers-analytics-panel";
 import type { PlanMediaKind } from "@/lib/generation-plans/contracts";
 import { StoryboardsPanel, StoryboardVideoLinks } from "./storyboards-panel";
@@ -314,8 +316,25 @@ export function MediaPanel({
 }) {
   const t = useT();
   const [ownTab, setOwnTab] = useState<MediaTab>("music");
-  const tab = routeTab ?? ownTab;
   const setTab = onTabChange ?? setOwnTab;
+  // BL-297 (ADR 0082, EPISODE_PAGE_PLAN.md D4): «Эпизоды» only for a series channel; `/media/episodes` on any other channel shows the
+  // default tab, as an unknown tab would (while the flag is still being read, the address is kept).
+  const series = useSeriesChannel(activeChannelId);
+  const requestedTab = routeTab ?? ownTab;
+  const tab: MediaTab = requestedTab === "episodes" && series === false ? MEDIA_DEFAULT_TAB : requestedTab;
+  // BL-297 (D8): a stage chip opens its review filtered to the episode; picking a tab in the bar drops the filter.
+  const [episodeFilter, setEpisodeFilter] = useState<{ tab: MediaTab; filter: EpisodeFilter } | null>(null);
+  const filterFor = (target: MediaTab) => (episodeFilter?.tab === target ? episodeFilter.filter : null);
+  const clearFilter = () => setEpisodeFilter(null);
+  const openEpisodeStage = (filter: EpisodeFilter) => {
+    const target = EPISODE_STAGE_TABS[filter.stage];
+    setEpisodeFilter({ tab: target, filter });
+    setTab(target);
+  };
+  const selectTab = (next: MediaTab) => {
+    setEpisodeFilter(null);
+    setTab(next);
+  };
   // BL-184 stage 3: one plans list and one job log, filtered by the kind of the tab shown (switching kind tabs keeps them mounted).
   const kind = MEDIA_TABS.find((item) => item.value === tab)?.kind ?? null;
   const kindTab = kind !== null;
@@ -337,39 +356,47 @@ export function MediaPanel({
   return (
     <div className="min-w-0 space-y-6">
       <NowRunningLine activeChannelId={activeChannelId} sessionsHref={sessionsHref} />
-      <TabBar tabs={MEDIA_TABS} current={tab} onSelect={setTab} badges={badges} />
+      <TabBar tabs={mediaTabsFor(series === true)} current={tab} onSelect={selectTab} badges={badges} />
+      {/* BL-297 (ADR 0082, AGENTS.md §M): the episode view in its own boundary -- every review tab works without it. */}
+      {series === true ? (
+        <div className={tab === "episodes" ? "space-y-6" : "hidden"}>
+          <FeatureErrorBoundary label={`${t("nav.media")} — ${t("tabs.media.episodes")}`}>
+            <EpisodesPanel channelId={activeChannelId} visible={tab === "episodes" && !paused} onOpen={openEpisodeStage} />
+          </FeatureErrorBoundary>
+        </div>
+      ) : null}
       <div className={tab === "storyboards" ? "space-y-6" : "hidden"}>
         <StoryboardsPanel channelId={activeChannelId} active={tab === "storyboards" && !paused} onOpen={(id) => onOpenStoryboard?.(id)} onWaiting={setStoryboardsWaiting} />
       </div>
       {/* BL-272 (ADR 0076, AGENTS.md §M): the master still images for review in their own boundary -- Media works without them. */}
       <div className={tab === "stills" ? "space-y-6" : "hidden"}>
         <FeatureErrorBoundary label={`${t("nav.media")} — ${t("tabs.media.stills")}`}>
-          <ImageReviewsPanel channelId={activeChannelId} visible={tab === "stills" && !paused} />
+          <ImageReviewsPanel channelId={activeChannelId} visible={tab === "stills" && !paused} episodeFilter={filterFor("stills")} onClearEpisodeFilter={clearFilter} />
         </FeatureErrorBoundary>
       </div>
       {/* BL-295 (ADR 0080, AGENTS.md §M): the script-by-shot review in its own boundary -- «Кадры» and «Клипы» work without it. */}
       <div className={tab === "script" ? "space-y-6" : "hidden"}>
         <FeatureErrorBoundary label={`${t("nav.media")} — ${t("tabs.media.script")}`}>
-          <ScriptReviewsPanel channelId={activeChannelId} visible={tab === "script" && !paused} />
+          <ScriptReviewsPanel channelId={activeChannelId} visible={tab === "script" && !paused} episodeFilter={filterFor("script")} onClearEpisodeFilter={clearFilter} />
         </FeatureErrorBoundary>
       </div>
       {/* BL-296 (ADR 0081, AGENTS.md §M): the voice casting in its own boundary -- the other review tabs work without it. */}
       <div className={tab === "casting" ? "space-y-6" : "hidden"}>
         <FeatureErrorBoundary label={`${t("nav.media")} — ${t("tabs.media.casting")}`}>
-          <VoiceCastingsPanel channelId={activeChannelId} visible={tab === "casting" && !paused} />
+          <VoiceCastingsPanel channelId={activeChannelId} visible={tab === "casting" && !paused} episodeFilter={filterFor("casting")} onClearEpisodeFilter={clearFilter} />
         </FeatureErrorBoundary>
       </div>
       {/* BL-241 (ADR 0061, AGENTS.md §M; moved from Content, owner msg 4025): the clips for review in their own boundary -- Media
           works without them. */}
       <div className={tab === "clips" ? "space-y-6" : "hidden"}>
         <FeatureErrorBoundary label={`${t("nav.media")} — ${t("tabs.media.clips")}`}>
-          <ClipReviewsPanel channelId={activeChannelId} visible={tab === "clips" && !paused} />
+          <ClipReviewsPanel channelId={activeChannelId} visible={tab === "clips" && !paused} episodeFilter={filterFor("clips")} onClearEpisodeFilter={clearFilter} />
         </FeatureErrorBoundary>
       </div>
       {/* BL-257 (ADR 0070, AGENTS.md §M): the owner's review of the channel's final release packages, in its own boundary. */}
       <div className={tab === "packages" ? "space-y-6" : "hidden"}>
         <FeatureErrorBoundary label={`${t("nav.media")} — ${t("tabs.media.review")}`}>
-          <PackageReviewsPanel channelId={activeChannelId} visible={tab === "packages" && !paused} onWaiting={setPackagesWaiting} />
+          <PackageReviewsPanel channelId={activeChannelId} visible={tab === "packages" && !paused} onWaiting={setPackagesWaiting} episodeFilter={filterFor("packages")} onClearEpisodeFilter={clearFilter} />
         </FeatureErrorBoundary>
       </div>
       <div className={kindTab ? "space-y-6" : "hidden"}>

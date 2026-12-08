@@ -1,0 +1,28 @@
+// BL-297 (ADR 0082, EPISODE_PAGE_PLAN.md §4): Media → «Episodes» -- an animated series' episodes, each with its 7 approval stages; a
+// stage opens its review filtered to the episode.
+export const episodes = {
+  "episodes.title": "Episodes",
+  "episodes.help": "One row per episode of the series with its seven approvals. Tap a stage to open its review for that episode only.",
+  "episodes.refresh": "Refresh",
+  "episodes.loadFailed": "Could not load the episodes.",
+  "episodes.empty": "No review names an episode yet. When the Producer sends a script, stills, clips, a casting or a package for an episode, it appears here.",
+  "episodes.unavailableNote": "Some reviews cannot be read right now -- their stages show «unavailable».",
+  "episodes.pair": "Storyboard → animatic: one approval",
+  "episodes.stage.script": "Script",
+  "episodes.stage.storyboard": "Storyboard",
+  "episodes.stage.animatic": "Animatic",
+  "episodes.stage.design": "Characters & sets",
+  "episodes.stage.casting": "Voices",
+  "episodes.stage.animation_test": "Animation tests",
+  "episodes.stage.package": "Final + package",
+  "episodes.status.none": "no material",
+  "episodes.status.pending": "waiting",
+  "episodes.status.approved": "approved",
+  "episodes.status.returned": "returned",
+  "episodes.status.unavailable": "unavailable",
+  "episodes.counts": "{approved} of {total} approved",
+  "episodes.chipLabel": "{episode}, stage {number} {stage}: {status}. Open the review",
+  "episodes.filter.label": "Episode {episode} · {stage}",
+  "episodes.filter.empty": "nothing here for this episode yet",
+  "episodes.filter.clear": "Show all",
+} as const;
