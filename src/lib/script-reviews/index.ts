@@ -72,6 +72,7 @@ export function createScriptReviewsOwnerCore(): ScriptReviewsOwnerSurface {
 }
 
 export { createScriptReviewsService, producerSurface, ownerSurface } from "./services";
+export { createScriptReviewCopies } from "./adapters/copies";
 export type { ScriptReviewsService, ScriptReviewsProducerSurface, ScriptReviewsOwnerSurface } from "./services";
 export { decidingSceneRecord, durationLabelOf, firstSpeakerOf, reviewViewOf, sceneViewsOf, shotReadoutOf, shotTextOf, startLabelOf } from "./model";
 export { contentHashOf, parseShotCards, parseShotCardsJson, splitParagraphs, SHOT_CARDS_FORMAT, type ParsedScript } from "./shot-cards";

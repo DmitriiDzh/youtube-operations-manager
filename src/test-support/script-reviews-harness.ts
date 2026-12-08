@@ -4,9 +4,8 @@ import path from "node:path";
 import { deflateSync } from "node:zlib";
 import { hashReviewFile, locateReviewFile } from "@/lib/review-items";
 import { readImageInfo } from "@/lib/media-preview";
-import { createScriptReviewCopies } from "@/lib/script-reviews/adapters/copies";
-import type { ScriptReviewDecision, ScriptReviewRecord, ScriptReviewsPorts, ScriptReviewsSnapshot } from "@/lib/script-reviews/contracts";
-import { createScriptReviewsService } from "@/lib/script-reviews/services";
+import { createScriptReviewCopies, createScriptReviewsService } from "@/lib/script-reviews";
+import type { ScriptReviewDecision, ScriptReviewRecord, ScriptReviewsPorts, ScriptReviewsSnapshot } from "@/lib/script-reviews";
 
 // BL-295: the test harness of the script-reviews service -- real files in a temporary YouTube root (the channel's folder `05 Respawn`
 // and a sibling channel `06 Other`), the real shared file rule, header probe, hash and copy writer; an in-memory store and draft table.
