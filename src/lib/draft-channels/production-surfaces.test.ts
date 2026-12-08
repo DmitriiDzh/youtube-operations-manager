@@ -132,22 +132,22 @@ test("clip reviews: a refused draft answers CHANNEL_NOT_ACTIVE; the active draft
 test("weekly plan: a refused draft has none; the active draft's plan is saved and read; its YouTube move refuses before any read", async () => {
   await prepare();
   const agent = createPublishingPlansAgentCore();
-  const slots = [{ slotId: "L", date: "2026-12-08", publishAt: "2026-12-08T18:00" }];
+  const slots = [{ slotId: "L", date: "2030-12-03", publishAt: "2030-12-03T18:00" }];
   for (const id of REFUSED) {
-    assert.equal(await code(agent.save({ channelId: id, weekStart: "2026-12-07", timeZone: "Europe/Berlin", slots }, "factory")), "publishing_plan_channel_unavailable", id);
+    assert.equal(await code(agent.save({ channelId: id, weekStart: "2030-12-02", timeZone: "Europe/Berlin", slots }, "factory")), "publishing_plan_channel_unavailable", id);
     assert.equal(await code(agent.list({ channelId: id })), "publishing_plan_channel_unavailable", id);
   }
   const before = JSON.stringify(await getGatewayTrafficLast24h());
-  const saved = await agent.save({ channelId: RESPAWN, weekStart: "2026-12-07", timeZone: "Europe/Berlin", slots }, "factory");
+  const saved = await agent.save({ channelId: RESPAWN, weekStart: "2030-12-02", timeZone: "Europe/Berlin", slots }, "factory");
   assert.equal(saved.plan.channelId, RESPAWN);
-  assert.deepEqual((await agent.get({ channelId: RESPAWN, weekStart: "2026-12-07" })).plan.slots.map((s) => s.slotId), ["L"]);
+  assert.deepEqual((await agent.get({ channelId: RESPAWN, weekStart: "2030-12-02" })).plan.slots.map((s) => s.slotId), ["L"]);
   // The week template read works for the draft (none yet) through the Producer's surface.
   const template = await createPublishingPlansProducerCore().templateGet(RESPAWN);
   assert.ok(template !== undefined);
   // The plan's YouTube side (owner and Producer moves) refuses a draft before it reads or writes anything.
   const youtube = publishingPlanMoveYoutube();
   assert.equal(await code(youtube.precheck(RESPAWN, "dQw4w9WgXcQ")), "CHANNEL_NOT_BOUND");
-  assert.equal(await code(youtube.write(RESPAWN, "dQw4w9WgXcQ", "L", "2026-12-08T17:00:00.000Z", "owner")), "CHANNEL_NOT_BOUND");
+  assert.equal(await code(youtube.write(RESPAWN, "dQw4w9WgXcQ", "L", "2030-12-03T17:00:00.000Z", "owner")), "CHANNEL_NOT_BOUND");
   assert.equal(JSON.stringify(await getGatewayTrafficLast24h()), before, "no gateway call");
 });
 
