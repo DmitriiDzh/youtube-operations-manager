@@ -127,6 +127,33 @@ test("AC-VQ-1.7: arguments the live schema rejects (but the pinned one accepts) 
     assert.equal(fake.toolCalls().length, 0);
   }));
 
+// 2026-12-09: vidIQ made channel_search's `channelType` an array (live tools/list of that day). With the re-pinned contract the
+// array call passes the live check and goes out exactly as given; a live list that still had the old one-string shape would refuse
+// the same call (the live check keeps failing closed in both directions).
+test("channel_search (2026-12-09): channelType as an array passes the live check and is sent unchanged, at the pinned 5 credits", () =>
+  withFake(async (fake, outcomes) => {
+    fake.script.set("vidiq_channel_search", () => ({ result: paidResult(5) }));
+    const gateway = gatewayFor(fake, outcomes);
+    const args = { query: "уроки макияжа", languages: ["ru"], channelType: ["long", "mixed"], sort: "estimatedEarnings", limit: 20 };
+    const outcome = await gateway.callTool(KEY, "vidiq_channel_search", args);
+    assert.equal(outcome.statedCost, 5);
+    assert.equal(outcome.creditsUsed, 5);
+    assert.deepEqual(fake.toolCalls().map((c) => [c.tool, c.args]), [["vidiq_channel_search", args]]);
+    assert.equal((await gateway.listToolsChecked(KEY)).report.find((r) => r.tool === "vidiq_channel_search")?.state, "ok");
+  }));
+
+test("channel_search: a live list still declaring channelType as one string refuses the array call with vidiq_schema_drift; nothing is sent", () =>
+  withFake(async (fake, outcomes) => {
+    fake.tools = fake.tools.map((t) => {
+      if (t.name !== "vidiq_channel_search") return t;
+      const schema = t.inputSchema as { properties: Record<string, unknown> };
+      return { ...t, inputSchema: { ...schema, properties: { ...schema.properties, channelType: { type: "string", enum: ["long", "short", "mixed"] } } } };
+    });
+    const gateway = gatewayFor(fake, outcomes);
+    assert.equal((await codeOf(() => gateway.callTool(KEY, "vidiq_channel_search", { query: "x", channelType: ["long"] }))).code, "vidiq_schema_drift");
+    assert.equal(fake.toolCalls().length, 0);
+  }));
+
 test("AC-VQ-1.8: readOnlyHint false on an allowlisted tool is vidiq_annotation_drift; comment_insights' documented false passes", () =>
   withFake(async (fake, outcomes) => {
     fake.tools = fake.tools.map((t) => (t.name === "vidiq_outliers" ? { ...t, annotations: { ...(t.annotations as object), readOnlyHint: false } } : t));

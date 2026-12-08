@@ -125,3 +125,31 @@ test("job_poll takes a non-empty string mcpJobId only (the ledger check belongs 
   assert.equal(codeOf(() => checkStaticCall("vidiq_job_poll", {})), "vidiq_args_invalid");
   assert.equal(codeOf(() => checkStaticCall("vidiq_job_poll", { mcpJobId: "job-1" })), null);
 });
+
+// 2026-12-09 re-pin of vidiq_channel_search. Expected values written by hand from vidIQ's live tools/list of 2026-12-09
+// (fixtures/tools-list-update.2026-12-09.json): `channelType` is now an array of 1-3 of "long" / "short" / "mixed" (it was one
+// string), and `sort` gained "estimatedEarnings". The Producer's four refusals on 2026-12-09 were a string channelType, which the old
+// pin accepted and the live schema rejects (vidiq_schema_drift).
+test("channel_search (2026-12-09 pin): channelType is an array of 1-3 formats; a single string is vidiq_args_invalid", () => {
+  for (const channelType of [["long"], ["short"], ["mixed"], ["long", "mixed"], ["long", "short", "mixed"]]) {
+    assert.equal(codeOf(() => checkStaticCall("vidiq_channel_search", { query: "уроки макияжа", channelType })), null, JSON.stringify(channelType));
+  }
+  for (const channelType of ["long", [], ["long", "short", "mixed", "long"], ["longform"], [1]]) {
+    assert.equal(codeOf(() => checkStaticCall("vidiq_channel_search", { query: "x", channelType })), "vidiq_args_invalid", JSON.stringify(channelType));
+  }
+  const checked = checkStaticCall("vidiq_channel_search", { query: "x", channelType: ["long"], languages: ["ru"], limit: 20 });
+  assert.deepEqual(checked.args, { query: "x", channelType: ["long"], languages: ["ru"], limit: 20 });
+  assert.equal(checked.pinnedCost, 5);
+});
+
+test("channel_search (2026-12-09 pin): sort accepts estimatedEarnings and the five older orders; anything else is refused", () => {
+  for (const sort of ["relevance", "subscriberCount", "subsGrowth30d", "viewsGrowth30d", "lastVideoPublished", "estimatedEarnings"]) {
+    assert.equal(codeOf(() => checkStaticCall("vidiq_channel_search", { query: "x", sort })), null, sort);
+  }
+  assert.equal(codeOf(() => checkStaticCall("vidiq_channel_search", { query: "x", sort: "earnings" })), "vidiq_args_invalid");
+});
+
+test("channel_search: a pure filter search with no arguments required still passes (the live schema requires nothing)", () => {
+  assert.equal(codeOf(() => checkStaticCall("vidiq_channel_search", {})), null);
+  assert.equal(codeOf(() => checkStaticCall("vidiq_channel_search", { country: ["FI"], subscriberCountMin: 1000 })), null);
+});

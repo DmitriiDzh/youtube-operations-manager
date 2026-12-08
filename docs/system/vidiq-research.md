@@ -5,7 +5,9 @@
 - **Шлюз `src/lib/vidiq-gateway/`** (единственный путь к MCP-серверу vidIQ `https://mcp.vidiq.com/mcp`, ключ API в `Authorization:
   Bearer`, без OAuth): `client.ts` (на каждую операцию свежий SDK `Client` + `StreamableHTTPClientTransport`, одна операция за раз на
   процесс через очередь на `globalThis`, 60 с), `contract.ts` (18 разрешённых инструментов, закреплённые цены и TTL, входные схемы из
-  датированной фикстуры `fixtures/tools-list.2026-11-26.json`, правила аргументов), `index.ts` (барабан: `createVidiqGateway`,
+  датированных фикстур через `pinned-fixture.ts`: `fixtures/tools-list.2026-11-26.json` плюс записи, перезакреплённые позже,
+  каждая дословно из живого списка своей даты — `tools-list-update.2026-12-09.json`: `vidiq_channel_search`, `channelType` стал
+  массивом; правила аргументов), `index.ts` (барабан: `createVidiqGateway`,
   `getVidiqGateway`). Перед отправкой: инструмент в списке (`vidiq_tool_not_allowed`), только свойства закреплённой схемы
   (`vidiq_args_invalid`), канонические id каналов и видео (`vidiq_canonical_id_required`), `userGoal` вырезается; затем сверка с живым
   `tools/list` (держится час, перечитывается один раз перед отказом): `vidiq_tool_missing`, `vidiq_schema_drift`, `vidiq_cost_changed`,
