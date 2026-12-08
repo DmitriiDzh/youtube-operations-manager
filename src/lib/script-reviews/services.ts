@@ -21,7 +21,7 @@ import {
   type ScriptShotResultView,
   type ScriptSourceKind,
 } from "./contracts";
-import { carryOverOf, decidingSceneRecord, firstSpeakerOf, firstUnseenShotId, reviewViewOf, sceneStatusOf, scenesOfReview, sentSceneOf, shotReadoutOf, shotTextOf, sortReviewViews, startLabelOf } from "./model";
+import { carryOverOf, decidingSceneRecord, firstSpeakerOf, firstUnseenShotId, reviewViewOf, sceneStatusOf, scenesOfReview, sentSceneOf, shotReadoutOf, shotReadoutPartsOf, shotTextOf, sortReviewViews, startLabelOf } from "./model";
 import { getScriptReviewInputSchema, listScriptReviewsInputSchema, saveScriptDraftInputSchema, sendScriptScenesInputSchema, submitScriptReviewInputSchema, withdrawScriptReviewInputSchema } from "./schemas";
 import { contentHashOf, parseShotCardsJson, splitParagraphs, type ParsedScript } from "./shot-cards";
 
@@ -185,6 +185,11 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
     await assertChannel(channelId);
     const checked = await checkFramesBeforeLock(channelId, source, requestId);
     return ports.withLock(async () => {
+      // BL-295 final fix 1: the frame pass above can take minutes (516 uncached frames); the device gate and the channel are checked
+      // again here, so a handoff, a recovery or a disconnected channel meanwhile refuses before anything is read, copied or stored. The
+      // calls before the pass stay as the fast refusal.
+      await ports.assertDeviceAvailable();
+      await assertChannel(channelId);
       const snapshot = await ports.store.read(channelId);
       const decisions = Object.values(snapshot.decisions);
       const reviews = Object.values(snapshot.reviews).filter((r) => r.channelId === channelId);
@@ -523,6 +528,7 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
             imageless: shot.image === null,
             start: commented && text ? startLabelOf(text) : null,
             text: commented && text ? shotReadoutOf(text) : null,
+            parts: commented && text ? shotReadoutPartsOf(text) : null,
           });
         }
         const allOk = shots.every((s) => s.verdict === "ok");
@@ -542,24 +548,20 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
       // nudge; each failure is only logged. A mark left behind by a failed clean-up is never shown (its scene is sent) and the list
       // prunes it once the review no longer waits.
       const sentShotIds = review.shots.filter((s) => sceneIds.includes(s.sceneId)).map((s) => s.shotId);
-      await ports
-        .audit({
-        channelId,
+      // BL-295 final fix 2: the audit detail is built once; a failed audit logs it whole, so what was sent is never lost with the audit.
+      const auditDetail = {
+        event: "script_review.sent",
+        at: record.at,
+        decisionId: record.id,
         reviewId,
-        detail: {
-          event: "script_review.sent",
-          at: record.at,
-          decisionId: record.id,
-          reviewId,
-          episodeId: review.episodeId,
-          version: review.version,
-          copySha256: review.copy.sha256,
-          scenes: scenes.map((s) => ({ sceneId: s.sceneId, status: s.status, ok: s.shots.filter((x) => x.verdict === "ok").length, returned: s.shots.filter((x) => x.verdict === "return").length, unseen: s.shots.filter((x) => x.verdict === "unseen").length })),
-          by: userId,
-          device: record.device,
-        },
-      })
-        .catch((error: unknown) => logError("script_review.audit_failed", { channelId, reviewId, decisionId: record.id }, error));
+        episodeId: review.episodeId,
+        version: review.version,
+        copySha256: review.copy.sha256,
+        scenes: scenes.map((s) => ({ sceneId: s.sceneId, status: s.status, ok: s.shots.filter((x) => x.verdict === "ok").length, returned: s.shots.filter((x) => x.verdict === "return").length, unseen: s.shots.filter((x) => x.verdict === "unseen").length })),
+        by: userId,
+        device: record.device,
+      };
+      await ports.audit({ channelId, reviewId, detail: auditDetail }).catch((error: unknown) => logError("script_review.audit_failed", { channelId, reviewId, decisionId: record.id, detail: auditDetail }, error));
       await ports.drafts.removeShots(channelId, reviewId, sentShotIds).catch((error: unknown) => logError("script_review.draft_remove_failed", { channelId, reviewId, decisionId: record.id }, error));
       // ADR 0066: the Producer's Inbox writer runs soon; it never holds the send.
       try {

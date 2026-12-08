@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { createScriptReviewsService } from "@/lib/script-reviews";
@@ -342,4 +342,105 @@ test("review fix 5: an empty-text shot WITH a frame, and a frameless shot WITH t
   const v2 = await submitEpisode(h, retimed, false);
   const view = await h.service.ownerGet(CH, v2);
   assert.deepEqual(Object.fromEntries(view.shots.map((s) => [s.shotId, s.carriedFromVersion])), { "SC-01.01": 1, "SC-01.02": 1, "SC-01.03": 1 });
+});
+
+// --- final fixes (plan §12): the gate again under the lock; the audit detail in the failure log -----------------------------------
+// Expected behaviour from the follow-up review brief: the device gate and the channel check repeat as the first step under the lock,
+// because the frame pass before it may take minutes; a refusal there writes no copy and stores no review. A failed send audit logs the
+// whole detail (who, the copy's SHA-256, episode, version, the per-scene counts).
+
+/** The copies written under the channel's `99 Data Exchange/From YTM/script-reviews/` (none when the folder is absent). */
+async function copiesWritten(h: H): Promise<string[]> {
+  return readdir(path.join(h.ws, "99 Data Exchange", "From YTM", "script-reviews")).catch(() => []);
+}
+
+/** A service whose frame hashing outside the lock runs `flip` once (the state changes during the frame pass). */
+function flippingDuringFramePass(h: H, flip: () => void) {
+  const seen = { outside: 0, flipped: false };
+  let inLock = false;
+  const service = createScriptReviewsService({
+    ...h.ports,
+    withLock: (fn) =>
+      h.ports.withLock(async () => {
+        inLock = true;
+        try {
+          return await fn();
+        } finally {
+          inLock = false;
+        }
+      }),
+    hashFile: async (p) => {
+      if (!inLock) {
+        seen.outside += 1;
+        if (!seen.flipped) {
+          seen.flipped = true;
+          flip();
+        }
+      }
+      return h.ports.hashFile(p);
+    },
+  });
+  return { service, seen };
+}
+
+test("final fix 1: the device becomes unavailable during the frame pass -> the submit is refused by the device gate, nothing written", async () => {
+  const h = await harness();
+  await h.writeEpisode(SC01.map((s) => cardOf(s)));
+  const { service, seen } = flippingDuringFramePass(h, () => h.pause(true));
+  assert.equal(await codeOf(service.submit(submitInput(), tok)), "operation_lock_held");
+  assert.ok(seen.flipped && seen.outside >= 1, "the frame pass before the lock ran (the early gate passed)");
+  assert.deepEqual(await copiesWritten(h), []);
+  assert.equal(Object.keys(h.snap(CH).reviews).length, 0);
+});
+
+test("final fix 1: the channel stops being connected during the frame pass -> CHANNEL_NOT_ACTIVE, nothing written", async () => {
+  let connected = true;
+  const h = await harness();
+  h.ports.isChannelConnected = async (channelId) => connected && channelId === CH;
+  await h.writeEpisode(SC01.map((s) => cardOf(s)));
+  const { service, seen } = flippingDuringFramePass(h, () => {
+    connected = false;
+  });
+  assert.equal(await codeOf(service.submit(submitInput(), tok)), "CHANNEL_NOT_ACTIVE");
+  assert.ok(seen.flipped && seen.outside >= 1, "the frame pass before the lock ran (the early check passed)");
+  assert.deepEqual(await copiesWritten(h), []);
+  assert.equal(Object.keys(h.snap(CH).reviews).length, 0);
+});
+
+test("final fix 1: with nothing changing meanwhile the submit still succeeds and writes its copy", async () => {
+  const h = await harness();
+  await h.writeEpisode(SC01.map((s) => cardOf(s)));
+  const { service } = flippingDuringFramePass(h, () => undefined);
+  const { review } = await service.submit(submitInput(), tok);
+  assert.deepEqual(await copiesWritten(h), [review.reviewId]);
+});
+
+test("final fix 2: a failing send audit logs the audit detail (by, copy SHA-256, episode, version, scene counts); the send stands", async () => {
+  const h = await harness();
+  const id = await submitEpisode(h, [...SC01, ...SC02].map((s) => cardOf(s)));
+  await h.service.saveDraft(CH, id, {
+    stamp: null,
+    marks: [
+      { shotId: "SC-01.01", verdict: "ok" },
+      { shotId: "SC-01.02", verdict: "return", comment: "darker" },
+    ],
+  });
+  h.tick();
+  h.ports.audit = async () => {
+    throw new Error("audit table busy");
+  };
+  const out = await h.service.send(CH, id, { sceneIds: ["SC-01"] }, "owner-1");
+  assert.equal(out.decision.scenes[0].status, "returned");
+  const entry = h.logged.find((l) => l.event === "script_review.audit_failed");
+  assert.ok(entry, "the failure is logged");
+  const detail = entry.context?.detail as Record<string, unknown> | undefined;
+  assert.ok(detail, "the log context carries the audit detail");
+  const review = h.snap(CH).reviews[id];
+  assert.equal(detail.by, "owner-1");
+  assert.equal(detail.copySha256, review.copy.sha256);
+  assert.equal(detail.episodeId, "EP-01");
+  assert.equal(detail.version, 1);
+  assert.equal(detail.decisionId, out.decision.id);
+  assert.deepEqual(detail.scenes, [{ sceneId: "SC-01", status: "returned", ok: 1, returned: 1, unseen: 1 }]);
+  assert.equal(entry.context?.message, "audit table busy");
 });
