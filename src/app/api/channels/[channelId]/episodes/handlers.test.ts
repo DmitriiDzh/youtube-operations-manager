@@ -53,6 +53,6 @@ test("AC-EP-10: the active draft channel gets its rows and series flag; an ordin
   const overview = (await (await handlers.get(get(), ctx(DRAFT))).json()) as { episodes: Array<{ episodeId: string; stages: Array<{ stage: string; status: string }> }> };
   assert.deepEqual(overview.episodes.map((e) => e.episodeId), ["EP-01"]);
   assert.equal(overview.episodes[0].stages[0].status, "pending");
-  assert.deepEqual(await (await handlers.get(get("?view=flag"), ctx(DRAFT))).json(), { series: true });
-  assert.deepEqual(await (await handlers.get(get("?view=flag"), ctx("UC_active"))).json(), { series: false });
+  assert.deepEqual(await (await handlers.get(get("?view=flag"), ctx(DRAFT))).json(), { series: true, complete: true });
+  assert.deepEqual(await (await handlers.get(get("?view=flag"), ctx("UC_active"))).json(), { series: false, complete: true });
 });

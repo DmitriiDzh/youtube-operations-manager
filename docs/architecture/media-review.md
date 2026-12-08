@@ -424,7 +424,7 @@ On branch `feature/bl-229-music-library`. No schema change; no YouTube call; not
   `EpisodeSource` ports, `Promise.allSettled`, a failure -> its stages `unavailable` and one `episode_overview.module_unavailable`
   log line). It imports only `review-items`. `isSeries` asks only the store-backed sources (`signalsSeries`), never the package scan.
 - **Surfaces:** `GET /api/channels/[channelId]/episodes` (`handlers.ts`: session, `assertActiveChannel` before any read; route class
-  `draft`, stage 4). Screen: `episodes-panel.tsx` (`useSeriesChannel` flag read, `EpisodesPanel`, `EpisodeRow`, `EpisodeFilterBar`),
+  `draft`, stage 4). Screen: `episodes-panel.tsx` (`useSeriesChannel` flag read -- a `complete: false` "no" keeps the known value --, `EpisodesPanel`, `EpisodeRow`), `episode-filter-bar.tsx` (the bar the review panels import),
   pure `episodes-model.ts` (stage -> tab, `filterByEpisode`); `section-tabs.ts` `mediaTabsFor(series)`; `MediaPanel` keeps the filter
   per target tab and drops it on a tab-bar pick; the five review panels take `episodeFilter` / `onClearEpisodeFilter`.
 

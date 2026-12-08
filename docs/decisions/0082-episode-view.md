@@ -35,7 +35,7 @@ knew their episode; YTM has no channel type.
    shows (AGENTS.md §M).
 4. **Status rule per stage:** no entry → none; any returned → returned; else any pending → pending; else approved
    (`approved_with_note`, `picked`, `uploaded` count as approved).
-5. **The page.** Route `GET /api/channels/[channelId]/episodes` (`?view=flag` → `{ series }`): Web session + the active channel,
+5. **The page.** Route `GET /api/channels/[channelId]/episodes` (`?view=flag` → `{ series, complete }`): Web session + the active channel,
    draft channels open (route class `episodes`, stage 4). Медиа → «Эпизоды»: one compact row per episode, 7 chips (number, name,
    status in words and mark), stages 2 and 3 joined as one pair (the Producer approves them as one step); a chip opens its review
    filtered to the episode (and stage) under a bar with «Показать все». Nothing is decided on this page.

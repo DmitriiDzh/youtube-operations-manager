@@ -83,10 +83,12 @@ test("AC-EP-05: every module failing still answers (no rows, every stage listed 
 test("AC-EP-06: series -- false without an episode-linked item, true with one; a failing module never makes it true; the package scan is not asked", async () => {
   const pkg = source("packages", ["package"], [entry("EP-01", "package", "pending")], false);
   const none = createEpisodeOverviewService({ sources: [source("script", ["script"], []), source("images", ["storyboard", "design"], new Error("x")), pkg] });
-  assert.deepEqual(await none.isSeries("UC_music"), { series: false });
+  assert.deepEqual(await none.isSeries("UC_music"), { series: false, complete: false }, "a module failed: not known to be complete");
   assert.deepEqual(pkg.calls, [], "the flag never runs the package scan");
   const one = createEpisodeOverviewService({ sources: [source("script", ["script"], []), source("images", ["storyboard", "design"], [entry("EP-01", "design", "pending")])] });
-  assert.deepEqual(await one.isSeries("UC_series"), { series: true });
+  assert.deepEqual(await one.isSeries("UC_series"), { series: true, complete: true });
+  const music = createEpisodeOverviewService({ sources: [source("script", ["script"], []), source("images", ["storyboard", "design"], [])] });
+  assert.deepEqual(await music.isSeries("UC_music"), { series: false, complete: true });
 });
 
 // AC-EP-11 / AGENTS.md §M: the episode view imports no review module (each one is a port wired by the composition), and the episode

@@ -26,9 +26,12 @@ export function useSeriesChannel(channelId: string | null): boolean | null {
     let cancelled = false;
     const read = () =>
       fetch(`/api/channels/${encodeURIComponent(channelId)}/episodes?view=flag`)
-        .then((res) => (res.ok ? (res.json() as Promise<{ series?: unknown }>) : null))
+        .then((res) => (res.ok ? (res.json() as Promise<{ series?: unknown; complete?: unknown }>) : null))
         .then((body) => {
-          if (!cancelled && body) setSeries({ channelId, value: body.series === true });
+          if (cancelled || !body) return;
+          const value = body.series === true;
+          // A "no" while a review module could not be read keeps what was known (a series' tab never blinks away on a failed read).
+          setSeries((current) => (!value && body.complete === false && current?.channelId === channelId ? current : { channelId, value }));
         })
         .catch(() => undefined);
     void read();
@@ -40,23 +43,6 @@ export function useSeriesChannel(channelId: string | null): boolean | null {
     };
   }, [channelId]);
   return channelId && series?.channelId === channelId ? series.value : null;
-}
-
-/** The bar a review shows while it is filtered to one episode (and stage), with «Показать все». */
-export function EpisodeFilterBar({ filter, onClear, empty = false }: { filter: EpisodeFilter | null | undefined; onClear?: () => void; empty?: boolean }) {
-  const t = useT();
-  if (!filter) return null;
-  return (
-    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sky-800/60 bg-sky-950/30 px-3 py-2 text-sm text-sky-100" role="status">
-      <span className="font-medium">{t("episodes.filter.label", { episode: filter.episodeId, stage: t(stageLabelKey(filter.stage)) })}</span>
-      {empty ? <span className="text-sky-200/80">{t("episodes.filter.empty")}</span> : null}
-      {onClear ? (
-        <button type="button" onClick={onClear} className="ml-auto min-h-8 rounded-md border border-sky-700 px-3 text-sky-100 hover:bg-sky-900/60">
-          {t("episodes.filter.clear")}
-        </button>
-      ) : null}
-    </div>
-  );
 }
 
 function StageChip({ row, stage, onOpen, wide = false }: { row: EpisodeRowDto; stage: EpisodeStageDto; onOpen: (filter: EpisodeFilter) => void; wide?: boolean }) {

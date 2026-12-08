@@ -6,7 +6,7 @@ import type { UiTextKey } from "@/lib/ui-text";
 import { ActionButton, SkeletonLines } from "./busy-feedback";
 import { answerReady, batchesOf, canApprove, chooseViewerMode, defaultViewerMode, fullSrcOf, previewSrcOf, versionsOf, viewerKeyAction, viewerModeKeys, type ImageAction, type ImageBatch, type ImageDto, type ImageStatus, type ViewerMode } from "./image-reviews-model";
 import { filterByEpisode, type EpisodeFilter } from "./episodes-model";
-import { EpisodeFilterBar } from "./episodes-panel";
+import { EpisodeFilterBar } from "./episode-filter-bar";
 import { useT, useUiText } from "./ui-text-provider";
 import { useDialogFocus } from "./use-dialog-focus";
 import { useUserTimezone } from "./use-user-timezone";

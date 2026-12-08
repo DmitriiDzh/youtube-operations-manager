@@ -6,7 +6,7 @@ import { ActionButton, SkeletonLines } from "./busy-feedback";
 import { audioSrcOf, decisionBody, durationLabel, errorTextKeyOf, pauseOthers, pickedVariantOf, pickReady, returnReady, type CastingDto, type CastingStatus, type VariantDto } from "./voice-castings-model";
 import { useT, useUiText } from "./ui-text-provider";
 import { filterByEpisode, type EpisodeFilter } from "./episodes-model";
-import { EpisodeFilterBar } from "./episodes-panel";
+import { EpisodeFilterBar } from "./episode-filter-bar";
 import { useUserTimezone } from "./use-user-timezone";
 
 // BL-296 (ADR 0081, VOICE_CASTING_REVIEW_PLAN.md §3; owner TG 5443/5444): Медиа → «Кастинг». The questions the owner brings, in order:

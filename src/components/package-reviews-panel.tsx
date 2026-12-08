@@ -24,7 +24,7 @@ import {
 } from "./package-reviews-model";
 import { ToggleSwitch } from "./toggle-switch";
 import { filterByEpisode, type EpisodeFilter } from "./episodes-model";
-import { EpisodeFilterBar } from "./episodes-panel";
+import { EpisodeFilterBar } from "./episode-filter-bar";
 import { useT, useUiText } from "./ui-text-provider";
 import { useUserTimezone } from "./use-user-timezone";
 

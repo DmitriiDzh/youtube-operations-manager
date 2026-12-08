@@ -44,10 +44,13 @@ export function createEpisodeOverviewService(ports: EpisodeOverviewPorts) {
     return { channelId, episodes: episodeRowsOf(entries, unavailable), unavailable: [...unavailable] };
   }
 
-  /** D4: the channel is a series once a store-backed review of it names an episode. A failing module never makes it one. */
-  async function isSeries(channelId: string): Promise<{ series: boolean }> {
-    const { entries } = await read(channelId, ports.sources.filter((source) => source.signalsSeries));
-    return { series: entries.length > 0 };
+  /**
+   * D4: the channel is a series once a store-backed review of it names an episode. A failing module never makes it one; `complete`
+   * is false when one could not be read, so the screen keeps what it knew instead of hiding the tab of a series for a moment.
+   */
+  async function isSeries(channelId: string): Promise<{ series: boolean; complete: boolean }> {
+    const { entries, unavailable } = await read(channelId, ports.sources.filter((source) => source.signalsSeries));
+    return { series: entries.length > 0, complete: unavailable.size === 0 };
   }
 
   return { overview, isSeries };

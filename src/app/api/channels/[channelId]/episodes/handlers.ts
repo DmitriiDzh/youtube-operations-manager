@@ -35,7 +35,7 @@ function errorResponse(error: unknown) {
 
 export function createEpisodeRouteHandlers(deps: EpisodeRouteDeps = defaultDeps()) {
   return {
-    /** GET: `{ channelId, episodes: [{ episodeId, stages: [7] }], unavailable }`; `?view=flag` answers only `{ series }` (Медиа's tab). */
+    /** GET: `{ channelId, episodes: [{ episodeId, stages: [7] }], unavailable }`; `?view=flag` answers only `{ series, complete }` (Медиа's tab). */
     get: async (request: Request, context: { params: Promise<{ channelId: string }> }): Promise<Response> => {
       const session = await deps.getSession();
       const userId = session?.user?.id;

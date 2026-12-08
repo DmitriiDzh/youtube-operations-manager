@@ -29,7 +29,7 @@ import {
   type ShotStatus,
 } from "./script-reviews-model";
 import { filterByEpisode, type EpisodeFilter } from "./episodes-model";
-import { EpisodeFilterBar } from "./episodes-panel";
+import { EpisodeFilterBar } from "./episode-filter-bar";
 import { useT, useUiText } from "./ui-text-provider";
 import { useDialogFocus } from "./use-dialog-focus";
 

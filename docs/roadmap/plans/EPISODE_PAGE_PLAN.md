@@ -1,6 +1,6 @@
 # Episode view: the seven approval stages of an animated series, one row per episode (BL-297)
 
-Status: **planned** on `feature/bl-297-episode-page` (from `dev` 8ff0c67c), written before the code (AGENTS.md §L). ADR 0082 and
+Status: **built** on `feature/bl-297-episode-page` (from `dev` 8ff0c67c), not merged (needs «да, мерджи»); written before the code (AGENTS.md §L). ADR 0082 and
 ADR 0034 Amendment 15 record the contract decisions below.
 
 Sources:
@@ -94,7 +94,7 @@ Counts (approved / total) are shown in the chip's tooltip and the screen-reader 
   episode reader (`createScriptEpisodeReader`, `createImageEpisodeReader`, `createClipEpisodeReader`, `createVoiceEpisodeReader`) and
   the package-review composition's read-only `packageEpisodeEntries` (no owner symbol, no decision).
 - Shared bits in `src/lib/review-items/episodes.ts`: the episode id pattern, its group key, the entry type.
-- Route `GET /api/channels/[channelId]/episodes` (+ `?view=flag` → `{ series }`): Web session + the active channel (§F), as every
+- Route `GET /api/channels/[channelId]/episodes` (+ `?view=flag` → `{ series, complete }`; `complete: false` when a module failed, so the screen keeps what it knew): Web session + the active channel (§F), as every
   other review route; draft channels work like BL-295/296. Read-only: no POST.
 
 ## 6. Acceptance criteria (from the requirement, before code)

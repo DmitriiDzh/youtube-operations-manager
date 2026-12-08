@@ -27,7 +27,7 @@ import {
 } from "./clip-reviews-model";
 import type { DraftSaveState } from "./timed-comments-model";
 import { filterByEpisode, type EpisodeFilter } from "./episodes-model";
-import { EpisodeFilterBar } from "./episodes-panel";
+import { EpisodeFilterBar } from "./episode-filter-bar";
 import { useT, useUiText } from "./ui-text-provider";
 import { useUserTimezone } from "./use-user-timezone";
 
