@@ -3,13 +3,13 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { CallToolRequestSchema, ListToolsRequestSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
 import type { FetchLike } from "../client";
 import balanceFixture from "../fixtures/balance.2026-11-26.json";
-import toolsFixture from "../fixtures/tools-list.2026-11-26.json";
+import { PINNED_FIXTURE_TOOLS } from "../pinned-fixture";
 
 // ---------------------------------------------------------------------------
 // BL-278 (VIDIQ_INTEGRATION_PLAN.md §7): a fake of vidIQ's MCP server for tests only, reached through an injected `fetch`
 // (`createVidiqGateway({ endpoint: fake.url, fetch: fake.fetch })`), never through a socket. The SDK's low-level `Server` over its
 // Web-standard Streamable HTTP transport, a new Server and transport per request (stateless, JSON answers), as
-// `producer-mcp-endpoint` does. `tools/list` answers the dated fixture verbatim (or a per-test mutation); `tools/call` answers a
+// `producer-mcp-endpoint` does. `tools/list` answers the pinned list (`pinned-fixture.ts`) verbatim (or a per-test mutation); `tools/call` answers a
 // per-test script. Auth, HTTP failures and hangs are handled before the MCP layer, which also records every request so a test can
 // assert what was (and was not) sent. Never imported by production code.
 //
@@ -64,7 +64,7 @@ export type FakeVidiqServer = {
   close(): Promise<void>;
 };
 
-export const FIXTURE_TOOLS = toolsFixture as Array<Record<string, unknown>>;
+export const FIXTURE_TOOLS = PINNED_FIXTURE_TOOLS as ReadonlyArray<Record<string, unknown>>;
 export const FIXTURE_BALANCE = balanceFixture as unknown as FakeToolResult;
 
 export function fixtureToolsCopy(): Array<Record<string, unknown>> {

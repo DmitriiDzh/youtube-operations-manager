@@ -1,17 +1,18 @@
 import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import { DomainError } from "@/lib/shared-domain";
-import toolsFixture from "./fixtures/tools-list.2026-11-26.json";
+import { PINNED_FIXTURE_TOOLS } from "./pinned-fixture";
 
 // ---------------------------------------------------------------------------
 // BL-278 (ADR 0077 decision 4, VIDIQ_INTEGRATION_PLAN.md §4): the pinned vidIQ contract. The allowlist, the costs, the TTLs and
-// the input schemas come from the dated fixture `fixtures/tools-list.2026-11-26.json` (the live `tools/list` of 2026-11-26), never
-// from memory. A newer contract is a new dated fixture and a reviewed change here, never an edit of the old fixture.
+// the input schemas come from the dated fixtures (`pinned-fixture.ts`: the live `tools/list` of 2026-11-26 with the entries re-pinned
+// on a later date replaced, each verbatim from that day's live list), never from memory. A newer contract is a new dated fixture
+// and a reviewed change here, never an edit of an old fixture. 2026-12-09: vidiq_channel_search re-pinned.
 //
 // The static checks below run with no network: the tool on the list, the arguments a JSON object with only the pinned properties,
 // channel and video arguments canonical ids, `userGoal` stripped, the pinned schema satisfied.
 // ---------------------------------------------------------------------------
 
-export const VIDIQ_CONTRACT_DATE = "2026-11-26";
+export const VIDIQ_CONTRACT_DATE = "2026-12-09";
 
 const HOUR = 3600;
 const DAY = 24 * HOUR;
@@ -108,10 +109,10 @@ export type PinnedTool = { name: VidiqToolName; description: string; inputSchema
 
 const PINNED_TOOLS: ReadonlyMap<VidiqToolName, PinnedTool> = (() => {
   const map = new Map<VidiqToolName, PinnedTool>();
-  for (const entry of toolsFixture as Array<{ name: string; description: string; inputSchema: JsonSchemaObject; annotations?: Record<string, unknown> }>) {
+  for (const entry of PINNED_FIXTURE_TOOLS as ReadonlyArray<{ name: string; description: string; inputSchema: JsonSchemaObject; annotations?: Record<string, unknown> }>) {
     if (isAllowedTool(entry.name)) map.set(entry.name, { name: entry.name, description: entry.description, inputSchema: entry.inputSchema, annotations: entry.annotations ?? {} });
   }
-  for (const name of VIDIQ_ALLOWED_TOOLS) if (!map.has(name)) throw new Error(`vidIQ contract: ${name} is missing from the ${VIDIQ_CONTRACT_DATE} fixture`);
+  for (const name of VIDIQ_ALLOWED_TOOLS) if (!map.has(name)) throw new Error(`vidIQ contract: ${name} is missing from the pinned fixture`);
   return map;
 })();
 

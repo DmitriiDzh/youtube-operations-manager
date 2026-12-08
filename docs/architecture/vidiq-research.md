@@ -42,7 +42,11 @@ from the owner's other devices).
   succeeds; never in a log, an answer, an error, the ledger, `app_settings` or browser code (sentinel tests). The snapshot carries the
   slot's version, so a new key discards it. The key route is Mac-only (`src/proxy.ts`).
 - **Contract changes.** The fixture is the 2026-11-26 contract; a vidIQ change refuses the affected tool until a new dated fixture and
-  reviewed pins land.
+  reviewed pins land. A re-pin is a dated update file holding only the re-pinned entries, verbatim from that day's live list;
+  `pinned-fixture.ts` overlays it on the base list for both `contract.ts` and the test fake, and `VIDIQ_CONTRACT_DATE` moves to its
+  date. 2026-12-09: `vidiq_channel_search` (`channelType` became an array of 1-3 formats, `sort` gained `estimatedEarnings`). The
+  same day's `vidiq_job_poll` change (`readOnlyHint` false: polling a video job can start paid scenes) was deliberately not pinned,
+  so the gateway refuses it (`vidiq_annotation_drift`) until the owner decides.
 
 ### Stage 2: the cache, jobs and the Producer tools
 

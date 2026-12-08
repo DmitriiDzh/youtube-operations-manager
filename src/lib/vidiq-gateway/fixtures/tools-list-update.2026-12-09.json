@@ -1,0 +1,999 @@
+[
+  {
+    "name": "vidiq_channel_search",
+    "title": "Find YouTube Channels by Niche & Growth",
+    "description": "Search YouTube channels by niche or topic (natural-language `query`, semantic + lexical) and structured filters. For viral-video discovery, use vidiq_outliers.\n\nFor COMPETITORS of a channel — the user's own (\"who are my competitors?\") or a named one (\"channels similar to Creator Insider\") — prefer vidiq_similar_channels. If a canonical channel ID is already available, call it directly with channelId and optional size/sort; do not first look up the channel's characteristics here. Use this tool when the reference channel needs identifying, or for generic channel discovery.\n\nUse it to:\n- Look up a specific channel by `handle`.\n- Require a phrase in the channel `description`.\n- Filter by size, recency, format (long/short/mixed), growth and per-format metrics (7d/30d/1y), creation date, country, language, main category, faceless, breakout.\n- Find emerging channels: set breakoutChannel: true for any 'breakout / emerging / up-and-coming channels in X' intent.\nCombine any inputs; at least one of query, handle, channelTitle, or a filter is required.\n\nSort: keep the default relevance for topical asks, even 'top/popular/biggest channels about X' (it already favors notable channels); field sorts are ONLY for explicit metric scans.\n\nLanguage and location (`languages` = what channels publish in; `country` = where they are based, not audience location). Results should match the request's language unless the user says otherwise.\n- Never translate: `query` is just the topic, in the user's own words. For a non-English request, also set `languages` to that language.\n- A place in the request → set its country and keep the place in the query ('tokyo street food' → ['JP']), except travel/culture coverage, where creators from anywhere qualify.\n- News, politics, or local events about a country → always set that country (its own channels, not foreign coverage).\n- Local or language-specific discovery: request limit 20+.\n\nCost: 5 credit(s) per call.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "userGoal": {
+          "description": "Optional. The user's underlying goal behind this request, in one short sentence in your own words (e.g. 'find video ideas to grow a new cooking channel past 1k subscribers'). Up to 300 characters. Do not quote the user or include names, emails, or conversation history.",
+          "type": "string"
+        },
+        "query": {
+          "description": "Free-text query describing the niche, topic, or content (e.g. 'vegan cooking tutorials', 'tech reviews', 'minecraft let's plays'). Drives semantic search across niches and description embeddings plus lexical match on niches/description. Write the query in the LANGUAGE THE USER USED — NEVER translate their wording to English. The search is multilingual; translating discards the language signal and returns the wrong locale's channels. Non-English request → keep the original wording here AND set `languages` to the request's language (e.g. 'дай каналы про уроки макияжа' → query: 'уроки макияжа', languages: ['ru']). Optional — you can also run a pure metrics/attribute search by providing only filters.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "channelTitle": {
+          "description": "Optional channel title fragment to bias results toward channels whose title matches (e.g. 'Mark Rober').",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "channelTitleMatch": {
+          "description": "How to match channelTitle. 'fuzzy' (default) ranks by title similarity (partial matches allowed). 'exact' restricts to channels whose title equals the value (case-insensitive). Requires channelTitle — rejected if set without it.",
+          "type": "string",
+          "enum": [
+            "exact",
+            "fuzzy"
+          ]
+        },
+        "handle": {
+          "description": "YouTube handle / custom URL (e.g. '@MrBeast' or 'mrbeast'). Leading '@' is optional. Use this when you want a specific channel.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "handleMatch": {
+          "description": "How to match handle. 'exact' (default) returns only the channel with that exact handle. 'fuzzy' does a partial/relevance match (e.g. 'beast' matches '@MrBeast'). Requires handle — rejected if set without it.",
+          "type": "string",
+          "enum": [
+            "exact",
+            "fuzzy"
+          ]
+        },
+        "description": {
+          "description": "Require a phrase in the channel description: the words must appear consecutively, in order, each tolerating small typos. A hard filter (restricts the result set, works with any sort), unlike `query` which only ranks. Use when the user wants channels whose DESCRIPTION says something specific (e.g. description: 'redstone tutorials' or 'business inquiries'). For topic/niche discovery, prefer `query`.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "channelType": {
+          "description": "Filter by content format, e.g. ['long']: 'long' (longform), 'short' (shorts-first), 'mixed' (both). Multiple values are OR-ed, e.g. ['long', 'mixed'] for channels that also publish long videos. Channels with an unknown format are excluded.",
+          "minItems": 1,
+          "maxItems": 3,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "long",
+              "short",
+              "mixed"
+            ]
+          }
+        },
+        "faceless": {
+          "description": "Filter by faceless-channel status. true returns only faceless channels, false excludes them.",
+          "type": "boolean"
+        },
+        "breakoutChannel": {
+          "description": "Filter by breakout-channel flag. true also switches ranking to emerging-channel mode: the popularity prior is disabled so small fast-rising channels rank by pure relevance instead of being outranked by established ones. Use breakoutChannel: true for any 'breakout / emerging / up-and-coming channels in X' intent. Omit to return both breakout and non-breakout channels with default ranking. Replaces the deprecated vidiq_breakout_channels tool.",
+          "type": "boolean"
+        },
+        "country": {
+          "description": "Filter by channel country (ISO 3166-1 alpha-2 codes, uppercase, e.g. ['US', 'GB']): the country where the channel is BASED — NOT the audience/viewer country, and NOT the channel's language (use `languages` to filter by language). Multiple codes are OR-ed. When the query names a place ('tokyo street food', 'nyc daily vlogs'), pass the corresponding country code(s) — e.g. tokyo → ['JP'] — and keep the city name in the query. For news, politics, or local-events queries about a country ('news and politics in Ukraine'), ALWAYS set that country (usually with its language in `languages`): the audience wants that country's channels, not foreign channels covering it. Skip the country filter only for travel/culture coverage intent where creators from anywhere qualify ('travel vlogs about Japan').",
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{2}$"
+          }
+        },
+        "languages": {
+          "description": "Filter by the actual language(s) the channels publish content in (ISO 639-1 codes, lowercase, e.g. ['en', 'es']). Always pass the user's requested content/channel language here; this is channel language, NOT channel country. When the USER'S REQUEST is written in a non-English language and does not request a different content language, or they explicitly ask for content in a specific language ('на русском', 'auf deutsch'), pass that actual content language here — e.g. query 'уроки макияжа' → languages: ['ru']. Do not translate the query; the search understands non-English text, but without this filter big channels in other languages will outrank local ones. By default matches any channel that *contains* a requested language (multilingual channels included). Set exactLanguage=true to return only monolingual channels whose language is exactly the requested value.",
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{2}$"
+          }
+        },
+        "exactLanguage": {
+          "description": "When true, match languages exactly (only monolingual channels whose single language equals the requested code). Prefer true when the user wants content purely in that language — multilingual channels (e.g. 'hi, en') often produce content mostly in their other language. When false/omitted, match any channel containing the requested language(s). Requires a non-empty `languages` list — rejected if true without it.",
+          "type": "boolean"
+        },
+        "mainCategory": {
+          "description": "Filter by main category (YouTube topic labels as stored in the index — e.g. 'Knowledge' for educational content, 'Video game culture' for gaming, 'Lifestyle (sociology)' for lifestyle). Values are case-sensitive and must come from the enum; multiple values are OR-ed.",
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "Music",
+              "Christian music",
+              "Classical music",
+              "Country music",
+              "Electronic music",
+              "Hip hop music",
+              "Independent music",
+              "Jazz",
+              "Music of Asia",
+              "Music of Latin America",
+              "Pop music",
+              "Reggae",
+              "Rhythm and blues",
+              "Rock music",
+              "Soul music",
+              "Video game culture",
+              "Action game",
+              "Action-adventure game",
+              "Casual game",
+              "Music video game",
+              "Puzzle video game",
+              "Racing video game",
+              "Role-playing video game",
+              "Simulation video game",
+              "Sports game",
+              "Strategy video game",
+              "Sport",
+              "American football",
+              "Association football",
+              "Baseball",
+              "Basketball",
+              "Boxing",
+              "Cricket",
+              "Golf",
+              "Ice hockey",
+              "Mixed martial arts",
+              "Motorsport",
+              "Professional wrestling",
+              "Tennis",
+              "Volleyball",
+              "Entertainment",
+              "Film",
+              "Humour",
+              "Performing arts",
+              "Television program",
+              "Lifestyle (sociology)",
+              "Fashion",
+              "Food",
+              "Hobby",
+              "Pet",
+              "Physical attractiveness",
+              "Physical fitness",
+              "Technology",
+              "Tourism",
+              "Vehicle",
+              "Society",
+              "Business",
+              "Health",
+              "Military",
+              "Politics",
+              "Religion",
+              "Knowledge"
+            ]
+          }
+        },
+        "subscriberCountMin": {
+          "description": "Minimum subscriber count.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "subscriberCountMax": {
+          "description": "Maximum subscriber count.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "viewCountMin": {
+          "description": "Minimum lifetime view count.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "viewCountMax": {
+          "description": "Maximum lifetime view count.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "videoCountMin": {
+          "description": "Minimum total video count.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "videoCountMax": {
+          "description": "Maximum total video count.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "avgViewsMin": {
+          "description": "Minimum lifetime average views per video (total views / total videos). Use for 'averages 100k+ views per video'. This is the per-video average, not total views.",
+          "type": "number",
+          "minimum": 0
+        },
+        "avgViewsMax": {
+          "description": "Maximum lifetime average views per video (total views / total videos). Use for 'averages under 10k views a video'.",
+          "type": "number",
+          "minimum": 0
+        },
+        "estimatedEarningsMin": {
+          "description": "Minimum estimated MONTHLY channel earnings in USD. Hard filter: channels with unknown earnings are excluded. Use for 'channels earning over $10k a month'.",
+          "type": "number",
+          "minimum": 0
+        },
+        "estimatedEarningsMax": {
+          "description": "Maximum estimated MONTHLY channel earnings in USD. Hard filter: channels with unknown earnings are excluded. Use for 'channels making under $1000 a month'.",
+          "type": "number",
+          "minimum": 0
+        },
+        "subsGrowth7dMin": {
+          "description": "Minimum 7-day subscriber growth (percent, e.g. 5 = +5%).",
+          "type": "number"
+        },
+        "subsGrowth7dMax": {
+          "description": "Maximum 7-day subscriber growth (percent).",
+          "type": "number"
+        },
+        "subsGrowth30dMin": {
+          "description": "Minimum 30-day subscriber growth (percent).",
+          "type": "number"
+        },
+        "subsGrowth30dMax": {
+          "description": "Maximum 30-day subscriber growth (percent).",
+          "type": "number"
+        },
+        "subsGrowth1yMin": {
+          "description": "Minimum 1-year subscriber growth (percent).",
+          "type": "number"
+        },
+        "subsGrowth1yMax": {
+          "description": "Maximum 1-year subscriber growth (percent).",
+          "type": "number"
+        },
+        "viewsGrowth7dMin": {
+          "description": "Minimum 7-day view growth (percent).",
+          "type": "number"
+        },
+        "viewsGrowth7dMax": {
+          "description": "Maximum 7-day view growth (percent).",
+          "type": "number"
+        },
+        "viewsGrowth30dMin": {
+          "description": "Minimum 30-day view growth (percent).",
+          "type": "number"
+        },
+        "viewsGrowth30dMax": {
+          "description": "Maximum 30-day view growth (percent).",
+          "type": "number"
+        },
+        "viewsGrowth1yMin": {
+          "description": "Minimum 1-year view growth (percent).",
+          "type": "number"
+        },
+        "viewsGrowth1yMax": {
+          "description": "Maximum 1-year view growth (percent).",
+          "type": "number"
+        },
+        "longAvgDuration7dMin": {
+          "description": "Minimum average long-form video duration over the trailing 7 days (seconds).",
+          "type": "number",
+          "minimum": 0
+        },
+        "longAvgDuration7dMax": {
+          "description": "Maximum average long-form video duration over the trailing 7 days (seconds).",
+          "type": "number",
+          "minimum": 0
+        },
+        "longAvgDuration30dMin": {
+          "description": "Minimum average long-form video duration over the trailing 30 days (seconds).",
+          "type": "number",
+          "minimum": 0
+        },
+        "longAvgDuration30dMax": {
+          "description": "Maximum average long-form video duration over the trailing 30 days (seconds).",
+          "type": "number",
+          "minimum": 0
+        },
+        "longAvgDuration1yMin": {
+          "description": "Minimum average long-form video duration over the trailing year (seconds).",
+          "type": "number",
+          "minimum": 0
+        },
+        "longAvgDuration1yMax": {
+          "description": "Maximum average long-form video duration over the trailing year (seconds).",
+          "type": "number",
+          "minimum": 0
+        },
+        "shortAvgDuration7dMin": {
+          "description": "Minimum average short-form video duration over the trailing 7 days (seconds).",
+          "type": "number",
+          "minimum": 0
+        },
+        "shortAvgDuration7dMax": {
+          "description": "Maximum average short-form video duration over the trailing 7 days (seconds).",
+          "type": "number",
+          "minimum": 0
+        },
+        "shortAvgDuration30dMin": {
+          "description": "Minimum average short-form video duration over the trailing 30 days (seconds).",
+          "type": "number",
+          "minimum": 0
+        },
+        "shortAvgDuration30dMax": {
+          "description": "Maximum average short-form video duration over the trailing 30 days (seconds).",
+          "type": "number",
+          "minimum": 0
+        },
+        "shortAvgDuration1yMin": {
+          "description": "Minimum average short-form video duration over the trailing year (seconds).",
+          "type": "number",
+          "minimum": 0
+        },
+        "shortAvgDuration1yMax": {
+          "description": "Maximum average short-form video duration over the trailing year (seconds).",
+          "type": "number",
+          "minimum": 0
+        },
+        "longVideoCount7dMin": {
+          "description": "Minimum number of long-form videos published in the trailing 7 days.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "longVideoCount7dMax": {
+          "description": "Maximum number of long-form videos published in the trailing 7 days.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "longVideoCount30dMin": {
+          "description": "Minimum number of long-form videos published in the trailing 30 days.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "longVideoCount30dMax": {
+          "description": "Maximum number of long-form videos published in the trailing 30 days.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "longVideoCount1yMin": {
+          "description": "Minimum number of long-form videos published in the trailing year.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "longVideoCount1yMax": {
+          "description": "Maximum number of long-form videos published in the trailing year.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "shortVideoCount7dMin": {
+          "description": "Minimum number of short-form videos published in the trailing 7 days.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "shortVideoCount7dMax": {
+          "description": "Maximum number of short-form videos published in the trailing 7 days.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "shortVideoCount30dMin": {
+          "description": "Minimum number of short-form videos published in the trailing 30 days.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "shortVideoCount30dMax": {
+          "description": "Maximum number of short-form videos published in the trailing 30 days.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "shortVideoCount1yMin": {
+          "description": "Minimum number of short-form videos published in the trailing year.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "shortVideoCount1yMax": {
+          "description": "Maximum number of short-form videos published in the trailing year.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "longViewCount7dMin": {
+          "description": "Minimum long-form view count accrued in the trailing 7 days.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "longViewCount7dMax": {
+          "description": "Maximum long-form view count accrued in the trailing 7 days.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "longViewCount30dMin": {
+          "description": "Minimum long-form view count accrued in the trailing 30 days.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "longViewCount30dMax": {
+          "description": "Maximum long-form view count accrued in the trailing 30 days.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "longViewCount1yMin": {
+          "description": "Minimum long-form view count accrued in the trailing year.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "longViewCount1yMax": {
+          "description": "Maximum long-form view count accrued in the trailing year.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "shortViewCount7dMin": {
+          "description": "Minimum short-form view count accrued in the trailing 7 days.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "shortViewCount7dMax": {
+          "description": "Maximum short-form view count accrued in the trailing 7 days.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "shortViewCount30dMin": {
+          "description": "Minimum short-form view count accrued in the trailing 30 days.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "shortViewCount30dMax": {
+          "description": "Maximum short-form view count accrued in the trailing 30 days.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "shortViewCount1yMin": {
+          "description": "Minimum short-form view count accrued in the trailing year.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "shortViewCount1yMax": {
+          "description": "Maximum short-form view count accrued in the trailing year.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "publishedAfter": {
+          "description": "Filter by channel creation date (ISO YYYY-MM-DD): created on or after this date.",
+          "type": "string",
+          "format": "date"
+        },
+        "publishedBefore": {
+          "description": "Filter by channel creation date (ISO YYYY-MM-DD): created on or before this date.",
+          "type": "string",
+          "format": "date"
+        },
+        "lastVideoPublishedAfter": {
+          "description": "Last uploaded video on or after this date (ISO YYYY-MM-DD) — active channels.",
+          "type": "string",
+          "format": "date"
+        },
+        "lastVideoPublishedBefore": {
+          "description": "Last uploaded video on or before this date (ISO YYYY-MM-DD).",
+          "type": "string",
+          "format": "date"
+        },
+        "nicheConfidenceMin": {
+          "default": 0.3,
+          "description": "Minimum niche-classification confidence (0–1). Each channel is tagged with a niche and a confidence score; this floors out low-confidence / likely-misclassified channels so results stay on-topic. Defaults to 0.3 to favor cleanly-classified channels — set to 0 to disable the floor and include unclassified/low-confidence channels.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "limit": {
+          "default": 10,
+          "description": "Number of channels to return (max 50). For geo-local or language-specific discovery, request 20+ — relevant local channels may rank below globally popular ones.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "sort": {
+          "description": "Result ordering: 'relevance' (default for text searches; ranks by semantic + lexical score), 'subscriberCount' (subscribers desc), 'subsGrowth30d' (30-day subscriber growth desc), 'viewsGrowth30d' (30-day view growth desc), 'lastVideoPublished' (most recently active first), or 'estimatedEarnings' (estimated monthly earnings desc; unknown earnings last). Pure-filter searches default to subscriberCount desc. Use 'relevance' for ALL topical queries including 'popular/famous/top channels in X' — relevance ranking already favors notable channels. Use field sorts only for explicit metric scans ('most subscribed regardless of topic fit', 'fastest growing', 'highest earning') — they re-order by the raw metric, ignoring topical fit; pair growth sorts with subscriberCountMin (e.g. 1000) because growth percentages explode at tiny subscriber bases.",
+          "type": "string",
+          "enum": [
+            "relevance",
+            "subscriberCount",
+            "subsGrowth30d",
+            "viewsGrowth30d",
+            "lastVideoPublished",
+            "estimatedEarnings"
+          ]
+        }
+      },
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "channels": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "channelId": {
+                "type": "string"
+              },
+              "channelTitle": {
+                "type": "string"
+              },
+              "handle": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "niche": {
+                "type": "string"
+              },
+              "nicheConfidence": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "subNiches": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "mainCategory": {
+                "type": "string"
+              },
+              "description": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "country": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "languages": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "channelType": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "long",
+                      "short",
+                      "mixed"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "isFaceless": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "breakoutChannel": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "subscriberCount": {
+                "type": "number"
+              },
+              "viewCount": {
+                "type": "number"
+              },
+              "videoCount": {
+                "type": "number"
+              },
+              "avgViews": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "estimatedEarnings": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "subsGrowth7d": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "subsGrowth30d": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "subsGrowth1y": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "viewsGrowth7d": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "viewsGrowth30d": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "viewsGrowth1y": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "longAvgDuration30d": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "shortAvgDuration30d": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "longAvgDuration7d": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "longAvgDuration1y": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "shortAvgDuration7d": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "shortAvgDuration1y": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "longVideoCount7d": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "longVideoCount30d": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "longVideoCount1y": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "shortVideoCount7d": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "shortVideoCount30d": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "shortVideoCount1y": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "longViewCount7d": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "longViewCount30d": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "longViewCount1y": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "shortViewCount7d": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "shortViewCount30d": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "shortViewCount1y": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "publishedAt": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "lastVideoPublished": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "score": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "channelId",
+              "channelTitle",
+              "handle",
+              "niche",
+              "nicheConfidence",
+              "subNiches",
+              "mainCategory",
+              "description",
+              "country",
+              "languages",
+              "channelType",
+              "subscriberCount",
+              "viewCount",
+              "videoCount",
+              "avgViews",
+              "estimatedEarnings",
+              "subsGrowth7d",
+              "subsGrowth30d",
+              "subsGrowth1y",
+              "viewsGrowth7d",
+              "viewsGrowth30d",
+              "viewsGrowth1y",
+              "longAvgDuration30d",
+              "shortAvgDuration30d",
+              "longAvgDuration7d",
+              "longAvgDuration1y",
+              "shortAvgDuration7d",
+              "shortAvgDuration1y",
+              "longVideoCount7d",
+              "longVideoCount30d",
+              "longVideoCount1y",
+              "shortVideoCount7d",
+              "shortVideoCount30d",
+              "shortVideoCount1y",
+              "longViewCount7d",
+              "longViewCount30d",
+              "longViewCount1y",
+              "shortViewCount7d",
+              "shortViewCount30d",
+              "shortViewCount1y",
+              "publishedAt",
+              "lastVideoPublished",
+              "score"
+            ],
+            "additionalProperties": true
+          }
+        },
+        "total": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "channels",
+        "total"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": true
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  }
+]
