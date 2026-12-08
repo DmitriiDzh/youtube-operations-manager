@@ -398,3 +398,19 @@ test("review fix 3: a file replaced between the check before the lock and the lo
   assert.equal(casting.variants[1].durationSeconds, 16.5);
   assert.equal(casting.variants[1].sha256, await hashReviewFile(path.join(h.channelDir, "08 Voices/PLAYER-A/b.wav")));
 });
+
+// -- BL-297 (EPISODE_PAGE_PLAN.md AC-EP-07/08): the episode a casting belongs to ---------------------------------------------------------
+
+test("AC-EP-07/08: a casting's optional episodeId is stored and returned; a bad id is refused; a requestId replay compares it", async () => {
+  const h = await harness();
+  const input = await threeVariants(h);
+  assert.equal(await codeOf(() => h.service.submit({ ...input, episodeId: "EP 01" }, producer)), "validation_failed");
+  assert.equal(await codeOf(() => h.service.submit({ ...input, episodeId: "x".repeat(41) }, producer)), "validation_failed");
+  assert.equal(Object.keys(h.castings).length, 0);
+  const { casting } = await h.service.submit({ ...input, episodeId: "EP-01", requestId: "rq-ep" }, producer);
+  assert.equal(casting.episodeId, "EP-01");
+  assert.equal((await h.service.get({ channelId: CH, castingId: casting.castingId })).casting.episodeId, "EP-01");
+  assert.equal((await h.service.submit({ ...input, episodeId: "EP-01", requestId: "rq-ep" }, producer)).replayed, true);
+  assert.equal(await codeOf(() => h.service.submit({ ...input, episodeId: "EP-02", requestId: "rq-ep" }, producer)), "voice_casting_request_conflict");
+  assert.equal(await codeOf(() => h.service.submit({ ...input, requestId: "rq-ep" }, producer)), "voice_casting_request_conflict");
+});

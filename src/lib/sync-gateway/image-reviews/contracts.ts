@@ -29,6 +29,13 @@ export type ImageReviewImage = {
   submittedBy: string;
   /** The computer it was submitted on (host name), or null. */
   device: string | null;
+  /**
+   * BL-297 (ADR 0082 §1): the episode the image belongs to and which of its two stages it serves -- storyboard pages (2) or
+   * characters, sets and props (4). Optional and additive, both or neither: absent on every image submitted without them (an older
+   * build reads the document without a schema and ignores the fields).
+   */
+  episodeId?: string;
+  episodeStage?: "storyboard" | "design";
 };
 
 /** The owner approves, approves with a note (approved, and the note is to be applied) or returns; the Producer withdraws. */

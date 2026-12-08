@@ -41,6 +41,8 @@ export type VoiceCastingRecord = {
   submittedBy: string;
   /** The computer it was submitted on (host name), or null. */
   device: string | null;
+  /** BL-297 (ADR 0082 §1): the episode the casting belongs to. Optional and additive (an older build ignores it). */
+  episodeId?: string;
 };
 
 /** The owner picks one variant or returns the casting; the Producer withdraws. */

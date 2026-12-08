@@ -11,6 +11,9 @@ export type ClipAttachmentDto = { index: number; path: string; name: string; mim
 
 export type ClipDto = {
   clipId: string;
+  /** BL-297: the series episode and stage the Producer named, else null (absent from an older server). */
+  episodeId?: string | null;
+  episodeStage?: "animatic" | "animation_test" | null;
   channelId: string;
   sceneId: string;
   clipPath: string;

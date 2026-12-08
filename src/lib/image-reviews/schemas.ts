@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { hasControlCharacters, reviewTextSchema } from "@/lib/review-items";
+import { episodeIdSchema, episodePairProblem, hasControlCharacters, IMAGE_EPISODE_STAGES, reviewTextSchema } from "@/lib/review-items";
 import { IMAGE_REVIEW_LIMITS } from "./contracts";
 
 // BL-272 (ADR 0076): what the Producer sends and what the owner sends from the Web UI. Strict: an unknown field is refused, so a
@@ -20,8 +20,15 @@ export const submitImageInputSchema = z
     note: text(IMAGE_REVIEW_LIMITS.note, true).optional(),
     batchId: key.optional(),
     requestId: key.optional(),
+    // BL-297 (ADR 0082 §1): the episode and which of its two stages the image serves (both or neither).
+    episodeId: episodeIdSchema.optional(),
+    episodeStage: z.enum(IMAGE_EPISODE_STAGES).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, ctx) => {
+    const problem = episodePairProblem(value);
+    if (problem) ctx.addIssue({ code: "custom", path: [value.episodeId === undefined ? "episodeId" : "episodeStage"], message: problem });
+  });
 export type SubmitImageInput = z.infer<typeof submitImageInputSchema>;
 
 export const listImagesInputSchema = z

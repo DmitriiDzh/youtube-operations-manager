@@ -149,6 +149,7 @@ export function createClipReviewsService(ports: ClipReviewsPorts) {
         submittedBy: producer.tokenId,
         device: await ports.deviceLabel(),
         ...(approvedImageId !== null ? { approvedImageId } : {}),
+        ...(parsed.episodeId !== undefined && parsed.episodeStage !== undefined ? { episodeId: parsed.episodeId, episodeStage: parsed.episodeStage } : {}),
       };
       await ports.store.addClip(channelId, clip);
       return { clip: clipViewOf(clip, []) };

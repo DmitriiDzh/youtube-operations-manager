@@ -5,3 +5,19 @@ export { hashReviewFile, locateReviewFile, resolveReviewFile, workspaceRuleArgs,
 export { createLruCache, type LruCache } from "./lru";
 export { decidingImageRecord, imageReviewStateOf, imageStatusFrom, type ImageReviewStatus } from "./images";
 export { REVIEW_IMAGE_FILE_TYPES, reviewImageFileTypeOf, hasControlCharacters, reviewTextSchema } from "./text";
+// BL-297 (ADR 0082): the episode view's shared rules -- the episode id, its group key, the stages and an episode reader's entry.
+export {
+  CLIP_EPISODE_STAGES,
+  EPISODE_ID_PATTERN,
+  EPISODE_STAGES,
+  IMAGE_EPISODE_STAGES,
+  episodeIdSchema,
+  episodeKeyOf,
+  episodePairProblem,
+  latestPerSubject,
+  type ClipEpisodeStage,
+  type EpisodeEntry,
+  type EpisodeEntryStatus,
+  type EpisodeStage,
+  type ImageEpisodeStage,
+} from "./episodes";

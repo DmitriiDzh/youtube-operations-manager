@@ -1,5 +1,6 @@
 import path from "node:path";
-import { earliestDecidingRecord } from "@/lib/review-items";
+import { earliestDecidingRecord, latestPerSubject, type EpisodeEntry } from "@/lib/review-items";
+import type { ClipReviewsSnapshot } from "@/lib/sync-gateway";
 import { timedCommentsReadout, wellFormedTimedComments } from "@/lib/timed-comments";
 import type { ClipReviewAttachment, ClipReviewClip, ClipReviewDecision, ClipReviewStatus, ClipReviewView, ClipSourceFile } from "./contracts";
 import { CLIP_VIDEO_TYPES } from "./contracts";
@@ -65,7 +66,24 @@ export function clipViewOf(clip: ClipReviewClip, decisions: readonly ClipReviewD
     source: clipSourceOf(clip),
     // BL-293 (AC-LC-06): only an owner decision carries comments at moments; a malformed synced entry is dropped, never thrown on.
     timedComments: record?.by === "owner" ? timedCommentsReadout(wellFormedTimedComments(record.timedComments)) : [],
+    episodeId: typeof clip.episodeId === "string" ? clip.episodeId : null,
+    episodeStage: clip.episodeStage === "animatic" || clip.episodeStage === "animation_test" ? clip.episodeStage : null,
   };
+}
+
+/**
+ * BL-297 (ADR 0082 §3, EPISODE_PAGE_PLAN.md D5): the episode view's entries -- per episode, stage and scene the latest clip not
+ * withdrawn (its newest version), with its status. Only clips that name an episode. Pure: the store's snapshot only.
+ */
+export function clipEpisodeEntriesOf(snapshot: ClipReviewsSnapshot, channelId: string): EpisodeEntry[] {
+  const decisions = Object.values(snapshot.decisions);
+  const candidates = Object.values(snapshot.clips)
+    .filter((clip) => clip.channelId === channelId && typeof clip.episodeId === "string" && (clip.episodeStage === "animatic" || clip.episodeStage === "animation_test"))
+    .map((clip) => {
+      const status = statusOf(decidingRecordOf(clip.clipId, decisions));
+      return { clip, status, subject: `${clip.episodeId!.toUpperCase()}|${clip.episodeStage}|${clip.sceneId}`, at: clip.submittedAt, key: clip.clipId, withdrawn: status === "withdrawn" };
+    });
+  return latestPerSubject(candidates).map(({ clip, status, subject }) => ({ episodeId: clip.episodeId!, stage: clip.episodeStage!, subject, status: status as Exclude<typeof status, "withdrawn"> }));
 }
 
 /**

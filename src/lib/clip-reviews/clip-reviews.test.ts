@@ -102,6 +102,9 @@ test("AC-CR-01: a 30 s mp4 inside the workspace becomes a pending clip with its 
     source: { clipId: clip.clipId, file: "03 Images/Scenes/bar/preview_30s.mp4", sha256: SHA, submittedAt: "2026-11-03T10:00:00.000Z" },
     // BL-293 (AC-LC-06 -- new requirement: the owner's comments at moments are read with the clip): a pending clip has none.
     timedComments: [],
+    // BL-297 (EPISODE_PAGE_PLAN.md AC-EP-08 -- new requirement: every clip says its series episode): none given at submit -> null.
+    episodeId: null,
+    episodeStage: null,
   };
   assert.deepEqual(clip, expected);
   assert.match(clip.clipId, /^clip_/);
@@ -381,4 +384,23 @@ test("AC-CR-02 / AC-CR-03: the real workspace rule refuses .., absolute paths, b
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+// -- BL-297 (EPISODE_PAGE_PLAN.md AC-EP-07/08): the episode a clip belongs to ------------------------------------------------------------
+
+test("AC-EP-07/08: a clip's episodeId + episodeStage are stored and returned; one without the other or an image stage is refused", async () => {
+  const { service, store } = setup({ files: { "a.mp4": { bytes: 10, sha: "a".repeat(64), duration: 30 }, "b.mp4": { bytes: 10, sha: "c".repeat(64), duration: 600 } } });
+  const snapshot = (store as ReturnType<typeof memoryStore>).snapshot;
+  await refused(service.submit(submitInput({ clipPath: "b.mp4", episodeId: "EP-01" }), producer), "validation_failed");
+  await refused(service.submit(submitInput({ clipPath: "b.mp4", episodeStage: "animatic" }), producer), "validation_failed");
+  await refused(service.submit(submitInput({ clipPath: "b.mp4", episodeId: "EP-01", episodeStage: "storyboard" }), producer), "validation_failed");
+  await refused(service.submit(submitInput({ clipPath: "b.mp4", episodeId: "E/01", episodeStage: "animatic" }), producer), "validation_failed");
+  assert.equal(Object.keys(snapshot(CH).clips).length, 0);
+  const plain = (await service.submit(submitInput({ clipPath: "a.mp4" }), producer)).clip;
+  assert.deepEqual([plain.episodeId, plain.episodeStage], [null, null]);
+  const animatic = (await service.submit(submitInput({ clipPath: "b.mp4", sceneId: "EP01-animatic", episodeId: "EP-01", episodeStage: "animatic" }), producer)).clip;
+  assert.deepEqual([animatic.episodeId, animatic.episodeStage], ["EP-01", "animatic"]);
+  assert.deepEqual(snapshot(CH).clips[animatic.clipId].episodeStage, "animatic");
+  const listed = (await service.list({ channelId: CH })).clips.find((c) => c.clipId === animatic.clipId);
+  assert.deepEqual([listed?.episodeId, listed?.episodeStage], ["EP-01", "animatic"]);
 });

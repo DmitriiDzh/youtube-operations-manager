@@ -146,7 +146,11 @@
 // producer_voice_casting_submit / _withdraw (DRAFT) and _list / _get (READ) -- a character's 2-4 candidate voices (mp3 / wav / m4a / aac
 // already in the channel folder, pinned by size and SHA-256); only the owner picks one or returns them, in the Web UI; each answer
 // lands in the Inbox as REVIEW-DECISION-voice-<castingId>-<decisionId>.md. producer_get_capabilities lists voiceCastingTools. Additive.
-export const PRODUCER_API_VERSION = "1.47.0";
+// 1.48.0 (BL-297, owner TG 5440/5442/5443/5444, EPISODE_PAGE_PLAN.md, ADR 0082, ADR 0034 Amendment 15): producer_image_review_submit,
+// producer_clip_review_submit and producer_voice_casting_submit accept an optional episodeId (images and clips with episodeStage --
+// storyboard | design, animatic | animation_test -- both or neither), returned in their _list / _get (null when absent); the owner's
+// Медиа → «Эпизоды» view groups the reviews by it. Additive.
+export const PRODUCER_API_VERSION = "1.48.0";
 
 /** The channel agent's READ tools the Producer gets; each call names its channel and runs in that channel's agent scope. */
 export const PRODUCER_CHANNEL_TOOLS: Readonly<Record<string, { capability: string }>> = Object.freeze({

@@ -5,11 +5,12 @@ import { createChannelWorkspacesCore } from "@/lib/channel-workspaces";
 import { isChannelAvailableHere } from "@/lib/draft-channels/active";
 import { insertVideoEditAuditEvent, rawSqlClient } from "@/lib/db";
 import { assertDeviceAvailableForMutation } from "@/lib/device-mutation-gate";
-import { hashReviewFile, resolveReviewFile } from "@/lib/review-items";
+import { hashReviewFile, resolveReviewFile, type EpisodeEntry } from "@/lib/review-items";
 import { nudgeReviewNotify } from "@/lib/review-notify";
 import { createDefaultLogger } from "@/lib/shared-logger";
 import { createVoiceCastingsCoreForProduction } from "@/lib/sync-gateway";
 import { probeVoiceAudio } from "./adapters/files";
+import { castingEpisodeEntriesOf } from "./model";
 import { createVoiceCastingsService, ownerSurface, producerSurface, type VoiceCastingsOwnerSurface, type VoiceCastingsProducerSurface, type VoiceCastingsService } from "./services";
 
 // BL-296 (ADR 0081): the voice-castings module of THIS server process. The write lock is one per process (keyed on globalThis: the MCP
@@ -68,8 +69,17 @@ export function createVoiceCastingsOwnerCore(): VoiceCastingsOwnerSurface {
   return ownerSurface(service());
 }
 
+/**
+ * BL-297 (ADR 0082 §3): the episode view's read-only reader -- the store's snapshot and the module's own status rule, nothing else
+ * (no file, no owner surface, no lock). Used by the episode-overview composition.
+ */
+export function createVoiceEpisodeReader(): { entries(channelId: string): Promise<EpisodeEntry[]> } {
+  const store = createVoiceCastingsCoreForProduction();
+  return { entries: async (channelId) => castingEpisodeEntriesOf(await store.read(channelId), channelId) };
+}
+
 export { createVoiceCastingsService, producerSurface, ownerSurface } from "./services";
 export type { VoiceCastingsService, VoiceCastingsProducerSurface, VoiceCastingsOwnerSurface } from "./services";
-export { decidingCastingRecord, castingViewOf, sortCastingViews, audioTypeOf, variantLetter, characterKey, roundOf } from "./model";
+export { castingEpisodeEntriesOf, decidingCastingRecord, castingViewOf, sortCastingViews, audioTypeOf, variantLetter, characterKey, roundOf } from "./model";
 export * from "./contracts";
 export * from "./schemas";

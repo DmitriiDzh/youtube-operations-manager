@@ -19,6 +19,8 @@ export const API_CHANNEL_ROUTE_CLASSES: Readonly<Record<string, ApiChannelRouteC
   // Production work a draft does (plan §4.1).
   "clip-reviews": { class: "draft", opensInStage: 4 },
   "editorial-profile": { class: "draft", opensInStage: 3 },
+  // BL-297 (ADR 0082): the episode view reads the review modules above (all open for a draft); read-only.
+  episodes: { class: "draft", opensInStage: 4 },
   "image-reviews": { class: "draft", opensInStage: 3 },
   "music-library": { class: "draft", opensInStage: 4 },
   "package-reviews": { class: "draft", opensInStage: 3 },
@@ -63,6 +65,8 @@ export const API_CHANNEL_ROUTE_CLASSES: Readonly<Record<string, ApiChannelRouteC
  */
 export const DRAFT_OPEN_CHANNEL_ROUTES: ReadonlySet<string> = new Set<string>([
   "editorial-profile",
+  // BL-297: read-only over the draft-open review modules; the route checks `assertActiveChannel` in its `handlers.ts`.
+  "episodes",
   "image-reviews",
   "package-reviews",
   "storyboard-settings",

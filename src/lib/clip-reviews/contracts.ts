@@ -67,6 +67,9 @@ export type ClipReviewView = {
   source: ClipSourceFile;
   /** BL-293 (CLIP_REVIEWS_PLAN.md item 25): the owner's comments at moments of the deciding decision, by time; [] otherwise. */
   timedComments: TimedCommentReadout[];
+  /** BL-297 (ADR 0082): the episode and its stage the Producer named at submit, else null. */
+  episodeId: string | null;
+  episodeStage: "animatic" | "animation_test" | null;
 };
 
 /** BL-293 (item 23): the owner's draft of comments at moments on one pending clip, on this computer (`updatedAt` null: none). */

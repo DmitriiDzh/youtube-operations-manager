@@ -9,6 +9,8 @@ import { DESCRIPTION_MAX_BYTES, hasAngleBrackets, TAGS_MAX_CHARACTERS, tagsLengt
 import { validateLocalizationSet, type LocalizationSetLimits } from "@/lib/shared-localization-set";
 import { isReadableVideoCode, READABLE_VIDEO_CODE_SOURCE } from "@/lib/shared-video-code";
 import { CAPTIONS_LANGUAGE, CAPTIONS_MAX_BYTES, captionFormatOfName, captionNameProblem, type CaptionFileCheck } from "@/lib/video-captions/caption-file";
+// BL-297: the pure episode rule only (this file is also bundled for the browser; the review-items barrel reaches the database).
+import { EPISODE_ID_PATTERN } from "@/lib/review-items/episodes";
 import { PLAYLIST_ID_PATTERN } from "./settings";
 
 /** Package playlists (owner TG 4858/4859): at most this many playlist ids in a v2 package's `playlists`. */
@@ -96,6 +98,11 @@ export type ReleasePackage = {
    * decision. Kept raw: package-reviews reads it (strictly for the hold's coverage, leniently for display); never a package problem.
    */
   reviewChanges?: unknown;
+  /**
+   * BL-297 (EPISODE_PAGE_PLAN.md D3, ADR 0082 §1): v2 `episodeId` -- the series episode this package is (the episode view's stage 7).
+   * Read leniently: a value that is not an episode id is ignored, never a package problem. Absent: none.
+   */
+  episodeId?: string;
 };
 
 /** Why a package cannot be uploaded; `params` fill the interface text (`publishingPackages.problem.<code>`). */
@@ -246,6 +253,7 @@ export function parseReleasePackage(raw: unknown): { pkg: ReleasePackage | null;
       ...(playlists ? { playlists } : {}),
       ...(v2 && raw.reviewReplies !== undefined ? { reviewReplies: raw.reviewReplies } : {}),
       ...(v2 && raw.reviewChanges !== undefined ? { reviewChanges: raw.reviewChanges } : {}),
+      ...(v2 && typeof raw.episodeId === "string" && EPISODE_ID_PATTERN.test(raw.episodeId) ? { episodeId: raw.episodeId } : {}),
     },
     problems: [],
   };

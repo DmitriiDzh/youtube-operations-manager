@@ -72,6 +72,8 @@ export type VoiceCastingView = {
   decidedAt: string | null;
   decidedOn: string | null;
   decisionId: string | null;
+  /** BL-297 (ADR 0082): the episode the Producer named at submit, else null. */
+  episodeId: string | null;
 };
 
 /** This computer's copy of a variant: the submitted file, missing here, or a different file now. */

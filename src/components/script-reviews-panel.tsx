@@ -28,6 +28,8 @@ import {
   type ScriptShotDto,
   type ShotStatus,
 } from "./script-reviews-model";
+import { filterByEpisode, type EpisodeFilter } from "./episodes-model";
+import { EpisodeFilterBar } from "./episode-filter-bar";
 import { useT, useUiText } from "./ui-text-provider";
 import { useDialogFocus } from "./use-dialog-focus";
 
@@ -74,7 +76,18 @@ const OK_BLOCK_KEYS: Record<NonNullable<ReturnType<typeof okBlockOf>>, UiTextKey
 export type SendRequest = { sceneIds: string[]; approve?: true } | { all: true };
 export type Confirming = { type: "scene"; sceneId: string } | { type: "series" } | null;
 
-export function ScriptReviewsPanel({ channelId, visible }: { channelId: string | null; visible: boolean }) {
+export function ScriptReviewsPanel({
+  channelId,
+  visible,
+  episodeFilter = null,
+  onClearEpisodeFilter,
+}: {
+  channelId: string | null;
+  visible: boolean;
+  /** BL-297 (D8): only this episode's versions, under a bar with «Показать все». */
+  episodeFilter?: EpisodeFilter | null;
+  onClearEpisodeFilter?: () => void;
+}) {
   const t = useT();
   const [reviews, setReviews] = useState<ScriptReviewSummary[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
@@ -94,7 +107,9 @@ export function ScriptReviewsPanel({ channelId, visible }: { channelId: string |
   const opened = useRef<string | null>(null);
 
   const base = channelId ? `/api/channels/${encodeURIComponent(channelId)}/script-reviews` : null;
-  const reviewId = pickReview(reviews ?? [], chosen);
+  // BL-297: filtered to one episode, only its versions are listed and opened.
+  const listed = reviews ? filterByEpisode(reviews, episodeFilter) : null;
+  const reviewId = pickReview(listed ?? [], chosen);
 
   const loadList = useCallback(async () => {
     if (!base) return;
@@ -224,7 +239,7 @@ export function ScriptReviewsPanel({ channelId, visible }: { channelId: string |
           <p className="max-w-3xl text-sm text-zinc-400">{t("scriptReviews.help")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {reviews && reviews.length > 1 && (
+          {listed && listed.length > 1 && (
             <label className="flex items-center gap-2 text-sm text-zinc-400">
               <span>{t("scriptReviews.review.choose")}</span>
               <select
@@ -232,7 +247,7 @@ export function ScriptReviewsPanel({ channelId, visible }: { channelId: string |
                 onChange={(event) => setChosen(event.target.value)}
                 className="max-w-[18rem] rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1 text-sm text-zinc-100"
               >
-                {reviews.map((r) => (
+                {listed.map((r) => (
                   <option key={r.reviewId} value={r.reviewId}>
                     {t("scriptReviews.review.option", { episode: r.title ?? r.episodeId, version: r.version, status: t(REVIEW_STATUS_KEYS[r.status]) })}
                   </option>
@@ -252,12 +267,13 @@ export function ScriptReviewsPanel({ channelId, visible }: { channelId: string |
           </button>
         </div>
       </header>
+      <EpisodeFilterBar filter={episodeFilter} onClear={onClearEpisodeFilter} empty={listed !== null && listed.length === 0} />
       {listError && <p className="text-sm text-red-400">{listError}</p>}
       {!reviews && !listError && <SkeletonLines lines={3} />}
       {reviews && reviews.length === 0 && <p className="text-sm text-zinc-500">{t("scriptReviews.empty")}</p>}
       {reviewError && <p className="text-sm text-red-400">{reviewError}</p>}
-      {reviews && reviews.length > 0 && !review && !reviewError && <SkeletonLines lines={4} />}
-      {review && base && (
+      {listed && listed.length > 0 && !review && !reviewError && <SkeletonLines lines={4} />}
+      {review && base && reviewId !== null && review.review.reviewId === reviewId && (
         <ScriptReviewScreen
           review={review}
           base={base}

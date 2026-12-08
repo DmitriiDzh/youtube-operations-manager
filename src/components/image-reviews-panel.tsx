@@ -5,6 +5,8 @@ import { isTallImage, isWideStrip } from "@/lib/media-preview/tall";
 import type { UiTextKey } from "@/lib/ui-text";
 import { ActionButton, SkeletonLines } from "./busy-feedback";
 import { answerReady, batchesOf, canApprove, chooseViewerMode, defaultViewerMode, fullSrcOf, previewSrcOf, versionsOf, viewerKeyAction, viewerModeKeys, type ImageAction, type ImageBatch, type ImageDto, type ImageStatus, type ViewerMode } from "./image-reviews-model";
+import { filterByEpisode, type EpisodeFilter } from "./episodes-model";
+import { EpisodeFilterBar } from "./episode-filter-bar";
 import { useT, useUiText } from "./ui-text-provider";
 import { useDialogFocus } from "./use-dialog-focus";
 import { useUserTimezone } from "./use-user-timezone";
@@ -54,7 +56,18 @@ const OPEN_DONE_KEY = "ytm.imageReviews.openDone";
 
 type Answer = { imageId: string; action: ImageAction } | null;
 
-export function ImageReviewsPanel({ channelId, visible }: { channelId: string | null; visible: boolean }) {
+export function ImageReviewsPanel({
+  channelId,
+  visible,
+  episodeFilter = null,
+  onClearEpisodeFilter,
+}: {
+  channelId: string | null;
+  visible: boolean;
+  /** BL-297 (D8): only this episode's stills of this stage (storyboard pages or designs), under a bar with «Показать все». */
+  episodeFilter?: EpisodeFilter | null;
+  onClearEpisodeFilter?: () => void;
+}) {
   const t = useT();
   const { language, formatNumber } = useUiText();
   const ownerZone = useUserTimezone();
@@ -122,7 +135,8 @@ export function ImageReviewsPanel({ channelId, visible }: { channelId: string | 
     [language, ownerZone]
   );
 
-  const batches = useMemo(() => batchesOf(images ?? []), [images]);
+  const shownImages = useMemo(() => filterByEpisode(images ?? [], episodeFilter), [images, episodeFilter]);
+  const batches = useMemo(() => batchesOf(shownImages), [shownImages]);
   const versions = useMemo(() => versionsOf(images ?? []), [images]);
 
   function ask(imageId: string, action: ImageAction) {
@@ -160,7 +174,7 @@ export function ImageReviewsPanel({ channelId, visible }: { channelId: string | 
 
   if (!channelId) return null;
 
-  const waiting = (images ?? []).filter((image) => image.status === "pending").length;
+  const waiting = shownImages.filter((image) => image.status === "pending").length;
   const waitingBatches = batches.filter((batch) => batch.waiting > 0);
   const doneBatches = batches.filter((batch) => batch.waiting === 0);
   const viewerBatch = viewer ? batches.find((batch) => batch.key === viewer.batchKey) : undefined;
@@ -327,6 +341,7 @@ export function ImageReviewsPanel({ channelId, visible }: { channelId: string | 
           {t("imageReviews.refresh")}
         </button>
       </header>
+      <EpisodeFilterBar filter={episodeFilter} onClear={onClearEpisodeFilter} empty={images !== null && shownImages.length === 0} />
       {error && <p className="text-sm text-red-400">{error}</p>}
       {!images && !error && <SkeletonLines lines={3} />}
       {images && images.length === 0 && <p className="text-sm text-zinc-500">{t("imageReviews.empty")}</p>}
@@ -338,7 +353,8 @@ export function ImageReviewsPanel({ channelId, visible }: { channelId: string | 
             <div className="space-y-2">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-500">{t("imageReviews.decidedHeading")}</h3>
               {doneBatches.map((batch) => {
-                const open = openDone.has(batch.key);
+                // BL-297: filtered to one episode, its answered batches are open (the owner came from the episode row).
+                const open = openDone.has(batch.key) || episodeFilter !== null;
                 return (
                   <div key={batch.key} className="space-y-2">
                     <button

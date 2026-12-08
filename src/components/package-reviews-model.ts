@@ -41,6 +41,8 @@ export type PackageReviewDto = {
   issueCounts?: IssueCounts;
   /** BL-281 stage 4 (AC-RC-29/30): the changes since the owner's last decision on this video (absent from an older server; null: none to show). */
   reviewChanges?: PackageReviewChangesView | null;
+  /** BL-297: the series episode the manifest names, else null (absent from an older server). */
+  episodeId?: string | null;
 };
 
 export type PackageReviewsDto = {

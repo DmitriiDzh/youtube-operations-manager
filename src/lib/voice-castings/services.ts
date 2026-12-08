@@ -141,6 +141,7 @@ export function createVoiceCastingsService(ports: VoiceCastingsPorts) {
         known.character === parsed.character &&
         known.testText === testText &&
         known.note === note &&
+        (known.episodeId ?? null) === (parsed.episodeId ?? null) &&
         JSON.stringify(known.variants.map((v) => ({ audioPath: v.audioPath, label: v.label, text: v.text, note: v.note }))) === JSON.stringify(variantsIn);
       if (!same) {
         throw new DomainError({ code: "voice_casting_request_conflict", message: `requestId ${requestId} was already used for another submit (casting ${known.castingId})`, details: { requestId, castingId: known.castingId } });
@@ -221,6 +222,7 @@ export function createVoiceCastingsService(ports: VoiceCastingsPorts) {
         submittedAt: stamp(),
         submittedBy: producer.tokenId,
         device: await ports.deviceLabel(),
+        ...(parsed.episodeId !== undefined ? { episodeId: parsed.episodeId } : {}),
       };
       await ports.store.addCasting(channelId, casting);
       return { casting: castingViewOf(casting, decisions, [...all, casting]), replayed: false };

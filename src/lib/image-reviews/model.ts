@@ -1,4 +1,5 @@
-import { decidingImageRecord, imageStatusFrom, reviewImageFileTypeOf } from "@/lib/review-items";
+import { decidingImageRecord, EPISODE_ID_PATTERN, imageStatusFrom, latestPerSubject, reviewImageFileTypeOf, type EpisodeEntry } from "@/lib/review-items";
+import type { ImageReviewsSnapshot } from "@/lib/sync-gateway";
 import { type ImageReviewDecision, type ImageReviewImage, type ImageReviewStatus, type ImageReviewView } from "./contracts";
 
 // BL-272 (ADR 0076): pure rules. The status is derived from the decisions, never stored (ADR 0061 §5): the earliest owner decision
@@ -29,7 +30,40 @@ export function imageViewOf(image: ImageReviewImage, decisions: readonly ImageRe
     comment: record?.by === "owner" ? record.comment : null,
     decidedAt: record?.at ?? null,
     decidedOn: record?.device ?? null,
+    ...episodeOf(image),
   };
+}
+
+/**
+ * BL-297 review fix: the record comes from either computer's document (no schema on read), so the episode fields are taken only when
+ * they are the expected shape -- both together, as a submit stores them; anything else reads as no episode (never a throw).
+ */
+function episodeOf(image: ImageReviewImage): { episodeId: string | null; episodeStage: "storyboard" | "design" | null } {
+  const record = image as { episodeId?: unknown; episodeStage?: unknown };
+  const stage = record.episodeStage === "storyboard" || record.episodeStage === "design" ? record.episodeStage : null;
+  return typeof record.episodeId === "string" && EPISODE_ID_PATTERN.test(record.episodeId) && stage !== null ? { episodeId: record.episodeId, episodeStage: stage } : { episodeId: null, episodeStage: null };
+}
+
+/**
+ * BL-297 (ADR 0082 §3, EPISODE_PAGE_PLAN.md D5): the episode view's entries -- per episode, stage and scene the latest image not
+ * withdrawn, with its status (approved_with_note counts as approved). Only images that name an episode. Pure: the store's snapshot
+ * only, no file is resolved or hashed.
+ */
+export function imageEpisodeEntriesOf(snapshot: ImageReviewsSnapshot, channelId: string): EpisodeEntry[] {
+  const decisions = Object.values(snapshot.decisions);
+  const candidates = Object.values(snapshot.images)
+    .map((image) => ({ image, episode: episodeOf(image) }))
+    .filter(({ image, episode }) => image.channelId === channelId && episode.episodeId !== null)
+    .map(({ image, episode }) => {
+      const status = imageStatusFrom(decidingImageRecord(image.imageId, decisions));
+      return { episode, status, subject: `${episode.episodeId!.toUpperCase()}|${episode.episodeStage}|${String(image.sceneId)}`, at: String(image.submittedAt), key: image.imageId, withdrawn: status === "withdrawn" };
+    });
+  return latestPerSubject(candidates).map(({ episode, status, subject }) => ({
+    episodeId: episode.episodeId!,
+    stage: episode.episodeStage!,
+    subject,
+    status: status === "pending" ? "pending" : status === "returned" ? "returned" : "approved",
+  }));
 }
 
 /** Pending first, oldest first (the queue); then the rest, newest first. */

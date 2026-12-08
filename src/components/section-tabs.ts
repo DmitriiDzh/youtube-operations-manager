@@ -21,6 +21,9 @@ export const MEDIA_TABS = [
   { value: "images", labelKey: "tabs.media.images", kind: "image" },
   { value: "storyboards", labelKey: "tabs.media.storyboards", kind: null },
   { value: "video", labelKey: "tabs.media.video", kind: "video" },
+  // BL-297 (ADR 0082, EPISODE_PAGE_PLAN.md §4): an animated series' episodes and their 7 approval stages -- shown only for a series
+  // channel (`mediaTabsFor`); every other channel's Медиа stays exactly as before.
+  { value: "episodes", labelKey: "tabs.media.episodes", kind: null, seriesOnly: true },
   // BL-241 (CLIP_REVIEWS_PLAN.md item 5, owner msgs 4010/4011; moved from Content, owner msg 4025): the Producer's clips for
   // review, approved or returned by the owner.
   // BL-272 (ADR 0076, owner TG 2547 via the Producer): the scenes' master still images for review -- step 1 before the clip (step 2).
@@ -33,6 +36,11 @@ export const MEDIA_TABS = [
   // BL-257 (ADR 0070, owner msgs 4514/4516): the channel's final release packages, approved or returned by the owner before upload.
   { value: "packages", labelKey: "tabs.media.review", kind: null },
 ] as const;
+
+/** BL-297 (D4): Медиа's tabs for this channel -- «Эпизоды» only for a series (a review of it names an episode). */
+export function mediaTabsFor(series: boolean): ReadonlyArray<(typeof MEDIA_TABS)[number]> {
+  return MEDIA_TABS.filter((tab) => series || !("seriesOnly" in tab && tab.seriesOnly));
+}
 
 /** Where `/media` and the former Plans / Jobs addresses lead. */
 export const MEDIA_DEFAULT_TAB = "music";

@@ -1,4 +1,5 @@
-import { earliestDecidingRecord } from "@/lib/review-items";
+import { earliestDecidingRecord, episodeKeyOf, type EpisodeEntry } from "@/lib/review-items";
+import type { ScriptReviewsSnapshot } from "@/lib/sync-gateway";
 import { clockOf } from "@/lib/timed-comments";
 import { EMPTY_SHOT_CONTENT_HASH } from "./shot-cards";
 import type { ScriptReviewDecision, ScriptReviewRecord, ScriptReviewSentScene, ScriptReviewStatus, ScriptReviewView, ScriptSceneStatus, ScriptSceneView, ScriptShot } from "./contracts";
@@ -119,6 +120,27 @@ export function reviewViewOf(review: ScriptReviewRecord, decisions: readonly Scr
     device: review.device,
     requestId: review.requestId,
   };
+}
+
+/**
+ * BL-297 (ADR 0082 §3, EPISODE_PAGE_PLAN.md D5): the episode view's entries -- per episode its latest version (highest `version`, then
+ * the newest submit) that is not wholly withdrawn, one entry per scene of it that is not withdrawn, with the scene's status. Pure:
+ * the store's snapshot only (no copy is read, no draft mark is touched).
+ */
+export function scriptEpisodeEntriesOf(snapshot: ScriptReviewsSnapshot, channelId: string): EpisodeEntry[] {
+  const decisions = Object.values(snapshot.decisions);
+  const latest = new Map<string, { review: ScriptReviewRecord; scenes: ScriptSceneView[] }>();
+  for (const review of Object.values(snapshot.reviews)) {
+    if (review.channelId !== channelId) continue;
+    const scenes = sceneViewsOf(review, decisions).filter((s) => s.status !== "withdrawn");
+    if (scenes.length === 0) continue;
+    const key = episodeKeyOf(review.episodeId);
+    const known = latest.get(key)?.review;
+    if (!known || review.version > known.version || (review.version === known.version && review.submittedAt > known.submittedAt)) latest.set(key, { review, scenes });
+  }
+  return [...latest.values()].flatMap(({ review, scenes }) =>
+    scenes.map((scene) => ({ episodeId: review.episodeId, stage: "script" as const, subject: `${episodeKeyOf(review.episodeId)}|${scene.sceneId}`, status: scene.status as Exclude<ScriptSceneStatus, "withdrawn"> }))
+  );
 }
 
 /** Pending first, oldest first (the queue); then the rest, newest first. */

@@ -408,6 +408,27 @@ On branch `feature/bl-229-music-library`. No schema change; no YouTube call; not
   `review-notify/render.ts`: per commented shot a `shotId · start` bullet with `Line:` / `Action:` / `Text:` / `Owner's comment:`
   sub-bullets, continuation lines indented; other kinds byte-identical).
 
+## BL-297 — episode view (ADR 0082, `docs/roadmap/plans/EPISODE_PAGE_PLAN.md`)
+
+- **Shared:** `review-items/episodes.ts` -- `EPISODE_ID_PATTERN` / `episodeIdSchema`, `episodeKeyOf` (upper-case group key), the 7
+  `EPISODE_STAGES`, the image / clip stage pairs, `EpisodeEntry`, `episodePairProblem` (both or neither), `latestPerSubject`. Pure (zod
+  only): `publishing/packages.ts` imports it as a child because that file is also bundled for the browser.
+- **Link:** optional fields on the synced records (`ImageReviewImage`, `ClipReviewClip`: `episodeId` + `episodeStage`;
+  `VoiceCastingRecord`: `episodeId`) and on `yt-release-package/2` (`episodeId`, lenient) -> `ReviewPackage` -> `PackageReviewItem`.
+  Views return them null when absent; image and casting `requestId` replays compare them (clips have no `requestId`). Producer API 1.48.0 (`server.ts` schemas `producerEpisodeId`).
+- **Readers:** `createScriptEpisodeReader` / `createImageEpisodeReader` / `createClipEpisodeReader` / `createVoiceEpisodeReader` in each
+  module's `index.ts` call the pure `…EpisodeEntriesOf(snapshot, channelId)` on the store's `read` only (source scan AC-EP-11);
+  package review: `service.episodeEntries` (standing decision per manifest over `listedPackages`, the one selection `view` uses too --
+  held packages and older decided uploads left out; undecided = approved while the switch is off; no prune) via `readPackageEpisodeEntries`
+  and the composition's `packageEpisodeEntries` (through the routes' 30 s scan memo, `memoPackages`), imported only by `composition/episode-overview.ts` (boundaries test).
+- **Module:** `src/lib/episode-overview/` (`model.ts` rows and the stage rule, `service.ts` `overview` / `isSeries` over
+  `EpisodeSource` ports, `Promise.allSettled`, a failure -> its stages `unavailable` and one `episode_overview.module_unavailable`
+  log line). It imports only `review-items`. `isSeries` asks only the store-backed sources (`signalsSeries`), never the package scan.
+- **Surfaces:** `GET /api/channels/[channelId]/episodes` (`handlers.ts`: session, `assertActiveChannel` before any read; route class
+  `draft`, stage 4). Screen: `episodes-panel.tsx` (`useSeriesChannel` flag read -- a `complete: false` "no" keeps the known value --, `EpisodesPanel`, `EpisodeRow`), `episode-filter-bar.tsx` (the bar the review panels import),
+  pure `episodes-model.ts` (stage -> tab, `filterByEpisode`); `section-tabs.ts` `mediaTabsFor(series)`; `MediaPanel` keeps the filter
+  per target tab and drops it on a tab-bar pick; the five review panels take `episodeFilter` / `onClearEpisodeFilter`.
+
 ## BL-296 — voice casting (ADR 0081, `docs/roadmap/plans/VOICE_CASTING_REVIEW_PLAN.md`)
 
 - **Module:** `src/lib/voice-castings/` -- `contracts.ts` (ports, limits, audio kinds, views), `schemas.ts` (strict Producer inputs; the

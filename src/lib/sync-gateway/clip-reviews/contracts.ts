@@ -31,6 +31,12 @@ export type ClipReviewClip = {
    * absent on every clip submitted without one (an older build reads the document without a schema and ignores the field).
    */
   approvedImageId?: string;
+  /**
+   * BL-297 (ADR 0082 §1): the episode the clip belongs to and which of its two stages it serves -- the animatic (3) or an animation
+   * test (6). Optional and additive, both or neither (an older build ignores them).
+   */
+  episodeId?: string;
+  episodeStage?: "animatic" | "animation_test";
 };
 
 export type ClipReviewDecisionKind = "approved" | "returned" | "withdrawn";

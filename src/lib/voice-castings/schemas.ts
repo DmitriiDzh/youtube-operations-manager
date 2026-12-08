@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { hasControlCharacters, reviewTextSchema } from "@/lib/review-items";
+import { episodeIdSchema, hasControlCharacters, reviewTextSchema } from "@/lib/review-items";
 import { VOICE_CASTING_LIMITS as L } from "./contracts";
 
 // BL-296 (ADR 0081, VOICE_CASTING_REVIEW_PLAN.md §2): what the Producer sends and what the owner sends from the Web UI. Strict: an
@@ -30,6 +30,8 @@ export const submitCastingInputSchema = z
     note: text(L.note, true).optional(),
     variants: z.array(variantSchema).min(L.minVariants).max(L.maxVariants),
     requestId: key.optional(),
+    /** BL-297 (ADR 0082 §1): the episode the casting belongs to (stage 5 of the episode view). */
+    episodeId: episodeIdSchema.optional(),
   })
   .strict();
 export type SubmitCastingInput = z.infer<typeof submitCastingInputSchema>;

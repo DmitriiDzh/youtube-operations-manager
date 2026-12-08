@@ -553,9 +553,10 @@ test("AC-PD-35: Producer API 1.43.0+ (1.45.0 since BL-292 / BL-293) with DRAFT_C
   // BL-290's own surface below is unchanged.
   // BL-293 (clip review timedComments, ADR 0061 amendment 1) then raised it to 1.45.0, BL-295 (script reviews, ADR 0080) to 1.46.0; the
   // draft channel tools are unchanged by them.
-  // BL-296 (voice castings, ADR 0081, ADR 0034 Amendment 14) then raised it to 1.47.0; the draft channel tools are unchanged by it.
-  assert.equal(PRODUCER_API_VERSION, "1.47.0");
-  assert.equal(capabilities.producerApiVersion, "1.47.0");
+  // BL-296 (voice castings, ADR 0081, ADR 0034 Amendment 14) then raised it to 1.47.0; BL-297 (episode view, ADR 0082, ADR 0034
+  // Amendment 15) to 1.48.0; the draft channel tools are unchanged by either.
+  assert.equal(PRODUCER_API_VERSION, "1.48.0");
+  assert.equal(capabilities.producerApiVersion, "1.48.0");
   assert.ok((capabilities.permissions as string[]).includes("DRAFT_CHANNEL_CREATE"));
   assert.deepEqual(capabilities.draftChannelTools, ["producer_draft_channel_create", "producer_draft_channel_rotate_key"]);
   assert.ok((capabilities.tools as string[]).includes("producer_draft_channel_create") && (capabilities.tools as string[]).includes("producer_draft_channel_rotate_key"));
