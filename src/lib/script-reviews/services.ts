@@ -20,7 +20,7 @@ import {
   type ScriptShotResultView,
   type ScriptSourceKind,
 } from "./contracts";
-import { decidingSceneRecord, firstUnseenShotId, reviewViewOf, sceneStatusOf, scenesOfReview, sentSceneOf, shotReadoutOf, sortReviewViews, startLabelOf } from "./model";
+import { decidingSceneRecord, firstSpeakerOf, firstUnseenShotId, reviewViewOf, sceneStatusOf, scenesOfReview, sentSceneOf, shotReadoutOf, shotTextOf, sortReviewViews, startLabelOf } from "./model";
 import { getScriptReviewInputSchema, listScriptReviewsInputSchema, saveScriptDraftInputSchema, sendScriptScenesInputSchema, submitScriptReviewInputSchema, withdrawScriptReviewInputSchema } from "./schemas";
 import { contentHashOf, parseShotCardsJson, splitParagraphs, type ParsedScript } from "./shot-cards";
 
@@ -313,7 +313,16 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
       const text = textOf.get(shot.shotId);
       if (!text) return { review: view, copy: "changed", kind: null, shots: [], draftStamp, firstUnseenShotId: null };
       const sent = sentSceneOf(decidingSceneRecord(reviewId, shot.sceneId, decisions), shot.sceneId)?.shots.find((s) => s.shotId === shot.shotId) ?? null;
-      shots.push({ ...text, frame: (await frameStateOf(review, shot)).state, contentHash: shot.contentHash, mark: sent ? null : (marks.get(shot.shotId) ?? null), sent });
+      shots.push({
+        ...text,
+        frame: (await frameStateOf(review, shot)).state,
+        contentHash: shot.contentHash,
+        mark: sent ? null : (marks.get(shot.shotId) ?? null),
+        sent,
+        startLabel: startLabelOf(text),
+        speaker: firstSpeakerOf(text),
+        textMode: shotTextOf(text).mode,
+      });
     }
     const first = firstUnseenShotId(
       shots.map((s) => s.shotId),

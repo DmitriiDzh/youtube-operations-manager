@@ -330,3 +330,20 @@ test("YTM's copy missing on this computer (the folder not synced yet): the revie
   assert.equal((await h.service.ownerGet(CH, reviewId)).copy, "missing");
   assert.equal(await codeOf(h.service.saveDraft(CH, reviewId, { stamp: null, marks: [{ shotId: "SC-01.01", verdict: "return", comment: "x" }] })), "script_review_file_unavailable");
 });
+
+test("AC-SR-03/06/07 (stage 2): each shot on the owner's screen carries its start as shown, its first speaker and which text it shows", async () => {
+  const { h, reviewId } = await submitted([
+    cardOf("SC-01.01", { start: "2:24", approx: true, seconds: 0.7, note: "PLAYER-A: hi\n[action] runs" }),
+    cardOf("SC-01.02", { startSeconds: 144, start: undefined, lines: [{ speaker: null, text: "(тишина)", kind: "insert" }, { speaker: "PLAYER-B", text: "вперёд", delivery: "шёпотом" }] }),
+    cardOf("SC-01.03", { note: "   " }),
+  ]);
+  const view = await h.service.ownerGet(CH, reviewId);
+  assert.deepEqual(
+    view.shots.map((s) => [s.shotId, s.startLabel, s.speaker, s.textMode]),
+    [
+      ["SC-01.01", "≈2:24", null, "note"],
+      ["SC-01.02", "2:24", "PLAYER-B", "structured"],
+      ["SC-01.03", "0:02", null, "none"],
+    ]
+  );
+});

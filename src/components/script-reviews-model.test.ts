@@ -1,0 +1,150 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  canApproveScene,
+  canSendScene,
+  isTypingTarget,
+  movedIndex,
+  okBlockOf,
+  pickReview,
+  returnReady,
+  sceneGroupsOf,
+  seriesSendOf,
+  shotKeyAction,
+  shotStatusOf,
+  startIndexOf,
+  textPreviewOf,
+} from "./script-reviews-model";
+import { episodeOf, reviewOf, shotOf } from "@/test-support/script-reviews-screen-fixtures";
+
+// BL-295 (SCRIPT_SHOT_REVIEW_PLAN.md §4, AC-SR-19/20/26/27/29; the owner-confirmed shape relayed by the Producer 2026-12-08). Expected
+// values are written by hand from the plan and the brief, not read off the implementation.
+
+test("AC-SR-27: ← / → move to the previous / next shot, Home / End to the first / last; nothing else moves", () => {
+  const key = (k: string) => shotKeyAction({ key: k, typing: false, modifier: false, blocked: false });
+  assert.deepEqual(key("ArrowLeft"), { type: "move", to: "previous" });
+  assert.deepEqual(key("ArrowRight"), { type: "move", to: "next" });
+  assert.deepEqual(key("Home"), { type: "move", to: "first" });
+  assert.deepEqual(key("End"), { type: "move", to: "last" });
+  for (const other of ["ArrowUp", "ArrowDown", "Enter", " ", "a", "PageDown", "Escape"]) assert.equal(key(other), null, other);
+});
+
+test("AC-SR-27: while the comment field has focus the arrows move the caret, not the shot; a modifier or an open list / confirmation blocks too", () => {
+  for (const k of ["ArrowLeft", "ArrowRight", "Home", "End"]) {
+    assert.equal(shotKeyAction({ key: k, typing: true, modifier: false, blocked: false }), null, `${k} typing`);
+    assert.equal(shotKeyAction({ key: k, typing: false, modifier: true, blocked: false }), null, `${k} modifier`);
+    assert.equal(shotKeyAction({ key: k, typing: false, modifier: false, blocked: true }), null, `${k} blocked`);
+  }
+  assert.equal(isTypingTarget({ tagName: "TEXTAREA" }), true);
+  assert.equal(isTypingTarget({ tagName: "input" }), true);
+  assert.equal(isTypingTarget({ tagName: "SELECT" }), true);
+  assert.equal(isTypingTarget({ tagName: "DIV", isContentEditable: true }), true);
+  assert.equal(isTypingTarget({ tagName: "BUTTON" }), false);
+  assert.equal(isTypingTarget({ tagName: "BODY" }), false);
+  assert.equal(isTypingTarget(null), false);
+});
+
+test("moving stays inside the review: no shot before the first or after the last", () => {
+  assert.equal(movedIndex(0, 516, "previous"), 0);
+  assert.equal(movedIndex(0, 516, "next"), 1);
+  assert.equal(movedIndex(515, 516, "next"), 515);
+  assert.equal(movedIndex(37, 516, "first"), 0);
+  assert.equal(movedIndex(37, 516, "last"), 515);
+  assert.equal(movedIndex(3, 0, "next"), 0);
+});
+
+test("AC-SR-26: a review opens on its first unseen shot (the module's choice), else on the first shot", () => {
+  const shots = [shotOf("SC-01.01"), shotOf("SC-01.02"), shotOf("SC-01.03")];
+  assert.equal(startIndexOf({ shots, firstUnseenShotId: "SC-01.03" }), 2);
+  assert.equal(startIndexOf({ shots, firstUnseenShotId: null }), 0);
+  assert.equal(startIndexOf({ shots, firstUnseenShotId: "SC-09.99" }), 0);
+});
+
+test("the list chip of a shot: «не смотрел» without a mark, «ок», «комментарий» for «вернуть», «отправлено» once its scene is sent", () => {
+  assert.equal(shotStatusOf(shotOf("A")), "unseen");
+  assert.equal(shotStatusOf(shotOf("A", { mark: { shotId: "A", verdict: "ok", comment: null, updatedAt: "t" } })), "ok");
+  assert.equal(shotStatusOf(shotOf("A", { mark: { shotId: "A", verdict: "return", comment: "x", updatedAt: "t" } })), "comment");
+  assert.equal(shotStatusOf(shotOf("A", { sent: { shotId: "A", verdict: "ok", comment: null, contentHash: "h", imageless: false, start: null, text: null } })), "sent");
+});
+
+const ok = (id: string) => shotOf(id, { mark: { shotId: id, verdict: "ok", comment: null, updatedAt: "t" } });
+const commented = (id: string) => shotOf(id, { mark: { shotId: id, verdict: "return", comment: "дольше", updatedAt: "t" } });
+
+test("AC-SR-19: «Одобрить сцену» only when every shot of the scene is «ок» -- not with one unseen, not with one commented", () => {
+  const allOk = sceneGroupsOf(reviewOf([ok("SC-01.01"), ok("SC-01.02"), ok("SC-01.03")]));
+  assert.equal(canApproveScene(allOk[0]), true);
+  const oneUnseen = sceneGroupsOf(reviewOf([ok("SC-01.01"), shotOf("SC-01.02"), ok("SC-01.03")]));
+  assert.equal(canApproveScene(oneUnseen[0]), false);
+  const oneCommented = sceneGroupsOf(reviewOf([ok("SC-01.01"), commented("SC-01.02"), ok("SC-01.03")]));
+  assert.equal(canApproveScene(oneCommented[0]), false);
+  // «Отправить сцену» works on a waiting scene as it is (unseen shots are reported as unseen).
+  assert.equal(canSendScene(oneUnseen[0]), true);
+});
+
+test("AC-SR-20 / AC-SR-24: a sent or withdrawn scene is read-only -- no approve, no send, no «ок», no «вернуть»", () => {
+  for (const status of ["approved", "returned", "withdrawn"] as const) {
+    const [group] = sceneGroupsOf(reviewOf([ok("SC-01.01")], { "SC-01": status }));
+    assert.equal(group.readOnly, true, status);
+    assert.equal(canApproveScene(group), false, status);
+    assert.equal(canSendScene(group), false, status);
+    assert.equal(okBlockOf({ frame: "ok" }, group.readOnly, ""), "read_only", status);
+    assert.equal(returnReady("комментарий", group.readOnly), false, status);
+  }
+});
+
+test("AC-SR-11/17/18: «ок» needs the submitted frame here (a shot with no frame at submit is «ок» on its text) and an empty comment; «вернуть» needs a comment ≤ 2000", () => {
+  assert.equal(okBlockOf({ frame: "ok" }, false, ""), null);
+  assert.equal(okBlockOf({ frame: "none" }, false, ""), null);
+  assert.equal(okBlockOf({ frame: "changed" }, false, ""), "frame_changed");
+  assert.equal(okBlockOf({ frame: "missing" }, false, ""), "frame_missing");
+  assert.equal(okBlockOf({ frame: "ok" }, false, "  убрать прохожего "), "has_comment");
+  assert.equal(okBlockOf({ frame: "ok" }, false, "   "), null);
+  assert.equal(returnReady("", false), false);
+  assert.equal(returnReady("   \n ", false), false);
+  assert.equal(returnReady("дольше держать", false), true);
+  assert.equal(returnReady("x".repeat(2000), false), true);
+  assert.equal(returnReady("x".repeat(2001), false), false);
+});
+
+test("scenes in order of first appearance, shots in array order with their review index, progress counted per scene", () => {
+  const groups = sceneGroupsOf(reviewOf([ok("SC-02.01"), shotOf("SC-01.01"), commented("SC-02.02"), ok("SC-01.02")]));
+  assert.deepEqual(
+    groups.map((g) => [g.sceneId, g.shots.map((s) => [s.shot.shotId, s.index]), g.counts]),
+    [
+      ["SC-02", [["SC-02.01", 0], ["SC-02.02", 2]], { total: 2, ok: 1, comment: 1, unseen: 0 }],
+      ["SC-01", [["SC-01.01", 1], ["SC-01.02", 3]], { total: 2, ok: 1, comment: 0, unseen: 1 }],
+    ]
+  );
+});
+
+test("AC-SR-22: «Отправить серию» carries every waiting scene with at least one mark -- not a sent one, not one without marks", () => {
+  const review = reviewOf([ok("SC-01.01"), shotOf("SC-01.02"), shotOf("SC-02.01"), commented("SC-03.01"), ok("SC-03.02"), ok("SC-04.01")], { "SC-04": "approved" });
+  assert.deepEqual(seriesSendOf(sceneGroupsOf(review)), { scenes: ["SC-01", "SC-03"], ok: 2, comment: 1, unseen: 1 });
+});
+
+test("AC-SR-29: 516 shots in 22 scenes form 22 groups holding all 516 shots -- no cap", () => {
+  const groups = sceneGroupsOf(episodeOf(516, 22));
+  assert.equal(groups.length, 22);
+  assert.equal(groups.reduce((n, g) => n + g.shots.length, 0), 516);
+  assert.equal(groups.at(-1)?.shots.at(-1)?.index, 515);
+});
+
+test("a list row's preview: the first line, else the action, else the note on one line; nothing for a shot without text", () => {
+  assert.equal(textPreviewOf(shotOf("A", { textMode: "structured", lines: [{ speaker: "PLAYER-A", text: "Go\nnow", kind: null, delivery: null }] })), "Go now");
+  assert.equal(textPreviewOf(shotOf("A", { textMode: "structured", lines: [], action: "runs" })), "runs");
+  assert.equal(textPreviewOf(shotOf("A", { textMode: "note", note: "PLAYER-A: hi\n[action] runs" })), "PLAYER-A: hi [action] runs");
+  assert.equal(textPreviewOf(shotOf("A", { textMode: "none", note: null })), "");
+  assert.equal(textPreviewOf(shotOf("A", { textMode: "note", note: "x".repeat(200) }), 10), `${"x".repeat(9)}…`);
+});
+
+test("the tab shows the chosen review while it exists, else the first waiting one, else the first", () => {
+  const list = [
+    { reviewId: "a", status: "answered" as const },
+    { reviewId: "b", status: "pending" as const },
+  ];
+  assert.equal(pickReview(list, "a"), "a");
+  assert.equal(pickReview(list, "gone"), "b");
+  assert.equal(pickReview(list, null), "b");
+  assert.equal(pickReview([{ reviewId: "a", status: "answered" }], null), "a");
+  assert.equal(pickReview([], null), null);
+});

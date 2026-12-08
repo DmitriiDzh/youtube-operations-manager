@@ -32,7 +32,9 @@ test("AC-SM-01: Servers' tabs are Sessions, Models, Workflow templates (work, le
     // to Media, as the last tab. Changed requirement (ADR 0070, owner msgs 4514/4516, 2026-11-15): the final videos come to Media
     // for the owner's review first -- «Видео на проверку» after «Клипы». Changed requirement (BL-272, ADR 0076, owner TG 2547 via the
     // Producer, 2026-11-23): the scenes' master stills are reviewed in Media too -- «Кадры» right before «Клипы» (step 1, then step 2).
-    ["Music", "Images", "Storyboards", "Video", "Stills", "Clips", "Videos for review"]
+    // Changed requirement (BL-295, ADR 0080, owner TG 3080/3090 via the Producer, 2026-12-08): the script read shot by shot gets its
+    // own tab «Сценарий», next to «Кадры».
+    ["Music", "Images", "Storyboards", "Video", "Stills", "Script", "Clips", "Videos for review"]
   );
 });
 

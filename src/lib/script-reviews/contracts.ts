@@ -131,6 +131,13 @@ export type OwnerScriptShotView = ScriptShot & {
   contentHash: string;
   mark: ScriptDraftMark | null;
   sent: ScriptReviewSentShot | null;
+  // Stage 2 (plan §4): what the screen shows, by the module's own rules (`model.ts`), so the browser never re-implements them.
+  /** The start as shown (`m:ss` / `h:mm:ss`, «≈» first when approximate); null for a paragraph. */
+  startLabel: string | null;
+  /** The first speaker (the list row), or null. */
+  speaker: string | null;
+  /** Which text the shot shows: its `lines` / `action`, its `note` verbatim, or none («без текста»). */
+  textMode: "structured" | "note" | "none";
 };
 
 export type OwnerScriptReviewView = {
