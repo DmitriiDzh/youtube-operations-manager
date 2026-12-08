@@ -15,6 +15,7 @@ import {
   type ScriptReviewRecord,
   type ScriptReviewSentShot,
   type ScriptReviewsPorts,
+  type ScriptReviewsSnapshot,
   type ScriptReviewView,
   type ScriptShot,
   type ScriptShotResultView,
@@ -30,9 +31,20 @@ import { contentHashOf, parseShotCardsJson, splitParagraphs, type ParsedScript }
 
 const sha256Of = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
+/** Review fix 3 (the clip-reviews rule): the owner's list prunes marks of reviews that no longer wait only once untouched this long. */
+export const SCRIPT_DRAFT_PRUNE_MINUTES = 60;
+
 export function createScriptReviewsService(ports: ScriptReviewsPorts) {
   const stamp = () => ports.now().toISOString();
   const newId = (prefix: string) => `${prefix}_${ports.randomId()}`.slice(0, 40);
+  /** A failure after the fact (the send is stored, the prune is housekeeping): logged, never thrown. */
+  const logError = (event: string, context: Record<string, unknown>, error: unknown) => {
+    try {
+      ports.logger?.error({ event, context: { ...context, message: error instanceof Error ? error.message : String(error) } });
+    } catch {
+      // A logger that fails changes nothing.
+    }
+  };
 
   async function assertChannel(channelId: string): Promise<void> {
     if (!(await ports.isChannelConnected(channelId))) {
@@ -46,16 +58,22 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
     return workspace;
   }
 
-  async function requireReview(channelId: string, reviewId: string): Promise<{ review: ScriptReviewRecord; decisions: ScriptReviewDecision[]; carried: Map<string, number> }> {
+  /** The review of this channel (refused when it is not one), with the document it was read from. */
+  async function findReview(channelId: string, reviewId: string): Promise<{ review: ScriptReviewRecord; snapshot: ScriptReviewsSnapshot }> {
     const snapshot = await ports.store.read(channelId);
     const review = Object.hasOwn(snapshot.reviews, reviewId) ? snapshot.reviews[reviewId] : undefined;
     if (!review || review.channelId !== channelId) throw new DomainError({ code: "script_review_not_found", message: `No script review ${reviewId} in this channel`, details: { channelId, reviewId } });
-    return {
-      review,
-      decisions: Object.values(snapshot.decisions).filter((d) => d.reviewId === reviewId),
-      // Stage 3: the earlier «ок» answers of this episode in this channel's document only (never another channel or episode).
-      carried: carryOverOf(review, Object.values(snapshot.reviews), Object.values(snapshot.decisions)),
-    };
+    return { review, snapshot };
+  }
+
+  /**
+   * The review and its decisions; with `carry`, stage 3's earlier «ок» answers of this episode in this channel's document only (never
+   * another channel or episode). Review fix 4: only `ownerGet` and `send` ask for the carry-over, never a frame request or a mark.
+   */
+  async function requireReview(channelId: string, reviewId: string, carry = false): Promise<{ review: ScriptReviewRecord; decisions: ScriptReviewDecision[]; carried: Map<string, number> }> {
+    const { review, snapshot } = await findReview(channelId, reviewId);
+    const all = Object.values(snapshot.decisions);
+    return { review, decisions: all.filter((d) => d.reviewId === reviewId), carried: carry ? carryOverOf(review, Object.values(snapshot.reviews), all) : new Map() };
   }
 
   async function views(channelId: string): Promise<ScriptReviewView[]> {
@@ -96,7 +114,7 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
   }
 
   /** A frame: pinned (size + SHA-256) when it is a PNG/JPEG here, null when provably not there; anything else refuses the submit. */
-  async function pinFrame(workspace: string, shot: ScriptShot): Promise<ScriptReviewRecord["shots"][number]["image"]> {
+  async function pinFrame(workspace: string, shot: ScriptShot, checked?: { sizeBytes: number; sha256: string }): Promise<ScriptReviewRecord["shots"][number]["image"]> {
     const imagePath = shot.imagePath as string;
     const located = await ports.locateFile(workspace, imagePath);
     if (!located.ok) {
@@ -109,11 +127,47 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
     const refuse = (reason: string) => new DomainError({ code: "script_review_image_invalid", message: `Shot ${shot.shotId}: ${reason}`, details: { shot: shot.shotId, path: imagePath } });
     if (!kind) throw refuse("a frame is a .png, .jpg or .jpeg file");
     if (located.bytes > SCRIPT_REVIEW_LIMITS.imageMaxBytes) throw refuse(`a frame is at most ${SCRIPT_REVIEW_LIMITS.imageMaxBytes} bytes`);
+    if (checked && checked.sizeBytes === located.bytes) {
+      // The very bytes the pass before the lock already probed (same SHA-256): its format and size checks hold for them.
+      const sha256 = await ports.hashFile(located.path);
+      if (sha256 === checked.sha256) return { path: imagePath, sizeBytes: located.bytes, sha256 };
+    }
     const info = await ports.probeImage(located.path);
     if (!info || info.format !== kind.format) throw refuse(`the file is not a ${kind.format.toUpperCase()} image this computer can read`);
     const sideOk = (side: number) => Number.isSafeInteger(side) && side >= SCRIPT_REVIEW_LIMITS.imageMinSide && side <= SCRIPT_REVIEW_LIMITS.imageMaxSide;
     if (!sideOk(info.width) || !sideOk(info.height)) throw refuse(`a frame is ${SCRIPT_REVIEW_LIMITS.imageMinSide}-${SCRIPT_REVIEW_LIMITS.imageMaxSide} px on each side`);
     return { path: imagePath, sizeBytes: located.bytes, sha256: await ports.hashFile(located.path) };
+  }
+
+  /**
+   * Review fix 4: hashing a whole episode's frames (516 of them) must not hold the process-wide lock every mark and send waits for. So
+   * the submit first runs its frame checks OUTSIDE the lock; this fills the hash cache (`hashFile` is cached per file stamp) and
+   * answers, per frame path, the size and SHA-256 of the file it checked. Every error of this pass is discarded. Under the lock the
+   * checks run again and alone decide: each frame is located again (inside the channel folder, a regular file, its type and size
+   * limit), and only when its size and SHA-256 now are the ones checked before is the header probe not repeated (the same bytes give the
+   * same probe); a frame that changed meanwhile has another stamp, is hashed afresh and fully checked there. So what is pinned is always
+   * the file the check under the lock saw, and the order of refusals (replay, duplicate, too many pending, then the files) stays as it
+   * was. A known `requestId` skips this pass (a replay does no file work).
+   */
+  async function checkFramesBeforeLock(channelId: string, source: { kind: ScriptSourceKind; path: string }, requestId: string | null): Promise<Map<string, { sizeBytes: number; sha256: string }>> {
+    const checked = new Map<string, { sizeBytes: number; sha256: string }>();
+    try {
+      if (requestId !== null) {
+        const snapshot = await ports.store.read(channelId);
+        if (Object.values(snapshot.reviews).some((r) => r.channelId === channelId && r.requestId === requestId)) return checked;
+      }
+      const workspace = await ports.workspace(channelId);
+      if (!workspace) return checked;
+      const script = parseSource(source.kind, (await readSource(workspace, source.kind, source.path)).bytes);
+      if (script.kind !== "shot_cards") return checked;
+      for (const shot of script.shots) {
+        const image = await pinFrame(workspace, shot, checked.get(shot.imagePath as string));
+        if (image) checked.set(image.path, { sizeBytes: image.sizeBytes, sha256: image.sha256 });
+      }
+    } catch {
+      // Nothing to do: the pass under the lock reports it.
+    }
+    return checked;
   }
 
   /**
@@ -129,6 +183,7 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
     const requestId = parsed.requestId ?? null;
     await ports.assertDeviceAvailable();
     await assertChannel(channelId);
+    const checked = await checkFramesBeforeLock(channelId, source, requestId);
     return ports.withLock(async () => {
       const snapshot = await ports.store.read(channelId);
       const decisions = Object.values(snapshot.decisions);
@@ -157,7 +212,7 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
       }
       const shots: ScriptReviewRecord["shots"] = [];
       for (const shot of script.shots) {
-        const image = script.kind === "shot_cards" ? await pinFrame(workspace, shot) : null;
+        const image = script.kind === "shot_cards" ? await pinFrame(workspace, shot, checked.get(shot.imagePath as string)) : null;
         shots.push({ shotId: shot.shotId, sceneId: shot.sceneId, image, contentHash: contentHashOf(shot, image?.sha256 ?? null) });
       }
       const reviewId = newId("scr");
@@ -238,8 +293,7 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
   // --- the owner ---------------------------------------------------------------------------------------------------------------
 
   /** YTM's copy of the review's text here: the pinned bytes (size + SHA-256) parsed, or why not. */
-  async function readCopy(review: ScriptReviewRecord): Promise<{ state: ScriptFileState; copy: ScriptReviewCopy | null }> {
-    const workspace = await ports.workspace(review.channelId);
+  async function readCopy(review: ScriptReviewRecord, workspace: string | null): Promise<{ state: ScriptFileState; copy: ScriptReviewCopy | null }> {
     if (!workspace) return { state: "missing", copy: null };
     const located = await ports.locateFile(workspace, review.copy.path).catch(() => null);
     if (!located?.ok) return { state: "missing", copy: null };
@@ -256,17 +310,19 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
     }
   }
 
-  async function requireCopy(review: ScriptReviewRecord): Promise<ScriptReviewCopy> {
-    const { state, copy } = await readCopy(review);
+  async function requireCopy(review: ScriptReviewRecord, workspace: string | null): Promise<ScriptReviewCopy> {
+    const { state, copy } = await readCopy(review, workspace);
     if (state === "ok" && copy) return copy;
     if (state === "missing") throw new DomainError({ code: "script_review_file_unavailable", message: "YTM's copy of the review's text is not on this computer (yet): nothing can be marked or sent here", details: { reviewId: review.reviewId, path: review.copy.path } });
     throw new DomainError({ code: "script_review_source_changed", message: "YTM's copy of the review's text changed since the submit: nothing can be marked or sent; the Producer submits a new version", details: { reviewId: review.reviewId, path: review.copy.path } });
   }
 
-  /** This computer's frame of a shot: `none` without one at submit, else the pinned file, missing or another one now. */
-  async function frameStateOf(review: ScriptReviewRecord, shot: ScriptReviewRecord["shots"][number]): Promise<{ state: ScriptFileState | "none"; file: ResolvedScriptFile | null }> {
+  /**
+   * This computer's frame of a shot: `none` without one at submit, else the pinned file, missing or another one now. The caller looks
+   * the channel's workspace up once per call (review fix 4: not once per shot).
+   */
+  async function frameStateOf(workspace: string | null, shot: ScriptReviewRecord["shots"][number]): Promise<{ state: ScriptFileState | "none"; file: ResolvedScriptFile | null }> {
     if (!shot.image) return { state: "none", file: null };
-    const workspace = await ports.workspace(review.channelId);
     if (!workspace) return { state: "missing", file: null };
     const located = await ports.locateFile(workspace, shot.image.path).catch(() => null);
     if (!located?.ok) return { state: "missing", file: null };
@@ -299,10 +355,20 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
     return { marks, stamp: newest === null ? null : new Date(newest).toISOString() };
   }
 
-  /** The owner's list: every review of the channel and how many wait; marks of reviews that no longer wait are pruned here. */
+  /**
+   * The owner's list: every review of the channel and how many wait. Marks of reviews that no longer wait are pruned here -- review fix
+   * 3, the clip-reviews rule: the waiting ids are read again under the lock every submit and mark takes (a review submitted, and marked,
+   * after the list above was read keeps its marks), and only marks untouched for SCRIPT_DRAFT_PRUNE_MINUTES go (a withdrawal or a send
+   * from the other computer never wipes what the owner is marking right now).
+   */
   async function ownerList(channelId: string): Promise<{ reviews: ScriptReviewView[]; waiting: number }> {
     const all = await views(channelId);
-    await ports.drafts.prune(channelId, all.filter((v) => v.status === "pending").map((v) => v.reviewId)).catch(() => undefined);
+    await ports
+      .withLock(async () => {
+        const waitingNow = (await views(channelId)).filter((v) => v.status === "pending").map((v) => v.reviewId);
+        await ports.drafts.prune(channelId, waitingNow, new Date(ports.now().getTime() - SCRIPT_DRAFT_PRUNE_MINUTES * 60_000));
+      })
+      .catch((error: unknown) => logError("script_review.draft_prune_failed", { channelId }, error));
     return { reviews: all, waiting: all.filter((v) => v.status === "pending").length };
   }
 
@@ -313,28 +379,40 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
 
   /** One review on the owner's screen: the text from YTM's pinned copy, each frame's state here, his marks, what was sent. */
   async function ownerGet(channelId: string, reviewId: string): Promise<OwnerScriptReviewView> {
-    const { review, decisions, carried } = await requireReview(channelId, reviewId);
+    const { review, decisions, carried } = await requireReview(channelId, reviewId, true);
     const view = reviewViewOf(review, decisions);
-    const { state, copy } = await readCopy(review);
+    const workspace = await ports.workspace(channelId);
+    const { state, copy } = await readCopy(review, workspace);
     const { marks, stamp: draftStamp } = await marksOf(channelId, reviewId);
     if (state !== "ok" || !copy) return { review: view, copy: state, kind: null, shots: [], draftStamp, firstUnseenShotId: null };
     const textOf = new Map(copy.shots.map((s) => [s.shotId, s]));
+    // Each scene's deciding record once (review fix 4), with its sent shots by id.
+    const sceneOf = new Map(
+      scenesOfReview(review).map((sceneId) => {
+        const record = decidingSceneRecord(reviewId, sceneId, decisions);
+        return [sceneId, { pending: sceneStatusOf(record, sceneId) === "pending", sent: new Map((sentSceneOf(record, sceneId)?.shots ?? []).map((s) => [s.shotId, s])) }];
+      })
+    );
     const shots: OwnerScriptShotView[] = [];
     for (const shot of review.shots) {
       const text = textOf.get(shot.shotId);
       if (!text) return { review: view, copy: "changed", kind: null, shots: [], draftStamp, firstUnseenShotId: null };
-      const sent = sentSceneOf(decidingSceneRecord(reviewId, shot.sceneId, decisions), shot.sceneId)?.shots.find((s) => s.shotId === shot.shotId) ?? null;
-      const frame = (await frameStateOf(review, shot)).state;
+      const scene = sceneOf.get(shot.sceneId);
+      const sent = scene?.sent.get(shot.shotId) ?? null;
+      const frame = (await frameStateOf(workspace, shot)).state;
+      // Review fix 1: only a scene that still waits shows a pre-mark -- his own mark or a carried «ок». A sent scene shows what was sent;
+      // a withdrawn one shows neither (its marks may still be stored for a while, review fix 3).
+      const pending = scene?.pending === true;
       shots.push({
         ...text,
         frame,
         contentHash: shot.contentHash,
-        mark: sent ? null : (marks.get(shot.shotId) ?? null),
+        mark: pending ? (marks.get(shot.shotId) ?? null) : null,
         sent,
         startLabel: startLabelOf(text),
         speaker: firstSpeakerOf(text),
         textMode: shotTextOf(text).mode,
-        carriedFromVersion: sent ? null : carriedVersionOf(carried, shot, frame),
+        carriedFromVersion: pending ? carriedVersionOf(carried, shot, frame) : null,
       });
     }
     const first = firstUnseenShotId(
@@ -363,14 +441,15 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
     await requireReview(channelId, reviewId);
     return ports.withLock(async () => {
       const { review, decisions } = await requireReview(channelId, reviewId);
-      await requireCopy(review);
+      const workspace = await ports.workspace(channelId);
+      await requireCopy(review, workspace);
       const shotOf = new Map(review.shots.map((s) => [s.shotId, s]));
       for (const mark of parsed.marks) {
         const shot = shotOf.get(mark.shotId);
         if (!shot) throw new DomainError({ code: "script_review_shot_not_found", message: `Review ${reviewId} has no shot ${mark.shotId}`, details: { reviewId, shotId: mark.shotId } });
         assertScenePending(review, decisions, shot.sceneId);
         if (mark.verdict === "ok") {
-          const refusal = frameRefusal(shot.shotId, (await frameStateOf(review, shot)).state);
+          const refusal = frameRefusal(shot.shotId, (await frameStateOf(workspace, shot)).state);
           if (refusal) throw refusal;
         }
       }
@@ -403,8 +482,9 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
     const parsed = parseWithSchema(sendScriptScenesInputSchema, input, "script review send");
     await requireReview(channelId, reviewId);
     return ports.withLock(async () => {
-      const { review, decisions, carried } = await requireReview(channelId, reviewId);
-      const copy = await requireCopy(review);
+      const { review, decisions, carried } = await requireReview(channelId, reviewId, true);
+      const workspace = await ports.workspace(channelId);
+      const copy = await requireCopy(review, workspace);
       const textOf = new Map(copy.shots.map((s) => [s.shotId, s]));
       const { marks } = await marksOf(channelId, reviewId);
       const allScenes = scenesOfReview(review);
@@ -425,12 +505,14 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
         const shots: ScriptReviewSentShot[] = [];
         for (const shot of review.shots.filter((s) => s.sceneId === sceneId)) {
           const mark = marks.get(shot.shotId) ?? null;
-          if (mark?.verdict === "ok") {
-            const refusal = frameRefusal(shot.shotId, (await frameStateOf(review, shot)).state);
+          // The frame is read (and hashed) once, and only where an «ок» depends on it (review fix 4).
+          const frame = mark?.verdict === "ok" || (!mark && carried.has(shot.contentHash)) ? (await frameStateOf(workspace, shot)).state : null;
+          if (mark?.verdict === "ok" && frame !== null) {
+            const refusal = frameRefusal(shot.shotId, frame);
             if (refusal) throw refusal;
           }
           // Stage 3: without a mark of his own, a carried-over «ок» (shown «ок · из v<n>» on his screen) goes out as «ок».
-          const carriedOk = !mark && carried.has(shot.contentHash) && carriedVersionOf(carried, shot, (await frameStateOf(review, shot)).state) !== null;
+          const carriedOk = !mark && frame !== null && carriedVersionOf(carried, shot, frame) !== null;
           const text = textOf.get(shot.shotId);
           const commented = mark?.verdict === "return";
           shots.push({
@@ -455,8 +537,13 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
       }
       const record: ScriptReviewDecision = { id: newId("scs"), reviewId, kind: "sent", by: "owner", at: stamp(), device: await ports.deviceLabel(), scenes };
       await ports.store.addDecision(channelId, record);
-      await ports.drafts.removeShots(channelId, reviewId, review.shots.filter((s) => sceneIds.includes(s.sceneId)).map((s) => s.shotId));
-      await ports.audit({
+      // Review fix 2: from here on the send HAS happened (the record is stored and syncs) -- nothing after it may report an error, or the
+      // owner would see a failed send that went out (and a retry be refused as already sent). The audit first, then the clean-up and the
+      // nudge; each failure is only logged. A mark left behind by a failed clean-up is never shown (its scene is sent) and the list
+      // prunes it once the review no longer waits.
+      const sentShotIds = review.shots.filter((s) => sceneIds.includes(s.sceneId)).map((s) => s.shotId);
+      await ports
+        .audit({
         channelId,
         reviewId,
         detail: {
@@ -471,19 +558,27 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
           by: userId,
           device: record.device,
         },
-      });
-      // ADR 0066: the Producer's Inbox writer runs soon; it never throws and never holds the send.
-      ports.notifyOwnerDecision?.();
+      })
+        .catch((error: unknown) => logError("script_review.audit_failed", { channelId, reviewId, decisionId: record.id }, error));
+      await ports.drafts.removeShots(channelId, reviewId, sentShotIds).catch((error: unknown) => logError("script_review.draft_remove_failed", { channelId, reviewId, decisionId: record.id }, error));
+      // ADR 0066: the Producer's Inbox writer runs soon; it never holds the send.
+      try {
+        ports.notifyOwnerDecision?.();
+      } catch (error) {
+        logError("script_review.notify_failed", { channelId, reviewId, decisionId: record.id }, error);
+      }
       return { review: reviewViewOf(review, [...decisions, record]), decision: record };
     });
   }
 
   /** A shot's frame on this computer, only when it is the submitted file (size + SHA-256); null otherwise. */
+  // Review fix 4: the lean path every frame and list thumbnail takes -- the review of this channel, the shot, the pinned file; no
+  // decisions, no carry-over, no copy.
   async function shotImage(channelId: string, reviewId: string, shotId: string): Promise<(ResolvedScriptFile & { type: string }) | null> {
-    const { review } = await requireReview(channelId, reviewId);
+    const { review } = await findReview(channelId, reviewId);
     const shot = review.shots.find((s) => s.shotId === shotId);
     if (!shot) throw new DomainError({ code: "script_review_shot_not_found", message: `Review ${reviewId} has no shot ${shotId}`, details: { reviewId, shotId } });
-    const { state, file } = await frameStateOf(review, shot);
+    const { state, file } = await frameStateOf(shot.image ? await ports.workspace(channelId) : null, shot);
     const kind = file ? reviewImageFileTypeOf(file.path) : null;
     return state === "ok" && file && kind ? { ...file, type: kind.type } : null;
   }

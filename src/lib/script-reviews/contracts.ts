@@ -174,7 +174,8 @@ export type ScriptReviewsPorts = {
     /** Sets or (verdict null) removes the listed marks; every remaining mark of the review then carries `at` (the stamp moves on every save). */
     write(channelId: string, reviewId: string, marks: ReadonlyArray<{ shotId: string; verdict: "ok" | "return" | null; comment: string | null }>, at: Date): Promise<void>;
     removeShots(channelId: string, reviewId: string, shotIds: readonly string[]): Promise<void>;
-    prune(channelId: string, keepReviewIds: readonly string[]): Promise<void>;
+    /** Removes the marks of reviews not in `keepReviewIds` that were untouched since `untouchedSince` (strictly before it). */
+    prune(channelId: string, keepReviewIds: readonly string[], untouchedSince: Date): Promise<void>;
   };
   /** Whether the channel is available here: a connected channel or an active draft of this computer (`isChannelAvailableHere`). */
   isChannelConnected(channelId: string): Promise<boolean>;
@@ -202,4 +203,6 @@ export type ScriptReviewsPorts = {
   audit(entry: { channelId: string; reviewId: string; detail: Record<string, unknown> }): Promise<void>;
   /** ADR 0066: "the owner just decided" -- the review-notify writer runs in a moment. Optional, never throws, never awaited. */
   notifyOwnerDecision?(): void;
+  /** Failures after the fact (an audit, a mark clean-up or a nudge after a stored send; the list's prune): logged, never thrown. */
+  logger?: { error(payload: { event: string; context?: Record<string, unknown> }): void };
 };

@@ -90,4 +90,5 @@ export const scriptReviews = {
   "scriptReviews.error.notPending": "The Producer withdrew this review.",
   "scriptReviews.error.nothingToSend": "No scene has a mark yet.",
   "scriptReviews.error.generic": "Could not save: {message}",
+  "scriptReviews.error.network": "No connection to YT Manager. Check the connection and try again; the screen shows what is stored.",
 } as const;

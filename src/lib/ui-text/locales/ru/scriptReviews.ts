@@ -92,4 +92,5 @@ export const scriptReviews: Record<keyof typeof en, string> = {
   "scriptReviews.error.notPending": "Продюсер отозвал этот сценарий.",
   "scriptReviews.error.nothingToSend": "Ни в одной сцене ещё нет отметок.",
   "scriptReviews.error.generic": "Не удалось сохранить: {message}",
+  "scriptReviews.error.network": "Нет связи с YT Manager. Проверьте связь и повторите; на экране — то, что сохранено.",
 };

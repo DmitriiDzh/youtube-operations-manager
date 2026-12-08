@@ -78,6 +78,8 @@ const ERROR_KEYS: Record<string, UiTextKey> = {
   script_review_scene_not_all_ok: "scriptReviews.error.notAllOk",
   script_review_not_pending: "scriptReviews.error.notPending",
   script_review_nothing_to_send: "scriptReviews.error.nothingToSend",
+  // The browser's own: the request got no answer at all (no server code).
+  network: "scriptReviews.error.network",
 };
 
 export type SendRequest = { sceneIds: string[]; approve?: true } | { all: true };
@@ -210,7 +212,7 @@ export function ScriptReviewsPanel({ channelId, visible }: { channelId: string |
         if (!res.ok) setNotice(errorTextOf(body, res.status));
         setConfirming(null);
       } catch {
-        setNotice(t("scriptReviews.error.generic", { message: "network" }));
+        setNotice(t("scriptReviews.error.network"));
       } finally {
         // After a send the scene's marks are gone and the stamp may be null: read the review and the list again.
         await loadReview(id, false);

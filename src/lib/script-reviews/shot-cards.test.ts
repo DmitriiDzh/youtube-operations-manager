@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { durationLabelOf, shotReadoutOf, shotTextOf, startLabelOf } from "./model";
+import { shotReadoutOf, shotTextOf, startLabelOf } from "./model";
 import { contentHashOf, parseShotCards, parseShotCardsJson, splitParagraphs } from "./shot-cards";
 
 // BL-295 (SCRIPT_SHOT_REVIEW_PLAN.md §1, §8 AC-SR-02..09; the Producer's field spec of 2026-12-08 via the coordinator). Expected values
@@ -145,7 +145,10 @@ test("AC-SR-06: start 2:24 and startSeconds 144 give the same start; approx show
   const [a, b, c] = parseShotCards([card("SC-01.01", { start: "2:24", seconds: 0.7, approx: true }), { ...card("SC-01.02"), start: undefined, startSeconds: 144 }, card("SC-01.03", { start: "0:02", startSeconds: 2.5 })]).shots;
   assert.equal(a.startSeconds, 144);
   assert.equal(b.startSeconds, 144);
-  assert.equal(`${startLabelOf(a)} · ${durationLabelOf(a)}`, "≈2:24 · ≈0.7 s");
+  // The start label is the module's; the duration is shown by the screen in the owner's language (script-reviews-panel.test.ts, AC-SR-06).
+  assert.equal(startLabelOf(a), "≈2:24");
+  assert.equal(a.seconds, 0.7);
+  assert.equal(a.approx, true);
   assert.equal(startLabelOf(b), "2:24");
   assert.equal(c.startSeconds, 2.5);
   assert.equal(parseShotCards([card("SC-01.01", { start: "1:02:03" })]).shots[0].startSeconds, 3723);

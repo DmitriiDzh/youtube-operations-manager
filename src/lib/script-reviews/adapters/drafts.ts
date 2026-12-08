@@ -8,6 +8,6 @@ export function createScriptReviewDrafts(): ScriptReviewsPorts["drafts"] {
     list: (channelId, reviewId) => listScriptReviewDrafts(channelId, reviewId),
     write: (channelId, reviewId, marks, at) => writeScriptReviewDrafts(channelId, reviewId, marks, at),
     removeShots: (channelId, reviewId, shotIds) => deleteScriptReviewDraftShots(channelId, reviewId, shotIds),
-    prune: async (channelId, keepReviewIds) => void (await pruneScriptReviewDrafts(channelId, keepReviewIds)),
+    prune: async (channelId, keepReviewIds, untouchedSince) => void (await pruneScriptReviewDrafts(channelId, keepReviewIds, untouchedSince)),
   };
 }

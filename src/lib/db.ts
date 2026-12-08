@@ -11952,9 +11952,12 @@ export async function deleteScriptReviewDraftShots(channelId: string, reviewId: 
     .where(and(eq(scriptReviewDrafts.channelId, channelId), eq(scriptReviewDrafts.reviewId, reviewId), inArray(scriptReviewDrafts.shotId, [...shotIds])));
 }
 
-/** Removes the channel's marks on reviews not in `keepReviewIds` (no longer waiting); returns how many rows. */
-export async function pruneScriptReviewDrafts(channelId: string, keepReviewIds: readonly string[], database: AppDb = db): Promise<number> {
-  const ofChannel = eq(scriptReviewDrafts.channelId, channelId);
+/**
+ * Removes the channel's marks on reviews not in `keepReviewIds` (no longer waiting) untouched since `untouchedSince` (strictly before
+ * it); returns how many rows. BL-295 review fix 3, as `pruneClipReviewDrafts`: never a mark the owner is writing right now.
+ */
+export async function pruneScriptReviewDrafts(channelId: string, keepReviewIds: readonly string[], untouchedSince: Date, database: AppDb = db): Promise<number> {
+  const ofChannel = and(eq(scriptReviewDrafts.channelId, channelId), lt(scriptReviewDrafts.updatedAt, untouchedSince));
   const where = keepReviewIds.length > 0 ? and(ofChannel, notInArray(scriptReviewDrafts.reviewId, [...keepReviewIds])) : ofChannel;
   const result = await database.delete(scriptReviewDrafts).where(where);
   return Number(result.rowsAffected ?? 0);

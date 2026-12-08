@@ -9,6 +9,7 @@ import { assertDeviceAvailableForMutation } from "@/lib/device-mutation-gate";
 import { readImageInfo } from "@/lib/media-preview";
 import { hashReviewFile, locateReviewFile } from "@/lib/review-items";
 import { nudgeReviewNotify } from "@/lib/review-notify";
+import { createDefaultLogger } from "@/lib/shared-logger";
 import { createScriptReviewsCoreForProduction } from "@/lib/sync-gateway";
 import { createScriptReviewCopies } from "./adapters/copies";
 import { createScriptReviewDrafts } from "./adapters/drafts";
@@ -58,6 +59,7 @@ function service(): ScriptReviewsService {
     audit: ({ channelId, reviewId, detail }) => insertVideoEditAuditEvent({ channelId, videoId: `script:${reviewId}`, eventType: "RESULT", detail }),
     // ADR 0066: an owner send nudges the Producer's Inbox writer (the shared review-notify module).
     notifyOwnerDecision: () => nudgeReviewNotify(),
+    logger: createDefaultLogger(),
   });
 }
 
@@ -74,7 +76,7 @@ export function createScriptReviewsOwnerCore(): ScriptReviewsOwnerSurface {
 export { createScriptReviewsService, producerSurface, ownerSurface } from "./services";
 export { createScriptReviewCopies } from "./adapters/copies";
 export type { ScriptReviewsService, ScriptReviewsProducerSurface, ScriptReviewsOwnerSurface } from "./services";
-export { decidingSceneRecord, durationLabelOf, firstSpeakerOf, reviewViewOf, sceneViewsOf, shotReadoutOf, shotTextOf, startLabelOf } from "./model";
+export { decidingSceneRecord, firstSpeakerOf, reviewViewOf, sceneViewsOf, shotReadoutOf, shotTextOf, startLabelOf } from "./model";
 export { contentHashOf, parseShotCards, parseShotCardsJson, splitParagraphs, SHOT_CARDS_FORMAT, type ParsedScript } from "./shot-cards";
 export * from "./contracts";
 export * from "./schemas";

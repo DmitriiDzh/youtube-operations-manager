@@ -210,3 +210,10 @@ export function contentHashOf(shot: Pick<ScriptShot, "lines" | "action" | "note"
   const canonical = JSON.stringify(["ytm-shot-content/1", shot.lines.map((l) => [l.speaker, l.text, l.kind, l.delivery]), shot.action, shot.note, imageSha256]);
   return createHash("sha256").update(canonical, "utf8").digest("hex");
 }
+
+/**
+ * Review fix 5: the content hash that every shot with no text (no lines, no action, no note) and no frame shares. Such a shot says
+ * nothing that an earlier «ок» could have approved, so it never carries one (`carryOverOf`); the owner answers it himself. Timing
+ * (start, duration, «≈») is not content and never blocks a carry-over (ADR 0080: "the same content").
+ */
+export const EMPTY_SHOT_CONTENT_HASH = contentHashOf({ lines: [], action: null, note: null }, null);

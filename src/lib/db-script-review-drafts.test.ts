@@ -63,9 +63,26 @@ test("a sent scene's shots are removed; prune keeps the listed (pending) reviews
     await writeScriptReviewDrafts("UC2", "scr_c", [{ shotId: "SC-01.01", verdict: "ok", comment: null }], at, database);
     await deleteScriptReviewDraftShots("UC1", "scr_a", ["SC-01.01"], database);
     assert.deepEqual((await listScriptReviewDrafts("UC1", "scr_a", database)).map((r) => r.shotId), ["SC-02.01"]);
-    assert.equal(await pruneScriptReviewDrafts("UC1", ["scr_a"], database), 1);
+    const later = new Date(at.getTime() + 1);
+    assert.equal(await pruneScriptReviewDrafts("UC1", ["scr_a"], later, database), 1);
     assert.deepEqual(await listScriptReviewDrafts("UC1", "scr_b", database), []);
-    assert.equal(await pruneScriptReviewDrafts("UC1", [], database), 1);
+    assert.equal(await pruneScriptReviewDrafts("UC1", [], later, database), 1);
     assert.equal((await listScriptReviewDrafts("UC2", "scr_c", database)).length, 1);
+  });
+});
+
+// BL-295 review fix 3 (the clip-reviews rule): only marks untouched since the cut-off go -- a mark written AT the cut-off or after it stays.
+test("prune removes only marks updated strictly before the cut-off", async () => {
+  await withDb(async (client) => {
+    const database = createIsolatedDb(client);
+    const old = new Date("2026-12-08T09:00:00Z");
+    const cutoff = new Date("2026-12-08T10:00:00Z");
+    await writeScriptReviewDrafts("UC1", "scr_old", [{ shotId: "SC-01.01", verdict: "ok", comment: null }], old, database);
+    await writeScriptReviewDrafts("UC1", "scr_edge", [{ shotId: "SC-01.01", verdict: "ok", comment: null }], cutoff, database);
+    await writeScriptReviewDrafts("UC1", "scr_new", [{ shotId: "SC-01.01", verdict: "return", comment: "x" }], new Date(cutoff.getTime() + 60_000), database);
+    assert.equal(await pruneScriptReviewDrafts("UC1", [], cutoff, database), 1);
+    assert.equal((await listScriptReviewDrafts("UC1", "scr_old", database)).length, 0);
+    assert.equal((await listScriptReviewDrafts("UC1", "scr_edge", database)).length, 1);
+    assert.equal((await listScriptReviewDrafts("UC1", "scr_new", database)).length, 1);
   });
 });

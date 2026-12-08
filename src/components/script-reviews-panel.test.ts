@@ -6,7 +6,8 @@ import type { OwnerScriptReviewView } from "@/lib/script-reviews/contracts";
 import type { UiLanguage } from "@/lib/ui-text";
 import { episodeOf, reviewOf, shotOf } from "@/test-support/script-reviews-screen-fixtures";
 import { ScriptReviewScreen, ShotList, type Confirming } from "./script-reviews-panel";
-import { sceneGroupsOf } from "./script-reviews-model";
+import { CARDS, CH, cardOf, harness } from "@/test-support/script-reviews-harness";
+import { sceneGroupsOf, shotStatusOf } from "./script-reviews-model";
 import { UiTextProvider } from "./ui-text-provider";
 
 // BL-295 (SCRIPT_SHOT_REVIEW_PLAN.md §4, AC-SR-03/06/07/11/16/20/26/28/29; the owner-confirmed shape relayed by the Producer
@@ -123,6 +124,39 @@ test("AC-SR-24: a scene the Producer withdrew is read-only too", () => {
   assert.match(out, /Отозвана Продюсером/);
   assert.equal(tagOf(out, "mark-ok"), null);
   assert.doesNotMatch(out, /<textarea/);
+});
+
+// BL-295 review fix 1: the review comes from the real module (v1 answered «ок», v2 with the same shots marked, then withdrawn), not a
+// fixture typed by hand -- a withdrawn scene shows no carried «ок» and no leftover mark: chips, counts and the progress line agree.
+test("review fix 1: a withdrawn v2 whose shots equal a v1 «ок» shows no «ок · из v1», no «ок» count and no carried progress", async () => {
+  const h = await harness();
+  const ids = ["SC-01.01", "SC-01.02", "SC-02.01"];
+  const submit = async () => (await h.service.submit({ channelId: CH, episodeId: "EP-01", source: { kind: "shot_cards", path: CARDS } }, { tokenId: "t" })).review.reviewId;
+  await h.writeEpisode(ids.map((id) => cardOf(id)));
+  const v1 = await submit();
+  await h.service.saveDraft(CH, v1, { stamp: null, marks: ids.map((shotId) => ({ shotId, verdict: "ok" as const })) });
+  await h.service.send(CH, v1, { sceneIds: ["SC-01", "SC-02"], approve: true }, "owner");
+  h.tick();
+  await h.writeEpisode(ids.map((id) => cardOf(id, { start: "0:05" })), CARDS, false);
+  const v2 = await submit();
+  const waiting = await h.service.ownerGet(CH, v2);
+  assert.ok(waiting.shots.every((s) => s.carriedFromVersion === 1), "precondition: while v2 waits each shot carries «ок · из v1»");
+  await h.service.saveDraft(CH, v2, { stamp: waiting.draftStamp, marks: [{ shotId: "SC-02.01", verdict: "ok" }] });
+  await h.service.withdraw({ channelId: CH, reviewId: v2 });
+  const review = await h.service.ownerGet(CH, v2);
+  const groups = sceneGroupsOf(review);
+  assert.deepEqual(review.shots.map((s) => shotStatusOf(s)), ["unseen", "unseen", "unseen"]);
+  assert.deepEqual(groups.map((g) => [g.sceneId, g.status, g.counts]), [
+    ["SC-01", "withdrawn", { total: 2, ok: 0, carried: 0, comment: 0, unseen: 2 }],
+    ["SC-02", "withdrawn", { total: 1, ok: 0, carried: 0, comment: 0, unseen: 1 }],
+  ]);
+  const out = screen(review);
+  assert.match(out, /SC-01 · 0 из 2 · ок 0 · комментарий 0 · не смотрел 2/);
+  assert.doesNotMatch(out, /из прошлой версии|ок · из v1/);
+  const list = html(createElement(ShotList, { review, base: BASE, groups, current: 0, paragraphs: false, onPick: () => undefined, onClose: () => undefined }));
+  assert.doesNotMatch(list, /ок · из v1/);
+  assert.match(list, /0 из 2/);
+  assert.match(list, /0 из 1/);
 });
 
 test("AC-SR-11: a shot without a frame shows «кадра нет» (no image request) and can still be answered, «ок» on its text included", () => {

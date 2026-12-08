@@ -319,6 +319,8 @@ test("the owner's list prunes marks of reviews that no longer wait; the badge co
   await h.service.saveDraft(CH, reviewId, { stamp: null, marks: [{ shotId: "SC-02.01", verdict: "return", comment: "x" }] });
   assert.deepEqual(await h.service.ownerWaiting(CH), { waiting: 1 });
   await h.service.withdraw({ channelId: CH, reviewId });
+  // Review fix 3 (the requirement changed: the clip-reviews rule): only marks untouched for more than 60 minutes are pruned.
+  h.tick(61 * 60_000);
   const listed = await h.service.ownerList(CH);
   assert.equal(listed.waiting, 0);
   assert.equal(h.draftRows.size, 0);

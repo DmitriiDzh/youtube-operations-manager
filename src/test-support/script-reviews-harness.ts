@@ -71,6 +71,7 @@ export async function harness(options: { connected?: string[]; workspaces?: Reco
   const draftRows = new Map<string, { shotId: string; verdict: string; comment: string | null; updatedAt: Date }>();
   const dkey = (c: string, r: string, s: string) => `${c}|${r}|${s}`;
   const audits: Array<{ channelId: string; reviewId: string; detail: Record<string, unknown> }> = [];
+  const logged: Array<{ event: string; context?: Record<string, unknown> }> = [];
   let notified = 0;
   let clock = Date.parse("2026-12-08T10:00:00.000Z");
   let counter = 0;
@@ -94,8 +95,11 @@ export async function harness(options: { connected?: string[]; workspaces?: Reco
         for (const [k, v] of draftRows) if (k.startsWith(`${c}|${r}|`)) v.updatedAt = at;
       },
       removeShots: async (c, r, ids) => ids.forEach((id) => draftRows.delete(dkey(c, r, id))),
-      prune: async (c, keep) => {
-        for (const k of [...draftRows.keys()]) if (k.startsWith(`${c}|`) && !keep.includes(k.split("|")[1])) draftRows.delete(k);
+      // As the database: only rows of reviews not kept AND untouched since `untouchedSince` (strictly older) go.
+      prune: async (c, keep, untouchedSince) => {
+        for (const [k, v] of [...draftRows.entries()]) {
+          if (k.startsWith(`${c}|`) && !keep.includes(k.split("|")[1]) && v.updatedAt.getTime() < ((untouchedSince as Date | undefined)?.getTime() ?? Number.POSITIVE_INFINITY)) draftRows.delete(k);
+        }
       },
     },
     isChannelConnected: async (channelId) => connected.has(channelId),
@@ -118,6 +122,7 @@ export async function harness(options: { connected?: string[]; workspaces?: Reco
     },
     audit: async (entry) => void audits.push(entry),
     notifyOwnerDecision: () => void notified++,
+    logger: { error: (payload) => void logged.push(payload) },
   };
   const service = createScriptReviewsService(ports);
   return {
@@ -127,6 +132,7 @@ export async function harness(options: { connected?: string[]; workspaces?: Reco
     service,
     ports,
     audits,
+    logged,
     snap,
     draftRows,
     notified: () => notified,

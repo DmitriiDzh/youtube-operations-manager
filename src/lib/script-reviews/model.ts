@@ -1,5 +1,6 @@
 import { earliestDecidingRecord } from "@/lib/review-items";
 import { clockOf } from "@/lib/timed-comments";
+import { EMPTY_SHOT_CONTENT_HASH } from "./shot-cards";
 import type { ScriptReviewDecision, ScriptReviewRecord, ScriptReviewSentScene, ScriptReviewStatus, ScriptReviewView, ScriptSceneStatus, ScriptSceneView, ScriptShot } from "./contracts";
 
 // BL-295 (ADR 0080, SCRIPT_SHOT_REVIEW_PLAN.md §1/§3): pure rules. A scene's decision is its EARLIEST owner send (time, then id; ADR 0061
@@ -38,12 +39,6 @@ export function firstSpeakerOf(shot: Pick<ScriptShot, "lines">): string | null {
 export function startLabelOf(shot: Pick<ScriptShot, "startSeconds" | "approx">): string | null {
   if (shot.startSeconds === null) return null;
   return `${shot.approx ? "≈" : ""}${clockOf(shot.startSeconds)}`;
-}
-
-/** The duration as shown: `0.7 s`, «≈» first when approximate; null for a paragraph. */
-export function durationLabelOf(shot: Pick<ScriptShot, "seconds" | "approx">): string | null {
-  if (shot.seconds === null) return null;
-  return `${shot.approx ? "≈" : ""}${Math.round(shot.seconds * 10) / 10} s`;
 }
 
 /** Scene ids of a review in order of first appearance. */
@@ -148,6 +143,8 @@ export function carryOverOf(
       const sent = sentSceneOf(decidingSceneRecord(older.reviewId, sceneId, decisions), sceneId);
       for (const shot of sent?.shots ?? []) {
         if (shot.verdict !== "ok" && shot.verdict !== "return") continue;
+        // Review fix 5: a shot with no text and no frame carries nothing (every such shot has this one hash).
+        if (shot.contentHash === EMPTY_SHOT_CONTENT_HASH) continue;
         const known = latest.get(shot.contentHash);
         if (known && known.version === older.version && known.verdict === "return") continue;
         latest.set(shot.contentHash, { verdict: shot.verdict, version: older.version });
