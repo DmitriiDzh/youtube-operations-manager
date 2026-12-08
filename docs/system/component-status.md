@@ -2,6 +2,10 @@
 
 ## 4. Статус компонентов
 
+### 2.9cc2 Кастинг голосов (BL-296, ADR 0081) — **IMPLEMENTED на ветке `feature/bl-296-voice-casting-review`, не влито**
+- Модуль `src/lib/voice-castings/`, семейство `voice_castings` (схема не меняется), Producer API 1.47.0, вкладка Медиа → «Кастинг»
+  (подробно `docs/system/media-review.md` §2.9cc). Живая приёмка на голосах Respawn — после влития и перезапуска.
+
 ### 2.9cb2 Сценарий на проверку по кадрам (BL-295, ADR 0080) — **этапы 1–3 IMPLEMENTED на ветке `feature/bl-295-script-shot-review`, не влиты**
 - Модуль `src/lib/script-reviews/`, семейство `script_reviews`, черновик отметок `script_review_drafts` (v136), Producer API 1.46.0,
   вкладка Медиа → «Сценарий», перенос «ок · из v<n>» (подробно `docs/system/media-review.md` §2.9cb). Живая приёмка на файле EP-01 —

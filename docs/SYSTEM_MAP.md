@@ -140,6 +140,8 @@ YouTube Read Gateway (src/lib/youtube-read-gateway/, googleapis) + Write Gateway
 | 2.9ca | Выгрузка обложек конкурентов для Продюсера (BL-292): `producer_competitor_thumbnails_export`, `RESEARCH_EXPORT`, Producer API 1.44.0; дочерний модуль шлюза чтения `thumbnail-images.ts`; файлы в `From YTM` с реестром и 30-дневной очисткой; коэффициент для конкурентов не строится | IMPLEMENTED на ветке `feature/bl-292-competitor-thumbnails` | `docs/system/localization.md` |
 | 2.9cb | Сценарий на проверку по кадрам (BL-295): модуль `script-reviews`, семейство `script_reviews`, копия YTM в `From YTM`, черновик отметок v136, Producer API 1.46.0, Медиа → «Сценарий», перенос «ок · из v<n>» | этапы 1–3 IMPLEMENTED на ветке `feature/bl-295-script-shot-review` | `docs/system/media-review.md` |
 | 2.9cb2 | Сценарий на проверку по кадрам (BL-295), статус компонента | этапы 1–3 IMPLEMENTED на ветке | `docs/system/component-status.md` |
+| 2.9cc | Кастинг голосов (BL-296): модуль `voice-castings`, семейство `voice_castings`, Producer API 1.47.0, Медиа → «Кастинг» (выбрать один вариант или вернуть), `REVIEW-DECISION-voice-…` | IMPLEMENTED на ветке `feature/bl-296-voice-casting-review` | `docs/system/media-review.md` |
+| 2.9cc2 | Кастинг голосов (BL-296), статус компонента | IMPLEMENTED на ветке | `docs/system/component-status.md` |
 | 2.9bh | Решения владельца будят Продюсера | IMPLEMENTED, влито в `dev` (`b598da19`) | `docs/system/agent-operations.md` |
 | 2.9bo2 | Теги видео только на чтение | IMPLEMENTED | `docs/system/component-status.md` |
 | 2.9br2 | Настройки публикации канала: статус | IMPLEMENTED на ветке | `docs/system/component-status.md` |

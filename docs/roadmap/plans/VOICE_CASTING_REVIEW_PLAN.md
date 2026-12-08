@@ -1,6 +1,6 @@
 # Voice casting review: the owner listens to 2–4 candidate voices of a character and picks one or returns them (BL-296)
 
-Status: **planned**, built on `feature/bl-296-voice-casting-review` (from `dev` 0b8aa4b3). ADR 0081 and ADR 0034 Amendment 14 record
+Status: **built** on `feature/bl-296-voice-casting-review` (from `dev` 0b8aa4b3), not merged (needs «да, мерджи»). ADR 0081 and ADR 0034 Amendment 14 record
 the decisions below.
 
 Sources:

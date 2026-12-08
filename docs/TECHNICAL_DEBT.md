@@ -2665,6 +2665,10 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
   script-reviews port through `isChannelAvailableHere`, the `script-reviews` route folder (class `draft`), the `script_reviews` family
   through `withActiveDraftIds` (`draft_per_channel`), the owner's marks table `script_review_drafts` (class `draft`), and on MCP
   `producer_script_review_*`; negatives in `src/lib/draft-channels/script-reviews.production.test.ts`.
+- **Voice castings (BL-296, built on `feature/bl-296-voice-casting-review`, 2026-12-08):** open for a draft the same way -- the
+  voice-castings port through `isChannelAvailableHere`, the `voice-castings` route folder (class `draft`), the `voice_castings` family
+  through `withActiveDraftIds` (`draft_per_channel`), and on MCP `producer_voice_casting_*`; negatives in
+  `src/mcp/draft-channels-reviews.test.ts` (a deleted or unknown draft is `CHANNEL_NOT_ACTIVE`).
 - **Gate(s):** none for YouTube writes (a draft never writes; bind writes nothing to YouTube). **Re-evaluate:** at each
   stage's review; when a new channel-scoped table, family or review surface lands (it must be classified); before the
   first real bind.

@@ -81,6 +81,9 @@
 - **Проверка сценария по кадрам (BL-295, своя ветка):** открыта черновику так же — порт script-reviews через `isChannelAvailableHere`,
   папка маршрутов `script-reviews` (класс `draft`), семейство `script_reviews` через `withActiveDraftIds` (`draft_per_channel`), таблица
   отметок `script_review_drafts` (класс `draft`), MCP `producer_script_review_*`; тесты `draft-channels/script-reviews.production.test.ts`.
+- **Кастинг голосов (BL-296, своя ветка):** открыт черновику так же — порт voice-castings через `isChannelAvailableHere`, папка
+  маршрутов `voice-castings` (класс `draft`), семейство `voice_castings` через `withActiveDraftIds` (`draft_per_channel`), MCP
+  `producer_voice_casting_*`; тесты `mcp/draft-channels-reviews.test.ts`, `draft-channels/reviews.production.test.ts`.
 - **Ещё нет:** редактор редакционного профиля черновика (маршрут `ai-localization/profile` — папка YouTube рядом с ИИ-переводом; до
   привязки его никто не читает), исследование и «оценка ниши» (5), удаление (6), привязка (7).
 
