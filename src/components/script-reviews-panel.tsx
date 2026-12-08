@@ -108,6 +108,8 @@ export function ScriptReviewsPanel({ channelId, visible }: { channelId: string |
       if (!res.ok) throw new Error(String(res.status));
       const body = (await res.json()) as { reviews: ScriptReviewSummary[] };
       setReviews(body.reviews);
+      // The review the tab first opens stays chosen: answering its last scene never jumps the screen to another review.
+      setChosen((current) => pickReview(body.reviews, current));
       setListError(null);
     } catch {
       setListError(t("scriptReviews.loadFailed"));
@@ -455,7 +457,8 @@ function SceneBar({ group, paragraphs, busy, confirming, onConfirming, onSend }:
   return (
     <div className="space-y-2 rounded-lg border border-zinc-800 bg-zinc-950/60 px-3 py-2">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <p className="min-w-0 flex-1 text-sm tabular-nums text-zinc-300">{progress}</p>
+        {/* On a phone the progress takes its own line above the buttons (never squeezed into a narrow column beside them). */}
+        <p className="w-full min-w-0 text-sm tabular-nums text-zinc-300 sm:w-auto sm:flex-1">{progress}</p>
         {group.readOnly ? (
           <span data-testid="scene-read-only" className="rounded-full bg-sky-500/15 px-2 py-0.5 text-xs font-medium text-sky-300 ring-1 ring-sky-500/30">
             {t(SCENE_STATUS_KEYS[group.status])}
