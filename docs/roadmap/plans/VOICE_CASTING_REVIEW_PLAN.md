@@ -101,7 +101,7 @@ One column at phone width (390 px), two or three from `sm` / `xl`; buttons wrap 
 - **AC-VC-01** A submit with 2–4 variants, each an mp3 / wav / m4a / aac in the channel folder that ffprobe reads with an audio stream
   of 1–300 s and at most 50 MiB, stores a pending casting: variants `v1`… in order with size, SHA-256 and duration; the answer holds no
   absolute path.
-- **AC-VC-02** One variant or five are refused (`validation_failed`); the same path twice is `voice_casting_variant_duplicate`. Nothing
+- **AC-VC-02** One variant or five are refused (`validation_failed`); the same path twice, or two files with the same bytes (review fix 4), is `voice_casting_variant_duplicate`. Nothing
   is stored on any refusal.
 - **AC-VC-03** Not audio: another extension, a file ffprobe reads without an audio stream (or cannot read), a duration outside 1–300 s,
   more than 50 MiB → `voice_casting_not_audio` (details.variant); no ffprobe → `voice_casting_probe_unavailable`.

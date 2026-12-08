@@ -128,36 +128,30 @@ export function createVoiceCastingsService(ports: VoiceCastingsPorts) {
     const variantsIn = parsed.variants.map((v) => ({ audioPath: v.audioPath, label: v.label ?? null, text: v.text ?? null, note: v.note ?? null }));
     await ports.assertDeviceAvailable();
     await assertChannel(channelId);
-    return ports.withLock(async () => {
-      // BL-295 final fix 1: the device gate and the channel are checked again under the lock (they may have changed while waiting).
-      await ports.assertDeviceAvailable();
-      await assertChannel(channelId);
-      const snapshot = await ports.store.read(channelId);
+
+    type Snapshot = Awaited<ReturnType<typeof ports.store.read>>;
+    /** A known requestId: the stored casting (replayed) or a conflict; null when the id is new or not given. */
+    const replayOf = (snapshot: Snapshot): { casting: VoiceCastingView; replayed: true } | null => {
+      if (requestId === null) return null;
       const decisions = Object.values(snapshot.decisions);
       const all = Object.values(snapshot.castings).filter((c) => c.channelId === channelId);
-      if (requestId !== null) {
-        const known = all.find((c) => c.requestId === requestId);
-        if (known) {
-          const same =
-            known.character === parsed.character &&
-            known.testText === testText &&
-            known.note === note &&
-            JSON.stringify(known.variants.map((v) => ({ audioPath: v.audioPath, label: v.label, text: v.text, note: v.note }))) === JSON.stringify(variantsIn);
-          if (!same) {
-            throw new DomainError({ code: "voice_casting_request_conflict", message: `requestId ${requestId} was already used for another submit (casting ${known.castingId})`, details: { requestId, castingId: known.castingId } });
-          }
-          return { casting: castingViewOf(known, decisions, all), replayed: true };
-        }
+      const known = all.find((c) => c.requestId === requestId);
+      if (!known) return null;
+      const same =
+        known.character === parsed.character &&
+        known.testText === testText &&
+        known.note === note &&
+        JSON.stringify(known.variants.map((v) => ({ audioPath: v.audioPath, label: v.label, text: v.text, note: v.note }))) === JSON.stringify(variantsIn);
+      if (!same) {
+        throw new DomainError({ code: "voice_casting_request_conflict", message: `requestId ${requestId} was already used for another submit (casting ${known.castingId})`, details: { requestId, castingId: known.castingId } });
       }
-      const seen = new Set<string>();
-      for (const [index, v] of variantsIn.entries()) {
-        if (seen.has(v.audioPath)) {
-          throw new DomainError({ code: "voice_casting_variant_duplicate", message: `Variant ${variantLetter(index)} names the same file as an earlier variant`, details: { variant: variantLetter(index), audioPath: v.audioPath } });
-        }
-        seen.add(v.audioPath);
-      }
-      const current = all.map((casting) => castingViewOf(casting, decisions, all));
-      const pending = current.filter((v) => v.status === "pending");
+      return { casting: castingViewOf(known, decisions, all), replayed: true };
+    };
+    /** The cheap rules on the document: one pending casting per character, the channel's pending cap. */
+    const assertQueueRoom = (snapshot: Snapshot) => {
+      const decisions = Object.values(snapshot.decisions);
+      const all = Object.values(snapshot.castings).filter((c) => c.channelId === channelId);
+      const pending = all.map((casting) => castingViewOf(casting, decisions, all)).filter((v) => v.status === "pending");
       const duplicate = pending.find((v) => characterKey(v.character) === characterKey(parsed.character));
       if (duplicate) {
         throw new DomainError({ code: "voice_casting_duplicate", message: `A casting of ${parsed.character} already waits for the owner (${duplicate.castingId}): withdraw it first`, details: { castingId: duplicate.castingId } });
@@ -165,9 +159,57 @@ export function createVoiceCastingsService(ports: VoiceCastingsPorts) {
       if (pending.length >= L.pending) {
         throw new DomainError({ code: "voice_casting_too_many_pending", message: `At most ${L.pending} castings of a channel wait for the owner at once`, details: { pending: pending.length } });
       }
+    };
+    /** Review fix 4: two variants with the same bytes (a copy, or one file named twice with another case) are one voice. */
+    const assertDistinctBytes = (variants: VoiceCastingVariant[]) => {
+      for (const [index, v] of variants.entries()) {
+        const earlier = variants.findIndex((other) => other.sha256 === v.sha256);
+        if (earlier < index) {
+          throw new DomainError({ code: "voice_casting_variant_duplicate", message: `Variant ${variantLetter(index)} is the same audio as variant ${variantLetter(earlier)}`, details: { variant: variantLetter(index), sameAs: variantLetter(earlier), audioPath: v.audioPath } });
+        }
+      }
+    };
+
+    const seen = new Set<string>();
+    for (const [index, v] of variantsIn.entries()) {
+      if (seen.has(v.audioPath)) {
+        throw new DomainError({ code: "voice_casting_variant_duplicate", message: `Variant ${variantLetter(index)} names the same file as an earlier variant`, details: { variant: variantLetter(index), audioPath: v.audioPath } });
+      }
+      seen.add(v.audioPath);
+    }
+
+    // Review fix 3 (the BL-295 pattern): the files are probed and hashed BEFORE the process-wide lock, so a slow disk never holds the
+    // other submits and the owner's answers; a requestId replay does no file work at all.
+    const before = await ports.store.read(channelId);
+    let checked: VoiceCastingVariant[] | null = null;
+    if (!replayOf(before)) {
+      assertQueueRoom(before);
       const workspace = await requireWorkspace(channelId);
+      checked = [];
+      for (const [index, v] of parsed.variants.entries()) checked.push(await pinVariant(workspace, index, v));
+      assertDistinctBytes(checked);
+    }
+
+    return ports.withLock(async () => {
+      // BL-295 final fix 1: the device gate and the channel are checked again under the lock (they may have changed while waiting).
+      await ports.assertDeviceAvailable();
+      await assertChannel(channelId);
+      const snapshot = await ports.store.read(channelId);
+      const replay = replayOf(snapshot);
+      if (replay) return replay;
+      assertQueueRoom(snapshot);
+      const workspace = await requireWorkspace(channelId);
+      // Under the lock each file is checked again (size, then the cached SHA-256); one replaced meanwhile is pinned as it is now.
       const variants: VoiceCastingVariant[] = [];
-      for (const [index, v] of parsed.variants.entries()) variants.push(await pinVariant(workspace, index, v));
+      for (const [index, v] of parsed.variants.entries()) {
+        const pinned = checked?.[index] ?? null;
+        const now = await ports.resolveFile(workspace, v.audioPath).catch(() => null);
+        const unchanged = pinned !== null && now?.ok === true && now.bytes === pinned.sizeBytes && (await ports.hashFile(now.path).catch(() => null)) === pinned.sha256;
+        variants.push(unchanged && pinned ? pinned : await pinVariant(workspace, index, v));
+      }
+      assertDistinctBytes(variants);
+      const decisions = Object.values(snapshot.decisions);
+      const all = Object.values(snapshot.castings).filter((c) => c.channelId === channelId);
       const casting: VoiceCastingRecord = {
         castingId: newId("vc"),
         channelId,

@@ -77,7 +77,8 @@ test("AC-VC-01: an .aac variant is accepted; the extension check is case-insensi
 
 test("AC-VC-02: one variant or five are refused; the same file twice is voice_casting_variant_duplicate; nothing is stored", async () => {
   const h = await harness();
-  for (const n of ["1", "2", "3", "4", "5"]) await h.put(`08 Voices/v${n}.mp3`, "AUDIO 12");
+  // Distinct bytes per file (review fix 4 refuses two variants with the same audio).
+  for (const n of ["1", "2", "3", "4", "5"]) await h.put(`08 Voices/v${n}.mp3`, `AUDIO 1${n}`);
   const variants = (n: number) => Array.from({ length: n }, (_, i) => ({ audioPath: `08 Voices/v${i + 1}.mp3` }));
   assert.equal(await codeOf(() => h.service.submit({ channelId: CH, character: "A", variants: variants(1) }, producer)), "validation_failed");
   assert.equal(await codeOf(() => h.service.submit({ channelId: CH, character: "A", variants: variants(5) }, producer)), "validation_failed");
@@ -338,4 +339,62 @@ test("the Producer's surface has no decision; the owner's has no submit (two sep
   const h = await harness();
   assert.deepEqual(Object.keys(producerSurface(h.service)).sort(), ["get", "list", "submit", "withdraw"]);
   assert.deepEqual(Object.keys(ownerSurface(h.service)).sort(), ["audioFile", "decide", "ownerList", "ownerWaiting"]);
+});
+
+test("review fix 4: two variants with the same bytes (a copy, or the same file under a case-changed path) are voice_casting_variant_duplicate", async () => {
+  const h = await harness();
+  await h.put("08 Voices/a.mp3", "AUDIO 12");
+  await h.put("08 Voices/copy-of-a.mp3", "AUDIO 12");
+  await h.put("08 Voices/b.mp3", "AUDIO 13");
+  try {
+    await h.service.submit({ channelId: CH, character: "A", variants: [{ audioPath: "08 Voices/a.mp3" }, { audioPath: "08 Voices/b.mp3" }, { audioPath: "08 Voices/copy-of-a.mp3" }] }, producer);
+    assert.fail("accepted");
+  } catch (error) {
+    assert.ok(error instanceof DomainError);
+    assert.equal(error.code, "voice_casting_variant_duplicate");
+    assert.deepEqual([(error.details as { variant: string }).variant, (error.details as { sameAs: string }).sameAs], ["C", "A"]);
+  }
+  // On a case-insensitive disk (macOS) "A.MP3" and "a.mp3" are one file: the same bytes, refused the same way.
+  const { stat } = await import("node:fs/promises");
+  const caseInsensitive = await stat(path.join(h.channelDir, "08 Voices", "A.MP3")).then(() => true, () => false);
+  if (caseInsensitive) {
+    assert.equal(await codeOf(() => h.service.submit({ channelId: CH, character: "A", variants: [{ audioPath: "08 Voices/a.mp3" }, { audioPath: "08 Voices/A.MP3" }] }, producer)), "voice_casting_variant_duplicate");
+  }
+  assert.equal(Object.keys(h.castings).length, 0);
+});
+
+test("review fix 3: the files are probed and hashed before the lock; under it an unchanged file is not probed again; a replay does no file work", async () => {
+  const h = await harness();
+  let locked = false;
+  const probes: boolean[] = [];
+  const probe = h.ports.probeAudio;
+  h.ports.probeAudio = async (p) => (probes.push(locked), probe(p));
+  h.ports.withLock = async (fn) => {
+    locked = true;
+    try {
+      return await fn();
+    } finally {
+      locked = false;
+    }
+  };
+  const service = createVoiceCastingsService(h.ports);
+  const input = { ...(await threeVariants(h)), requestId: "r-1" };
+  await service.submit(input, producer);
+  assert.deepEqual(probes, [false, false, false], "three probes, all before the lock");
+  probes.length = 0;
+  assert.equal((await service.submit(input, producer)).replayed, true);
+  assert.deepEqual(probes, [], "a replay probes nothing");
+});
+
+test("review fix 3: a file replaced between the check before the lock and the lock is pinned as it is under the lock", async () => {
+  const h = await harness();
+  const input = await threeVariants(h);
+  const withLock = h.ports.withLock;
+  h.ports.withLock = async (fn) => {
+    await h.put("08 Voices/PLAYER-A/b.wav", "AUDIO 16.5");
+    return withLock(fn);
+  };
+  const { casting } = await createVoiceCastingsService(h.ports).submit(input, producer);
+  assert.equal(casting.variants[1].durationSeconds, 16.5);
+  assert.equal(casting.variants[1].sha256, await hashReviewFile(path.join(h.channelDir, "08 Voices/PLAYER-A/b.wav")));
 });

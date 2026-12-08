@@ -2088,7 +2088,7 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
     replayed }`. Each file `.mp3` / `.wav` / `.m4a` / `.aac`, ≤ 50 MiB, an audio stream of 1-300 s by ffprobe; size, SHA-256 and
     duration stored (no copy). Errors: `validation_failed`, `CHANNEL_NOT_ACTIVE`, `voice_casting_workspace_unavailable` 409,
     `voice_casting_file_unavailable` 422 (`details.variant` A-D, `details.reason`), `voice_casting_not_audio` 422 (`details.variant`),
-    `voice_casting_probe_unavailable` 503, `voice_casting_variant_duplicate` 422, `voice_casting_duplicate` 409 (the character already
+    `voice_casting_probe_unavailable` 503, `voice_casting_variant_duplicate` 422 (the same path or the same bytes twice: `details.sameAs`), `voice_casting_duplicate` 409 (the character already
     waits: `details.castingId`), `voice_casting_too_many_pending` 409 (50 per channel), `voice_casting_request_conflict` 409.
   - `producer_voice_casting_list` `{ channelId, status? (pending | picked | returned | withdrawn), character?, limit? (1-200, default
     50) }` → `{ castings, pending }`; `producer_voice_casting_get` `{ channelId, castingId }` → `{ casting }` (`voice_casting_not_found`);

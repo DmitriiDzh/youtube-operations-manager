@@ -26,7 +26,7 @@ reviews.
    file already in the channel's folder: `.mp3` / `.wav` / `.m4a` / `.aac`, at most 50 MiB, read by ffprobe with an audio stream of
    1–300 s (no ffprobe: refused, fail closed). Path rules as ADR 0076 §3 (no `..`, no absolute path, real path inside the channel's
    folder). Size, SHA-256 and duration are stored; **no copy** is made (the media-file precedent of ADR 0076); a pick needs this
-   computer's file of the picked variant to be the submitted one. One pending casting per character (trimmed, case-insensitive), at most
+   computer's file of the picked variant to be the submitted one. Two variants with the same path or the same bytes are refused; the files are probed and hashed before the module's lock and re-checked under it (the BL-295 pattern). One pending casting per character (trimmed, case-insensitive), at most
    50 pending per channel, `requestId` idempotency. A rework is a new casting of the same character (`round` v2, v3…).
 3. **Only the owner answers**, in Медиа → «Кастинг» (Web session + active channel): `pick` (one `variantId`, comment optional) or
    `return` (comment required). Statuses `pending | picked | returned | withdrawn`; the earliest owner answer counts (ADR 0061 §5), a
