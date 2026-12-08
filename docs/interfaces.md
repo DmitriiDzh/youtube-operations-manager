@@ -1728,7 +1728,8 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
 - **Producer API version:** `1.48.0` (BL-297, owner TG 5440/5442/5443/5444, ADR 0082 / ADR 0034 Amendment 15; additive:
   `producer_image_review_submit` / `producer_clip_review_submit` take optional `episodeId` + `episodeStage` (images `storyboard` |
   `design`, clips `animatic` | `animation_test`; both or neither), `producer_voice_casting_submit` an optional `episodeId`; `_list` /
-  `_get` return them (null when absent), a `requestId` replay compares them -- «Episode link» below; Factory and Agent API unchanged);
+  `_get` return them (null when absent), a `requestId` replay compares them (images and castings; clips have no `requestId`) --
+  «Episode link» below; Factory and Agent API unchanged);
   `1.47.0` (BL-296, owner TG 5443/5444, ADR 0081 / ADR 0034 Amendment 14; additive: the four voice casting
   tools, `voiceCastingTools` in `producer_get_capabilities`, review-notify kind `voice` -- «Voice casting tools» below; Factory and Agent
   API unchanged); `1.46.0` (BL-295, owner TG 3080/3090, ADR 0080 / ADR 0034 Amendment 13; additive: the four script review
@@ -2095,8 +2096,9 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
   2 storyboard pages, `design` = stage 4 characters / sets / props; clips `animatic` = stage 3, `animation_test` = stage 6) -- one without
   the other, a bad id or another stage is `validation_failed`; `producer_voice_casting_submit` takes `episodeId` (stage 5). Script reviews
   (stage 1) already carry their `episodeId`; packages (stage 7) carry it in the manifest. Every image, clip and casting in `_list` /
-  `_get` gains `episodeId` (and `episodeStage`), null when not given; a `requestId` replay with another episode is
-  `*_request_conflict`. Without the field an item is not on the episode page. A channel shows the view once any script review, or any
+  `_get` gains `episodeId` (and `episodeStage`), null when not given; an image or casting `requestId` replay with another episode is
+  `*_request_conflict` (clip submits have no `requestId`). Without the field an item is not on the episode page; every new version (a
+  reworked image, a new clip, a new casting round) must carry it again -- nothing is inherited from an earlier version. A channel shows the view once any script review, or any
   image / clip / casting with an `episodeId`, exists.
 - **Voice casting tools (BL-296, ADR 0081, `docs/roadmap/plans/VOICE_CASTING_REVIEW_PLAN.md`; Producer 1.47.0).** `producer-only`;
   submit and withdraw are DRAFT; open for an active draft channel. Only the owner picks or returns, in the Web UI.

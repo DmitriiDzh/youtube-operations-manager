@@ -20,7 +20,8 @@ knew their episode; YTM has no channel type.
    `producer_voice_casting_submit` take an optional `episodeId` (the script reviews' pattern, one rule in `review-items/episodes.ts`;
    rows group it upper-cased). Images and clips serve two stages each, so they also take `episodeStage` — `storyboard` | `design`,
    `animatic` | `animation_test` — both or neither (VALIDATION otherwise). Stored on the synced record (additive, no schema: an older
-   build ignores it), returned in `_list` / `_get` (null when absent), compared by a `requestId` replay. A `yt-release-package/2`
+   build ignores it), returned in `_list` / `_get` (null when absent), compared by a `requestId` replay (images and castings; clip submits have no `requestId`); every new version must carry them
+   again (nothing is inherited from an earlier version). A `yt-release-package/2`
    manifest may carry `episodeId` (read leniently: an invalid value is ignored, never a package problem). Producer API **1.48.0**.
    Nothing is inferred from tall pages, long clips, batch ids, scene ids or file names; an item without the field is not on the page.
 2. **Series signal, derived.** A channel is a series in YTM once a store-backed review of it (script, image, clip, casting) names an

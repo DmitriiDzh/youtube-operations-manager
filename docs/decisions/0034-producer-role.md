@@ -195,5 +195,6 @@ every channel's reads without a worker per channel, and nothing else.
 
 - Producer API 1.48.0: `producer_image_review_submit` and `producer_clip_review_submit` accept optional `episodeId` + `episodeStage`
   (images `storyboard` | `design`, clips `animatic` | `animation_test`; both or neither); `producer_voice_casting_submit` accepts an
-  optional `episodeId`. `_list` / `_get` return them (null when absent); a `requestId` replay compares them. Additive.
+  optional `episodeId`. `_list` / `_get` return them (null when absent); a `requestId` replay compares them (images and castings --
+  clip submits have no `requestId`). Every new version must carry the fields again: only tagged items count. Additive.
 - **Not changed:** the tools, permissions, `draftTools`, the channel scope; no new tool; the episode view is the owner's Web UI only.

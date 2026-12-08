@@ -415,7 +415,7 @@ On branch `feature/bl-229-music-library`. No schema change; no YouTube call; not
   only): `publishing/packages.ts` imports it as a child because that file is also bundled for the browser.
 - **Link:** optional fields on the synced records (`ImageReviewImage`, `ClipReviewClip`: `episodeId` + `episodeStage`;
   `VoiceCastingRecord`: `episodeId`) and on `yt-release-package/2` (`episodeId`, lenient) -> `ReviewPackage` -> `PackageReviewItem`.
-  Views return them null when absent; replays compare them. Producer API 1.48.0 (`server.ts` schemas `producerEpisodeId`).
+  Views return them null when absent; image and casting `requestId` replays compare them (clips have no `requestId`). Producer API 1.48.0 (`server.ts` schemas `producerEpisodeId`).
 - **Readers:** `createScriptEpisodeReader` / `createImageEpisodeReader` / `createClipEpisodeReader` / `createVoiceEpisodeReader` in each
   module's `index.ts` call the pure `…EpisodeEntriesOf(snapshot, channelId)` on the store's `read` only (source scan AC-EP-11);
   package review: `service.episodeEntries` (standing decision per manifest over `listedPackages`, the one selection `view` uses too --

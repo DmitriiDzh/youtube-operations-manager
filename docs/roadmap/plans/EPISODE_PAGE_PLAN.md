@@ -37,7 +37,8 @@ explicitly**, an optional additive field on submit (the `approvedImageId` preced
   No inference from a tall page or a long clip. Voice castings (stage 5) and script reviews (stage 1) need no stage.
 - **D3 packages (stage 7)** — a `yt-release-package/2` manifest may carry an optional `episodeId` (same pattern; an invalid value is
   ignored, never a package problem). The package scan passes it to package review; nothing else reads it.
-- A `requestId` replay compares the new fields too (same id, another episode → `*_request_conflict`).
+- A `requestId` replay compares the new fields too (same id, another episode → `*_request_conflict`) -- images and castings only;
+  clip submits have no `requestId`. Every new version must carry the fields again (only tagged items count; nothing is inherited).
 - **Until the Producer (or the factory, for manifests) sends the field, that stage shows «нет материалов»** for every episode. Items
   without an episode are not shown on the page (D7).
 
