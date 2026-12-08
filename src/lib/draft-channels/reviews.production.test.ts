@@ -273,7 +273,8 @@ test("AC-DC-54 / §2.1a: a draft package with no other problem waits for the own
 test("the six per-channel families a draft uses (§5.2 D) enumerate the active drafts; the three YouTube-only ones do not", async () => {
   const src = (family: string) => readFile(path.join(process.cwd(), "src", "lib", "sync-gateway", `${family}-sync`, "index.ts"), "utf8");
   // BL-295 (SCRIPT_SHOT_REVIEW_PLAN.md §2): + script-reviews, a per-channel family a draft uses as image reviews.
-  for (const family of ["package-reviews", "image-reviews", "storyboards", "editorial-profile", "clip-reviews", "publishing-plans", "script-reviews"]) {
+  // BL-296 (VOICE_CASTING_REVIEW_PLAN.md §2, AC-VC-13): + voice-castings, a per-channel family a draft uses as image reviews.
+  for (const family of ["package-reviews", "image-reviews", "storyboards", "editorial-profile", "clip-reviews", "publishing-plans", "script-reviews", "voice-castings"]) {
     assert.match(await src(family), /listChannelIds: async \(\) => withActiveDraftIds\(/, family);
   }
   for (const family of ["change-drafts", "channel-language-settings", "channel-publishing-settings"]) {

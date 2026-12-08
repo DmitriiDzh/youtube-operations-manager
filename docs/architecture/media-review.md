@@ -408,6 +408,24 @@ On branch `feature/bl-229-music-library`. No schema change; no YouTube call; not
   `review-notify/render.ts`: per commented shot a `shotId · start` bullet with `Line:` / `Action:` / `Text:` / `Owner's comment:`
   sub-bullets, continuation lines indented; other kinds byte-identical).
 
+## BL-296 — voice casting (ADR 0081, `docs/roadmap/plans/VOICE_CASTING_REVIEW_PLAN.md`)
+
+- **Module:** `src/lib/voice-castings/` -- `contracts.ts` (ports, limits, audio kinds, views), `schemas.ts` (strict Producer inputs; the
+  owner's `pick | return` discriminated union), `model.ts` (pure: deciding answer through `review-items.earliestDecidingRecord`, round,
+  letters, sort, audio type), `services.ts` (the Producer surface `submit/withdraw/list/get`, the owner surface
+  `ownerList/ownerWaiting/decide/audioFile`; device gate and channel re-checked under the lock; an answer is decided once stored -- audit
+  and nudge failures are only logged), `adapters/files.ts` (ffprobe through `ffmpeg-host`, fail closed without it), `index.ts`
+  (production wiring: one lock per process, `isChannelAvailableHere`, `review-items` file rule and hash, audit `voice:<castingId>`,
+  `review-notify` nudge). It imports no other review module and not the voice registry (source scan); none imports it.
+- **Store:** sync family `voice_castings` (`sync-gateway/voice-castings`, `-sync`; castings written once, decisions under fresh ids,
+  drafts enumerated through `withActiveDraftIds`). No schema change, no copy of the audio: a pick re-checks the picked variant's size and
+  SHA-256 here.
+- **Surfaces:** Producer API 1.47.0 (`producer-tools.ts`, `server.ts`; the draft gate admits the four tools); owner routes under
+  `/api/channels/[channelId]/voice-castings` (`handlers.ts`, the only callers of `createVoiceCastingsOwnerCore`; route class `draft`);
+  audio only to `isOwnerBrowserRequest`, through `local-file-response.streamLocalFile` (Range). Screen: Media → «Кастинг» (`MEDIA_TABS`
+  value `casting`, after «Сценарий»), own error boundary; `CastingCard` is pure and rendered by its tests and screenshots.
+- **Wake:** review-notify kind `voice` (`composition/review-notify.ts` `voiceNoticesOf`; context lines only, other kinds byte-identical).
+
 ## BL-277 — file-stamp caches safe on whole-second file systems
 
 - **Module:** `src/lib/file-fingerprint/` (neutral, no DB): `cachedForFile({store, scope, stamp, now, compute, restat?})` keys a value

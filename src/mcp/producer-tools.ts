@@ -142,7 +142,11 @@
 // review tools producer_script_review_submit / _withdraw (DRAFT) and _list / _get (READ) -- an episode's resolved shot-cards file (or
 // its script text) already in the channel folder; only the owner marks shots and sends scenes, in the Web UI; each send lands in the
 // Inbox as REVIEW-DECISION-script-<reviewId>-<sendId>.md. producer_get_capabilities lists scriptReviewTools. Additive.
-export const PRODUCER_API_VERSION = "1.46.0";
+// 1.47.0 (BL-296, owner TG 5443/5444, VOICE_CASTING_REVIEW_PLAN.md, ADR 0081, ADR 0034 Amendment 14): the voice casting tools
+// producer_voice_casting_submit / _withdraw (DRAFT) and _list / _get (READ) -- a character's 2-4 candidate voices (mp3 / wav / m4a / aac
+// already in the channel folder, pinned by size and SHA-256); only the owner picks one or returns them, in the Web UI; each answer
+// lands in the Inbox as REVIEW-DECISION-voice-<castingId>-<decisionId>.md. producer_get_capabilities lists voiceCastingTools. Additive.
+export const PRODUCER_API_VERSION = "1.47.0";
 
 /** The channel agent's READ tools the Producer gets; each call names its channel and runs in that channel's agent scope. */
 export const PRODUCER_CHANNEL_TOOLS: Readonly<Record<string, { capability: string }>> = Object.freeze({
@@ -253,6 +257,11 @@ export const PRODUCER_ONLY_TOOLS = [
   "producer_script_review_list",
   "producer_script_review_get",
   "producer_script_review_withdraw",
+  // BL-296 (ADR 0081): voice castings (submit and withdraw DRAFT; only the owner picks or returns).
+  "producer_voice_casting_submit",
+  "producer_voice_casting_list",
+  "producer_voice_casting_get",
+  "producer_voice_casting_withdraw",
   "producer_video_thumbnail_replace",
   "producer_video_metadata_update",
   "producer_video_captions_add",
@@ -361,6 +370,12 @@ export const PRODUCER_IMAGE_REVIEW_TOOLS = ["producer_image_review_submit", "pro
 export const PRODUCER_SCRIPT_REVIEW_TOOLS = ["producer_script_review_submit", "producer_script_review_list", "producer_script_review_get", "producer_script_review_withdraw"] as const;
 
 /**
+ * BL-296 (ADR 0081, ADR 0034 Amendment 14): the Producer's voice casting tools -- exactly these four, the test pins the list. Submit
+ * and withdraw store a casting or take a pending one back; only the owner picks a variant or returns the casting, in the Web UI.
+ */
+export const PRODUCER_VOICE_CASTING_TOOLS = ["producer_voice_casting_submit", "producer_voice_casting_list", "producer_voice_casting_get", "producer_voice_casting_withdraw"] as const;
+
+/**
  * BL-163 (FO-REQ-0014 §C, ADR 0034 Amendment 1): the Producer's DRAFT tools -- exactly these two, the test pins the list. They store
  * a proposal, or mark a decided one read; neither changes the watchlist or the hypotheses. Approving, rejecting and applying are
  * Web-UI-only (`agent-proposal-approval-inventory.test.ts`). BL-241 adds the clip review submit and withdraw: a request for the owner,
@@ -379,6 +394,9 @@ export const PRODUCER_DRAFT_TOOLS = [
   // BL-295 (ADR 0080): an episode's script for the owner's review by shot, taken back while scenes wait; only the owner marks and sends.
   "producer_script_review_submit",
   "producer_script_review_withdraw",
+  // BL-296 (ADR 0081): a character's candidate voices for the owner's casting, taken back while pending; only the owner picks or returns.
+  "producer_voice_casting_submit",
+  "producer_voice_casting_withdraw",
 ] as const;
 
 /** Every tool the Producer endpoint lists, in order. */

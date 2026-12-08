@@ -5,6 +5,7 @@ import { commentIsTimedText as commentIsClipTimedText, timedCommentsReadout as c
 import { listActiveDraftChannelsOrNone } from "@/lib/draft-channels/active";
 import { decidingImageRecordOf } from "@/lib/image-reviews";
 import { decidingSceneRecord } from "@/lib/script-reviews";
+import { decidingCastingRecord, roundOf, variantLetter } from "@/lib/voice-castings";
 import { commentIsTimedText, decisionsOfVideo, issuesOf, issuesReadout, ownerReviewStateOf, standingDecision, timedCommentsReadout, wellFormedTimedComments } from "@/lib/package-reviews";
 import {
   deleteReviewNotifyLedgerBefore,
@@ -45,6 +46,9 @@ import {
   createImageReviewsCoreForProduction,
   createScriptReviewsCoreForProduction,
   type ScriptReviewsSnapshot,
+  createVoiceCastingsCoreForProduction,
+  VOICE_CASTING_OWNER_KINDS,
+  type VoiceCastingsSnapshot,
   IMAGE_REVIEW_APPROVED_KINDS,
   IMAGE_REVIEW_OWNER_KINDS,
   type ImageReviewDecision,
@@ -215,6 +219,67 @@ export function imageNoticesOf(channel: Channel, snapshot: ImageReviewsSnapshot,
       ...(deciding && deciding.id !== decision.id ? [{ label: "Counts", value: `no: an earlier owner decision (${deciding.id}) decides this image` }] : []),
     ];
     out.push({ ...common, decisionId: decision.id, status: decision.kind, comment: decision.comment, decidedAt: decision.at, decidedOn: decision.device, context });
+  }
+  return out;
+}
+
+// --- voice castings (BL-296, ADR 0081) --------------------------------------------------------------------------------------
+
+const VOICE_NEXT: Record<string, string> = {
+  picked: "the owner picked this voice for the character: use exactly the picked variant (apply his comment if there is one)",
+  returned: "none of the variants fits: cast new voices as the comment says and submit a new casting of the same character",
+};
+
+/**
+ * BL-296 (VOICE_CASTING_REVIEW_PLAN.md AC-VC-11): ONE notice per owner answer on a voice casting (picked or returned), never the
+ * Producer's withdrawal. Everything comes from the synced document, so the file is the same on either computer. An answer that an
+ * EARLIER owner answer of the other computer already decided is named as not counting (ADR 0061 §5: the earliest answer decides).
+ */
+export function voiceNoticesOf(channel: Channel, snapshot: VoiceCastingsSnapshot, sinceMs: number): ReviewDecisionNotice[] {
+  const all = Object.values(snapshot.decisions);
+  const castings = Object.values(snapshot.castings).filter((c) => c.channelId === channel.channelId);
+  const out: ReviewDecisionNotice[] = [];
+  for (const decision of all) {
+    if (decision.by !== "owner" || !VOICE_CASTING_OWNER_KINDS.includes(decision.kind) || !after(decision.at, sinceMs)) continue;
+    const casting = Object.hasOwn(snapshot.castings, decision.castingId) ? snapshot.castings[decision.castingId] : undefined;
+    if (casting && casting.channelId !== channel.channelId) continue;
+    const deciding = decidingCastingRecord(decision.castingId, all);
+    const variantLine = (index: number) => {
+      const v = casting!.variants[index];
+      return `${v.audioPath} -- ${v.label ? `${v.label}, ` : ""}${v.durationSeconds} s, sha256 ${v.sha256}`;
+    };
+    const pickedIndex = casting && decision.variantId ? casting.variants.findIndex((v) => v.variantId === decision.variantId) : -1;
+    const context: ReviewNoticeLine[] = casting
+      ? [
+          { label: "Character", value: casting.character },
+          { label: "Round", value: `v${roundOf(casting, castings)}` },
+          ...(pickedIndex >= 0 ? [{ label: "Picked variant", value: `${variantLetter(pickedIndex)} (${decision.variantId}): ${variantLine(pickedIndex)}` }] : []),
+          ...casting.variants.map((v, index) => ({ label: `Variant ${variantLetter(index)} (${v.variantId})`, value: variantLine(index) })),
+          ...(casting.note ? [{ label: "Producer's note", value: casting.note }] : []),
+        ]
+      : [{ label: "Picked variant", value: decision.variantId ?? "(none)" }];
+    // Review fix 2: only the deciding answer says what to do next; a later answer that does not count points at the one that does.
+    if (deciding && deciding.id !== decision.id) {
+      context.push({ label: "Counts", value: `no: an earlier owner answer (${deciding.id}, ${deciding.kind}) decides this casting` });
+      context.push({ label: "Next", value: `follow the deciding answer ${deciding.id} (its own REVIEW-DECISION-voice file; producer_voice_casting_get shows it), not this one` });
+    } else if (VOICE_NEXT[decision.kind]) {
+      context.push({ label: "Next", value: VOICE_NEXT[decision.kind] });
+    }
+    out.push({
+      kind: "voice",
+      channelId: channel.channelId,
+      channelName: channel.name,
+      itemId: decision.castingId,
+      decisionId: decision.id,
+      status: decision.kind,
+      comment: decision.comment,
+      decidedAt: decision.at,
+      decidedOn: decision.device,
+      context,
+      attachments: [],
+      ytmPlace: "Медиа → «Кастинг»",
+      readTool: `producer_voice_casting_get ${json({ channelId: channel.channelId, castingId: decision.castingId })}`,
+    });
   }
   return out;
 }
@@ -752,6 +817,11 @@ function createProductionReviewNotify(): ReviewNotify {
         // BL-295 (ADR 0080): each owner send of a script review's scenes.
         name: "scripts",
         list: (since) => perChannel(async (ch) => scriptNoticesOf(ch, await readDocument(paths.scriptReviewsDocDir, ch.channelId, () => createScriptReviewsCoreForProduction().read(ch.channelId)), Date.parse(since))),
+      },
+      {
+        // BL-296 (ADR 0081): each owner answer on a voice casting.
+        name: "voice castings",
+        list: (since) => perChannel(async (ch) => voiceNoticesOf(ch, await readDocument(paths.voiceCastingsDocDir, ch.channelId, () => createVoiceCastingsCoreForProduction().read(ch.channelId)), Date.parse(since))),
       },
       {
         name: "storyboards",

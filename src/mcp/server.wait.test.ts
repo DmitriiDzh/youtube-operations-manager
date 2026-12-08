@@ -40,6 +40,7 @@ function producerTools(wait: ProducerSession["wait"], logged: string[]): Tools {
     clipReviews: { submit: none, withdraw: none, list: none, get: none },
     imageReviews: { submit: none, withdraw: none, list: none, get: none },
     scriptReviews: { submit: none, withdraw: none, list: none, get: none },
+    voiceCastings: { submit: none, withdraw: none, list: none, get: none },
     thumbnails: { replace: none },
     packageMetadata: { update: none },
     captions: { add: none },

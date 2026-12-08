@@ -114,6 +114,11 @@ export const DRAFT_OPEN_PRODUCER_ONLY_TOOLS: readonly string[] = Object.freeze([
   "producer_script_review_list",
   "producer_script_review_get",
   "producer_script_review_withdraw",
+  // BL-296 (ADR 0081, VOICE_CASTING_REVIEW_PLAN.md §2): voice castings (the owner casts a draft series' voices).
+  "producer_voice_casting_submit",
+  "producer_voice_casting_list",
+  "producer_voice_casting_get",
+  "producer_voice_casting_withdraw",
   "producer_review_changes_check",
   "producer_wait",
   // Stage 4: clip reviews, the weekly plan reads and the week template (read and proposal; the owner decides in the Web UI). Not the

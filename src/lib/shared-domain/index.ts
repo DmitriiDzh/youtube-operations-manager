@@ -476,6 +476,24 @@ export type DomainErrorCode =
   | "script_review_scene_already_sent"
   | "script_review_scene_not_all_ok"
   | "script_review_nothing_to_send"
+  // BL-296 (ADR 0081, VOICE_CASTING_REVIEW_PLAN.md §2) -- voice castings. Submit: WORKSPACE_UNAVAILABLE, FILE_UNAVAILABLE (a variant
+  // missing, outside the channel folder or not a regular file: details.variant, details.reason), NOT_AUDIO (another extension, no
+  // audio stream, 1-300 s, 50 MiB), PROBE_UNAVAILABLE (no ffprobe here: fail closed), VARIANT_DUPLICATE (the same file twice),
+  // DUPLICATE (the character already waits), TOO_MANY_PENDING, REQUEST_CONFLICT. The owner: NOT_FOUND, NOT_PENDING, VARIANT_NOT_FOUND,
+  // FILE_MISSING / FILE_CHANGED (a pick while this computer's file of that variant is not the submitted one).
+  | "voice_casting_not_found"
+  | "voice_casting_not_pending"
+  | "voice_casting_workspace_unavailable"
+  | "voice_casting_file_unavailable"
+  | "voice_casting_not_audio"
+  | "voice_casting_probe_unavailable"
+  | "voice_casting_variant_duplicate"
+  | "voice_casting_duplicate"
+  | "voice_casting_too_many_pending"
+  | "voice_casting_request_conflict"
+  | "voice_casting_variant_not_found"
+  | "voice_casting_file_missing"
+  | "voice_casting_file_changed"
   // BL-257 (ADR 0070, PACKAGE_REVIEW_PLAN.md) -- the owner's review of a final release package. NOT_FOUND: no package of the channel
   // with this manifest SHA-256 here; UPLOADED: already on YouTube (nothing to review); NO_SHA256: the manifest states no video
   // `sha256`; VIDEO_MISSING / VIDEO_MISMATCH: this computer's mp4 is not there or does not hash to it; THUMBNAIL_MISSING: no default

@@ -182,3 +182,11 @@ every channel's reads without a worker per channel, and nothing else.
   text file) already in the channel's folder; only the owner marks shots and sends scenes, in the Web UI.
 - `producer_get_capabilities` lists `scriptReviewTools`; `draftTools` gains submit and withdraw; permissions unchanged.
 - **Not changed:** the closed list of channel tools, the per-call channel scope; channel agents and the factory get none of these tools.
+
+## Amendment 14 — voice casting (BL-296, owner TG 5443/5444, 2026-12-08; ADR 0081) — Accepted (built and verified on the branch with ADR 0081, 2026-12-08; merge pending the owner)
+
+- Producer API 1.47.0 adds four `producer-only` tools: `producer_voice_casting_submit` and `producer_voice_casting_withdraw` (DRAFT) and
+  `producer_voice_casting_list` / `producer_voice_casting_get` (READ). The input is a character's 2–4 candidate voices, audio files
+  already in the channel's folder; only the owner picks one or returns them, in the Web UI.
+- `producer_get_capabilities` lists `voiceCastingTools`; `draftTools` gains submit and withdraw; permissions unchanged.
+- **Not changed:** the closed list of channel tools, the per-call channel scope; channel agents and the factory get none of these tools.

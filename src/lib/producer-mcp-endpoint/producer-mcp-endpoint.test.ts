@@ -33,7 +33,7 @@ import { assertLiveWritesAuthorized } from "@/lib/youtube-write-gateway";
 import { createAgentTokenServices } from "@/lib/agent-tokens/services";
 import { DomainError } from "@/lib/shared-domain";
 import { createMcpServer, type ProducerSession } from "@/mcp/server";
-import { PRODUCER_API_VERSION, PRODUCER_CHANNEL_TOOLS, PRODUCER_CLIP_REVIEW_TOOLS, PRODUCER_DRAFT_CHANNEL_TOOLS, PRODUCER_DRAFT_TOOLS, PRODUCER_IMAGE_REVIEW_TOOLS, PRODUCER_SCRIPT_REVIEW_TOOLS, PRODUCER_PLAYLIST_CHANNEL_TOOLS, PRODUCER_RESEARCH_EXPORT_TOOLS, PRODUCER_THUMBNAIL_TOOLS, PRODUCER_TOOL_NAMES, PRODUCER_UPLOAD_QUEUE_TOOLS, PRODUCER_VIDIQ_TOOLS } from "@/mcp/producer-tools";
+import { PRODUCER_API_VERSION, PRODUCER_CHANNEL_TOOLS, PRODUCER_CLIP_REVIEW_TOOLS, PRODUCER_DRAFT_CHANNEL_TOOLS, PRODUCER_DRAFT_TOOLS, PRODUCER_IMAGE_REVIEW_TOOLS, PRODUCER_SCRIPT_REVIEW_TOOLS, PRODUCER_VOICE_CASTING_TOOLS, PRODUCER_PLAYLIST_CHANNEL_TOOLS, PRODUCER_RESEARCH_EXPORT_TOOLS, PRODUCER_THUMBNAIL_TOOLS, PRODUCER_TOOL_NAMES, PRODUCER_UPLOAD_QUEUE_TOOLS, PRODUCER_VIDIQ_TOOLS } from "@/mcp/producer-tools";
 import { FACTORY_TOOL_NAMES } from "@/mcp/factory-server";
 import { MCP_TOOL_CLASSIFICATION } from "@/mcp/tool-classification";
 import { createProducerMcpEndpoint, type ProducerRefusedCall } from "./index";
@@ -101,6 +101,7 @@ function setup(initial: { enabled?: boolean; core?: Parameters<typeof createMcpS
   const clipCalls: Array<[string, Record<string, unknown>]> = [];
   const imageCalls: Array<[string, Record<string, unknown>]> = [];
   const scriptCalls: Array<[string, Record<string, unknown>]> = [];
+  const voiceCalls: Array<[string, Record<string, unknown>]> = [];
   const thumbnailCalls: Array<Record<string, unknown>> = [];
   const metadataCalls: Array<Record<string, unknown>> = [];
   const captionsCalls: Array<Record<string, unknown>> = [];
@@ -196,6 +197,17 @@ function setup(initial: { enabled?: boolean; core?: Parameters<typeof createMcpS
           list: async (input) => (scriptCalls.push(["list", input]), { reviews: [], pending: 0 }),
           get: async (input) => (scriptCalls.push(["get", input]), { review: { reviewId: input.reviewId, status: "answered" }, scenes: [], missingImages: [] }),
         },
+        voiceCastings: {
+          submit: async (input) => {
+            voiceCalls.push(["submit", input]);
+            const variants = (input.variants as Array<{ audioPath: string }>) ?? [];
+            if (variants.some((v) => v.audioPath.startsWith("../"))) throw new DomainError({ code: "voice_casting_file_unavailable", message: "outside", details: { variant: "B" } });
+            return { casting: { castingId: "vc_1", channelId: input.channelId, status: "pending" }, replayed: false };
+          },
+          withdraw: async (input) => (voiceCalls.push(["withdraw", input]), { casting: { castingId: input.castingId, status: "withdrawn" } }),
+          list: async (input) => (voiceCalls.push(["list", input]), { castings: [], pending: 0 }),
+          get: async (input) => (voiceCalls.push(["get", input]), { casting: { castingId: input.castingId, status: "picked", pickedVariantId: "v2", comment: null } }),
+        },
         thumbnails: {
           replace: async (input) => (thumbnailCalls.push(input), { channelId: input.channelId, videoId: input.videoId, path: input.path, dryRun: input.dryRun === true, written: input.dryRun !== true, verified: input.dryRun === true ? null : true }),
         },
@@ -253,7 +265,7 @@ function setup(initial: { enabled?: boolean; core?: Parameters<typeof createMcpS
       return createMcpServer(initial.core, { connectionEnabled: true, producerSession });
     },
   });
-  return { endpoint, tokens, state, calls, refused, proposalCalls, queueCalls, clipCalls, imageCalls, scriptCalls, thumbnailCalls, metadataCalls, captionsCalls, planCalls, playlistCalls, categoryCalls, checkCalls, vidiqCalls, reviewChangesCalls, thumbnailExportCalls };
+  return { endpoint, tokens, state, calls, refused, proposalCalls, queueCalls, clipCalls, imageCalls, scriptCalls, voiceCalls, thumbnailCalls, metadataCalls, captionsCalls, planCalls, playlistCalls, categoryCalls, checkCalls, vidiqCalls, reviewChangesCalls, thumbnailExportCalls };
 }
 
 function rpc(body: unknown, headers: Record<string, string> = {}, method = "POST"): Request {
@@ -886,7 +898,7 @@ test("AC-PR-07 / AC-PR-10: the Producer's own tools -- its channels with their f
   // VIDIQ_RESEARCH and vidiqTools.
   // BL-292 (owner TG 5433/5435, ADR 0019 amendment BL-292, COMPETITOR_THUMBNAILS_PLAN.md AC-CT-19 -- new requirement: the Producer exports
   // competitors' thumbnails for analysis): 1.44.0 adds producer_competitor_thumbnails_export, RESEARCH_EXPORT and researchExportTools.
-  assert.equal(PRODUCER_API_VERSION, "1.46.0"); // 1.46.0 (BL-295, new requirement owner TG 3080/3090, ADR 0080, ADR 0034 Amendment 13): producer_script_review_*, scriptReviewTools; 1.45.0 (BL-293, new requirement owner TG 5440-5442, ADR 0061 amendment 1): clips of 5-2700 s, clip timedComments; 1.44.0 (BL-292, new requirement): producer_competitor_thumbnails_export, RESEARCH_EXPORT, researchExportTools; 1.43.0 (BL-290, new requirement PRD-REQ-0220, ADR 0079 Amendment 1): producer_draft_channel_create / _rotate_key, DRAFT_CHANNEL_CREATE, draftChannelTools, createdBy / language on draft entries; 1.42.0 (BL-287 stage 2, new requirement, ADR 0079 §9): producer_list_channels bound and draft channels, CHANNEL_NOT_BOUND for tools not open for drafts; 1.41.0 (BL-281 stage 3, new requirement, ADR 0078 §6): producer_review_changes_check, producer_wait target review_changes, plan package reviewChanges; 1.40.0 (BL-282, new requirement PRD-REQ-0212): contentFormat on video rows, filter and byFormat on analytics reads; 1.39.0 (owner TG 2761, new requirement): videoSnapshots categoryId; 1.38.0 (owner TG 2756, new requirement): approval approved_by_template; 1.37.0 (new requirement BL-278 stage 2, ADR 0077): the three vidIQ tools, VIDIQ_RESEARCH; 1.36.0 (new requirement FO-REQ-0062 B, BL-280): clip `source`; 1.35.0 (new requirement owner TG 4963/4964, BL-279): producer_video_category_fix, producer_video_publishing_check; 1.33.0 (new requirement owner TG 4858/4859, package playlists, BL-276): producer_video_playlists; 1.32.0 (owner TG 4817, new requirement AC-TC-08): reviewTimedComments, reviewIssues and the wake file sections; 1.31.0 (BL-274, new requirement owner TG 4839/4842, ADR 0072 amendment 1): producer_video_metadata_update localizations: true; 1.30.0 (FO-REQ-0056 part 2, BL-273, new requirement): video tags in channel_video_list / agent_get_video_context; 1.29.0 (owner TG 4782, ADR 0048 amendment): the five channel playlist tools, PLAYLIST_WRITE; 1.28.0 (BL-272): producer_image_review_*; 1.27.0 (BL-271, new requirement owner TG 3617/3618, ADR 0075): producer_wait; 1.26.0 (BL-269): producer_video_captions_add; 1.24.0 (BL-265, new requirement PRD-REQ-0195 B, ADR 0072): producer_video_metadata_update, METADATA_WRITE / metadataTools, calendar warnings, the media-keyed review gate; 1.23.0 (BL-263, new requirement PRD-REQ-0194, ADR 0071): S codes in the calendar, the queue tools and wake file names; 1.22.0 = PRD-REQ-0195 C (queue add after an approved, cancelled-before-approval version); 1.21.0 (BL-257, new requirement ADR 0070): calendar problem codes owner_review_pending / _returned; 1.20.0 (BL-255): producer_video_thumbnail_replace; 1.19.0 (BL-246): clip review answers carry the owner's attachments; 1.18.0 (BL-244): producer_upload_queue_cancel also stops a row being sent before its last chunk; 1.17.0 (BL-243): the calendar read's deleted_on_youtube / missingOnChannel, channel_video_list videoIds; 1.16.0 (BL-242): the add dates only the approved manifest in the packaged stage; 1.14.0 (BL-239): the upload queue tools; 1.13.0 (BL-235): the calendar read's due / gapDates from the daily coverage, published_pending; 1.12.0 (BL-221): a live sample without a count is 0 viewers; 1.10.0 (BL-209): the calendar read's uploads gain automatic / progressPercent / finishedAt; 1.8.0 (BL-182 stage 2): the calendar read lists packages and uploads
+  assert.equal(PRODUCER_API_VERSION, "1.47.0"); // 1.47.0 (BL-296, new requirement owner TG 5443/5444, ADR 0081, ADR 0034 Amendment 14): producer_voice_casting_*, voiceCastingTools; 1.46.0 (BL-295, new requirement owner TG 3080/3090, ADR 0080, ADR 0034 Amendment 13): producer_script_review_*, scriptReviewTools; 1.45.0 (BL-293, new requirement owner TG 5440-5442, ADR 0061 amendment 1): clips of 5-2700 s, clip timedComments; 1.44.0 (BL-292, new requirement): producer_competitor_thumbnails_export, RESEARCH_EXPORT, researchExportTools; 1.43.0 (BL-290, new requirement PRD-REQ-0220, ADR 0079 Amendment 1): producer_draft_channel_create / _rotate_key, DRAFT_CHANNEL_CREATE, draftChannelTools, createdBy / language on draft entries; 1.42.0 (BL-287 stage 2, new requirement, ADR 0079 §9): producer_list_channels bound and draft channels, CHANNEL_NOT_BOUND for tools not open for drafts; 1.41.0 (BL-281 stage 3, new requirement, ADR 0078 §6): producer_review_changes_check, producer_wait target review_changes, plan package reviewChanges; 1.40.0 (BL-282, new requirement PRD-REQ-0212): contentFormat on video rows, filter and byFormat on analytics reads; 1.39.0 (owner TG 2761, new requirement): videoSnapshots categoryId; 1.38.0 (owner TG 2756, new requirement): approval approved_by_template; 1.37.0 (new requirement BL-278 stage 2, ADR 0077): the three vidIQ tools, VIDIQ_RESEARCH; 1.36.0 (new requirement FO-REQ-0062 B, BL-280): clip `source`; 1.35.0 (new requirement owner TG 4963/4964, BL-279): producer_video_category_fix, producer_video_publishing_check; 1.33.0 (new requirement owner TG 4858/4859, package playlists, BL-276): producer_video_playlists; 1.32.0 (owner TG 4817, new requirement AC-TC-08): reviewTimedComments, reviewIssues and the wake file sections; 1.31.0 (BL-274, new requirement owner TG 4839/4842, ADR 0072 amendment 1): producer_video_metadata_update localizations: true; 1.30.0 (FO-REQ-0056 part 2, BL-273, new requirement): video tags in channel_video_list / agent_get_video_context; 1.29.0 (owner TG 4782, ADR 0048 amendment): the five channel playlist tools, PLAYLIST_WRITE; 1.28.0 (BL-272): producer_image_review_*; 1.27.0 (BL-271, new requirement owner TG 3617/3618, ADR 0075): producer_wait; 1.26.0 (BL-269): producer_video_captions_add; 1.24.0 (BL-265, new requirement PRD-REQ-0195 B, ADR 0072): producer_video_metadata_update, METADATA_WRITE / metadataTools, calendar warnings, the media-keyed review gate; 1.23.0 (BL-263, new requirement PRD-REQ-0194, ADR 0071): S codes in the calendar, the queue tools and wake file names; 1.22.0 = PRD-REQ-0195 C (queue add after an approved, cancelled-before-approval version); 1.21.0 (BL-257, new requirement ADR 0070): calendar problem codes owner_review_pending / _returned; 1.20.0 (BL-255): producer_video_thumbnail_replace; 1.19.0 (BL-246): clip review answers carry the owner's attachments; 1.18.0 (BL-244): producer_upload_queue_cancel also stops a row being sent before its last chunk; 1.17.0 (BL-243): the calendar read's deleted_on_youtube / missingOnChannel, channel_video_list videoIds; 1.16.0 (BL-242): the add dates only the approved manifest in the packaged stage; 1.14.0 (BL-239): the upload queue tools; 1.13.0 (BL-235): the calendar read's due / gapDates from the daily coverage, published_pending; 1.12.0 (BL-221): a live sample without a count is 0 viewers; 1.10.0 (BL-209): the calendar read's uploads gain automatic / progressPercent / finishedAt; 1.8.0 (BL-182 stage 2): the calendar read lists packages and uploads
   assert.ok(PRODUCER_TOOL_NAMES.includes("agent_get_stored_suggested_sources"));
   assert.ok(PRODUCER_TOOL_NAMES.includes("agent_get_publishing_calendar"));
   assert.ok(PRODUCER_TOOL_NAMES.includes("agent_get_video_comments"));
@@ -921,8 +933,12 @@ test("AC-PR-07 / AC-PR-10: the Producer's own tools -- its channels with their f
   // submit and withdraw are DRAFT.
   assert.deepEqual(capabilities.scriptReviewTools, ["producer_script_review_submit", "producer_script_review_list", "producer_script_review_get", "producer_script_review_withdraw"]);
   assert.deepEqual([...PRODUCER_SCRIPT_REVIEW_TOOLS], ["producer_script_review_submit", "producer_script_review_list", "producer_script_review_get", "producer_script_review_withdraw"]);
-  assert.deepEqual(capabilities.draftTools, ["producer_propose", "producer_mark_proposals_done", "create_experiment_proposal", "producer_clip_review_submit", "producer_clip_review_withdraw", "producer_week_template_propose", "producer_image_review_submit", "producer_image_review_withdraw", "producer_script_review_submit", "producer_script_review_withdraw"]);
-  assert.deepEqual([...PRODUCER_DRAFT_TOOLS], ["producer_propose", "producer_mark_proposals_done", "create_experiment_proposal", "producer_clip_review_submit", "producer_clip_review_withdraw", "producer_week_template_propose", "producer_image_review_submit", "producer_image_review_withdraw", "producer_script_review_submit", "producer_script_review_withdraw"]);
+  // BL-296 (ADR 0081, ADR 0034 Amendment 14 -- new requirement owner TG 5443/5444: voice casting, VOICE_CASTING_REVIEW_PLAN.md AC-VC-12):
+  // the four voice casting tools; submit and withdraw are DRAFT.
+  assert.deepEqual(capabilities.voiceCastingTools, ["producer_voice_casting_submit", "producer_voice_casting_list", "producer_voice_casting_get", "producer_voice_casting_withdraw"]);
+  assert.deepEqual([...PRODUCER_VOICE_CASTING_TOOLS], ["producer_voice_casting_submit", "producer_voice_casting_list", "producer_voice_casting_get", "producer_voice_casting_withdraw"]);
+  assert.deepEqual(capabilities.draftTools, ["producer_propose", "producer_mark_proposals_done", "create_experiment_proposal", "producer_clip_review_submit", "producer_clip_review_withdraw", "producer_week_template_propose", "producer_image_review_submit", "producer_image_review_withdraw", "producer_script_review_submit", "producer_script_review_withdraw", "producer_voice_casting_submit", "producer_voice_casting_withdraw"]);
+  assert.deepEqual([...PRODUCER_DRAFT_TOOLS], ["producer_propose", "producer_mark_proposals_done", "create_experiment_proposal", "producer_clip_review_submit", "producer_clip_review_withdraw", "producer_week_template_propose", "producer_image_review_submit", "producer_image_review_withdraw", "producer_script_review_submit", "producer_script_review_withdraw", "producer_voice_casting_submit", "producer_voice_casting_withdraw"]);
   assert.deepEqual([...(capabilities.tools as string[])].sort(), [...PRODUCER_TOOL_NAMES].sort());
   assert.deepEqual(calls.map((entry) => [entry.tool, entry.channelId]), [
     ["producer_list_channels", null],
@@ -960,6 +976,7 @@ test("a token revoked mid-session is refused on its next call, before any channe
       clipReviews: { submit: async () => ({}), withdraw: async () => ({}), list: async () => ({}), get: async () => ({}) },
       imageReviews: { submit: async () => ({}), withdraw: async () => ({}), list: async () => ({}), get: async () => ({}) },
       scriptReviews: { submit: async () => ({}), withdraw: async () => ({}), list: async () => ({}), get: async () => ({}) },
+      voiceCastings: { submit: async () => ({}), withdraw: async () => ({}), list: async () => ({}), get: async () => ({}) },
       thumbnails: { replace: async () => ({}) },
       packageMetadata: { update: async () => ({}) },
       captions: { add: async () => ({}) },
@@ -1158,6 +1175,7 @@ test("BL-163 AC-PR-05: no approve, reject or apply tool exists on any endpoint",
       clipReviews: { submit: async () => ({}), withdraw: async () => ({}), list: async () => ({}), get: async () => ({}) },
       imageReviews: { submit: async () => ({}), withdraw: async () => ({}), list: async () => ({}), get: async () => ({}) },
       scriptReviews: { submit: async () => ({}), withdraw: async () => ({}), list: async () => ({}), get: async () => ({}) },
+      voiceCastings: { submit: async () => ({}), withdraw: async () => ({}), list: async () => ({}), get: async () => ({}) },
       thumbnails: { replace: async () => ({}) },
       packageMetadata: { update: async () => ({}) },
       captions: { add: async () => ({}) },
@@ -1845,6 +1863,57 @@ test("BL-295: the script review tools reach only the session's scriptReviews; in
   const agent = createMcpServer(undefined, { connectionEnabled: true, agentSession: { tokenId: "t", channelId: "UC_PR_X", async reverify() {} } });
   const names = Object.keys((agent as unknown as { _registeredTools: Record<string, unknown> })._registeredTools);
   assert.deepEqual(names.filter((name) => /script_review/.test(name)), []);
+});
+
+// BL-296 (ADR 0081, ADR 0034 Amendment 14; VOICE_CASTING_REVIEW_PLAN.md AC-VC-12): the voice casting tools reach only the session's
+// `voiceCastings`, take strict inputs (no pick, status or decision can ride along; 2-4 variants), are logged under the channel they
+// name and answer with it (forChannelId); a channel worker never lists them.
+test("BL-296: the voice casting tools reach only the session's voiceCastings; inputs are strict; each call is logged; workers never list them", async () => {
+  const { endpoint, tokens, calls, refused, voiceCalls } = setup();
+  const token = (await tokens.issueToken({})).token;
+  const variants = [{ audioPath: "08 Voices/PLAYER-A/nova.mp3", label: "Nova" }, { audioPath: "08 Voices/PLAYER-A/onyx.wav" }];
+  const submitArgs = { channelId: "UC_PR_X", character: "PLAYER-A", testText: "Respawn in three…", variants, requestId: "cast-a-1" };
+  const submitted = await toolResult(await endpoint.handle(rpc(call("producer_voice_casting_submit", submitArgs), bearer(token))));
+  assert.equal(submitted.isError, false, submitted.text);
+  assert.deepEqual(payloadOf(submitted.text), { casting: { castingId: "vc_1", channelId: "UC_PR_X", status: "pending" }, replayed: false, forChannelId: "UC_PR_X" });
+  const got = await toolResult(await endpoint.handle(rpc(call("producer_voice_casting_get", { channelId: "UC_PR_Y", castingId: "vc_9" }), bearer(token))));
+  assert.deepEqual(payloadOf(got.text), { casting: { castingId: "vc_9", status: "picked", pickedVariantId: "v2", comment: null }, forChannelId: "UC_PR_Y" });
+  await endpoint.handle(rpc(call("producer_voice_casting_list", { channelId: "UC_PR_X", status: "pending", character: "PLAYER-A" }), bearer(token)));
+  await endpoint.handle(rpc(call("producer_voice_casting_withdraw", { channelId: "UC_PR_X", castingId: "vc_1" }), bearer(token)));
+  const escaped = await toolResult(await endpoint.handle(rpc(call("producer_voice_casting_submit", { ...submitArgs, requestId: undefined, variants: [variants[0], { audioPath: "../02 Japan/voice.mp3" }] }), bearer(token))));
+  assert.equal(escaped.isError, true);
+  assert.match(escaped.text, /voice_casting_file_unavailable/);
+  for (const [name, args] of [
+    ["producer_voice_casting_submit", { ...submitArgs, pickedVariantId: "v1" }],
+    ["producer_voice_casting_submit", { ...submitArgs, status: "picked" }],
+    ["producer_voice_casting_submit", { ...submitArgs, variants: [variants[0]] }],
+    ["producer_voice_casting_submit", { ...submitArgs, variants: [...variants, ...variants, variants[0]] }],
+    ["producer_voice_casting_submit", { ...submitArgs, variants: [{ ...variants[0], variantId: "v1" }, variants[1]] }],
+    ["producer_voice_casting_get", { channelId: "UC_PR_X", castingId: "../x" }],
+    ["producer_voice_casting_withdraw", { castingId: "vc_1" }],
+  ] as const) {
+    const result = await toolResult(await endpoint.handle(rpc(call(name, args), bearer(token))));
+    assert.equal(result.isError, true, `${name} ${JSON.stringify(args)}`);
+  }
+  assert.deepEqual(voiceCalls.map(([op, input]) => [op, input.channelId]), [
+    ["submit", "UC_PR_X"],
+    ["get", "UC_PR_Y"],
+    ["list", "UC_PR_X"],
+    ["withdraw", "UC_PR_X"],
+    ["submit", "UC_PR_X"],
+  ]);
+  assert.deepEqual(voiceCalls[0][1], submitArgs);
+  assert.deepEqual(calls.slice(0, 5).map((entry) => [entry.tool, entry.channelId, entry.outcome]), [
+    ["producer_voice_casting_submit", "UC_PR_X", "ok"],
+    ["producer_voice_casting_get", "UC_PR_Y", "ok"],
+    ["producer_voice_casting_list", "UC_PR_X", "ok"],
+    ["producer_voice_casting_withdraw", "UC_PR_X", "ok"],
+    ["producer_voice_casting_submit", "UC_PR_X", "error"],
+  ]);
+  assert.equal(refused.length, 7, "each refused input is logged as refused");
+  const agent = createMcpServer(undefined, { connectionEnabled: true, agentSession: { tokenId: "t", channelId: "UC_PR_X", async reverify() {} } });
+  const names = Object.keys((agent as unknown as { _registeredTools: Record<string, unknown> })._registeredTools);
+  assert.deepEqual(names.filter((name) => /voice_casting/.test(name)), []);
 });
 
 test("BL-272: producer_clip_review_submit passes an optional approvedImageId through to the clip-reviews module", async () => {

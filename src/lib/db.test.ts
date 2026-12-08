@@ -1129,8 +1129,9 @@ test("getSyncFamilyStatuses: every family (nineteen since BL-225) reports a neve
       // BL-257 (ADR 0070): + package_reviews (the owner's review of a channel's final release packages, one document per channel).
       // BL-272 (ADR 0076): + image_reviews (the Producer's master still images for review and the owner's decisions, one document per channel).
       // BL-295 (ADR 0080): + script_reviews (the Producer's script-by-shot reviews and the owner's sends, one document per channel).
+      // BL-296 (ADR 0081): + voice_castings (the Producer's voice castings for review and the owner's answers, one document per channel).
       // BL-287 (ADR 0079): + draft_channels (the registry of draft channels, one global document).
-      ["agent_tokens", "ai_connections", "change_drafts", "channel_language_settings", "channel_publishing_settings", "clip_reviews", "draft_channels", "editorial_profile", "elevenlabs_settings", "elevenlabs_spend", "gemini_settings", "gemini_spend", "generation_plans", "image_reviews", "live_analytics", "live_streams", "media_jobs", "media_sessions", "media_settings", "package_reviews", "publishing_plans", "publishing_uploads", "script_reviews", "storyboards", "video_costs", "video_reservations"]
+      ["agent_tokens", "ai_connections", "change_drafts", "channel_language_settings", "channel_publishing_settings", "clip_reviews", "draft_channels", "editorial_profile", "elevenlabs_settings", "elevenlabs_spend", "gemini_settings", "gemini_spend", "generation_plans", "image_reviews", "live_analytics", "live_streams", "media_jobs", "media_sessions", "media_settings", "package_reviews", "publishing_plans", "publishing_uploads", "script_reviews", "storyboards", "video_costs", "video_reservations", "voice_castings"]
     );
     for (const s of statuses) {
       assert.equal(s.lastSyncedAt, null);

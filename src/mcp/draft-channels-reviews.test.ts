@@ -93,6 +93,11 @@ test("Producer: the open image-review and changes-check tools run for a draft th
     ["producer_script_review_list", { channelId: DRAFT }, "session.scriptReviews.list"],
     ["producer_script_review_get", { channelId: DRAFT, reviewId: "scr_1" }, "session.scriptReviews.get"],
     ["producer_script_review_withdraw", { channelId: DRAFT, reviewId: "scr_1" }, "session.scriptReviews.withdraw"],
+    // BL-296 (AC-VC-13): the voice castings run for a draft through their own module only.
+    ["producer_voice_casting_submit", { channelId: DRAFT, character: "PLAYER-A", variants: [{ audioPath: "a.mp3" }, { audioPath: "b.mp3" }] }, "session.voiceCastings.submit"],
+    ["producer_voice_casting_list", { channelId: DRAFT }, "session.voiceCastings.list"],
+    ["producer_voice_casting_get", { channelId: DRAFT, castingId: "vc_1" }, "session.voiceCastings.get"],
+    ["producer_voice_casting_withdraw", { channelId: DRAFT, castingId: "vc_1" }, "session.voiceCastings.withdraw"],
   ];
   for (const [name, args, member] of calls) {
     const result = await tools[name].handler(args);
@@ -205,6 +210,11 @@ test("Producer session deps: an active draft reaches the image-review and change
   assert.equal(await codeOf(() => scriptSubmit(DRAFT)), "script_review_workspace_unavailable");
   assert.deepEqual(await deps.scriptReviews.list({ channelId: DRAFT }), { reviews: [], pending: 0 });
   for (const gone of [GONE_DRAFT, "ytmdraft-NotInTheRegistryAtAll_x"]) assert.equal(await codeOf(() => scriptSubmit(gone)), "CHANNEL_NOT_ACTIVE", gone);
+  // BL-296 (AC-VC-13): the voice castings accept the active draft too (no folder here) and refuse a deleted or unknown one.
+  const voiceSubmit = (channelId: string) => deps.voiceCastings.submit({ channelId, character: "PLAYER-A", variants: [{ audioPath: "a.mp3" }, { audioPath: "b.mp3" }] });
+  assert.equal(await codeOf(() => voiceSubmit(DRAFT)), "voice_casting_workspace_unavailable");
+  assert.deepEqual(await deps.voiceCastings.list({ channelId: DRAFT }), { castings: [], pending: 0 });
+  for (const gone of [GONE_DRAFT, "ytmdraft-NotInTheRegistryAtAll_x"]) assert.equal(await codeOf(() => voiceSubmit(gone)), "CHANNEL_NOT_ACTIVE", gone);
   assert.equal(await codeOf(() => deps.reviewChanges!.check({ channelId: DRAFT, video: "V1" })), "package_no_workspace");
   for (const gone of [GONE_DRAFT, "ytmdraft-NotInTheRegistryAtAll_x"]) {
     assert.equal(await codeOf(() => deps.imageReviews.submit({ channelId: gone, sceneId: "E01", imagePath: "03 Images/E01.png" })), "CHANNEL_NOT_ACTIVE", gone);

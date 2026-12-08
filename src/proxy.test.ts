@@ -153,6 +153,20 @@ test("proxy gates the script-review draft and send routes like any other real mu
   }
 });
 
+// BL-296 (VOICE_CASTING_REVIEW_PLAN.md AC-VC-14): the owner's answer on a voice casting is a real local mutation -- behind the device
+// mutation gate like image review's decision, never exempt; reading the list or a variant's audio is not gated.
+test("proxy gates the voice-casting decision route like any other real mutation; its reads pass", async () => {
+  await acquireOperationLock(rawSqlClient, "import");
+  try {
+    assert.equal((await proxy(mutatingRequest("/api/channels/chan-1/voice-castings/vc_1/decision"))).status, 409);
+    for (const p of ["/api/channels/chan-1/voice-castings", "/api/channels/chan-1/voice-castings/vc_1/variants/v1/audio"]) {
+      assert.notEqual((await proxy(readRequest(p))).status, 409, p);
+    }
+  } finally {
+    await releaseOperationLock(rawSqlClient);
+  }
+});
+
 // Phase 8 (BL-058): analytics/collect is a real local-state mutation (writes video_metrics_daily
 // rows) -- unlike ai-localization's own `generate` (exempted because it persists nothing), this
 // must stay behind the ordinary gate, not be added to EXEMPT_READ_ONLY_PATH_SUFFIXES.

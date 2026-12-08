@@ -27,6 +27,8 @@ export const MEDIA_TABS = [
   { value: "stills", labelKey: "tabs.media.stills", kind: null },
   // BL-295 (ADR 0080, owner TG 3080/3090 via the Producer): an episode's script read one shot at a time, answered per shot and per scene.
   { value: "script", labelKey: "tabs.media.script", kind: null },
+  // BL-296 (ADR 0081, owner TG 5443/5444, stage 5 of the series approvals): a character's candidate voices -- pick one or return them.
+  { value: "casting", labelKey: "tabs.media.casting", kind: null },
   { value: "clips", labelKey: "tabs.media.clips", kind: null },
   // BL-257 (ADR 0070, owner msgs 4514/4516): the channel's final release packages, approved or returned by the owner before upload.
   { value: "packages", labelKey: "tabs.media.review", kind: null },

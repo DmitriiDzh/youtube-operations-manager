@@ -1721,7 +1721,9 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
 
 - **Transport:** as the factory endpoint, with `Authorization: Bearer ytom_pr_...` (the same checks and codes; a channel or factory token is
   401 `AGENT_TOKEN_INVALID` here, and a producer token on `/api/mcp` and `/api/mcp/factory`). Re-verified on every tool call.
-- **Producer API version:** `1.46.0` (BL-295, owner TG 3080/3090, ADR 0080 / ADR 0034 Amendment 13; additive: the four script review
+- **Producer API version:** `1.47.0` (BL-296, owner TG 5443/5444, ADR 0081 / ADR 0034 Amendment 14; additive: the four voice casting
+  tools, `voiceCastingTools` in `producer_get_capabilities`, review-notify kind `voice` -- «Voice casting tools» below; Factory and Agent
+  API unchanged); `1.46.0` (BL-295, owner TG 3080/3090, ADR 0080 / ADR 0034 Amendment 13; additive: the four script review
   tools, `scriptReviewTools` in `producer_get_capabilities`, review-notify kind `script` -- «Script review tools» below; Factory and Agent
   API unchanged); `1.45.0` (BL-293, owner TG 5440-5442, ADR 0061 amendment 1; additive: `producer_clip_review_submit` accepts
   5-2700 s (was 5-300 s); every clip of the clip review tools gains `timedComments`, and the clip decision file in the Inbox lists them --
@@ -2079,6 +2081,28 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
   `script_review_shot_not_found` 404, `script_review_source_changed` 409, `script_review_image_changed` 409,
   `script_review_image_missing` 409, `script_review_draft_changed` 409, `script_review_scene_already_sent` 409,
   `script_review_scene_not_all_ok` 409, `script_review_nothing_to_send` 409, `script_review_not_pending` 409.
+- **Voice casting tools (BL-296, ADR 0081, `docs/roadmap/plans/VOICE_CASTING_REVIEW_PLAN.md`; Producer 1.47.0).** `producer-only`;
+  submit and withdraw are DRAFT; open for an active draft channel. Only the owner picks or returns, in the Web UI.
+  - `producer_voice_casting_submit` `{ channelId, character (1-80, one line), testText? (1-4000), note? (1-2000), variants: 2-4 ×
+    { audioPath (relative to the channel folder, ≤ 500), label? (1-80), text? (1-4000), note? (1-1000) }, requestId? }` → `{ casting,
+    replayed }`. Each file `.mp3` / `.wav` / `.m4a` / `.aac`, ≤ 50 MiB, an audio stream of 1-300 s by ffprobe; size, SHA-256 and
+    duration stored (no copy). Errors: `validation_failed`, `CHANNEL_NOT_ACTIVE`, `voice_casting_workspace_unavailable` 409,
+    `voice_casting_file_unavailable` 422 (`details.variant` A-D, `details.reason`), `voice_casting_not_audio` 422 (`details.variant`),
+    `voice_casting_probe_unavailable` 503, `voice_casting_variant_duplicate` 422 (the same path or the same bytes twice: `details.sameAs`), `voice_casting_duplicate` 409 (the character already
+    waits: `details.castingId`), `voice_casting_too_many_pending` 409 (50 per channel), `voice_casting_request_conflict` 409.
+  - `producer_voice_casting_list` `{ channelId, status? (pending | picked | returned | withdrawn), character?, limit? (1-200, default
+    50) }` → `{ castings, pending }`; `producer_voice_casting_get` `{ channelId, castingId }` → `{ casting }` (`voice_casting_not_found`);
+    `producer_voice_casting_withdraw` `{ channelId, castingId }` → `{ casting }` (`voice_casting_not_pending`).
+  - A casting: `castingId, channelId, character, round, testText, note, variants [{ variantId (v1…), letter (A…), audioPath, label,
+    text, note, sizeBytes, sha256, durationSeconds }], requestId, submittedAt, device, status, pickedVariantId, comment, decidedAt,
+    decidedOn, decisionId`. Each owner answer: `REVIEW-DECISION-voice-<castingId>-<decisionId>.md` in the Inbox (kind `voice`).
+- **Voice casting owner routes (Web session + active channel; the casting must belong to it, else `voice_casting_not_found` 404):**
+  `GET /api/channels/[channelId]/voice-castings` → `{ castings, waiting }` (a pending casting's variants carry `file: ok | missing |
+  changed`, others `null`; `?view=count` → `{ waiting }` from the document only); `POST .../[castingId]/decision` `{ action: "pick",
+  variantId, comment? } | { action: "return", comment }` → `{ casting }` (`voice_casting_not_pending` 409, `voice_casting_variant_not_found`
+  404, `voice_casting_file_missing` / `voice_casting_file_changed` 409 on a pick); `GET .../[castingId]/variants/[variantId]/audio` --
+  this computer's file with HTTP Range, to the owner's browser only (403; 404 `voice_casting_file_missing`). The decision route is behind
+  the proxy's device mutation gate.
 
 ### Owner review of final release packages (BL-257, ADR 0070, `docs/roadmap/plans/PACKAGE_REVIEW_PLAN.md`)
 

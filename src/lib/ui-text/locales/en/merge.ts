@@ -25,6 +25,7 @@ export const merge = {
   "handoff.family.packageReviews": "Videos for review",
   "handoff.family.imageReviews": "Stills for review",
   "handoff.family.scriptReviews": "Scripts for review",
+  "handoff.family.voiceCastings": "Voice castings",
   "handoff.family.draftChannels": "Draft channels",
 
   "handoff.requestFailed": "Request to {url} failed ({status})",

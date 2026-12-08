@@ -200,6 +200,10 @@ export { createImageReviewsSyncRunnerForProduction } from "./image-reviews-sync"
 export { createScriptReviewsCoreForProduction, createScriptReviewsCore, emptyDocument as emptyScriptReviewsDocument } from "./script-reviews";
 export type { ScriptReviewDecision, ScriptReviewRecord, ScriptReviewSentScene, ScriptReviewSentShot, ScriptReviewShotRecord, ScriptReviewSourceKind, ScriptReviewsCore, ScriptReviewsDocument, ScriptReviewsSnapshot, ScriptShotVerdict } from "./script-reviews";
 export { createScriptReviewsSyncRunnerForProduction } from "./script-reviews-sync";
+// BL-296 (ADR 0081): voice castings for review (one document per channel) and their sync cycle.
+export { createVoiceCastingsCoreForProduction, createVoiceCastingsCore, emptyDocument as emptyVoiceCastingsDocument, VOICE_CASTING_OWNER_KINDS } from "./voice-castings";
+export type { VoiceCastingDecision, VoiceCastingDecisionKind, VoiceCastingRecord, VoiceCastingVariant, VoiceCastingsCore, VoiceCastingsDocument, VoiceCastingsSnapshot } from "./voice-castings";
+export { createVoiceCastingsSyncRunnerForProduction } from "./voice-castings-sync";
 // BL-287 (ADR 0079): the draft channel registry (one global document) and its sync cycle.
 export { createDraftChannelsRegistryCoreForProduction, createDraftChannelsRegistryCore, emptyDocument as emptyDraftChannelsDocument, genesisDocument as draftChannelsGenesisDocument, projectDraftChannels } from "./draft-channels";
 export type { DraftChannelRecord, DraftChannelsDocument, DraftChannelsRegistryCore, DraftChannelsSnapshot } from "./draft-channels";

@@ -92,6 +92,7 @@ const KIND_TITLE: Record<ReviewNoticeKind, string> = {
   template: "week template (dates by template)",
   image: "master still image",
   script: "script review by shot (scenes sent)",
+  voice: "voice casting",
 };
 
 function frontMatter(fields: Array<[string, string | number | null]>): string {

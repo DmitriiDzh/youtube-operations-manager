@@ -51,6 +51,8 @@ import { ImageReviewsPanel } from "./image-reviews-panel";
 import { useStillsWaiting } from "./image-reviews-badge";
 import { ScriptReviewsPanel } from "./script-reviews-panel";
 import { useScriptsWaiting } from "./script-reviews-badge";
+import { VoiceCastingsPanel } from "./voice-castings-panel";
+import { useCastingsWaiting } from "./voice-castings-badge";
 export { MEDIA_TABS, SERVERS_TABS };
 
 /** The balance is a RunPod call: on open, on demand, and once a minute while Production is open. */
@@ -325,9 +327,11 @@ export function MediaPanel({
   const stillsWaiting = useStillsWaiting(activeChannelId);
   // BL-295: script reviews waiting for the owner (the tab's own read, so Media works without the module).
   const scriptsWaiting = useScriptsWaiting(activeChannelId);
+  // BL-296: voice castings waiting for the owner (the tab's own read, so Media works without the module).
+  const castingsWaiting = useCastingsWaiting(activeChannelId);
   // BL-257: final videos waiting for the owner's review (reported by the panel itself).
   const [packagesWaiting, setPackagesWaiting] = useState(0);
-  const badges: Partial<Record<MediaTab, number>> = { music: plansWaiting.audio ?? 0, images: plansWaiting.image ?? 0, video: plansWaiting.video ?? 0, storyboards: storyboardsWaiting, stills: stillsWaiting, script: scriptsWaiting, clips: clipsWaiting, packages: packagesWaiting };
+  const badges: Partial<Record<MediaTab, number>> = { music: plansWaiting.audio ?? 0, images: plansWaiting.image ?? 0, video: plansWaiting.video ?? 0, storyboards: storyboardsWaiting, stills: stillsWaiting, script: scriptsWaiting, casting: castingsWaiting, clips: clipsWaiting, packages: packagesWaiting };
   // Owner TG 4887: Media uses the whole content width (it was capped at max-w-5xl); each tab keeps its own readable widths for
   // text and forms, and its players grow with the width up to a height that still fits the screen.
   return (
@@ -347,6 +351,12 @@ export function MediaPanel({
       <div className={tab === "script" ? "space-y-6" : "hidden"}>
         <FeatureErrorBoundary label={`${t("nav.media")} — ${t("tabs.media.script")}`}>
           <ScriptReviewsPanel channelId={activeChannelId} visible={tab === "script" && !paused} />
+        </FeatureErrorBoundary>
+      </div>
+      {/* BL-296 (ADR 0081, AGENTS.md §M): the voice casting in its own boundary -- the other review tabs work without it. */}
+      <div className={tab === "casting" ? "space-y-6" : "hidden"}>
+        <FeatureErrorBoundary label={`${t("nav.media")} — ${t("tabs.media.casting")}`}>
+          <VoiceCastingsPanel channelId={activeChannelId} visible={tab === "casting" && !paused} />
         </FeatureErrorBoundary>
       </div>
       {/* BL-241 (ADR 0061, AGENTS.md §M; moved from Content, owner msg 4025): the clips for review in their own boundary -- Media

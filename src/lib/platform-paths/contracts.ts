@@ -142,6 +142,10 @@ export type AppPaths = {
   scriptReviewsDocDir: string;
   scriptReviewsSyncFallbackDir: string;
   scriptReviewsDiscardedBackupsDir: string;
+  /** BL-296 (ADR 0081): the per-channel voice castings for review (sync-gateway `voice-castings`). */
+  voiceCastingsDocDir: string;
+  voiceCastingsSyncFallbackDir: string;
+  voiceCastingsDiscardedBackupsDir: string;
   /** BL-287 (ADR 0079): the draft channel registry document, its sync fallback folder and discarded backups. */
   draftChannelsDocDir: string;
   draftChannelsSyncFallbackDir: string;

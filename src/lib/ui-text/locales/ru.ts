@@ -39,11 +39,12 @@ import { localVideoCleanup } from "./ru/localVideoCleanup";
 import { clipReviews } from "./ru/clipReviews";
 import { imageReviews } from "./ru/imageReviews";
 import { scriptReviews } from "./ru/scriptReviews";
+import { voiceCastings } from "./ru/voiceCastings";
 import { packageReviews } from "./ru/packageReviews";
 import { remoteAccess } from "./ru/remoteAccess";
 import { social } from "./ru/social";
 import { vidiq } from "./ru/vidiq";
 
-export const ruAreas = { common, shell, settings, production, media, languages, batches, decisions, research, researchData, analytics, content, merge, settingsCards, errors, analyticsLabels, liveStreams, storyboards, musicLibrary, weeklyBuild, weekTemplate, speech, diskGuard, localVideoCleanup, clipReviews, imageReviews, scriptReviews, packageReviews, remoteAccess, social, vidiq } as const;
+export const ruAreas = { common, shell, settings, production, media, languages, batches, decisions, research, researchData, analytics, content, merge, settingsCards, errors, analyticsLabels, liveStreams, storyboards, musicLibrary, weeklyBuild, weekTemplate, speech, diskGuard, localVideoCleanup, clipReviews, imageReviews, scriptReviews, voiceCastings, packageReviews, remoteAccess, social, vidiq } as const;
 
-export const ru: Record<UiTextKey, string> = { ...common, ...shell, ...settings, ...production, ...media, ...languages, ...batches, ...decisions, ...research, ...researchData, ...analytics, ...content, ...merge, ...settingsCards, ...errors, ...analyticsLabels, ...liveStreams, ...storyboards, ...musicLibrary, ...weeklyBuild, ...weekTemplate, ...speech, ...diskGuard, ...localVideoCleanup, ...clipReviews, ...imageReviews, ...scriptReviews, ...packageReviews, ...remoteAccess, ...social, ...vidiq };
+export const ru: Record<UiTextKey, string> = { ...common, ...shell, ...settings, ...production, ...media, ...languages, ...batches, ...decisions, ...research, ...researchData, ...analytics, ...content, ...merge, ...settingsCards, ...errors, ...analyticsLabels, ...liveStreams, ...storyboards, ...musicLibrary, ...weeklyBuild, ...weekTemplate, ...speech, ...diskGuard, ...localVideoCleanup, ...clipReviews, ...imageReviews, ...scriptReviews, ...voiceCastings, ...packageReviews, ...remoteAccess, ...social, ...vidiq };
