@@ -49,10 +49,13 @@ export type CastingCardProps = {
   at: (iso: string) => string;
   /** Starting one player pauses every other one (the panel's rule). */
   onPlay?: (event: SyntheticEvent<HTMLAudioElement>) => void;
+  /** «Вернуть» asks once in the card before it is sent (a return cannot be undone). */
+  confirmingReturn?: boolean;
+  onConfirmReturn?: (value: boolean) => void;
 };
 
 /** One casting: header, the test lines, a large card per variant, and the answer bar (pending) or what was decided. */
-export function CastingCard({ casting, base, selectedVariantId, onSelect, comment, onComment, onAnswer, busy, locked, error, at, onPlay }: CastingCardProps) {
+export function CastingCard({ casting, base, selectedVariantId, onSelect, comment, onComment, onAnswer, busy, locked, error, at, onPlay, confirmingReturn = false, onConfirmReturn }: CastingCardProps) {
   const t = useT();
   const pending = casting.status === "pending";
   const picked = pickedVariantOf(casting);
@@ -185,17 +188,36 @@ export function CastingCard({ casting, base, selectedVariantId, onSelect, commen
             >
               {selected ? t("voiceCastings.action.send", { letter: selected.letter }) : t("voiceCastings.action.chooseFirst")}
             </ActionButton>
-            <ActionButton
-              busy={busy === "return"}
-              busyLabel={t("voiceCastings.action.saving")}
-              disabled={!canReturn || busy !== null || locked}
-              onClick={() => onAnswer("return")}
+            <button
+              type="button"
+              disabled={!canReturn || busy !== null || locked || confirmingReturn}
+              onClick={() => onConfirmReturn?.(true)}
               data-testid="send-return"
               className="min-h-11 rounded-lg border border-red-800 px-4 py-2 text-base text-red-200 hover:bg-red-950/50 disabled:opacity-40"
             >
               {t("voiceCastings.action.return")}
-            </ActionButton>
+            </button>
           </div>
+          {confirmingReturn && canReturn && (
+            <div data-testid="confirm-return" className="space-y-2 rounded-md border border-red-900 bg-red-950/40 px-3 py-2">
+              <p className="text-sm font-medium text-zinc-100">{t("voiceCastings.confirm.returnTitle")}</p>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <ActionButton
+                  busy={busy === "return"}
+                  busyLabel={t("voiceCastings.action.saving")}
+                  disabled={busy !== null || locked}
+                  onClick={() => onAnswer("return")}
+                  data-testid="confirm-return-yes"
+                  className="min-h-11 rounded-lg bg-red-700 px-4 py-2 text-base font-semibold text-white hover:bg-red-600 disabled:opacity-40"
+                >
+                  {t("voiceCastings.confirm.returnYes")}
+                </ActionButton>
+                <button type="button" disabled={busy !== null} onClick={() => onConfirmReturn?.(false)} className="min-h-11 rounded-lg px-4 py-2 text-base text-zinc-400 hover:text-zinc-200 disabled:opacity-40">
+                  {t("voiceCastings.confirm.cancel")}
+                </button>
+              </div>
+            </div>
+          )}
           <p className="text-xs text-zinc-500">
             {selected && !canPick ? t("voiceCastings.hint.pickBlocked") : !selected && !canReturn ? t("voiceCastings.hint.choose") : !canReturn ? t("voiceCastings.hint.returnNeedsComment") : ""}
           </p>
@@ -236,6 +258,7 @@ export function VoiceCastingsPanel({ channelId, visible }: { channelId: string |
   const [busy, setBusy] = useState<{ castingId: string; action: "pick" | "return" } | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [showDone, setShowDone] = useState(false);
+  const [confirmingReturn, setConfirmingReturn] = useState<string | null>(null);
   const root = useRef<HTMLElement | null>(null);
 
   const base = channelId ? `/api/channels/${encodeURIComponent(channelId)}/voice-castings` : null;
@@ -301,6 +324,7 @@ export function VoiceCastingsPanel({ channelId, visible }: { channelId: string |
         return;
       }
       setComments((current) => ({ ...current, [casting.castingId]: "" }));
+      setConfirmingReturn(null);
       root.current?.querySelectorAll("audio").forEach((audio) => audio.pause());
       await load();
     } catch {
@@ -329,6 +353,8 @@ export function VoiceCastingsPanel({ channelId, visible }: { channelId: string |
       error={errors[casting.castingId] || null}
       at={at}
       onPlay={onPlay}
+      confirmingReturn={confirmingReturn === casting.castingId}
+      onConfirmReturn={(value) => setConfirmingReturn(value ? casting.castingId : null)}
     />
   );
 

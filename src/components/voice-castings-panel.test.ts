@@ -111,3 +111,18 @@ test("AC-VC-14: a refused answer is shown in the card; a later round shows v<n>;
   assert.ok(en.includes("Return -- none fits"));
   assert.ok(en.includes("Test lines"));
 });
+
+test("AC-VC-09/14: «Вернуть» asks once in the card before sending (a return cannot be undone); «Да, вернуть» sends, «Отмена» goes back", () => {
+  let asked: boolean | null = null;
+  const answers: string[] = [];
+  const closed = card({ comment: "моложе", onConfirmReturn: (v) => void (asked = v) });
+  assert.equal(tagOf(closed, "confirm-return"), null);
+  assert.equal(asked, null);
+  const open = card({ comment: "моложе", confirmingReturn: true, onAnswer: (a) => void answers.push(a) });
+  assert.ok(open.includes("Вернуть все варианты Продюсеру с этим комментарием?"));
+  assert.ok(open.includes("Да, вернуть") && open.includes("Отмена"));
+  assert.match(tagOf(open, "send-return") ?? "", / disabled=""/);
+  assert.deepEqual(answers, [], "rendering never sends");
+  // Without a comment there is nothing to confirm.
+  assert.equal(tagOf(card({ comment: " ", confirmingReturn: true }), "confirm-return"), null);
+});

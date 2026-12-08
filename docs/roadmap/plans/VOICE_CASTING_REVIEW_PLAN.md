@@ -92,9 +92,9 @@ badge of waiting castings (`?view=count`, the document only). Per casting, pendi
   missing or changed here, and a big «Выбрать A» button; **one plays at a time** (starting one pauses the others); the chosen card has
   a thick green ring and «Выбран»;
 - under the cards: one comment field, «Отправить выбор: вариант B» (needs a chosen variant whose file is OK) and «Вернуть — ни один не
-  подходит» (needs the comment); answered castings fold below with the picked variant highlighted and the comment.
+  подходит» (needs the comment; asks once in the card, a return cannot be undone); answered castings fold below with the picked variant highlighted and the comment.
 
-One column at phone width (390 px), two or three from `sm` / `lg`; buttons wrap to full width. Every text is a ui-text key in en and ru.
+One column at phone width (390 px), two or three from `sm` / `xl`; buttons wrap to full width. Every text is a ui-text key in en and ru.
 
 ## 4. Acceptance criteria (from the requirement, before the code)
 
