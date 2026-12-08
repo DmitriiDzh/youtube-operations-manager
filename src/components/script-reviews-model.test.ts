@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   canApproveScene,
   canSendScene,
+  errorTextKeyOf,
+  NETWORK_ERROR,
   isTypingTarget,
   movedIndex,
   okBlockOf,
@@ -185,4 +187,13 @@ test("a comment typed but not saved with «вернуть» (or edited after) ho
   assert.deepEqual(unsavedCommentsOf(groups, { "SC-01.01": "дольше держать" }), ["SC-01.01"]);
   assert.deepEqual(unsavedCommentsOf(groups, { "SC-01.02": "но фон темнее" }), ["SC-01.02"]);
   assert.deepEqual(unsavedCommentsOf(groups, {}), []);
+});
+
+// BL-295 review fix 6: no English word inside a translated message -- a request with no answer shows its own translated text.
+test("review fix 6: no answer -> the no-connection text (no server word in it); a known code -> its text; else the generic text with the message", () => {
+  assert.deepEqual(errorTextKeyOf({ error: NETWORK_ERROR }, 0), { key: "scriptReviews.error.network" });
+  assert.deepEqual(errorTextKeyOf({ error: "script_review_scene_already_sent", message: "Scene SC-01 was already sent" }, 409), { key: "scriptReviews.error.alreadySent" });
+  assert.deepEqual(errorTextKeyOf({ error: "script_review_workspace_unavailable", message: "no folder" }, 409), { key: "scriptReviews.error.generic", params: { message: "no folder" } });
+  assert.deepEqual(errorTextKeyOf({}, 500), { key: "scriptReviews.error.generic", params: { message: "500" } });
+  assert.deepEqual(errorTextKeyOf({ error: "toString" }, 400), { key: "scriptReviews.error.generic", params: { message: "toString" } });
 });

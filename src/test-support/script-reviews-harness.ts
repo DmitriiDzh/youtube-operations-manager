@@ -98,7 +98,7 @@ export async function harness(options: { connected?: string[]; workspaces?: Reco
       // As the database: only rows of reviews not kept AND untouched since `untouchedSince` (strictly older) go.
       prune: async (c, keep, untouchedSince) => {
         for (const [k, v] of [...draftRows.entries()]) {
-          if (k.startsWith(`${c}|`) && !keep.includes(k.split("|")[1]) && v.updatedAt.getTime() < ((untouchedSince as Date | undefined)?.getTime() ?? Number.POSITIVE_INFINITY)) draftRows.delete(k);
+          if (k.startsWith(`${c}|`) && !keep.includes(k.split("|")[1]) && v.updatedAt.getTime() < untouchedSince.getTime()) draftRows.delete(k);
         }
       },
     },

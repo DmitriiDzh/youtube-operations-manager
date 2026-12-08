@@ -47,3 +47,12 @@ wants one shot at a time with the text as real UI text, the whole episode in one
 
 New sync family (older builds ignore it); schema 136 adds one table; Producer API 1.46.0 additive; a new review-notify kind. Agent and
 Factory APIs unchanged. No YouTube call.
+
+## Amendment 1 (2026-12-08, independent review fixes; plan §12)
+
+- **Carry-over, decision 3, narrowed:** "the same content" is the shot's text (lines, action, note) and its frame's bytes; timing is
+  not content. A shot with no text and no frame never carries an «ок» (all such shots share one content hash). Only a scene that still
+  waits shows a pre-mark: a withdrawn scene shows no carried «ок» and none of the owner's marks.
+- **Marks, decision 4, made precise:** a send is decided once its record is stored (a failing audit, mark removal or Inbox nudge
+  after it is only logged). Marks of a review that no longer waits are pruned by the owner's list under the module's lock, with the
+  waiting reviews read again inside it, and only once untouched for 60 minutes (the clip-reviews rule, BL-293 review fix 1).

@@ -366,7 +366,11 @@ writer; the Producer's files are never changed.
   scene is refused as already sent); (3) the owner's list prunes marks the clip-reviews way: under the lock, with the waiting reviews
   read again inside it, and only marks untouched for 60 minutes; (4) cost at 516 shots: one workspace lookup per call, a lean frame path
   (review, shot, pinned file; no carry-over), one frame check per shot in a send, and a submit checks and hashes its frames before the
-  process-wide lock, then under it locates each frame again and re-probes only a frame whose size or SHA-256 changed (measured, 516
-  shots × 10 versions, ~256 KB frames: lock held by a submit ~350 → ~200 ms cold, ~175 → ~85 ms with cached hashes; ownerGet ~80-115
-  ms, a frame ~4 ms, a mark ~7-14 ms, a scene send ~10 ms); (5) the empty-shot rule above; (6) the network error on the screen is a
-  translated text, the unused `durationLabelOf` is removed (the screen formats the duration in the owner's language).
+  process-wide lock, then under it locates each frame again and re-probes only a frame whose size or SHA-256 changed. Measured once
+  each before / after (`scale.measure.test.ts`: 516 shots × 10 versions, ~256 KB frames, in-memory store -- the real document read is
+  not in these numbers): the lock a submit holds ~350 → ~200 ms cold, ~175 → ~85 ms with cached hashes; the submit's own wall time
+  rises, ~350 → ~550 ms cold and ~175 → ~250 ms warm (the frames are located and checked twice); ownerGet ~88-115 → ~81-87 ms
+  (within noise here: the harness's workspace lookup is in memory, in production it was one database read per shot, now one per
+  call); a frame ~4-5 ms, a mark ~7-14 ms, a scene send ~10-11 ms, unchanged; (5) the empty-shot rule above; (6) the network error
+  on the screen is a translated text, the unused `durationLabelOf` is removed (the screen formats the duration in the owner's
+  language).

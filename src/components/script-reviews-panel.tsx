@@ -7,9 +7,11 @@ import {
   canApproveScene,
   canSendScene,
   COMMENT_MAX,
+  errorTextKeyOf,
   frameSrcOf,
   isTypingTarget,
   movedIndex,
+  NETWORK_ERROR,
   okBlockOf,
   pickReview,
   returnReady,
@@ -69,19 +71,6 @@ const OK_BLOCK_KEYS: Record<NonNullable<ReturnType<typeof okBlockOf>>, UiTextKey
   frame_missing: "scriptReviews.ok.frameMissing",
   has_comment: "scriptReviews.ok.hasComment",
 };
-const ERROR_KEYS: Record<string, UiTextKey> = {
-  script_review_draft_changed: "scriptReviews.error.draftChanged",
-  script_review_source_changed: "scriptReviews.error.sourceChanged",
-  script_review_image_changed: "scriptReviews.error.imageChanged",
-  script_review_image_missing: "scriptReviews.error.imageMissing",
-  script_review_scene_already_sent: "scriptReviews.error.alreadySent",
-  script_review_scene_not_all_ok: "scriptReviews.error.notAllOk",
-  script_review_not_pending: "scriptReviews.error.notPending",
-  script_review_nothing_to_send: "scriptReviews.error.nothingToSend",
-  // The browser's own: the request got no answer at all (no server code).
-  network: "scriptReviews.error.network",
-};
-
 export type SendRequest = { sceneIds: string[]; approve?: true } | { all: true };
 export type Confirming = { type: "scene"; sceneId: string } | { type: "series" } | null;
 
@@ -164,8 +153,8 @@ export function ScriptReviewsPanel({ channelId, visible }: { channelId: string |
 
   const errorTextOf = useCallback(
     (body: { error?: string; message?: string }, status: number) => {
-      const key = body.error ? ERROR_KEYS[body.error] : undefined;
-      return key ? t(key) : t("scriptReviews.error.generic", { message: body.message ?? body.error ?? String(status) });
+      const text = errorTextKeyOf(body, status);
+      return t(text.key, text.params);
     },
     [t]
   );
@@ -185,7 +174,7 @@ export function ScriptReviewsPanel({ channelId, visible }: { channelId: string |
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ stamp: stamp.current, marks: [{ shotId: shot.shotId, verdict, comment: verdict === "return" ? text : null }] }),
         }).catch(() => null);
-        const body = res ? ((await res.json().catch(() => ({}))) as { draftStamp?: string | null; error?: string; message?: string }) : { error: "network" };
+        const body = res ? ((await res.json().catch(() => ({}))) as { draftStamp?: string | null; error?: string; message?: string }) : { error: NETWORK_ERROR };
         if (res?.ok) {
           stamp.current = body.draftStamp ?? null;
           return;
@@ -212,7 +201,7 @@ export function ScriptReviewsPanel({ channelId, visible }: { channelId: string |
         if (!res.ok) setNotice(errorTextOf(body, res.status));
         setConfirming(null);
       } catch {
-        setNotice(t("scriptReviews.error.network"));
+        setNotice(errorTextOf({ error: NETWORK_ERROR }, 0));
       } finally {
         // After a send the scene's marks are gone and the stamp may be null: read the review and the list again.
         await loadReview(id, false);
@@ -220,7 +209,7 @@ export function ScriptReviewsPanel({ channelId, visible }: { channelId: string |
         setBusy(false);
       }
     },
-    [base, review, errorTextOf, loadReview, loadList, t]
+    [base, review, errorTextOf, loadReview, loadList]
   );
 
   if (!channelId) return null;

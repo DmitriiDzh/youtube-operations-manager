@@ -1,4 +1,5 @@
 import type { OwnerScriptReviewView, OwnerScriptShotView, ScriptReviewView, ScriptSceneStatus } from "@/lib/script-reviews/contracts";
+import type { UiTextKey, UiTextParams } from "@/lib/ui-text";
 
 // BL-295 (ADR 0080, SCRIPT_SHOT_REVIEW_PLAN.md §4): the pure rules of Медиа → «Сценарий» -- what each shot's status chip says, a
 // scene's progress and which of its buttons work, how the keys move between shots, where a review opens. Kept apart from the panel so
@@ -173,6 +174,31 @@ export function textPreviewOf(shot: Pick<ScriptShotDto, "lines" | "action" | "no
 export function pickReview(reviews: readonly Pick<ScriptReviewSummary, "reviewId" | "status">[], chosen: string | null): string | null {
   if (chosen && reviews.some((r) => r.reviewId === chosen)) return chosen;
   return reviews.find((r) => r.status === "pending")?.reviewId ?? reviews[0]?.reviewId ?? null;
+}
+
+/** The screen's own error code for a request that got no answer at all (no server code: the connection, not a refusal). */
+export const NETWORK_ERROR = "network";
+
+const ERROR_KEYS: Record<string, UiTextKey> = {
+  script_review_draft_changed: "scriptReviews.error.draftChanged",
+  script_review_source_changed: "scriptReviews.error.sourceChanged",
+  script_review_image_changed: "scriptReviews.error.imageChanged",
+  script_review_image_missing: "scriptReviews.error.imageMissing",
+  script_review_scene_already_sent: "scriptReviews.error.alreadySent",
+  script_review_scene_not_all_ok: "scriptReviews.error.notAllOk",
+  script_review_not_pending: "scriptReviews.error.notPending",
+  script_review_nothing_to_send: "scriptReviews.error.nothingToSend",
+  [NETWORK_ERROR]: "scriptReviews.error.network",
+};
+
+/**
+ * Which text explains a refused or failed request (BL-295 review fix 6): a known code its own text, no answer at all the
+ * no-connection text, anything else the generic text with the server's message (an English server message; the frame of it is
+ * translated).
+ */
+export function errorTextKeyOf(body: { error?: string; message?: string }, status: number): { key: UiTextKey; params?: UiTextParams } {
+  const key = body.error && Object.hasOwn(ERROR_KEYS, body.error) ? ERROR_KEYS[body.error] : undefined;
+  return key ? { key } : { key: "scriptReviews.error.generic", params: { message: body.message ?? body.error ?? String(status) } };
 }
 
 /** The frame's address (the owner route); `?v=` changes with the submitted file so a re-submitted frame is never a cached one. */
