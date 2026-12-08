@@ -1,4 +1,4 @@
-import { decidingImageRecord, imageStatusFrom, latestPerSubject, reviewImageFileTypeOf, type EpisodeEntry } from "@/lib/review-items";
+import { decidingImageRecord, EPISODE_ID_PATTERN, imageStatusFrom, latestPerSubject, reviewImageFileTypeOf, type EpisodeEntry } from "@/lib/review-items";
 import type { ImageReviewsSnapshot } from "@/lib/sync-gateway";
 import { type ImageReviewDecision, type ImageReviewImage, type ImageReviewStatus, type ImageReviewView } from "./contracts";
 
@@ -30,9 +30,18 @@ export function imageViewOf(image: ImageReviewImage, decisions: readonly ImageRe
     comment: record?.by === "owner" ? record.comment : null,
     decidedAt: record?.at ?? null,
     decidedOn: record?.device ?? null,
-    episodeId: image.episodeId ?? null,
-    episodeStage: image.episodeStage ?? null,
+    ...episodeOf(image),
   };
+}
+
+/**
+ * BL-297 review fix: the record comes from either computer's document (no schema on read), so the episode fields are taken only when
+ * they are the expected shape -- both together, as a submit stores them; anything else reads as no episode (never a throw).
+ */
+function episodeOf(image: ImageReviewImage): { episodeId: string | null; episodeStage: "storyboard" | "design" | null } {
+  const record = image as { episodeId?: unknown; episodeStage?: unknown };
+  const stage = record.episodeStage === "storyboard" || record.episodeStage === "design" ? record.episodeStage : null;
+  return typeof record.episodeId === "string" && EPISODE_ID_PATTERN.test(record.episodeId) && stage !== null ? { episodeId: record.episodeId, episodeStage: stage } : { episodeId: null, episodeStage: null };
 }
 
 /**
@@ -43,14 +52,15 @@ export function imageViewOf(image: ImageReviewImage, decisions: readonly ImageRe
 export function imageEpisodeEntriesOf(snapshot: ImageReviewsSnapshot, channelId: string): EpisodeEntry[] {
   const decisions = Object.values(snapshot.decisions);
   const candidates = Object.values(snapshot.images)
-    .filter((image) => image.channelId === channelId && image.episodeId && image.episodeStage)
-    .map((image) => {
+    .map((image) => ({ image, episode: episodeOf(image) }))
+    .filter(({ image, episode }) => image.channelId === channelId && episode.episodeId !== null)
+    .map(({ image, episode }) => {
       const status = imageStatusFrom(decidingImageRecord(image.imageId, decisions));
-      return { image, status, subject: `${image.episodeId!.toUpperCase()}|${image.episodeStage}|${image.sceneId}`, at: image.submittedAt, key: image.imageId, withdrawn: status === "withdrawn" };
+      return { episode, status, subject: `${episode.episodeId!.toUpperCase()}|${episode.episodeStage}|${String(image.sceneId)}`, at: String(image.submittedAt), key: image.imageId, withdrawn: status === "withdrawn" };
     });
-  return latestPerSubject(candidates).map(({ image, status, subject }) => ({
-    episodeId: image.episodeId!,
-    stage: image.episodeStage!,
+  return latestPerSubject(candidates).map(({ episode, status, subject }) => ({
+    episodeId: episode.episodeId!,
+    stage: episode.episodeStage!,
     subject,
     status: status === "pending" ? "pending" : status === "returned" ? "returned" : "approved",
   }));

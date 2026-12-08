@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { clipEpisodeEntriesOf } from "@/lib/clip-reviews";
-import { imageEpisodeEntriesOf } from "@/lib/image-reviews";
+import { imageEpisodeEntriesOf, imageViewOf } from "@/lib/image-reviews";
 import type { EpisodeEntry } from "@/lib/review-items";
 import { scriptEpisodeEntriesOf } from "@/lib/script-reviews";
 import type { ClipReviewClip, ClipReviewDecision, ImageReviewDecision, ImageReviewImage, ScriptReviewDecision, ScriptReviewRecord, VoiceCastingDecision, VoiceCastingRecord } from "@/lib/sync-gateway";
@@ -134,4 +134,22 @@ test("AC-EP-03: script -- the episode's latest version decides, one entry per sc
   ]);
   // Another channel's reviews are never read.
   assert.deepEqual(scriptEpisodeEntriesOf({ reviews, decisions }, OTHER), []);
+});
+
+// Review fix (coordinator, BL-297 item 6): a record from the other computer's document is read without a schema -- a malformed episode
+// field reads as no episode and never throws (the image module must not turn «недоступно» over one bad record).
+test("AC-EP-05: images -- a malformed synced episodeId / episodeStage is no episode, never a throw; the valid ones still count", () => {
+  const images = {
+    ok: image("ok", "2026-12-08T10:00:00.000Z", { episodeId: "EP-01", episodeStage: "design" }),
+    n: image("n", "2026-12-08T10:00:00.000Z", { episodeId: 7 as unknown as string, episodeStage: "design" }),
+    o: image("o", "2026-12-08T10:00:00.000Z", { episodeId: { x: 1 } as unknown as string, episodeStage: "storyboard" }),
+    s: image("s", "2026-12-08T10:00:00.000Z", { episodeId: "EP-02", episodeStage: "animatic" as unknown as "design" }),
+    p: image("p", "2026-12-08T10:00:00.000Z", { episodeId: "EP 03", episodeStage: "design" }),
+    i: image("i", "2026-12-08T10:00:00.000Z", { episodeId: "EP-04" }),
+  };
+  assert.deepEqual(statusOf(imageEpisodeEntriesOf({ images, decisions: {} }, CH)), ["EP-01|design|pending"]);
+  for (const id of ["n", "o", "s", "p", "i"]) {
+    const view = imageViewOf(images[id as keyof typeof images], []);
+    assert.deepEqual([view.episodeId, view.episodeStage], [null, null], id);
+  }
 });
