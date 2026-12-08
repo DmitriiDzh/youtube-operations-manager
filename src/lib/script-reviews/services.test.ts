@@ -169,6 +169,8 @@ test("a text source is split into paragraphs (one group TEXT, no frames)", async
   const view = await h.service.ownerGet(CH, review.reviewId);
   assert.equal(view.kind, "text");
   assert.deepEqual(view.shots.map((s) => [s.shotId, s.note, s.frame]), [["P-001", "# EP-01", "none"], ["P-002", "PIP: Hello.", "none"], ["P-003", "The troll swings.", "none"]]);
+  await writeFile(path.join(h.ws, "script.pdf"), "PIP: Hello.");
+  assert.equal(await codeOf(h.service.submit(submitInput({ episodeId: "EP-03", source: { kind: "text", path: "script.pdf" } }), tok)), "script_review_file_unavailable");
   await writeFile(path.join(h.ws, "blank.txt"), "\n \n");
   assert.equal(await codeOf(h.service.submit(submitInput({ episodeId: "EP-02", source: { kind: "text", path: "blank.txt" } }), tok)), "script_review_empty");
 });

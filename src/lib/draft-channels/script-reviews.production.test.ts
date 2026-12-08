@@ -17,9 +17,10 @@ import { png } from "@/test-support/script-reviews-harness";
 const RESPAWN = "ytmdraft-ScriptScriptScriptScri";
 const GONE = "ytmdraft-GoneScriptGoneScriptGo";
 const UNKNOWN = "ytmdraft-NotInTheRegistryScript";
+const BOUND = "ytmdraft-BoundScriptBoundScript";
 
-function draftRow(id: string, title: string, gone = false) {
-  return { id, title, createdAt: "2026-12-08T00:00:00.000Z", createdVia: "web_ui", createdOn: null, researchTopicId: null, titleUpdatedAt: null, deletedAt: gone ? "2026-12-08T01:00:00.000Z" : null, boundChannelId: null, boundAt: null };
+function draftRow(id: string, title: string, gone = false, boundChannelId: string | null = null) {
+  return { id, title, createdAt: "2026-12-08T00:00:00.000Z", createdVia: "web_ui", createdOn: null, researchTopicId: null, titleUpdatedAt: null, deletedAt: gone ? "2026-12-08T01:00:00.000Z" : null, boundChannelId, boundAt: boundChannelId ? "2026-12-08T02:00:00.000Z" : null };
 }
 
 async function code(promise: Promise<unknown>): Promise<string> {
@@ -31,8 +32,8 @@ async function code(promise: Promise<unknown>): Promise<string> {
   return "resolved";
 }
 
-test("AC-SR-25a: on an active draft the submit succeeds, the owner sends a scene and the decision file reaches the Inbox; a deleted or unknown draft is refused", async () => {
-  await replaceDraftChannelRows([draftRow(RESPAWN, "Respawn"), draftRow(GONE, "Deleted idea", true)]);
+test("AC-SR-25a: on an active draft the submit succeeds, the owner sends a scene and the decision file reaches the Inbox; a deleted, bound or unknown draft is refused", async () => {
+  await replaceDraftChannelRows([draftRow(RESPAWN, "Respawn"), draftRow(GONE, "Deleted idea", true), draftRow(BOUND, "Bound idea", false, "UCboundBoundBoundBound0001")]);
   const root = await realpath(await mkdtemp(path.join(tmpdir(), "draft-script-reviews-")));
   const respawn = path.join(root, "05 Respawn");
   const inbox = path.join(root, "00 YT Producer", "Inbox");
@@ -46,12 +47,14 @@ test("AC-SR-25a: on an active draft the submit succeeds, the owner sends a scene
   const { deviceId } = await createBootstrapConfigStore(appDataPaths.bootstrapConfigPath).ensureExists();
   await setChannelWorkspacePath(deviceId, RESPAWN, respawn);
   await setChannelWorkspacePath(deviceId, GONE, respawn);
+  await setChannelWorkspacePath(deviceId, BOUND, respawn);
   const before = JSON.stringify(await getGatewayTrafficLast24h());
 
   const producer = createScriptReviewsProducerCore();
   const input = (channelId: string) => ({ channelId, episodeId: "EP-01", source: { kind: "shot_cards", path: "99 Data Exchange/To Producer/ep01-shot-cards.json" }, requestId: `ep01-${channelId}` });
   assert.equal(await code(producer.submit(input(GONE), { tokenId: "tok" })), "CHANNEL_NOT_ACTIVE");
   assert.equal(await code(producer.submit(input(UNKNOWN), { tokenId: "tok" })), "CHANNEL_NOT_ACTIVE");
+  assert.equal(await code(producer.submit(input(BOUND), { tokenId: "tok" })), "CHANNEL_NOT_ACTIVE", "a bound draft is no longer a draft here");
   assert.equal(await code(producer.list({ channelId: GONE })), "CHANNEL_NOT_ACTIVE");
 
   const { review, missingImages } = await producer.submit(input(RESPAWN), { tokenId: "tok" });

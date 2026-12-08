@@ -63,6 +63,10 @@ export function createScriptReviewsService(ports: ScriptReviewsPorts) {
 
   /** The source file, read once: outside the channel folder refuses as such, anything else unusable as file_unavailable. */
   async function readSource(workspace: string, kind: ScriptSourceKind, sourcePath: string): Promise<{ bytes: Uint8Array; sha256: string }> {
+    // §1: a script text is a .md / .txt file (a shot-cards file is checked by its content: it must parse as the contract).
+    if (kind === "text" && !/\.(md|txt)$/i.test(sourcePath)) {
+      throw new DomainError({ code: "script_review_file_unavailable", message: "A script text is a .md or .txt file", details: { path: sourcePath, reason: "not .md or .txt" } });
+    }
     const located = await ports.locateFile(workspace, sourcePath);
     if (!located.ok) {
       if (located.problem === "outside") throw new DomainError({ code: "script_review_path_outside", message: `The source file is outside the channel folder: ${located.reason}`, details: { path: sourcePath, shot: null } });
