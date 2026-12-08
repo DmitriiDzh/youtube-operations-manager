@@ -72,7 +72,9 @@ if [ -n "$NEED_BUILD" ]; then
   # when the server starts (with its pre-migration backup).
   # BL-237: `npm run build`'s prebuild step first caps Next.js's build cache (scripts/next-cache-trim.mjs): over 5 GB, or
   # YTOM_NEXT_CACHE_LIMIT_GB, .next/cache/turbopack is removed and the build log says so.
-  NODE_TEST_CONTEXT=1 npm run build
+  # 08.12.2026: the TypeScript step of `next build` outgrew Node's default ~4 GB heap on this 16 GB Mac ("JavaScript heap
+  # out of memory", the server stayed down after a restart), so the build gets 8 GB; an owner's own NODE_OPTIONS is kept.
+  NODE_TEST_CONTEXT=1 NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=8192" npm run build
   # The marker must name what was actually built: if the checkout changed while building, record nothing.
   if [ -n "$CURRENT_REV" ] && [ "$(git rev-parse HEAD 2>/dev/null || echo "")" != "$CURRENT_REV" ]; then
     echo "[ERROR] The checked-out commit changed while building -- this build is not recorded; build again."
