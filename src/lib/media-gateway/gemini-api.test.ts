@@ -4,7 +4,7 @@ import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { isDomainError } from "@/lib/shared-domain";
+import { DomainError, isDomainError } from "@/lib/shared-domain";
 import { createGeminiApiClient, transportOutcome } from "./gemini-api";
 
 // Expected request/response shapes come from Google's Gemini API docs as read on 2026-10-10 (GEMINI_MEDIA_PLAN.md §1.1):
@@ -492,4 +492,139 @@ test("review item 5: several raw-PCM audio blocks are each cut to whole 16-bit f
   const api = createGeminiApiClient({ fetchImpl, authorize: async () => undefined });
   const result = await api.generateSpeech(KEY, { model: "gemini-3.8-flash-tts", text: "x", voice: "v", style: null });
   assert.deepEqual([...(result.audio?.data ?? [])], [1, 2, 4, 5, 6, 7]);
+});
+
+// BL-299 (FO-REQ-0071): Nano Banana 3. Expected request and answer shapes from Google's image-generation page read 2026-12-12
+// (https://aistudio.google.com/docs/image-generation, the REST samples): the images first -- a mask edit's tagged with
+// `annotations: [{ type: "image_metadata", reference_type }]` -- then the text; `response_format` with `background` / `mime_type`;
+// `generation_config.image_config.task` and `thinking_level`; `response_modalities: ["text", "image"]` in the SVG and mask samples;
+// the `Api-Revision: 2026-05-20` header; every final `model_output` image block in order (layers; an SVG then its preview).
+
+const nb3Base = { model: "gemini-nano-banana-3", apiRevision: "2026-05-20", timeoutMs: 600_000 } as const;
+
+test("BL-299 generateNb3Image: a mask edit -- base and mask tagged, then the text; mime type, thinking level, modalities, Api-Revision, long-wait transport", async () => {
+  const ordinary = (async () => {
+    throw new Error("the ordinary fetch must not carry a Nano Banana 3 call");
+  }) as typeof fetch;
+  const long = fakeFetch(() => ({ status: 200, body: { status: "completed", steps: [{ type: "model_output", content: [{ type: "image", mime_type: "image/png", data: png.toString("base64") }] }] } }));
+  const client = createGeminiApiClient({ fetchImpl: ordinary, longWaitFetchImpl: long.fetchImpl, authorize: async () => undefined });
+  const result = await client.generateNb3Image(KEY, {
+    ...nb3Base,
+    prompt: "Replace the mug",
+    images: [
+      { mimeType: "image/png", dataBase64: "BASE", referenceType: "base_image" },
+      { mimeType: "image/png", dataBase64: "MASK", referenceType: "mask" },
+    ],
+    aspectRatio: "4:3",
+    imageSize: "2K",
+    mimeType: "image/png",
+    thinkingLevel: "medium",
+    responseModalities: ["text", "image"],
+  });
+  assert.equal(long.calls.length, 1);
+  assert.equal(long.calls[0].url, "https://generativelanguage.googleapis.com/v1beta/interactions");
+  assert.equal(headersOf(long.calls[0])["x-goog-api-key"], KEY);
+  assert.equal(headersOf(long.calls[0])["api-revision"], "2026-05-20");
+  assert.deepEqual(JSON.parse(String(long.calls[0].init.body)), {
+    model: "gemini-nano-banana-3",
+    input: [
+      { type: "image", mime_type: "image/png", data: "BASE", annotations: [{ type: "image_metadata", reference_type: "base_image" }] },
+      { type: "image", mime_type: "image/png", data: "MASK", annotations: [{ type: "image_metadata", reference_type: "mask" }] },
+      { type: "text", text: "Replace the mug" },
+    ],
+    response_modalities: ["text", "image"],
+    generation_config: { thinking_level: "medium" },
+    response_format: { type: "image", aspect_ratio: "4:3", image_size: "2K", mime_type: "image/png" },
+    store: false,
+  });
+  assert.equal(result.images.length, 1);
+});
+
+test("BL-299 generateNb3Image: an upscale is image-only -- no text block, no aspect_ratio, image_config.task upscale", async () => {
+  const { fetchImpl, calls } = fakeFetch(() => ({ status: 200, body: { status: "completed", steps: [] } }));
+  await createGeminiApiClient({ fetchImpl, longWaitFetchImpl: fetchImpl, authorize: async () => undefined }).generateNb3Image(KEY, {
+    ...nb3Base,
+    prompt: null,
+    images: [{ mimeType: "image/jpeg", dataBase64: "IN1" }],
+    aspectRatio: null,
+    imageSize: "4K",
+    mimeType: "image/png",
+    task: "upscale",
+  });
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), {
+    model: "gemini-nano-banana-3",
+    input: [{ type: "image", mime_type: "image/jpeg", data: "IN1" }],
+    generation_config: { image_config: { task: "upscale" } },
+    response_format: { type: "image", image_size: "4K", mime_type: "image/png" },
+    store: false,
+  });
+});
+
+test("BL-299 generateNb3Image: a transparent asset sends response_format.background; no generation_config when nothing is set", async () => {
+  const { fetchImpl, calls } = fakeFetch(() => ({ status: 200, body: { status: "completed", steps: [] } }));
+  await createGeminiApiClient({ fetchImpl, longWaitFetchImpl: fetchImpl, authorize: async () => undefined }).generateNb3Image(KEY, {
+    ...nb3Base,
+    prompt: "A compass icon",
+    images: [],
+    aspectRatio: "1:1",
+    imageSize: "2K",
+    background: "transparent",
+    mimeType: "image/png",
+  });
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), {
+    model: "gemini-nano-banana-3",
+    input: [{ type: "text", text: "A compass icon" }],
+    response_format: { type: "image", aspect_ratio: "1:1", image_size: "2K", mime_type: "image/png", background: "transparent" },
+    store: false,
+  });
+});
+
+test("BL-299 generateNb3Image: every final image comes back in order -- a layer split's background and layers, an SVG and its preview; thought images skipped", async () => {
+  const block = (mime: string, text: string) => ({ type: "image", mime_type: mime, data: Buffer.from(text).toString("base64") });
+  const { fetchImpl } = fakeFetch(() => ({
+    status: 200,
+    body: {
+      status: "completed",
+      steps: [
+        { type: "thought", summary: [block("image/png", "interim")] },
+        { type: "model_output", content: [block("image/png", "L0"), block("image/png", "L1"), { type: "text", text: "done" }] },
+        { type: "model_output", content: [block("image/png", "L2"), block("image/png", "L3")] },
+      ],
+      usage: { total_input_tokens: 1220, total_output_tokens: 6720, total_thought_tokens: 500, output_tokens_by_modality: [{ modality: "IMAGE", tokens: 6720 }] },
+    },
+  }));
+  const client = createGeminiApiClient({ fetchImpl, longWaitFetchImpl: fetchImpl, authorize: async () => undefined });
+  const layers = await client.generateNb3Image(KEY, { ...nb3Base, prompt: "split", images: [{ mimeType: "image/png", dataBase64: "SRC" }], aspectRatio: "1:1", imageSize: "2K", mimeType: "image/png" });
+  assert.deepEqual(layers.images.map((i) => i.data.toString()), ["L0", "L1", "L2", "L3"]);
+  assert.deepEqual(layers.usage, { inputTokens: 1220, outputTokens: 6720, thoughtTokens: 500, outputByModality: { image: 6720 } });
+  const svg = fakeFetch(() => ({ status: 200, body: { status: "completed", steps: [{ type: "model_output", content: [block("image/svg+xml", "<svg/>"), block("image/png", "PREVIEW")] }] } }));
+  const answer = await createGeminiApiClient({ fetchImpl: svg.fetchImpl, longWaitFetchImpl: svg.fetchImpl, authorize: async () => undefined }).generateNb3Image(KEY, {
+    ...nb3Base,
+    prompt: "poster",
+    images: [],
+    aspectRatio: "3:4",
+    imageSize: "2K",
+    task: "svg_layering",
+    thinkingLevel: "medium",
+    responseModalities: ["text", "image"],
+  });
+  assert.deepEqual(answer.images.map((i) => [i.mimeType, i.data.toString()]), [["image/svg+xml", "<svg/>"], ["image/png", "PREVIEW"]]);
+  assert.deepEqual(JSON.parse(String(svg.calls[0].init.body)).generation_config, { image_config: { task: "svg_layering" }, thinking_level: "medium" });
+});
+
+test("BL-299 generateNb3Image: a 503 is gemini_unavailable, answered (retried by the worker like any 5xx); the gateway toggle comes first", async () => {
+  const { fetchImpl } = fakeFetch(() => ({ status: 503, body: { error: { code: 503, status: "UNAVAILABLE", message: "overloaded" } } }));
+  const details = await expectError(
+    createGeminiApiClient({ fetchImpl, longWaitFetchImpl: fetchImpl, authorize: async () => undefined }).generateNb3Image(KEY, { ...nb3Base, prompt: "p", images: [], aspectRatio: "1:1", imageSize: "8K" }),
+    "gemini_unavailable"
+  );
+  assert.deepEqual([details.outcome, details.status], ["answered", 503]);
+  const blocked = fakeFetch(() => ({ status: 200, body: {} }));
+  await expectError(
+    createGeminiApiClient({ fetchImpl: blocked.fetchImpl, longWaitFetchImpl: blocked.fetchImpl, authorize: async () => {
+      throw new DomainError({ code: "media_gateway_disabled", message: "off" });
+    } }).generateNb3Image(KEY, { ...nb3Base, prompt: "p", images: [], aspectRatio: "1:1", imageSize: "1K" }),
+    "media_gateway_disabled"
+  );
+  assert.equal(blocked.calls.length, 0);
 });

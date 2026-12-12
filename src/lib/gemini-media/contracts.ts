@@ -13,6 +13,27 @@ export { DomainError, isDomainError };
  * 2026-10-13 (BL-179); Omni 1.2 and the image prices re-read 2026-11-23 (owner TG 3700, https://aistudio.google.com/docs/pricing). */
 export const GEMINI_PRICES_AS_OF = "2026-11-23";
 
+/**
+ * BL-299 (FO-REQ-0071): Gemini Nano Banana 3 (`gemini-nano-banana-3`), read 2026-12-12 from Google's official pages:
+ * - https://aistudio.google.com/docs/pricing and https://aistudio.google.com/docs/models/gemini-nano-banana-3 (Standard, paid tier):
+ *   input $1.50, text and thinking output $7.50, image output $30.00 per 1M tokens -- the same rates as Nano Banana 2.1; tokens per
+ *   output image 1K 1,120 ($0.0336), 2K 1,680 ($0.0504), 4K 3,780 ($0.113), 8K 11,340 ($0.3402); layered SVG output shares the
+ *   standard text and image rates ("rather than a separate pricing tier").
+ * - https://aistudio.google.com/docs/image-generation (Interactions API, `v1beta`, `Api-Revision: 2026-05-20` in every REST sample):
+ *   `response_format.background` auto | transparent | opaque (transparent + `mime_type: "image/jpeg"` → 400); layer decomposition
+ *   is a prompt with the source image and `mime_type: "image/png"` (no task value), 3 to 6 full-canvas layers, layer 0 the inpainted
+ *   background; `generation_config.image_config.task` "upscale" (image-only input, 1-14 images, no text, no aspect_ratio, 2K/4K/8K,
+ *   one output per input, 8K needs a 2K-tier input) and "svg_layering" (`image/svg+xml` plus a flattened PNG preview);
+ *   `generation_config.thinking_level` minimal | medium (default) | high; hard mask editing with
+ *   `annotations: [{ type: "image_metadata", reference_type: "base_image" | "mask" }]`, the mask a PNG of the base image's size;
+ *   up to 14 reference images; 14 aspect ratios; a client timeout of 300 s or more for layers, SVG, 4K and 8K.
+ * UNVERIFIED (not on those pages): a "global endpoint only / regional 404" rule (the Gemini API has one host, the
+ * media gateway's GEMINI_API_BASE_URL; regions are a Vertex AI matter), and any advice to stream 4K/8K answers after a 503 -- a 503 is
+ * retried like every 5xx (GEMINI_LIMITS.maxAttempts). Also UNVERIFIED: how many tokens an SVG takes (`GEMINI_NB3.svgImageAllowance`).
+ */
+export const GEMINI_NB3_DOCS_AS_OF = "2026-12-12";
+export const GEMINI_NB3_MODEL = "gemini-nano-banana-3";
+
 export type GeminiImageModelSpec = {
   label: string;
   /** Output tokens per image, by size (`image_size`): the price page's "tokens per image". */
@@ -21,12 +42,83 @@ export type GeminiImageModelSpec = {
   inputPerM: number;
   textOutPerM: number;
   imageOutPerM: number;
+  /** BL-299: the Nano Banana 3 options (task, background, output format, thinking level, mask); absent = none of them. */
+  options?: GeminiImageOptionsSpec;
 };
+
+/** BL-299: what a model with options accepts (only Nano Banana 3 has them). */
+export type GeminiImageOptionsSpec = {
+  aspectRatios: readonly string[];
+  tasks: readonly GeminiImageTask[];
+  backgrounds: readonly GeminiImageBackground[];
+  mimeTypes: readonly GeminiImageOutputMime[];
+  thinkingLevels: readonly GeminiThinkingLevel[];
+  mask: boolean;
+  /** Sizes an upscale may ask for (Google: 2K, 4K or 8K). */
+  upscaleSizes: readonly string[];
+};
+
+/**
+ * BL-299: what one Nano Banana 3 job does. `generate` (the default) and `layers` are ours: `layers` sends no task value -- Google's
+ * layer decomposition is the prompt with the source image and PNG output; ours fixes PNG, refuses another background and prices
+ * the most layers Google documents. `upscale` and `svg_layering` are Google's `generation_config.image_config.task` values.
+ */
+export const GEMINI_IMAGE_TASKS = ["generate", "layers", "upscale", "svg_layering"] as const;
+export type GeminiImageTask = (typeof GEMINI_IMAGE_TASKS)[number];
+export const GEMINI_IMAGE_BACKGROUNDS = ["auto", "transparent", "opaque"] as const;
+export type GeminiImageBackground = (typeof GEMINI_IMAGE_BACKGROUNDS)[number];
+export const GEMINI_IMAGE_OUTPUT_MIMES = ["image/png", "image/jpeg"] as const;
+export type GeminiImageOutputMime = (typeof GEMINI_IMAGE_OUTPUT_MIMES)[number];
+export const GEMINI_THINKING_LEVELS = ["minimal", "medium", "high"] as const;
+export type GeminiThinkingLevel = (typeof GEMINI_THINKING_LEVELS)[number];
+
+/** BL-299: Nano Banana 3's aspect ratios (the image-generation page's table: the 10 shared ones plus 1:4, 4:1, 1:8 and 8:1). */
+export const GEMINI_NB3_ASPECT_RATIOS = ["1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"] as const;
+
+export const GEMINI_NB3 = Object.freeze({
+  /** Google: "splits an input image into 3 to 6 full-canvas raster PNG layers" (layer 0 the background) -- the estimate prices 6. */
+  maxLayers: 6,
+  /**
+   * UNVERIFIED: Google prices an SVG at the standard text and image rates but gives no token count for one. The estimate counts a
+   * layered SVG as this many images at the job's size (its raster layers are embedded), plus the PNG preview; the cost recorded
+   * is Google's own count.
+   */
+  svgImageAllowance: 6,
+  /** 8K upscale needs a 2K-tier input: more than 2,048 patches of 32x32 px, or a long side of at least 4,096 px. */
+  upscale8kMinPatches: 2048,
+  upscale8kMinLongSide: 4096,
+  patchSide: 32,
+  /** The upscaler's input bounds: each side 16-16,384 px, at most 8192x8192 pixels, aspect within 1:8-8:1. */
+  upscaleMinSide: 16,
+  upscaleMaxSide: 16_384,
+  upscaleMaxPixels: 8192 * 8192,
+  maxAspect: 8,
+  /** Every NB3 call goes through the long-wait transport: Google asks for 300 s or more (layers, SVG, 4K/8K); 10 minutes here. */
+  timeoutMs: 10 * 60_000,
+  /** The `Api-Revision` header every Nano Banana 3 REST sample sends. */
+  apiRevision: "2026-05-20",
+});
 
 export const GEMINI_IMAGE_MODELS: Readonly<Record<string, GeminiImageModelSpec>> = Object.freeze({
   "gemini-nano-banana-2.1": { label: "Nano Banana 2.1", sizes: { "1K": 1120, "2K": 1680, "4K": 3780 }, inputPerM: 1.5, textOutPerM: 7.5, imageOutPerM: 30 },
   "gemini-3.1-flash-lite-image": { label: "Nano Banana 2 Lite", sizes: { "1K": 1120 }, inputPerM: 0.25, textOutPerM: 1.5, imageOutPerM: 30 },
   "gemini-3-pro-image": { label: "Nano Banana Pro", sizes: { "1K": 1120, "2K": 1120, "4K": 2000 }, inputPerM: 2, textOutPerM: 12, imageOutPerM: 120 },
+  [GEMINI_NB3_MODEL]: {
+    label: "Nano Banana 3",
+    sizes: { "1K": 1120, "2K": 1680, "4K": 3780, "8K": 11340 },
+    inputPerM: 1.5,
+    textOutPerM: 7.5,
+    imageOutPerM: 30,
+    options: {
+      aspectRatios: GEMINI_NB3_ASPECT_RATIOS,
+      tasks: GEMINI_IMAGE_TASKS,
+      backgrounds: GEMINI_IMAGE_BACKGROUNDS,
+      mimeTypes: GEMINI_IMAGE_OUTPUT_MIMES,
+      thinkingLevels: GEMINI_THINKING_LEVELS,
+      mask: true,
+      upscaleSizes: ["2K", "4K", "8K"],
+    },
+  },
 });
 
 export type GeminiVideoModelSpec = {
@@ -216,7 +308,8 @@ export type GeminiJobErrorCode =
   /** BL-188 stage 2: the owner cancelled the job before it was sent to Google (nothing was charged). */
   | "cancelled_by_owner";
 
-export type GeminiInputRole = "image" | "first_frame" | "last_frame" | "reference";
+/** BL-299: `base_image` and `mask` are a Nano Banana 3 mask edit's two images (Google's `reference_type` values). */
+export type GeminiInputRole = "image" | "first_frame" | "last_frame" | "reference" | "base_image" | "mask";
 
 export type GeminiJobInput = { role: GeminiInputRole; path: string; mimeType: string; bytes: number; sha256: string };
 
@@ -241,9 +334,27 @@ export type GeminiJobOutput = {
   sha256: string;
   assetId: string | null;
   note: string | null;
+  /**
+   * BL-299: which part of a Nano Banana 3 result this file is -- `background` (layer 0) or `layer` of a layer split, `svg` or
+   * `preview` of a layered SVG, `upscaled` (one per input, in input order); absent for every other job.
+   */
+  part?: GeminiOutputPart;
 };
 
-export type GeminiImageParams = { size: string; aspectRatio: string };
+export type GeminiOutputPart = "background" | "layer" | "svg" | "preview" | "upscaled";
+
+/**
+ * `aspectRatio` is null only for a Nano Banana 3 upscale (Google keeps each input's ratio and refuses one). BL-299: the other
+ * fields are stored only when given, so a job of another model has exactly `{ size, aspectRatio }` as before.
+ */
+export type GeminiImageParams = {
+  size: string;
+  aspectRatio: string | null;
+  task?: GeminiImageTask;
+  background?: GeminiImageBackground;
+  mimeType?: GeminiImageOutputMime;
+  thinkingLevel?: GeminiThinkingLevel;
+};
 export type GeminiVideoParams = { resolution: string; aspectRatio: string; durationSeconds: number; personGeneration?: string };
 /** BL-236: the approved voice a speech job speaks with (resolved from the channel's voice registry at creation), and the style. */
 export type GeminiSpeechParams = { voice: { voiceId: string; name: string; providerVoiceId: string }; style: string | null };
@@ -356,7 +467,7 @@ export type GeminiJobManifest = {
   device: { deviceId: string | null; hostname: string | null };
   /** BL-194 (ADR 0040/0041): the channel's video number this job is made for (`V49`), null = not linked; its cost is `costUsd`. */
   video: string | null;
-  outputs: Array<{ path: string; kind: "image" | "video" | "audio"; mimeType: string; bytes: number; sha256: string; assetId: string | null; note: string | null; sampleRateHz?: number | null; durationSeconds?: number | null }>;
+  outputs: Array<{ path: string; kind: "image" | "video" | "audio"; mimeType: string; bytes: number; sha256: string; assetId: string | null; note: string | null; sampleRateHz?: number | null; durationSeconds?: number | null; part?: GeminiOutputPart }>;
 };
 
 /** A table entry by its OWN key only: "toString", "constructor" or "__proto__" are never a model, size or extension (review round 1). */

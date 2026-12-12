@@ -563,8 +563,9 @@ test("AC-PD-35: Producer API 1.43.0+ (1.45.0 since BL-292 / BL-293) with DRAFT_C
   assert.equal((capabilities.draftTools as string[]).some((name) => name.startsWith("producer_draft_channel")), false);
   // Values as on dev 36228187 (BL-291 raised them to 1.60.0 / 4.35.0): BL-290 changes neither (plan §1 out of scope). The later BL-291
   // fix (2026-12-07) raised them to 1.61.0 / 4.36.0 (MINOR, a new optional speech-output field); still nothing from BL-290.
-  assert.equal(FACTORY_API_VERSION, "1.61.0");
-  assert.equal(AGENT_API_VERSION, "4.36.0");
+  // BL-299 (2026-12-12, FO-REQ-0071) raised them to 1.62.0 / 4.37.0 (MINOR, Nano Banana 3 options); still nothing from BL-290.
+  assert.equal(FACTORY_API_VERSION, "1.62.0");
+  assert.equal(AGENT_API_VERSION, "4.37.0");
 });
 
 // ---- AC-PD-36: nothing outside the record, the create answer and the list reads `language` ----------------------------------------
