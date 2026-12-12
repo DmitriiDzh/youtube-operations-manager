@@ -17,7 +17,7 @@ export const GEMINI_PRICES_AS_OF = "2026-11-23";
  * BL-299 (FO-REQ-0071): Gemini Nano Banana 3 (`gemini-nano-banana-3`), read 2026-12-12 from Google's official pages:
  * - https://aistudio.google.com/docs/pricing and https://aistudio.google.com/docs/models/gemini-nano-banana-3 (Standard, paid tier):
  *   input $1.50, text and thinking output $7.50, image output $30.00 per 1M tokens -- the same rates as Nano Banana 2.1; tokens per
- *   output image 1K 1,120 ($0.0336), 2K 1,680 ($0.0504), 4K 3,780 ($0.113), 8K 11,340 ($0.3402); layered SVG output shares the
+ *   output image 1K 1,120 ($0.0336), 2K 1,680 ($0.0504), 4K 3,780 ($0.1134), 8K 11,340 ($0.3402); layered SVG output shares the
  *   standard text and image rates ("rather than a separate pricing tier").
  * - https://aistudio.google.com/docs/image-generation (Interactions API, `v1beta`, `Api-Revision: 2026-05-20` in every REST sample):
  *   `response_format.background` auto | transparent | opaque (transparent + `mime_type: "image/jpeg"` → 400); layer decomposition

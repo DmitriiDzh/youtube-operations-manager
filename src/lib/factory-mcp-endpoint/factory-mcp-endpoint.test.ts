@@ -1213,6 +1213,35 @@ test("BL-299: factory_gemini_create_job accepts the Nano Banana 3 fields (a mask
   assert.deepEqual(toolDeps.mediaCalls, []);
 });
 
+// BL-299 review: making prompt and aspectRatio optional for the NB3 upscale changed nothing for any other job -- a missing prompt
+// or image aspect ratio is still validation_failed at the tool's own parse, before the gate and the module (as before 1.62.0).
+test("BL-299: factory_gemini_create_job still refuses a missing prompt or aspect ratio as validation_failed (all but an upscale), before the gate", async () => {
+  const { endpoint, tokenServices, toolDeps } = setupWithDeps();
+  const { token } = await tokenServices.issueToken({});
+  const job = { channelId: "UC_A", kind: "image", model: "gemini-nano-banana-2.1", prompt: "a cat", image: { size: "1K", aspectRatio: "1:1" } };
+  const video = { channelId: "UC_A", kind: "video", model: "gemini-omni-1.2-flash", video: { resolution: "720p", aspectRatio: "16:9", durationSeconds: 8 } };
+  for (const args of [
+    { ...job, prompt: undefined },
+    { ...job, image: { size: "1K" } },
+    { ...job, model: "gemini-nano-banana-3", prompt: undefined },
+    { ...job, model: "gemini-nano-banana-3", image: { size: "2K", task: "layers", inputs: { images: ["a.png"] } } },
+    video,
+  ]) {
+    toolDeps.mediaCalls.length = 0;
+    const body = await (await endpoint.handle(rpc(call("factory_gemini_create_job", JSON.parse(JSON.stringify(args))), withToken(token)))).json();
+    assert.equal(body.result?.isError, true, JSON.stringify(args));
+    // The SDK checks the tool's schema (with its superRefine) first: "Input validation error", as before 1.62.0.
+    assert.match(String(body.result.content[0].text), /Input validation error|validation_failed/, JSON.stringify(args));
+    assert.match(String(body.result.content[0].text), /prompt|aspectRatio/, JSON.stringify(args));
+    assert.deepEqual(toolDeps.mediaCalls, [], "nothing reached the gate or the module");
+  }
+  // An upscale (any letter case) needs neither; it reaches the gate and the module.
+  toolDeps.mediaCalls.length = 0;
+  const upscale = { channelId: "UC_A", kind: "image", model: "gemini-nano-banana-3", image: { size: "4K", task: "UPSCALE", inputs: { images: ["a.png"] } } };
+  assert.equal((await toolResult(await endpoint.handle(rpc(call("factory_gemini_create_job", upscale), withToken(token))))).isError, false);
+  assert.deepEqual(toolDeps.mediaCalls, ["gate", "gemini.create:UC_A"]);
+});
+
 // BL-176 (LIVE_STREAMS_PLAN.md §3.4/§3.11): the map is a local write that passes the gate first; the status read needs none;
 // both schemas are strict (an 11-character video id, 1-200 items, no extra field).
 test("BL-176: factory_live_map_sources passes the gate first; factory_live_get_status needs no gate; strict schemas", async () => {

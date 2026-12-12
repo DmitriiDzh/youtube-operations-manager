@@ -101,7 +101,11 @@ Plan: `docs/roadmap/plans/GEMINI_MEDIA_PLAN.md` (AC-GM-01..16). Schema v83, Fact
   through its own gateway function `generateNb3Image` (long-wait transport, 10-minute timeout, `Api-Revision: 2026-05-20`, the
   images before the text, none for an upscale). The estimate prices every image a task may return (`imageOutputsForEstimate`:
   6 layers, one per upscaled input, the SVG as 6 images + its preview -- UNVERIFIED); the cost is Google's counts, floored at the
-  raster images' table price (an upscale at 1K, an SVG not counted; an SVG without counts costs its estimate). Outputs keep every
+  raster images' table price at the size asked for (an upscale too -- review: a 1K floor under-counted a 4K/8K upscale up to
+  10x; an SVG not counted; an SVG without counts costs its table-based estimate, basis `price_table`). A JPEG base image of a mask
+  edit with an EXIF orientation other than 1 is refused (which pixels Google matches the mask to is UNVERIFIED). A missing
+  `prompt` / `aspectRatio` stays `validation_failed` (a `superRefine` on the module's and the MCP tool's schemas) except on an NB3
+  upscale. Outputs keep every
   part (`image-<n>.<png|jpg|svg>`, `part` on the job and in the manifest). UNVERIFIED and not built: streaming of 4K/8K answers
   after a 503 (Google's pages give none; a 503 is retried as any 5xx) and a region choice (the gateway calls its one base URL;
   "global only" is not stated on those pages).

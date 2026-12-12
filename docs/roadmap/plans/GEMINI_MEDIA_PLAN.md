@@ -372,8 +372,10 @@ estimate prices every image a task may return, which closes §8's "several image
 still assumes one). Acceptance (all in `gemini-media.test.ts` / `gemini-api.test.ts`, hand-computed): the catalog entry and
 hand-computed estimates; each documented 400 refused with its field; 14 inputs fit, 15 do not (a base and mask count); the mask
 = base size; 8K allowed, 8K upscale only from a 2K-tier input; off / no key → no call; every part kept with `part`; costs from
-Google's counts with the raster floor; other models unchanged. UNVERIFIED and not built: streaming after a 503, a region rule,
-the SVG's token count, references beside a mask. 8K layers ($2.06) and 8K SVG exceed the default $2 per-job limit.
+Google's counts with the raster floor at the size asked for (an upscale too: 4K $0.1134, 8K $0.3402 per result); an EXIF-rotated
+JPEG base of a mask edit refused; other models unchanged (a missing prompt or aspect ratio still `validation_failed`). UNVERIFIED
+and not built: streaming after a 503, a region rule, the SVG's token count, references beside a mask, which pixels (stored or
+EXIF-turned) Google matches a mask to. 8K layers ($2.06) and 8K SVG exceed the default $2 per-job limit.
 
 ## 4. Out of scope (later, each its own item)
 

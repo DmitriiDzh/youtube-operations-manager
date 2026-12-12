@@ -36,7 +36,8 @@ import { createGeminiMediaServices, jobView, type GeminiMediaDeps } from "./serv
 // status the job was read in, so a second runner can never move a job twice.
 //
 // Money rules: a request Google provably never received, or answered with an error, costs 0 ("not_charged"); a finished
-// image costs Google's own token counts ("usage") or the table price ("price_table"); a finished
+// image costs Google's own token counts ("usage") or the table price ("price_table"; a layered SVG without counts: its
+// table-based estimate, BL-299); a finished
 // video (Omni, BL-179) Google's token counts, else its estimate; a request that was sent and then lost (timeout,
 // restart mid-call, video never collected) counts its estimate ("unknown_outcome") so the spend is never under-counted.
 
@@ -307,13 +308,16 @@ export function createGeminiWorker(deps: GeminiMediaDeps) {
       return;
     }
     // Google's counts, but never below the table price of the images saved (a count without its modality split, review round 1).
-    // BL-299: a layered SVG is not a raster image (billed by its tokens), so only its PNG preview counts toward the floor; an
-    // upscale is billed at the tier it actually reached, capped at the one asked for, so its floor is the lowest tier (1K).
+    // BL-299: a layered SVG is not a raster image (billed by its tokens), so only its PNG preview counts toward the floor.
+    // Every raster image -- an upscale's too -- is floored at the size ASKED FOR (review of BL-299): Google may bill an upscale at
+    // a lower tier it actually reached, but nothing in its answer proves that tier, and the module's rule is "never under-counted"
+    // (the limits read this cost). At most this over-counts to the table price the caller's estimate already showed and the
+    // per-job limit already allowed; a floor at a lower tier (1K) could under-count a 4K/8K upscale up to 10x.
     const isSvg = (mimeType: string) => mimeType.includes("svg");
     const rasterImages = result.images.filter((image) => !isSvg(image.mimeType)).length;
-    const floorSize = withOptions && task === "upscale" ? "1K" : params.size;
-    const tableCost = imageCostFromTable(job.model, floorSize, rasterImages);
-    // Without Google's counts an SVG has no table price: the job's estimate stands for it (never under-counted).
+    const tableCost = imageCostFromTable(job.model, params.size, rasterImages);
+    // Without Google's counts an SVG has no table price: the job's estimate (itself computed from the price table) stands for it,
+    // never under-counted; its basis stays "price_table", as for an Omni video recorded at its estimate.
     const costUsd = charged !== null ? Math.max(charged, tableCost) : rasterImages < result.images.length ? Math.max(tableCost, job.estimateUsd) : tableCost;
     const costBasis: GeminiCostBasis = charged !== null ? "usage" : "price_table";
     const partOf = (index: number, mimeType: string): GeminiOutputPart | undefined => {

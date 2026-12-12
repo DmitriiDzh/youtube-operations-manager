@@ -320,6 +320,9 @@ const imageJob = (overrides: Record<string, unknown> = {}) => ({
 // default is now Omni 1.2 1080p 8 s, "waves": 8,688 x 8 = 69,504 tokens x $12/1M = $0.834048 + 2 input tokens x $1.50/1M
 // ($0.000003) + 2,000 thinking tokens x $9/1M ($0.018) = $0.852051 -> $0.8521: still over a $0.50 per-job limit, two of them
 // still over $1.50 a day, and $4.50 + it still over $5 a day -- each limit test keeps its meaning.
+/** BL-299 review: a Nano Banana 3 generation (not an upscale), for the shape-error checks above. */
+const nb3Job = (overrides: Record<string, unknown> = {}) => imageJob({ model: "gemini-nano-banana-3", ...overrides });
+
 const videoJob = (overrides: Record<string, unknown> = {}) => ({
   channelId: "UC1",
   kind: "video",
@@ -621,6 +624,21 @@ test("AC-GM-05: per-model rules refuse with gemini_invalid_params naming the fie
       assert.equal(details.field, field, JSON.stringify(input));
     }
     await expectCode(h.services.createJob({ ...imageJob(), extra: 1 }, "factory"), "validation_failed");
+    // BL-299 review: a missing prompt or aspect ratio is a shape error (validation_failed) on every model but an NB3 upscale, as
+    // before BL-299 -- an old model with task upscale too (it has no upscale; its prompt is still required).
+    const noPrompt: Record<string, unknown> = imageJob();
+    delete noPrompt.prompt;
+    for (const input of [
+      noPrompt,
+      imageJob({ image: { size: "2K" } }),
+      imageJob({ model: "gemini-3-pro-image", image: { size: "2K" } }),
+      { ...noPrompt, image: { size: "2K", task: "upscale", inputs: { images: ["a.png"] } } },
+      { ...videoJob(), prompt: undefined },
+      nb3Job({ prompt: undefined }),
+      nb3Job({ image: { size: "2K" } }),
+    ]) {
+      await expectCode(h.services.createJob(input, "factory"), "validation_failed");
+    }
     await expectCode(h.services.createJob(imageJob({ channelId: "UC_GONE" }), "factory"), "gemini_workspace_unavailable");
     await expectCode(h.services.createJob(imageJob({ channelId: "UC_NOWS" }), "factory"), "gemini_workspace_unavailable");
     assert.equal(h.store.jobs.size, 0);
@@ -1905,6 +1923,15 @@ function jpegOf(width: number, height: number): Buffer {
   return Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 0xff, width >> 8, width & 0xff, 0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xd9]);
 }
 
+/** A JPEG header whose APP1 carries a big-endian EXIF IFD0 Orientation (0x0112, SHORT) = `orientation`, then SOF0 of the STORED size. */
+function jpegWithOrientation(width: number, height: number, orientation: number): Buffer {
+  const tiff = [0x4d, 0x4d, 0x00, 0x2a, 0x00, 0x00, 0x00, 0x08, 0x00, 0x01, 0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, orientation, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+  const payload = [0x45, 0x78, 0x69, 0x66, 0x00, 0x00, ...tiff];
+  const length = payload.length + 2;
+  const app1 = [0xff, 0xe1, length >> 8, length & 0xff, ...payload];
+  return Buffer.from([0xff, 0xd8, ...app1, 0xff, 0xc0, 0x00, 0x11, 0x08, height >> 8, height & 0xff, width >> 8, width & 0xff, 0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xd9]);
+}
+
 const nb3 = (image: Record<string, unknown>, overrides: Record<string, unknown> = {}) => ({
   channelId: "UC1",
   kind: "image",
@@ -1980,8 +2007,6 @@ test("BL-299: Nano Banana 3 rules refuse before anything is read, stored or sent
       [nb3({ size: "1K", aspectRatio: "1:1", background: "transparent", mimeType: "image/jpeg" }), "image.mimeType"],
       [nb3({ size: "1K", aspectRatio: "1:1", background: "TRANSPARENT", mimeType: "IMAGE/JPEG" }), "image.mimeType"],
       [nb3({ size: "1K", aspectRatio: "7:5" }), "image.aspectRatio"],
-      [nb3({ size: "1K" }), "image.aspectRatio"],
-      [nb3({ size: "1K", aspectRatio: "1:1" }, { prompt: undefined }), "prompt"],
       [nb3({ size: "16K", aspectRatio: "1:1" }), "image.size"],
       [nb3({ size: "4K", task: "upscale", inputs: { images: ["a.png"] } }), "prompt"],
       [nb3({ size: "4K", aspectRatio: "1:1", task: "upscale", inputs: { images: ["a.png"] } }, { prompt: undefined }), "image.aspectRatio"],
@@ -2007,12 +2032,16 @@ test("BL-299: Nano Banana 3 rules refuse before anything is read, stored or sent
       [imageJob({ image: { size: "2K", aspectRatio: "1:1", inputs: { baseImage: "a.png", mask: "a.png" } } }), "image.inputs.baseImage"],
       [imageJob({ image: { size: "8K", aspectRatio: "1:1" } }), "image.size"],
       [imageJob({ image: { size: "2K", aspectRatio: "1:4" } }), "image.aspectRatio"],
-      [imageJob({ prompt: undefined }), "prompt"],
-      [videoJob({ prompt: undefined }), "prompt"],
     ];
     for (const [input, field] of cases) {
       const details = await expectCode(h.services.createJob(input, "factory"), "gemini_invalid_params");
       assert.equal(details.field, field, JSON.stringify(input));
+    }
+    // BL-299 review: a MISSING prompt or aspect ratio is a shape error (validation_failed), on every model and task but an NB3
+    // upscale, exactly as before BL-299 made them optional in the shape -- the review found that the first version of this test
+    // had pinned the changed code (gemini_invalid_params) for the older models, against the 1.61.0 contract.
+    for (const input of [nb3({ size: "1K" }), nb3({ size: "1K", aspectRatio: "1:1" }, { prompt: undefined }), imageJob({ prompt: undefined }), videoJob({ prompt: undefined })]) {
+      await expectCode(h.services.createJob(input, "factory"), "validation_failed");
     }
     await expectCode(h.services.createJob(nb3({ size: "1K", aspectRatio: "1:1", background: "see-through" }), "factory"), "validation_failed");
     await expectCode(h.services.createJob(nb3({ size: "1K", aspectRatio: "1:1", task: "segment" }), "factory"), "validation_failed");
@@ -2059,6 +2088,30 @@ test("BL-299: a mask must be a PNG by content of exactly the base image's size (
       const details = await expectCode(h.services.createJob(nb3({ size: "2K", aspectRatio: "4:3", inputs: { baseImage: "base.png", mask } }), "factory"), "gemini_invalid_params");
       assert.equal(details.field, "image.inputs.mask", mask);
     }
+    assert.equal(h.store.jobs.size, 0);
+    assert.deepEqual(h.calls, []);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("BL-299: a mask edit refuses a JPEG base image with an EXIF orientation other than 1 (Google's mask/base matching is UNVERIFIED for them)", async () => {
+  const h = await harness();
+  try {
+    await writeFile(path.join(h.sent, "mask.png"), pngOf(1024, 768));
+    // Stored 768x1024, orientation 6 (a quarter turn): displayed 1024x768, the mask's size -- refused for the orientation alone.
+    await writeFile(path.join(h.sent, "base-turned.jpg"), jpegWithOrientation(768, 1024, 6));
+    // Stored 1024x768, orientation 3 (a half turn) and 2 (a mirror): the same size either way, refused all the same.
+    await writeFile(path.join(h.sent, "base-half.jpg"), jpegWithOrientation(1024, 768, 3));
+    await writeFile(path.join(h.sent, "base-mirror.jpg"), jpegWithOrientation(1024, 768, 2));
+    // Orientation 1 (as stored) is an ordinary JPEG base.
+    await writeFile(path.join(h.sent, "base-upright.jpg"), jpegWithOrientation(1024, 768, 1));
+    for (const baseImage of ["base-turned.jpg", "base-half.jpg", "base-mirror.jpg"]) {
+      const details = await expectCode(h.services.createJob(nb3({ size: "2K", aspectRatio: "4:3", inputs: { baseImage, mask: "mask.png" } }), "factory"), "gemini_invalid_params");
+      assert.equal(details.field, "image.inputs.baseImage", baseImage);
+    }
+    const upright = (await h.services.createJob(nb3({ size: "2K", aspectRatio: "4:3", inputs: { baseImage: "base-upright.jpg", mask: "mask.png" } }, { dryRun: true }), "factory")) as Dry;
+    assert.equal(upright.allowed, true);
     assert.equal(h.store.jobs.size, 0);
     assert.deepEqual(h.calls, []);
   } finally {
@@ -2193,7 +2246,9 @@ test("BL-299: a layered SVG keeps the SVG and its PNG preview; its cost is Googl
       [`gemini/${job.jobId}/image-1.svg`, "image/svg+xml", "svg"],
       [`gemini/${job.jobId}/image-2.png`, "image/png", "preview"],
     ]);
-    // No counts: the SVG has no table price, so the estimate stands (0.3679 > the preview's 0.0504).
+    // No counts: the SVG has no table price, so the estimate stands (0.3679 > the preview's 0.0504). Its basis is "price_table":
+    // the estimate is the table's (7 x 1,680 tokens at $30 per 1M + input + thinking), as for an Omni video without counts --
+    // never "unknown_outcome", which means "sent, then lost" (the answer here is known and saved).
     h.behaviour.generateNb3Image = answer(null);
     const second = (await h.services.createJob(nb3({ size: "2K", aspectRatio: "3:4", task: "svg_layering" }, { prompt: "c".repeat(30) }), "factory")) as { job: { jobId: string } };
     await h.runTick();
@@ -2204,7 +2259,7 @@ test("BL-299: a layered SVG keeps the SVG and its PNG preview; its cost is Googl
   }
 });
 
-test("BL-299: an upscale sends the images only (no text, no aspect ratio) and keeps one result per input; without counts its floor is the 1K tier", async () => {
+test("BL-299: an upscale sends the images only (no text, no aspect ratio) and keeps one result per input; without counts each costs the table price of the size asked for", async () => {
   const h = await harness();
   try {
     await writeFile(path.join(h.sent, "a.png"), pngOf(1024, 1024));
@@ -2228,9 +2283,38 @@ test("BL-299: an upscale sends the images only (no text, no aspect ratio) and ke
     assert.equal(request.task, "upscale");
     assert.deepEqual(request.images.map((i) => i.mimeType), ["image/png", "image/jpeg"]);
     const row = h.store.jobs.get(job.jobId)!;
-    // Google bills each output at the tier it reached (capped at 4K); without counts the floor is 2 x 1K: 2 x 0.0336 = 0.0672.
-    assert.deepEqual([row.status, row.costUsd, row.costBasis], ["done", 0.0672, "price_table"]);
+    // Google's table: a 4K image is 3,780 tokens at $30 per 1M = $0.1134; two images asked for at 4K: 2 x 0.1134 = 0.2268.
+    assert.deepEqual([row.status, row.costUsd, row.costBasis], ["done", 0.2268, "price_table"]);
     assert.deepEqual((JSON.parse(row.outputsJson!) as Array<{ part: string }>).map((o) => o.part), ["upscaled", "upscaled"]);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("BL-299: an 8K upscale without counts costs the 8K table price; with counts below it, the floor is the size asked for, above it Google's counts", async () => {
+  const h = await harness();
+  try {
+    // 2048x2048 = 4,096 patches of 32x32 px: a 2K-tier input, which an 8K upscale needs.
+    await writeFile(path.join(h.sent, "big.png"), pngOf(2048, 2048));
+    const upscaled = (usage: GeminiImageResult["usage"]) => async (): Promise<GeminiImageResult> => ({
+      images: [{ mimeType: "image/png", data: Buffer.from("UP-8K") }],
+      usage,
+      status: "completed",
+      blockReason: null,
+    });
+    const run = async (usage: GeminiImageResult["usage"], requestId: string) => {
+      h.behaviour.generateNb3Image = upscaled(usage);
+      const { job } = (await h.services.createJob(nb3({ size: "8K", task: "upscale", inputs: { images: ["big.png"] } }, { prompt: undefined, requestId }), "factory")) as { job: { jobId: string } };
+      await h.runTick();
+      const row = h.store.jobs.get(job.jobId)!;
+      return [row.status, row.costUsd, row.costBasis];
+    };
+    // No counts: Google's table, 8K = 11,340 tokens at $30 per 1M = $0.3402.
+    assert.deepEqual(await run(null, "up-8k-none"), ["done", 0.3402, "price_table"]);
+    // Counts billing a 1K-tier image (1,120 image tokens + 1,000 input): 0.0336 + 0.0015 = 0.0351 < 0.3402, so the 8K floor.
+    assert.deepEqual(await run({ inputTokens: 1000, outputTokens: 1120, thoughtTokens: 0, outputByModality: { image: 1120 } }, "up-8k-low"), ["done", 0.3402, "usage"]);
+    // Counts above the floor: 11,340 image tokens = 0.3402, + 2,000 input at $1.5 per 1M = 0.003: 0.3432.
+    assert.deepEqual(await run({ inputTokens: 2000, outputTokens: 11340, thoughtTokens: 0, outputByModality: { image: 11340 } }, "up-8k-high"), ["done", 0.3432, "usage"]);
   } finally {
     await h.cleanup();
   }

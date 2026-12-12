@@ -40,7 +40,8 @@ function anyCase<T extends readonly [string, ...string[]]>(values: T) {
 const imageBlockSchema = z
   .object({
     size: z.string().min(1).max(10),
-    // BL-299: optional in the shape only -- every job needs one except a Nano Banana 3 upscale, which must not have one (checkJobRules).
+    // BL-299: optional in the shape only -- every job needs one (validation_failed, createJobInputSchema's superRefine) except a
+    // Nano Banana 3 upscale, which must not have one (checkJobRules).
     aspectRatio: z.string().min(1).max(10).optional(),
     // BL-299 (FO-REQ-0071): Nano Banana 3 options; any other model refuses each of them (gemini_invalid_params naming the field).
     task: anyCase(GEMINI_IMAGE_TASKS).optional(),
@@ -81,8 +82,8 @@ export const createJobInputSchema = z
     channelId: z.string().trim().min(1).max(64),
     kind: z.enum(["image", "video"]),
     model: z.string().min(1).max(80),
-    // BL-299: optional in the shape only -- required by checkJobRules for every job except a Nano Banana 3 upscale, which takes
-    // none (Google: "Including user text returns a 400 INVALID_ARGUMENT error").
+    // BL-299: optional in the shape only -- required (validation_failed, as before) for every job except a Nano Banana 3 upscale,
+    // which takes none (Google: "Including user text returns a 400 INVALID_ARGUMENT error"). See the superRefine below.
     prompt: z.string().trim().min(1).max(GEMINI_LIMITS.imagePromptChars).optional(),
     requestId: z.string().regex(GEMINI_REQUEST_ID_PATTERN, "a request id: up to 120 letters, digits, '.', '_' or '-'").optional(),
     dryRun: z.boolean().optional(),
@@ -94,7 +95,16 @@ export const createJobInputSchema = z
     /** BL-194 (ADR 0040): the channel's video number this job is for (`video` is the video's settings); omitted = its storyboard's. */
     videoNumber: z.string().regex(VIDEO_CODE_PATTERN, "a video code such as V49 or S14").optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((input, ctx) => {
+    // BL-299 review: a missing prompt or image aspect ratio stays a shape error (validation_failed) exactly as before BL-299 made
+    // them optional; the one exception is an upscale on a model with options (Nano Banana 3), which takes neither.
+    const upscale = input.kind === "image" && input.image?.task === "upscale" && ownEntry(GEMINI_IMAGE_MODELS, input.model)?.options !== undefined;
+    if (upscale) return;
+    const missing = (path: Array<string>) => ctx.addIssue({ code: "invalid_type", expected: "string", input: undefined, path, message: "Invalid input: expected string, received undefined" });
+    if (input.prompt === undefined) missing(["prompt"]);
+    if (input.image !== undefined && input.image.aspectRatio === undefined) missing(["image", "aspectRatio"]);
+  });
 
 export type CreateJobInput = z.infer<typeof createJobInputSchema>;
 
@@ -227,7 +237,7 @@ function checkImageOptionRules(input: CreateJobInput, image: ImageBlock, options
 export function checkImageInputSizes(
   input: CreateJobInput,
   inputs: ReadonlyArray<{ role: string; path: string; data: Uint8Array }>,
-  readHeader: (bytes: Uint8Array) => { format: string; width: number; height: number } | null
+  readHeader: (bytes: Uint8Array) => { format: string; width: number; height: number; orientation?: number | null } | null
 ): void {
   if (input.kind !== "image" || !input.image || !ownEntry(GEMINI_IMAGE_MODELS, input.model)?.options) return;
   const task = input.image.task ?? "generate";
@@ -242,6 +252,13 @@ export function checkImageInputSizes(
     const maskHeader = header(mask, "image.inputs.mask");
     if (maskHeader.format !== "png") throw geminiInvalidParams("image.inputs.mask", "The mask must be a lossless PNG by its content.");
     const baseHeader = header(base, "image.inputs.baseImage");
+    // BL-299 review: Google's docs do not say whether the mask is matched to a JPEG's stored pixels or to its EXIF-turned
+    // (displayed) image (UNVERIFIED). A base image with any EXIF orientation but 1 is refused, as channel-branding/draft.ts refuses
+    // a rotated banner: a quarter turn (5-8) leaves even the size comparison ambiguous, and a mirror or half turn (2-4) the mask's
+    // placement -- either way the paid edit could land on the wrong pixels.
+    if (baseHeader.orientation !== undefined && baseHeader.orientation !== null && baseHeader.orientation !== 1) {
+      throw geminiInvalidParams("image.inputs.baseImage", `${base.path}: its EXIF orientation is ${baseHeader.orientation} (shown rotated or mirrored); for a mask edit save it without rotation (orientation 1) or as PNG.`);
+    }
     if (maskHeader.width !== baseHeader.width || maskHeader.height !== baseHeader.height) {
       throw geminiInvalidParams("image.inputs.mask", `The mask is ${maskHeader.width}x${maskHeader.height}; the base image is ${baseHeader.width}x${baseHeader.height} -- they must be the same size.`);
     }
