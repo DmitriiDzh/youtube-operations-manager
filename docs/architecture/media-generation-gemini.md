@@ -94,7 +94,8 @@ Plan: `docs/roadmap/plans/GEMINI_MEDIA_PLAN.md` (AC-GM-01..16). Schema v83, Fact
   image table with `options` (`contracts.ts` `GEMINI_NB3`, `GEMINI_NB3_DOCS_AS_OF`, the official pages cited there): tasks
   `generate` | `layers` (ours: no task value is sent; PNG forced) | `upscale` | `svg_layering` (Google's `image_config.task`),
   `background`, `mimeType`, `thinkingLevel`, a mask edit (`inputs.baseImage` + `inputs.mask`, input roles `base_image` / `mask`),
-  8K and 14 aspect ratios. `checkJobRules` refuses every documented 400 first; `checkImageInputSizes` reads the files' headers
+  8K and 14 aspect ratios. `checkJobRules` refuses the requests Google's page names as 400 first (the mask edit's base-image
+  bounds are left to Google; references next to a mask are allowed, UNVERIFIED); `checkImageInputSizes` reads the files' headers
   (new shared pure module `src/lib/shared-image-header/`: PNG, JPEG with EXIF orientation, WebP) for the mask = base size and
   the upscale bounds. A model without `options` refuses the new fields and is sent exactly as before (`generateImage`). NB3 goes
   through its own gateway function `generateNb3Image` (long-wait transport, 10-minute timeout, `Api-Revision: 2026-05-20`, the
@@ -102,7 +103,8 @@ Plan: `docs/roadmap/plans/GEMINI_MEDIA_PLAN.md` (AC-GM-01..16). Schema v83, Fact
   6 layers, one per upscaled input, the SVG as 6 images + its preview -- UNVERIFIED); the cost is Google's counts, floored at the
   raster images' table price (an upscale at 1K, an SVG not counted; an SVG without counts costs its estimate). Outputs keep every
   part (`image-<n>.<png|jpg|svg>`, `part` on the job and in the manifest). UNVERIFIED and not built: streaming of 4K/8K answers
-  after a 503 (Google's pages give none; a 503 is retried as any 5xx) and a region choice (the Gemini API has one host).
+  after a 503 (Google's pages give none; a 503 is retried as any 5xx) and a region choice (the gateway calls its one base URL;
+  "global only" is not stated on those pages).
 - **Restarts.** `operation-lock media-idle` refuses `stop.sh` while a job is `submitting` (an image call takes up to 5 minutes, an Omni video up to 15); idle
   shutdown waits while any job is queued, submitting or running.
 - **Web.** Settings → Cloud APIs (`gemini-media-settings.tsx`; Settings → Gemini before BL-193) and `/api/gemini-media` (overview), `/settings`, `/key`, `/key/test`: the

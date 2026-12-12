@@ -1184,6 +1184,35 @@ test("BL-174: factory_gemini_create_job passes the gate first (a dry-run does no
   }
 });
 
+// BL-299 (FO-REQ-0071, Factory API 1.62.0): the Nano Banana 3 fields pass the strict MCP schema and reach the module (which checks
+// every value); the same schema serves agent_gemini_create_job (worker-factory-tools reuses the factory contract). Still strict.
+test("BL-299: factory_gemini_create_job accepts the Nano Banana 3 fields (a mask edit, an upscale without prompt or aspect ratio); unknown fields stay refused", async () => {
+  const { endpoint, tokenServices, toolDeps } = setupWithDeps();
+  const { token } = await tokenServices.issueToken({});
+  const accepted = [
+    {
+      channelId: "UC_A",
+      kind: "image",
+      model: "gemini-nano-banana-3",
+      prompt: "Replace the hand inside the mask; keep everything else",
+      requestId: "nb3-mask-1",
+      dryRun: true,
+      image: { size: "2K", aspectRatio: "16:9", task: "generate", background: "opaque", mimeType: "image/png", thinkingLevel: "high", inputs: { baseImage: "kf/frame.png", mask: "kf/hand-mask.png", images: ["ref/hero.png"] } },
+    },
+    { channelId: "UC_A", kind: "image", model: "gemini-nano-banana-3", dryRun: true, image: { size: "4K", task: "upscale", inputs: { images: ["plates/sky.png"] } } },
+    { channelId: "UC_A", kind: "image", model: "gemini-nano-banana-3", prompt: "Split into: background, the tree, the hut", dryRun: true, image: { size: "2K", aspectRatio: "16:9", task: "layers", inputs: { images: ["kf/scene.png"] } } },
+  ];
+  for (const args of accepted) {
+    toolDeps.mediaCalls.length = 0;
+    assert.equal((await toolResult(await endpoint.handle(rpc(call("factory_gemini_create_job", args), withToken(token))))).isError, false, JSON.stringify(args));
+    assert.deepEqual(toolDeps.mediaCalls, ["gemini.create:UC_A:dry"]);
+  }
+  toolDeps.mediaCalls.length = 0;
+  const body = await (await endpoint.handle(rpc(call("factory_gemini_create_job", { ...accepted[1], image: { size: "4K", task: "upscale", seed: 7 } }), withToken(token)))).json();
+  assert.equal(body.result?.isError, true);
+  assert.deepEqual(toolDeps.mediaCalls, []);
+});
+
 // BL-176 (LIVE_STREAMS_PLAN.md §3.4/§3.11): the map is a local write that passes the gate first; the status read needs none;
 // both schemas are strict (an 11-character video id, 1-200 items, no extra field).
 test("BL-176: factory_live_map_sources passes the gate first; factory_live_get_status needs no gate; strict schemas", async () => {

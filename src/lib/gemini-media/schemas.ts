@@ -166,9 +166,11 @@ export const setKeyInputSchema = z
 type ImageBlock = NonNullable<CreateJobInput["image"]>;
 
 /**
- * BL-299 (FO-REQ-0071): the Nano Banana 3 rules, from Google's image-generation page (read 2026-12-12) -- everything that page says
- * returns 400 is refused here first, free. The size-dependent rules (mask = base size, 8K upscale input) need the files and are
- * checked after they are read (`checkImageInputSizes`).
+ * BL-299 (FO-REQ-0071): the Nano Banana 3 rules, from Google's image-generation page (read 2026-12-12) -- the requests that page
+ * names as 400 errors (transparent JPEG, text or an aspect ratio on an upscale, a JPEG mask, 8K upscale of a small input) are refused
+ * here first, free. The size-dependent rules need the files and are checked after they are read (`checkImageInputSizes`). Left to
+ * Google: the mask edit's base image bounds ("between 512x512 and the 2K patch budget", not precise enough to check here).
+ * UNVERIFIED: references next to a mask edit (Google's sample has none; allowed, they count toward the 14).
  */
 function checkImageOptionRules(input: CreateJobInput, image: ImageBlock, options: NonNullable<(typeof GEMINI_IMAGE_MODELS)[string]["options"]>): void {
   const task = image.task ?? "generate";
@@ -200,7 +202,8 @@ function checkImageOptionRules(input: CreateJobInput, image: ImageBlock, options
       if (image.thinkingLevel !== undefined) throw geminiInvalidParams("image.thinkingLevel", "Thinking has no effect on an upscale (Google).");
       return;
     case "layers":
-      if (references.length === 0) throw geminiInvalidParams("image.inputs.images", "A layer split needs the image to split (name the layers in the prompt).");
+      // Google's layer decomposition passes "the source image": exactly one.
+      if (references.length !== 1) throw geminiInvalidParams("image.inputs.images", "A layer split takes exactly one image, the one to split (name the layers in the prompt).");
       if (image.background !== undefined && image.background !== "auto") {
         throw geminiInvalidParams("image.background", "A layer split takes background auto or none (Google: transparent would make the background layer transparent too).");
       }

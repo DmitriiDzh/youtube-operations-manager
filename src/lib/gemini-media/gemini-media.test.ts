@@ -1990,6 +1990,7 @@ test("BL-299: Nano Banana 3 rules refuse before anything is read, stored or sent
       [nb3({ size: "4K", task: "upscale", thinkingLevel: "high", inputs: { images: ["a.png"] } }, { prompt: undefined }), "image.thinkingLevel"],
       [nb3({ size: "4K", task: "upscale", background: "transparent", inputs: { images: ["a.png"] } }, { prompt: undefined }), "image.background"],
       [nb3({ size: "2K", aspectRatio: "1:1", task: "layers" }), "image.inputs.images"],
+      [nb3({ size: "2K", aspectRatio: "1:1", task: "layers", inputs: { images: ["a.png", "a.png"] } }), "image.inputs.images"],
       [nb3({ size: "2K", aspectRatio: "1:1", task: "layers", background: "transparent", inputs: { images: ["a.png"] } }), "image.background"],
       [nb3({ size: "2K", aspectRatio: "1:1", task: "layers", mimeType: "image/jpeg", inputs: { images: ["a.png"] } }), "image.mimeType"],
       [nb3({ size: "2K", aspectRatio: "1:1", task: "svg_layering", background: "opaque" }), "image.background"],

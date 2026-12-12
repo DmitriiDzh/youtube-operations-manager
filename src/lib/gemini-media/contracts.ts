@@ -27,9 +27,9 @@ export const GEMINI_PRICES_AS_OF = "2026-11-23";
  *   `generation_config.thinking_level` minimal | medium (default) | high; hard mask editing with
  *   `annotations: [{ type: "image_metadata", reference_type: "base_image" | "mask" }]`, the mask a PNG of the base image's size;
  *   up to 14 reference images; 14 aspect ratios; a client timeout of 300 s or more for layers, SVG, 4K and 8K.
- * UNVERIFIED (not on those pages): a "global endpoint only / regional 404" rule (the Gemini API has one host, the
- * media gateway's GEMINI_API_BASE_URL; regions are a Vertex AI matter), and any advice to stream 4K/8K answers after a 503 -- a 503 is
- * retried like every 5xx (GEMINI_LIMITS.maxAttempts). Also UNVERIFIED: how many tokens an SVG takes (`GEMINI_NB3.svgImageAllowance`).
+ * UNVERIFIED (not stated on those pages): a "global endpoint only / regional 404" rule -- the media gateway calls its one base URL
+ * (GEMINI_API_BASE_URL) and offers no region; any advice to stream 4K/8K answers after a 503 -- a 503 is retried like every 5xx
+ * (GEMINI_LIMITS.maxAttempts); how many tokens an SVG takes (`GEMINI_NB3.svgImageAllowance`); references next to a mask edit.
  */
 export const GEMINI_NB3_DOCS_AS_OF = "2026-12-12";
 export const GEMINI_NB3_MODEL = "gemini-nano-banana-3";

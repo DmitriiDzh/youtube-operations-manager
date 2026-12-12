@@ -360,6 +360,21 @@ Expected values are computed by hand from §1.1 and §2.
 | AC-GM-15 | `operation-lock media-idle` exits 1 while a Gemini job is `submitting` and 0 otherwise, including on a database without the table. |
 | AC-GM-16 | Schema v83 converges when run twice. Both tables are classified. The en/ru keys are in parity. |
 
+## 3a. Nano Banana 3 (BL-299, FO-REQ-0071, 2026-12-12; Factory API 1.62.0)
+
+Facts from Google's pages read 2026-12-12 (https://aistudio.google.com/docs/pricing, /docs/models/gemini-nano-banana-3,
+/docs/image-generation), cited in `contracts.ts` (`GEMINI_NB3_DOCS_AS_OF`): 2.1's token rates plus 8K (11,340 tokens); tasks
+`upscale` and `svg_layering` in `generation_config.image_config.task`; layer decomposition by prompt + PNG output (3 to 6 layers,
+layer 0 the background); `response_format.background`; `thinking_level`; hard mask editing with `image_metadata` annotations;
+a client timeout of 300 s or more. Design: the same module, gateway child (a new function `generateNb3Image`), money rules and
+limits (ADR 0035 unchanged); the options live on the model (`options`), so every other model keeps its rules and request. The
+estimate prices every image a task may return, which closes §8's "several images in one answer" for these tasks (a generation
+still assumes one). Acceptance (all in `gemini-media.test.ts` / `gemini-api.test.ts`, hand-computed): the catalog entry and
+hand-computed estimates; each documented 400 refused with its field; 14 inputs fit, 15 do not (a base and mask count); the mask
+= base size; 8K allowed, 8K upscale only from a 2K-tier input; off / no key → no call; every part kept with `part`; costs from
+Google's counts with the raster floor; other models unchanged. UNVERIFIED and not built: streaming after a 503, a region rule,
+the SVG's token count, references beside a mask. 8K layers ($2.06) and 8K SVG exceed the default $2 per-job limit.
+
 ## 4. Out of scope (later, each its own item)
 
 - Omni Flash video, the Batch API, Veo extension, multi-turn editing.
