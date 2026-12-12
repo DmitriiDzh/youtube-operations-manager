@@ -96,6 +96,32 @@ export type GeminiImageRequest = {
   imageSize: string;
 };
 
+/**
+ * BL-299 (FO-REQ-0071): one Nano Banana 3 request, the shape of Google's image-generation page (read 2026-12-12,
+ * https://aistudio.google.com/docs/image-generation): the images first (a mask edit's base image and mask tagged with
+ * `annotations: [{ type: "image_metadata", reference_type }]`), then the text (none for an upscale); `response_format { type:
+ * "image", aspect_ratio? (none for an upscale), image_size, mime_type?, background? }`; `generation_config { thinking_level?,
+ * image_config?: { task } }` (`task` "upscale" | "svg_layering"; a layer split sends none); `response_modalities: ["text",
+ * "image"]` where Google's samples send it (SVG layering and mask edits); the `Api-Revision: 2026-05-20` header every sample sends.
+ */
+export type GeminiNb3ImageRequest = {
+  model: string;
+  /** null = no text block (an upscale). */
+  prompt: string | null;
+  images: Array<GeminiInlineImage & { referenceType?: "base_image" | "mask" }>;
+  /** null = no aspect_ratio (an upscale). */
+  aspectRatio: string | null;
+  imageSize: string;
+  mimeType?: string;
+  background?: string;
+  thinkingLevel?: string;
+  /** Google's `generation_config.image_config.task`. */
+  task?: "upscale" | "svg_layering";
+  responseModalities?: string[];
+  apiRevision: string;
+  timeoutMs: number;
+};
+
 export type GeminiUsage = {
   inputTokens: number;
   outputTokens: number;
@@ -309,14 +335,14 @@ export function createGeminiApiClient(args: { fetchImpl?: Fetch; longWaitFetchIm
     method: string,
     pathAndQuery: string,
     context: Record<string, unknown>,
-    options: { body?: unknown; timeoutMs: number; keyCheck?: boolean; longWait?: boolean }
+    options: { body?: unknown; timeoutMs: number; keyCheck?: boolean; longWait?: boolean; extraHeaders?: Record<string, string> }
   ): Promise<unknown> {
     await authorized(context);
     const response = await jsonRequest({
       fetchImpl: options.longWait ? longWaitFetchImpl : fetchImpl,
       url: `${baseUrl}${pathAndQuery}`,
       method,
-      headers: { accept: "application/json", "x-goog-api-key": apiKey, ...(options.body === undefined ? {} : { "content-type": "application/json" }) },
+      headers: { accept: "application/json", "x-goog-api-key": apiKey, ...(options.body === undefined ? {} : { "content-type": "application/json" }), ...(options.extraHeaders ?? {}) },
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
       timeoutMs: options.timeoutMs,
       // The API never redirects; a redirect must not carry the key anywhere (fetch keeps custom headers across hosts).
@@ -494,6 +520,53 @@ export function createGeminiApiClient(args: { fetchImpl?: Fetch; longWaitFetchIm
               ...request.images.map((image) => ({ type: "image", mime_type: image.mimeType, data: image.dataBase64 })),
             ],
             response_format: { type: "image", aspect_ratio: request.aspectRatio, image_size: request.imageSize },
+            store: false,
+          },
+        })
+      );
+      const errors = Array.isArray(body.errors) ? body.errors.map(asRecord) : [];
+      const blockCode = errors.map((e) => asString(e.code)?.toLowerCase() ?? null).find((c) => c !== null && GEMINI_BLOCKED_CODES.has(c)) ?? null;
+      return { images: finalImages(body), usage: usageOf(body.usage), status: asString(body.status), blockReason: blockCode };
+    },
+
+    /**
+     * BL-299 (FO-REQ-0071): one Nano Banana 3 call, synchronous (`store:false`), through the long-wait transport (Google asks for a
+     * client timeout of 300 s or more for layers, SVG, 4K and 8K; plain fetch gives up at 300 s without headers). The answer keeps
+     * every final image block in order -- a layer split's background and layers, an SVG (`image/svg+xml`) and its PNG preview, one
+     * upscaled image per input. Other models keep `generateImage`, unchanged.
+     */
+    async generateNb3Image(apiKey: string, request: GeminiNb3ImageRequest): Promise<GeminiImageResult> {
+      const context = { call: "interactions.create", model: request.model };
+      const generationConfig = {
+        ...(request.thinkingLevel !== undefined ? { thinking_level: request.thinkingLevel } : {}),
+        ...(request.task !== undefined ? { image_config: { task: request.task } } : {}),
+      };
+      const responseFormat = {
+        type: "image",
+        ...(request.aspectRatio !== null ? { aspect_ratio: request.aspectRatio } : {}),
+        image_size: request.imageSize,
+        ...(request.mimeType !== undefined ? { mime_type: request.mimeType } : {}),
+        ...(request.background !== undefined ? { background: request.background } : {}),
+      };
+      const body = asRecord(
+        await call(apiKey, "POST", "/v1beta/interactions", context, {
+          timeoutMs: request.timeoutMs,
+          longWait: true,
+          extraHeaders: { "api-revision": request.apiRevision },
+          body: {
+            model: request.model,
+            input: [
+              ...request.images.map((image) => ({
+                type: "image",
+                mime_type: image.mimeType,
+                data: image.dataBase64,
+                ...(image.referenceType ? { annotations: [{ type: "image_metadata", reference_type: image.referenceType }] } : {}),
+              })),
+              ...(request.prompt !== null ? [{ type: "text", text: request.prompt }] : []),
+            ],
+            ...(request.responseModalities ? { response_modalities: request.responseModalities } : {}),
+            ...(Object.keys(generationConfig).length > 0 ? { generation_config: generationConfig } : {}),
+            response_format: responseFormat,
             store: false,
           },
         })

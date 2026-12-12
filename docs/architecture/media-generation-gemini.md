@@ -90,6 +90,25 @@ Plan: `docs/roadmap/plans/GEMINI_MEDIA_PLAN.md` (AC-GM-01..16). Schema v83, Fact
     $1.58). Only `DEFAULT_GEMINI_MEDIA_SETTINGS` changed: `settingsFromJson` takes a stored value first, so a computer with a stored
     limit keeps it, and the shared Gemini settings (BL-193) apply the document's value where it already holds `maxUsdPerJob`. At $1
     a 720p 15 s clip ($1.06) and 1080p clips of 10 s or more are refused with `gemini_limit_exceeded` (`per_job`).
+- **Nano Banana 3 (BL-299, FO-REQ-0071, 2026-12-12; Factory API 1.62.0, Agent API 4.37.0).** `gemini-nano-banana-3` joins the
+  image table with `options` (`contracts.ts` `GEMINI_NB3`, `GEMINI_NB3_DOCS_AS_OF`, the official pages cited there): tasks
+  `generate` | `layers` (ours: no task value is sent; PNG forced) | `upscale` | `svg_layering` (Google's `image_config.task`),
+  `background`, `mimeType`, `thinkingLevel`, a mask edit (`inputs.baseImage` + `inputs.mask`, input roles `base_image` / `mask`),
+  8K and 14 aspect ratios. `checkJobRules` refuses the requests Google's page names as 400 first (the mask edit's base-image
+  bounds are left to Google; references next to a mask are allowed, UNVERIFIED); `checkImageInputSizes` reads the files' headers
+  (new shared pure module `src/lib/shared-image-header/`: PNG, JPEG with EXIF orientation, WebP) for the mask = base size and
+  the upscale bounds. A model without `options` refuses the new fields and is sent exactly as before (`generateImage`). NB3 goes
+  through its own gateway function `generateNb3Image` (long-wait transport, 10-minute timeout, `Api-Revision: 2026-05-20`, the
+  images before the text, none for an upscale). The estimate prices every image a task may return (`imageOutputsForEstimate`:
+  6 layers, one per upscaled input, the SVG as 6 images + its preview -- UNVERIFIED); the cost is Google's counts, floored at the
+  raster images' table price at the size asked for (an upscale too -- review: a 1K floor under-counted a 4K/8K upscale up to
+  10x; an SVG not counted; an SVG without counts costs its table-based estimate, basis `price_table`). A JPEG base image of a mask
+  edit with an EXIF orientation other than 1 is refused (which pixels Google matches the mask to is UNVERIFIED). A missing
+  `prompt` / `aspectRatio` stays `validation_failed` (a `superRefine` on the module's and the MCP tool's schemas) except on an NB3
+  upscale. Outputs keep every
+  part (`image-<n>.<png|jpg|svg>`, `part` on the job and in the manifest). UNVERIFIED and not built: streaming of 4K/8K answers
+  after a 503 (Google's pages give none; a 503 is retried as any 5xx) and a region choice (the gateway calls its one base URL;
+  "global only" is not stated on those pages).
 - **Restarts.** `operation-lock media-idle` refuses `stop.sh` while a job is `submitting` (an image call takes up to 5 minutes, an Omni video up to 15); idle
   shutdown waits while any job is queued, submitting or running.
 - **Web.** Settings → Cloud APIs (`gemini-media-settings.tsx`; Settings → Gemini before BL-193) and `/api/gemini-media` (overview), `/settings`, `/key`, `/key/test`: the

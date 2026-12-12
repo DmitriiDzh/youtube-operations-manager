@@ -7,7 +7,7 @@
 //   - `comfyui-api.ts`  the ComfyUI server on a pod, through RunPod's HTTP proxy (`comfyui-progress.ts`: its
 //                       websocket execution events, BL-144)
 //   - `huggingface.ts`  the Hugging Face Hub metadata a model pull is checked against (BL-132)
-//   - `gemini-api.ts`   Google's Gemini API: Nano Banana images, Omni video, the video download, a key check (BL-174)
+//   - `gemini-api.ts`   Google's Gemini API: Nano Banana images (Nano Banana 3's options since BL-299), Omni video, the video download, a key check (BL-174)
 //   - `github.ts`       GitHub's public API: ComfyUI releases and tag -> commit for pod runtime profiles (BL-200)
 //   - `elevenlabs-api.ts` ElevenLabs: speech in a saved voice (BL-291: also with per-character timing), Voice Design and saving a design, subscription usage (BL-236)
 // Every child checks the one "Media gateway" toggle and records a traffic event

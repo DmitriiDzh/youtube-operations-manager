@@ -1,17 +1,39 @@
 import { ceil4 } from "@/lib/shared-money";
-import { GEMINI_IMAGE_MODELS, GEMINI_LIMITS, GEMINI_SPEECH, GEMINI_SPEECH_MODELS, GEMINI_SPEECH_PRICE_CHANGE_AT, GEMINI_VIDEO_MODEL_ALIASES, GEMINI_VIDEO_MODELS, geminiVideoModelSpec, ownEntry } from "./contracts";
+import { GEMINI_IMAGE_MODELS, GEMINI_LIMITS, GEMINI_NB3, type GeminiImageTask, GEMINI_SPEECH, GEMINI_SPEECH_MODELS, GEMINI_SPEECH_PRICE_CHANGE_AT, GEMINI_VIDEO_MODEL_ALIASES, GEMINI_VIDEO_MODELS, geminiVideoModelSpec, ownEntry } from "./contracts";
 
 // BL-174 (GEMINI_MEDIA_PLAN.md §2.3): estimates before a call and costs after it, from the official price table
 // (`GEMINI_PRICES_AS_OF`). Pure. Every amount goes through `ceil4` (USD, 4 decimals, rounded up).
 
 const PER_M = 1_000_000;
 
-export function estimateImageUsd(args: { model: string; size: string; promptChars: number; inputImages: number }): number {
+/**
+ * `outputImages` (BL-299, default 1): how many images the job may bring back -- the estimate gates the per-job limit, so a Nano
+ * Banana 3 task that returns several (`imageOutputsForEstimate`) is priced for all of them.
+ */
+export function estimateImageUsd(args: { model: string; size: string; promptChars: number; inputImages: number; outputImages?: number }): number {
   const spec = ownEntry(GEMINI_IMAGE_MODELS, args.model);
   const imageTokens = spec ? ownEntry(spec.sizes, args.size) : undefined;
   if (!spec || imageTokens === undefined) throw new Error(`no price for ${args.model} ${args.size}`);
   const inputTokens = Math.ceil(args.promptChars / 3) + GEMINI_LIMITS.inputImageTokens * args.inputImages;
-  return ceil4((imageTokens * spec.imageOutPerM + inputTokens * spec.inputPerM + GEMINI_LIMITS.thinkingAllowanceTokens * spec.textOutPerM) / PER_M);
+  const outputImages = args.outputImages ?? 1;
+  return ceil4((imageTokens * outputImages * spec.imageOutPerM + inputTokens * spec.inputPerM + GEMINI_LIMITS.thinkingAllowanceTokens * spec.textOutPerM) / PER_M);
+}
+
+/**
+ * BL-299: the images a Nano Banana 3 task is priced for -- one for a generation or a mask edit; Google's most layers (6) for a layer
+ * split; one per input image for an upscale; the PNG preview plus `GEMINI_NB3.svgImageAllowance` (UNVERIFIED) for a layered SVG.
+ */
+export function imageOutputsForEstimate(task: GeminiImageTask | undefined, inputImages: number): number {
+  switch (task) {
+    case "layers":
+      return GEMINI_NB3.maxLayers;
+    case "upscale":
+      return Math.max(1, inputImages);
+    case "svg_layering":
+      return 1 + GEMINI_NB3.svgImageAllowance;
+    default:
+      return 1;
+  }
 }
 
 export function estimateVideoUsd(args: { model: string; resolution: string; durationSeconds: number; promptChars?: number; inputImages?: number }): number {
@@ -142,6 +164,22 @@ export function modelCatalog(at: Date = new Date()) {
       sizes: Object.keys(spec.sizes),
       usdPerImage: Object.fromEntries(Object.entries(spec.sizes).map(([size, tokens]) => [size, ceil4((tokens * spec.imageOutPerM) / PER_M)])),
       usdPerMillionTokens: { input: spec.inputPerM, textAndThinkingOutput: spec.textOutPerM, imageOutput: spec.imageOutPerM },
+      // BL-299 (Factory API 1.62.0): only a model with options lists them (Nano Banana 3); every other entry is unchanged.
+      ...(spec.options
+        ? {
+            options: {
+              aspectRatios: [...spec.options.aspectRatios],
+              tasks: [...spec.options.tasks],
+              backgrounds: [...spec.options.backgrounds],
+              mimeTypes: [...spec.options.mimeTypes],
+              thinkingLevels: [...spec.options.thinkingLevels],
+              mask: spec.options.mask,
+              upscaleSizes: [...spec.options.upscaleSizes],
+              maxInputImages: GEMINI_LIMITS.inputImages,
+              layers: { min: 3, max: GEMINI_NB3.maxLayers },
+            },
+          }
+        : {}),
     })),
     ...Object.entries(GEMINI_VIDEO_MODELS).map(([model, spec]) => ({
       model,

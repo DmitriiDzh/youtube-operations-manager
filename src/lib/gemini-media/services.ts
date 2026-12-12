@@ -39,8 +39,10 @@ import {
 } from "./contracts";
 import { audioFileOf } from "@/lib/shared-audio";
 import { accountWideSpend, geminiKeyFingerprint } from "./account";
-import { estimateImageUsd, estimateSpeechUsd, estimateVideoUsd, modelCatalog, speechCostFloor, speechCostFromUsage } from "./pricing";
+import { readImageHeader } from "@/lib/shared-image-header";
+import { estimateImageUsd, estimateSpeechUsd, estimateVideoUsd, imageOutputsForEstimate, modelCatalog, speechCostFloor, speechCostFromUsage } from "./pricing";
 import {
+  checkImageInputSizes,
   checkJobRules,
   checkSpeechJobRules,
   createJobInputSchema,
@@ -68,7 +70,7 @@ export type GeminiStore = {
   updateJob(jobId: string, fromStatus: GeminiMediaJobStatusValue, set: Partial<StoredGeminiMediaJob>): Promise<boolean>;
 };
 
-export type GeminiApiPort = Pick<GeminiApiClient, "checkKey" | "generateImage" | "generateVideo" | "downloadVideo"> & Partial<Pick<GeminiApiClient, "generateSpeech" | "designVoice">>;
+export type GeminiApiPort = Pick<GeminiApiClient, "checkKey" | "generateImage" | "generateVideo" | "downloadVideo"> & Partial<Pick<GeminiApiClient, "generateSpeech" | "designVoice" | "generateNb3Image">>;
 
 export type ResolvedInputFile = { path: string; bytes: number; identity?: { dev: number; ino: number } };
 
@@ -202,6 +204,12 @@ function requestHash(input: CreateJobInput): string {
           images: input.image?.inputs?.images ?? [],
           // BL-194: only when given, so a job asked for before video numbers keeps its hash.
           ...(input.videoNumber ? { videoNumber: input.videoNumber } : {}),
+          // BL-299: likewise only when given (Nano Banana 3), so every earlier request keeps its hash.
+          ...(input.image?.task !== undefined ? { task: input.image.task } : {}),
+          ...(input.image?.background !== undefined ? { background: input.image.background } : {}),
+          ...(input.image?.mimeType !== undefined ? { mimeType: input.image.mimeType } : {}),
+          ...(input.image?.thinkingLevel !== undefined ? { thinkingLevel: input.image.thinkingLevel } : {}),
+          ...(input.image?.inputs?.baseImage !== undefined ? { baseImage: input.image.inputs.baseImage, mask: input.image.inputs.mask ?? null } : {}),
         }
       : {
           channelId: input.channelId,
@@ -239,7 +247,15 @@ function speechRequestHash(input: CreateSpeechJobInput): string {
 /** The inputs a create names, in a fixed order, with their roles. */
 export function namedInputs(input: { kind: string; image?: CreateJobInput["image"]; video?: CreateJobInput["video"] }): Array<{ role: GeminiInputRole; path: string }> {
   if (input.kind !== "image" && input.kind !== "video") return []; // BL-236: speech names no file (text only)
-  if (input.kind === "image") return (input.image?.inputs?.images ?? []).map((p) => ({ role: "image" as const, path: p }));
+  if (input.kind === "image") {
+    // BL-299: a mask edit's base image and mask first (Google's sample order: base, mask, then the prompt), then the references.
+    const inputs = input.image?.inputs ?? {};
+    return [
+      ...(inputs.baseImage !== undefined ? [{ role: "base_image" as const, path: inputs.baseImage }] : []),
+      ...(inputs.mask !== undefined ? [{ role: "mask" as const, path: inputs.mask }] : []),
+      ...(inputs.images ?? []).map((p) => ({ role: "image" as const, path: p })),
+    ];
+  }
   const inputs = input.video?.inputs ?? {};
   return [
     ...(inputs.firstFrame ? [{ role: "first_frame" as const, path: inputs.firstFrame }] : []),
@@ -420,9 +436,10 @@ export function createGeminiMediaServices(deps: GeminiMediaDeps) {
   }
 
   function estimateOf(input: CreateJobInput, inputCount: number): number {
+    const promptChars = input.prompt?.length ?? 0;
     return input.kind === "image"
-      ? estimateImageUsd({ model: input.model, size: input.image!.size, promptChars: input.prompt.length, inputImages: inputCount })
-      : estimateVideoUsd({ model: input.model, resolution: input.video!.resolution, durationSeconds: input.video!.durationSeconds, promptChars: input.prompt.length, inputImages: inputCount });
+      ? estimateImageUsd({ model: input.model, size: input.image!.size, promptChars, inputImages: inputCount, outputImages: imageOutputsForEstimate(input.image!.task, inputCount) })
+      : estimateVideoUsd({ model: input.model, resolution: input.video!.resolution, durationSeconds: input.video!.durationSeconds, promptChars, inputImages: inputCount });
   }
 
   return {
@@ -536,6 +553,9 @@ export function createGeminiMediaServices(deps: GeminiMediaDeps) {
         }
         await deps.workspace.resolveOutputRoot(input.channelId);
         const inputs = await readInputs(input.channelId, namedInputs(input));
+        // BL-299: the Nano Banana 3 rules that need the files' own sizes (mask = base size, upscale input bounds), still before
+        // the estimate and any charge.
+        checkImageInputSizes(input, inputs, readImageHeader);
         // BL-184 stage 2 (FO-REQ-0024 B4): the storyboard gate, with the frames' sha256 just read -- before the estimate, the limits
         // and any charge. A refusal ends a real create here; a dry-run reports it with the estimate (the Operator can probe).
         let storyboard: GeminiStoryboardLink | null = null;
@@ -566,7 +586,15 @@ export function createGeminiMediaServices(deps: GeminiMediaDeps) {
         const at = now();
         const params: GeminiImageParams | GeminiVideoParams =
           input.kind === "image"
-            ? { size: input.image!.size, aspectRatio: input.image!.aspectRatio }
+            ? {
+                size: input.image!.size,
+                aspectRatio: input.image!.aspectRatio ?? null,
+                // BL-299: Nano Banana 3 options, only when given (another model's params stay exactly { size, aspectRatio }).
+                ...(input.image!.task !== undefined ? { task: input.image!.task } : {}),
+                ...(input.image!.background !== undefined ? { background: input.image!.background } : {}),
+                ...(input.image!.task === "layers" ? { mimeType: "image/png" as const } : input.image!.mimeType !== undefined ? { mimeType: input.image!.mimeType } : {}),
+                ...(input.image!.thinkingLevel !== undefined ? { thinkingLevel: input.image!.thinkingLevel } : {}),
+              }
             : {
                 resolution: input.video!.resolution,
                 aspectRatio: input.video!.aspectRatio,
@@ -580,7 +608,8 @@ export function createGeminiMediaServices(deps: GeminiMediaDeps) {
           requestHash: hash,
           kind: input.kind,
           model: input.model,
-          prompt: input.prompt,
+          // BL-299: an upscale has no prompt (Google refuses one); stored as "" (the column is NOT NULL) and never sent.
+          prompt: input.prompt ?? "",
           paramsJson: JSON.stringify(params),
           inputsJson: JSON.stringify(inputs.map((i): GeminiJobInput => ({ role: i.role, path: i.path, mimeType: i.mimeType, bytes: i.bytes, sha256: i.sha256 }))),
           status: "queued",

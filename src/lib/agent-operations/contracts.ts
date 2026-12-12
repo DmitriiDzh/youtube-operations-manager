@@ -188,7 +188,10 @@ export const GRANTED_PERMISSIONS: readonly PermissionClass[] = ["READ", "DRAFT",
 // (alignmentPath). Additive.
 // 4.36.0 (BL-291 fix, ADR 0057 Amendment 3 note, as factory 1.61.0): a timed take with usable audio is saved even when its timing is
 // unusable or its sidecar cannot be written: the output's alignmentPath / alignmentLocalPath null and alignmentError (why). Additive.
-export const AGENT_API_VERSION = "4.36.0";
+// 4.37.0 (BL-299, FO-REQ-0071, as factory 1.62.0): agent_gemini_create_job takes gemini-nano-banana-3 with image.task, background,
+// mimeType, thinkingLevel and a mask edit (inputs.baseImage + inputs.mask); an upscale takes no prompt and no aspectRatio; outputs
+// gain part. Additive.
+export const AGENT_API_VERSION = "4.37.0";
 
 /**
  * One entry per capability an agent can actually call today -- never a speculative/planned entry

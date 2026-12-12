@@ -492,7 +492,7 @@ test("factory_get_capabilities reports the factory API version 1.23.0 (BL-200), 
   assert.equal(result.isError, false);
   assert.deepEqual(result.payload, {
     role: "factory_operator",
-    factoryApiVersion: "1.61.0", // MINOR 1.61.0 (BL-291 fix, changed requirement): alignmentError on a take saved without its timing, additive; BL-291 (new requirement FO-REQ-0067): speech timestamps, additive; BL-287 stage 2 (new requirement, ADR 0079 §9): factory_list_channels bound and draft channels; BL-281 stage 3 (new requirement, ADR 0078 §6): factory_review_changes_check, wait target review_changes, plan package reviewChanges; owner TG 2756 (new requirement): approval approved_by_template; owner TG 4817 (new requirement AC-TC-08): reviewTimedComments, reviewIssues, reviewReplies; owner TG 3700 (new requirement): Gemini Omni 1.2; BL-271 (new requirement owner TG 3617/3618, ADR 0075): factory_wait; BL-269 (new requirement ADR 0074): package captions and the record fields; BL-267 (new requirement PRD-REQ-0195 A, ADR 0073): factory_publishing_template_get; BL-265 (new requirement PRD-REQ-0195 B, ADR 0072): warnings, media-keyed review gate (1.51.0); BL-263 fix (owner TG 4584): factory_release_recode carries the package review, result review (1.50.0); BL-263 (new requirement PRD-REQ-0194, ADR 0071): S codes, factory_release_recode (1.49.0); BL-261 (new requirement): factory_release_folder_rename (1.48.0); BL-256 (new requirement): plan updatedBy may be owner (1.47.0); BL-257 (new requirement ADR 0070): plan package review codes and reviewComment; BL-253: factory_sfx_create_job / factory_music_create_job; BL-250: elevenlabs accountLimit / monthlyLimit; BL-243: statusCode video_deleted_on_youtube; BL-242: plan approvalStage / planned / awaiting_package; 1.41.0 = BL-240: plan slots replacesSlotId; 1.40.0 = BL-236: factory_speech_* and factory_voice_*; 1.39.0 = BL-235: factory_publishing_coverage; 1.38.0 = BL-234: factory_live_get_status gains sources; BL-233: factory_live_get_status gains encoders / upload; 1.36.0 = BL-230: runtime creation checks github.com sources; 1.35.0 = BL-229 part B: plan review forms, wave genre, verdict answers; 1.34.0 (BL-227): factory_localization_report_checks; 1.33.0 (BL-225): factory_publishing_plan_save / _get / _list; 1.32.0 (BL-223): factory_channel_get_branding / factory_channel_save_branding; 1.31.0 (BL-221: factory_video_list gains youtubeVideoId / hasVideoFile (additive); 1.30.0 (BL-220): the three restart tools
+    factoryApiVersion: "1.62.0", // MINOR 1.62.0 (BL-299, new requirement FO-REQ-0071): Nano Banana 3 options, additive; MINOR 1.61.0 (BL-291 fix, changed requirement): alignmentError on a take saved without its timing, additive; BL-291 (new requirement FO-REQ-0067): speech timestamps, additive; BL-287 stage 2 (new requirement, ADR 0079 §9): factory_list_channels bound and draft channels; BL-281 stage 3 (new requirement, ADR 0078 §6): factory_review_changes_check, wait target review_changes, plan package reviewChanges; owner TG 2756 (new requirement): approval approved_by_template; owner TG 4817 (new requirement AC-TC-08): reviewTimedComments, reviewIssues, reviewReplies; owner TG 3700 (new requirement): Gemini Omni 1.2; BL-271 (new requirement owner TG 3617/3618, ADR 0075): factory_wait; BL-269 (new requirement ADR 0074): package captions and the record fields; BL-267 (new requirement PRD-REQ-0195 A, ADR 0073): factory_publishing_template_get; BL-265 (new requirement PRD-REQ-0195 B, ADR 0072): warnings, media-keyed review gate (1.51.0); BL-263 fix (owner TG 4584): factory_release_recode carries the package review, result review (1.50.0); BL-263 (new requirement PRD-REQ-0194, ADR 0071): S codes, factory_release_recode (1.49.0); BL-261 (new requirement): factory_release_folder_rename (1.48.0); BL-256 (new requirement): plan updatedBy may be owner (1.47.0); BL-257 (new requirement ADR 0070): plan package review codes and reviewComment; BL-253: factory_sfx_create_job / factory_music_create_job; BL-250: elevenlabs accountLimit / monthlyLimit; BL-243: statusCode video_deleted_on_youtube; BL-242: plan approvalStage / planned / awaiting_package; 1.41.0 = BL-240: plan slots replacesSlotId; 1.40.0 = BL-236: factory_speech_* and factory_voice_*; 1.39.0 = BL-235: factory_publishing_coverage; 1.38.0 = BL-234: factory_live_get_status gains sources; BL-233: factory_live_get_status gains encoders / upload; 1.36.0 = BL-230: runtime creation checks github.com sources; 1.35.0 = BL-229 part B: plan review forms, wave genre, verdict answers; 1.34.0 (BL-227): factory_localization_report_checks; 1.33.0 (BL-225): factory_publishing_plan_save / _get / _list; 1.32.0 (BL-223): factory_channel_get_branding / factory_channel_save_branding; 1.31.0 (BL-221: factory_video_list gains youtubeVideoId / hasVideoFile (additive); 1.30.0 (BL-220): the three restart tools
     tools: [
       "factory_get_capabilities",
       "factory_list_logical_paths",
@@ -1182,6 +1182,64 @@ test("BL-174: factory_gemini_create_job passes the gate first (a dry-run does no
     assert.match(String(body.result.content[0].text), /invalid|unrecognized|validation/i, name);
     assert.deepEqual(toolDeps.mediaCalls, [], "nothing reached the gate or the module");
   }
+});
+
+// BL-299 (FO-REQ-0071, Factory API 1.62.0): the Nano Banana 3 fields pass the strict MCP schema and reach the module (which checks
+// every value); the same schema serves agent_gemini_create_job (worker-factory-tools reuses the factory contract). Still strict.
+test("BL-299: factory_gemini_create_job accepts the Nano Banana 3 fields (a mask edit, an upscale without prompt or aspect ratio); unknown fields stay refused", async () => {
+  const { endpoint, tokenServices, toolDeps } = setupWithDeps();
+  const { token } = await tokenServices.issueToken({});
+  const accepted = [
+    {
+      channelId: "UC_A",
+      kind: "image",
+      model: "gemini-nano-banana-3",
+      prompt: "Replace the hand inside the mask; keep everything else",
+      requestId: "nb3-mask-1",
+      dryRun: true,
+      image: { size: "2K", aspectRatio: "16:9", task: "generate", background: "opaque", mimeType: "image/png", thinkingLevel: "high", inputs: { baseImage: "kf/frame.png", mask: "kf/hand-mask.png", images: ["ref/hero.png"] } },
+    },
+    { channelId: "UC_A", kind: "image", model: "gemini-nano-banana-3", dryRun: true, image: { size: "4K", task: "upscale", inputs: { images: ["plates/sky.png"] } } },
+    { channelId: "UC_A", kind: "image", model: "gemini-nano-banana-3", prompt: "Split into: background, the tree, the hut", dryRun: true, image: { size: "2K", aspectRatio: "16:9", task: "layers", inputs: { images: ["kf/scene.png"] } } },
+  ];
+  for (const args of accepted) {
+    toolDeps.mediaCalls.length = 0;
+    assert.equal((await toolResult(await endpoint.handle(rpc(call("factory_gemini_create_job", args), withToken(token))))).isError, false, JSON.stringify(args));
+    assert.deepEqual(toolDeps.mediaCalls, ["gemini.create:UC_A:dry"]);
+  }
+  toolDeps.mediaCalls.length = 0;
+  const body = await (await endpoint.handle(rpc(call("factory_gemini_create_job", { ...accepted[1], image: { size: "4K", task: "upscale", seed: 7 } }), withToken(token)))).json();
+  assert.equal(body.result?.isError, true);
+  assert.deepEqual(toolDeps.mediaCalls, []);
+});
+
+// BL-299 review: making prompt and aspectRatio optional for the NB3 upscale changed nothing for any other job -- a missing prompt
+// or image aspect ratio is still validation_failed at the tool's own parse, before the gate and the module (as before 1.62.0).
+test("BL-299: factory_gemini_create_job still refuses a missing prompt or aspect ratio as validation_failed (all but an upscale), before the gate", async () => {
+  const { endpoint, tokenServices, toolDeps } = setupWithDeps();
+  const { token } = await tokenServices.issueToken({});
+  const job = { channelId: "UC_A", kind: "image", model: "gemini-nano-banana-2.1", prompt: "a cat", image: { size: "1K", aspectRatio: "1:1" } };
+  const video = { channelId: "UC_A", kind: "video", model: "gemini-omni-1.2-flash", video: { resolution: "720p", aspectRatio: "16:9", durationSeconds: 8 } };
+  for (const args of [
+    { ...job, prompt: undefined },
+    { ...job, image: { size: "1K" } },
+    { ...job, model: "gemini-nano-banana-3", prompt: undefined },
+    { ...job, model: "gemini-nano-banana-3", image: { size: "2K", task: "layers", inputs: { images: ["a.png"] } } },
+    video,
+  ]) {
+    toolDeps.mediaCalls.length = 0;
+    const body = await (await endpoint.handle(rpc(call("factory_gemini_create_job", JSON.parse(JSON.stringify(args))), withToken(token)))).json();
+    assert.equal(body.result?.isError, true, JSON.stringify(args));
+    // The SDK checks the tool's schema (with its superRefine) first: "Input validation error", as before 1.62.0.
+    assert.match(String(body.result.content[0].text), /Input validation error|validation_failed/, JSON.stringify(args));
+    assert.match(String(body.result.content[0].text), /prompt|aspectRatio/, JSON.stringify(args));
+    assert.deepEqual(toolDeps.mediaCalls, [], "nothing reached the gate or the module");
+  }
+  // An upscale (any letter case) needs neither; it reaches the gate and the module.
+  toolDeps.mediaCalls.length = 0;
+  const upscale = { channelId: "UC_A", kind: "image", model: "gemini-nano-banana-3", image: { size: "4K", task: "UPSCALE", inputs: { images: ["a.png"] } } };
+  assert.equal((await toolResult(await endpoint.handle(rpc(call("factory_gemini_create_job", upscale), withToken(token))))).isError, false);
+  assert.deepEqual(toolDeps.mediaCalls, ["gate", "gemini.create:UC_A"]);
 });
 
 // BL-176 (LIVE_STREAMS_PLAN.md §3.4/§3.11): the map is a local write that passes the gate first; the status read needs none;

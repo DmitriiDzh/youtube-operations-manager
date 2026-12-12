@@ -8,7 +8,10 @@ import {
   GEMINI_IMAGE_MODELS,
   GEMINI_LIMITS,
   GEMINI_MANIFEST_FILE,
+  GEMINI_NB3,
   GEMINI_OUTPUT_SUBDIR,
+  DomainError,
+  type GeminiOutputPart,
   GEMINI_SPEECH,
   GEMINI_SPEECH_MODELS,
   geminiVideoModelSpec,
@@ -33,11 +36,13 @@ import { createGeminiMediaServices, jobView, type GeminiMediaDeps } from "./serv
 // status the job was read in, so a second runner can never move a job twice.
 //
 // Money rules: a request Google provably never received, or answered with an error, costs 0 ("not_charged"); a finished
-// image costs Google's own token counts ("usage") or the table price ("price_table"); a finished
+// image costs Google's own token counts ("usage") or the table price ("price_table"; a layered SVG without counts: its
+// table-based estimate, BL-299); a finished
 // video (Omni, BL-179) Google's token counts, else its estimate; a request that was sent and then lost (timeout,
 // restart mid-call, video never collected) counts its estimate ("unknown_outcome") so the spend is never under-counted.
 
-const EXTENSIONS: Readonly<Record<string, string>> = Object.freeze({ "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/heic": "heic", "image/heif": "heif" });
+// BL-299: Nano Banana 3's layered SVG comes back as `image/svg+xml`.
+const EXTENSIONS: Readonly<Record<string, string>> = Object.freeze({ "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/heic": "heic", "image/heif": "heif", "image/svg+xml": "svg" });
 const VIDEO_EXTENSIONS: Readonly<Record<string, string>> = Object.freeze({ "video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov" });
 
 /** BL-179: an Omni video Google delivered as a Files API URI is collected by the next poll, from `remoteName`. */
@@ -173,6 +178,8 @@ export function createGeminiWorker(deps: GeminiMediaDeps) {
         note: o.note,
         // BL-236: an audio take's real sample rate and length (as Google delivered it, no resampling).
         ...(o.kind === "audio" ? { sampleRateHz: o.sampleRateHz ?? null, durationSeconds: o.durationSeconds ?? null } : {}),
+        // BL-299: which part of a Nano Banana 3 result the file is (layer split, layered SVG, upscale).
+        ...(o.part ? { part: o.part } : {}),
       })),
     };
     await deps.files.writeManifest(path.join(dir, GEMINI_MANIFEST_FILE), manifest);
@@ -243,15 +250,41 @@ export function createGeminiWorker(deps: GeminiMediaDeps) {
     const claimed = await claim(job);
     if (!claimed) return;
     const params = JSON.parse(job.paramsJson) as GeminiImageParams;
+    // BL-299: Nano Banana 3 (a model with options) goes through its own gateway call; every other model exactly as before.
+    const withOptions = ownEntry(GEMINI_IMAGE_MODELS, job.model)?.options !== undefined;
+    const task = params.task ?? "generate";
     let result: GeminiImageResult;
     try {
-      result = await deps.api.generateImage(claimed.apiKey, {
-        model: job.model,
-        prompt: job.prompt,
-        images: claimed.inputs.map((i) => claimed.loaded.get(`${i.role}:${i.path}`)!),
-        aspectRatio: params.aspectRatio,
-        imageSize: params.size,
-      });
+      if (withOptions) {
+        if (!deps.api.generateNb3Image) throw new DomainError({ code: "gemini_unavailable", message: "This server's Gemini gateway has no Nano Banana 3 call.", details: { outcome: "not_sent" } });
+        const masked = claimed.inputs.some((i) => i.role === "mask");
+        result = await deps.api.generateNb3Image(claimed.apiKey, {
+          model: job.model,
+          prompt: task === "upscale" ? null : job.prompt,
+          images: claimed.inputs.map((i) => ({
+            ...claimed.loaded.get(`${i.role}:${i.path}`)!,
+            ...(i.role === "base_image" || i.role === "mask" ? { referenceType: i.role } : {}),
+          })),
+          aspectRatio: task === "upscale" ? null : params.aspectRatio,
+          imageSize: params.size,
+          ...(params.mimeType !== undefined ? { mimeType: params.mimeType } : {}),
+          ...(params.background !== undefined ? { background: params.background } : {}),
+          ...(params.thinkingLevel !== undefined ? { thinkingLevel: params.thinkingLevel } : {}),
+          ...(task === "upscale" || task === "svg_layering" ? { task } : {}),
+          // Google's samples send it for SVG layering and mask edits only.
+          ...(task === "svg_layering" || masked ? { responseModalities: ["text", "image"] } : {}),
+          apiRevision: GEMINI_NB3.apiRevision,
+          timeoutMs: GEMINI_NB3.timeoutMs,
+        });
+      } else {
+        result = await deps.api.generateImage(claimed.apiKey, {
+          model: job.model,
+          prompt: job.prompt,
+          images: claimed.inputs.map((i) => claimed.loaded.get(`${i.role}:${i.path}`)!),
+          aspectRatio: params.aspectRatio ?? "",
+          imageSize: params.size,
+        });
+      }
     } catch (error) {
       const verdict = classify(job, error);
       if (verdict.retry) await retryOrFail(job, claimed.attempts, verdict.errorCode, verdict.message);
@@ -275,9 +308,25 @@ export function createGeminiWorker(deps: GeminiMediaDeps) {
       return;
     }
     // Google's counts, but never below the table price of the images saved (a count without its modality split, review round 1).
-    const tableCost = imageCostFromTable(job.model, params.size, result.images.length);
-    const costUsd = charged !== null ? Math.max(charged, tableCost) : tableCost;
+    // BL-299: a layered SVG is not a raster image (billed by its tokens), so only its PNG preview counts toward the floor.
+    // Every raster image -- an upscale's too -- is floored at the size ASKED FOR (review of BL-299): Google may bill an upscale at
+    // a lower tier it actually reached, but nothing in its answer proves that tier, and the module's rule is "never under-counted"
+    // (the limits read this cost). At most this over-counts to the table price the caller's estimate already showed and the
+    // per-job limit already allowed; a floor at a lower tier (1K) could under-count a 4K/8K upscale up to 10x.
+    const isSvg = (mimeType: string) => mimeType.includes("svg");
+    const rasterImages = result.images.filter((image) => !isSvg(image.mimeType)).length;
+    const tableCost = imageCostFromTable(job.model, params.size, rasterImages);
+    // Without Google's counts an SVG has no table price: the job's estimate (itself computed from the price table) stands for it,
+    // never under-counted; its basis stays "price_table", as for an Omni video recorded at its estimate.
+    const costUsd = charged !== null ? Math.max(charged, tableCost) : rasterImages < result.images.length ? Math.max(tableCost, job.estimateUsd) : tableCost;
     const costBasis: GeminiCostBasis = charged !== null ? "usage" : "price_table";
+    const partOf = (index: number, mimeType: string): GeminiOutputPart | undefined => {
+      if (!withOptions) return undefined;
+      if (task === "layers") return index === 0 ? "background" : "layer";
+      if (task === "svg_layering") return isSvg(mimeType) ? "svg" : "preview";
+      if (task === "upscale") return "upscaled";
+      return undefined;
+    };
     const outputs: GeminiJobOutput[] = [];
     try {
       for (const [index, image] of result.images.entries()) {
@@ -285,7 +334,8 @@ export function createGeminiWorker(deps: GeminiMediaDeps) {
         const localPath = path.join(claimed.dir, file);
         const written = await deps.files.writeOutput(localPath, image.data);
         const base = { path: relativeOutput(job, file), localPath, kind: "image" as const, mimeType: image.mimeType, bytes: written.bytes, sha256: written.sha256 };
-        outputs.push({ ...base, ...(await registerAsset(job, base)) });
+        const part = partOf(index, image.mimeType);
+        outputs.push({ ...base, ...(await registerAsset(job, base)), ...(part ? { part } : {}) });
       }
     } catch (error) {
       // Paid: the cost stays, and the files already written (and registered) stay listed.
