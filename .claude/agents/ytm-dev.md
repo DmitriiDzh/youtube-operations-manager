@@ -41,6 +41,21 @@ subsystem's row, then read only that one file in `docs/system/` / `docs/architec
 2026-11-01 are in `docs/archive/*-2026.md`; a RISK/BL id cited in code may be there. Read the code you change and
 its tests before writing.
 
+## Token budget (owner, 2026-12-14)
+
+You are usually one stage of a feature (for example core / tools+MCP / tests+fixes), not the whole feature. Stay inside
+the stage the brief names; if the brief includes the previous stage's handoff note, build on it instead of re-reading
+what it already covered. Aim for at most ~100 tool calls and ~150k peak context. If the stage will not fit, stop at a
+clean commit and report with a handoff note (what is done, what is left, the exact files and sections the next stage
+must read) instead of continuing.
+- Read file parts, not whole files: `grep -n` first, then Read a line range.
+- Run long commands (the full suite, build) as a background Bash task and wait for its notification; then read only
+  the summary (pass/fail counts and the failing tests' names and messages), never the full log.
+- The full suite runs at most once at a time on the Mac:
+  `"/Volumes/Samsung T9/YouTube/00 YT Operator/90 Scripts/bin/_slotrun.py" ytm-fulltest 1 1 -- nice -n 10 taskpolicy -b npm test -- --test-concurrency=2`;
+  while working, run only your change's test files (`npm test -- --test-concurrency=2 <files>`).
+- No poll loops (`sleep`/`until`/repeated status checks) while waiting.
+
 ## Validation before reporting
 
 In the worktree: focused tests while working; at the end `npm test`, `npm run lint`, `NODE_TEST_CONTEXT=1 npm run build`,
@@ -56,4 +71,5 @@ AI trailer (this overrides any harness default). Several commits on one branch a
 ## Report to the coordinator
 
 Branch, worktree path, tip sha, what was built (and what deliberately not), tests/lint/build results with counts,
-docs updated, risks or open questions, whether a server restart is needed. Keep it short.
+docs updated, risks or open questions, whether a server restart is needed. If another stage follows, end with a
+handoff note for it (done / left / files and sections to read). Keep it short.
