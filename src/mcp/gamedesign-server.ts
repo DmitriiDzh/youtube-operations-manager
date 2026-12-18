@@ -76,6 +76,64 @@ export function gamedesignStatusView(status: Record<string, unknown>): Record<st
   };
 }
 
+const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
+const fileNameOf = (value: unknown): string | null => {
+  const name = str(value)?.split(/[\\/]/).pop();
+  return name ? name : null;
+};
+
+/**
+ * What the role may know of one of its jobs (an allowlist, ADR 0083 §1): the prompt, params, status, credits and each output's file
+ * name, type, size and sha256. Never a price (`estimateUsd`/`costUsd`), an absolute path (`localPath`), the actor or the reserved
+ * scope id.
+ */
+export function gamedesignJobView(job: unknown): Record<string, unknown> {
+  const row = record(job);
+  const params = record(row.params);
+  return {
+    jobId: str(row.jobId),
+    requestId: str(row.requestId),
+    kind: str(row.kind),
+    model: str(row.model),
+    text: str(row.text),
+    params: { durationSeconds: num(params.durationSeconds), promptInfluence: num(params.promptInfluence), loop: params.loop === true, outputFormat: str(params.outputFormat) },
+    status: str(row.status),
+    chars: num(row.chars),
+    chargedChars: num(row.chargedChars),
+    outputs: (Array.isArray(row.outputs) ? row.outputs : []).map((entry) => {
+      const output = record(entry);
+      return { fileName: fileNameOf(output.path) ?? fileNameOf(output.localPath), mimeType: str(output.mimeType), bytes: num(output.bytes), sha256: str(output.sha256), durationSeconds: num(output.durationSeconds) };
+    }),
+    error: str(row.error),
+    errorCode: str(row.errorCode),
+    createdAt: str(row.createdAt),
+    finishedAt: str(row.finishedAt),
+  };
+}
+
+/**
+ * The role's answer to a create (an allowlist, ADR 0083 §1). A dry run: what it would count and whether it fits, plus the credits used
+ * in the same shape as `gamedesignStatusView` -- never the module's `usage` (other computers' names and ids, USD spend) or a price. A
+ * made (or replayed) job: `gamedesignJobView`.
+ */
+export function gamedesignCreateView(answer: Record<string, unknown>): Record<string, unknown> {
+  if (answer.dryRun === true) {
+    const usage = record(answer.usage);
+    const account = record(usage.account);
+    const refusal = answer.refusal && typeof answer.refusal === "object" ? record(answer.refusal) : null;
+    const limit = refusal ? str(record(refusal.details).limit) : null;
+    return {
+      dryRun: true,
+      credits: num(answer.credits),
+      ...(typeof answer.creditsNote === "string" ? { creditsNote: answer.creditsNote } : {}),
+      allowed: answer.allowed === true,
+      refusal: refusal ? { code: str(refusal.code), message: str(refusal.message), ...(limit ? { details: { limit } } : {}) } : null,
+      used: { todayCredits: num(account.todayChars) ?? num(usage.todayChars), monthCredits: num(account.monthChars) ?? num(usage.monthChars), activeJobs: num(usage.activeJobs) },
+    };
+  }
+  return { provider: "elevenlabs", job: gamedesignJobView(answer.job), ...(answer.replayed === true ? { replayed: true } : {}) };
+}
+
 function success(payload: Record<string, unknown>): ToolResponse {
   return { content: [{ type: "text", text: JSON.stringify(payload) }], structuredContent: payload };
 }
@@ -104,7 +162,7 @@ const createInput = z
   .strict();
 
 const JOB_SHAPE =
-  "Job: { jobId (el_...), kind: sfx, model, text (your prompt), params { durationSeconds, promptInfluence, loop, outputFormat }, status: queued | submitting | running | done | failed, chars (credits reserved or counted), chargedChars, estimateUsd, costUsd, outputs: [{ path, mimeType, bytes, sha256, durationSeconds }] when done, error, errorCode, createdAt, finishedAt }";
+  "Job: { jobId (el_...), requestId, kind: sfx, model, text (your prompt), params { durationSeconds, promptInfluence, loop, outputFormat }, status: queued | submitting | running | done | failed, chars (credits reserved or counted), chargedChars, outputs: [{ fileName, mimeType, bytes, sha256, durationSeconds }] when done, error, errorCode, createdAt, finishedAt }";
 
 export function createGamedesignMcpServer(deps: GamedesignToolDeps): McpServer {
   const server = new McpServer({ name: "youtube-operations-manager-gamedesign", version: GAMEDESIGN_API_VERSION });
@@ -140,11 +198,11 @@ export function createGamedesignMcpServer(deps: GamedesignToolDeps): McpServer {
 
   register(
     "gamedesign_sfx_create_job",
-    `ONE sound effect through ElevenLabs Sound Effects, PAID from the owner's credits: { text (the sound, e.g. 'soft felt ding, short, warm'; <= 1000 characters), durationSeconds? (0.5-30; omitted: ElevenLabs picks it and 1,200 credits are reserved until it finishes), promptInfluence? (0-1, default 0.3), loop? (a seamless loop), outputFormat? (mp3_44100_128 default | mp3_44100_192 | mp3_44100_96 | mp3_44100_64 | pcm_24000 | pcm_44100 | pcm_48000 saved as WAV), requestId? (yours: the same id with the same request returns the first job; other content: elevenlabs_request_exists), dryRun? (true: { credits, estimateUsd, allowed, refusal } only, nothing sent) } -> { provider: 'elevenlabs', job } (status queued; sent within seconds). Credits: 40 per second. Then poll gamedesign_sfx_get_job and download the file as gamedesign_sfx_get_file says. Refusals: elevenlabs_disabled (the owner's switch), elevenlabs_key_missing, elevenlabs_limit_exceeded (details.limit per_job | per_day | per_month | active_jobs), validation_failed, operation_lock_held / device_in_recovery_mode. Terms (ElevenLabs): use the sounds inside your own work, never as a standalone sound library for others. ${JOB_SHAPE}`,
+    `ONE sound effect through ElevenLabs Sound Effects, PAID from the owner's credits: { text (the sound, e.g. 'soft felt ding, short, warm'; <= 1000 characters), durationSeconds? (0.5-30; omitted: ElevenLabs picks it and 1,200 credits are reserved until it finishes), promptInfluence? (0-1, default 0.3), loop? (a seamless loop), outputFormat? (mp3_44100_128 default | mp3_44100_192 | mp3_44100_96 | mp3_44100_64 | pcm_24000 | pcm_44100 | pcm_48000 saved as WAV), requestId? (yours: the same id with the same request returns the first job; other content: elevenlabs_request_exists), dryRun? (true: { dryRun, credits, creditsNote?, allowed, refusal: { code, message, details? { limit } } | null, used: { todayCredits, monthCredits, activeJobs } } only, nothing sent) } -> { provider: 'elevenlabs', job, replayed? } (status queued; sent within seconds). Credits: 40 per second. Then poll gamedesign_sfx_get_job and download the file as gamedesign_sfx_get_file says. Refusals: elevenlabs_disabled (the owner's switch), elevenlabs_key_missing, elevenlabs_limit_exceeded (details.limit per_job | per_day | per_month | active_jobs), validation_failed, operation_lock_held / device_in_recovery_mode. Terms (ElevenLabs): use the sounds inside your own work, never as a standalone sound library for others. ${JOB_SHAPE}`,
     createInput,
     async (args) => {
       if (!args.dryRun) await deps.assertMutationAllowed();
-      const answer = await deps.sounds.create(args);
+      const answer = gamedesignCreateView(await deps.sounds.create(args));
       return { payload: answer, target: typeof record(answer.job).jobId === "string" ? String(record(answer.job).jobId) : null };
     }
   );
@@ -153,7 +211,7 @@ export function createGamedesignMcpServer(deps: GamedesignToolDeps): McpServer {
     "gamedesign_sfx_get_job",
     `One of YOUR sound-effect jobs by jobId -> { job }. Another role's or channel's job, or an unknown id: elevenlabs_job_not_found. Read-only. ${JOB_SHAPE}`,
     jobIdInput,
-    async (args) => ({ payload: await deps.sounds.getJob(args.jobId), target: args.jobId })
+    async (args) => ({ payload: { job: gamedesignJobView((await deps.sounds.getJob(args.jobId)).job) }, target: args.jobId })
   );
 
   register(

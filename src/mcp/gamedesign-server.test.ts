@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createAgentTokenServices, type AgentTokenStore } from "@/lib/agent-tokens/services";
 import { createFactoryTokenServices } from "@/lib/factory-agent-tokens/services";
 import { createGamedesignTokenServices } from "@/lib/gamedesign-agent-tokens/services";
 import { createProducerTokenServices } from "@/lib/producer-agent-tokens/services";
@@ -51,7 +52,7 @@ const STATUS = {
   models: [{ model: "eleven_v4" }],
 };
 
-function setup(options: { enabled?: boolean; gateFails?: boolean } = {}) {
+function setup(options: { enabled?: boolean; gateFails?: boolean; sounds?: Partial<GamedesignToolDeps["sounds"]> } = {}) {
   const state = { enabled: options.enabled ?? true, mutationChecks: 0, created: [] as unknown[] };
   const logged: Array<{ tool: string; outcome: string; errorCode: string | null; target?: string | null }> = [];
   const gamedesign = createGamedesignTokenServices({ store: memoryTokenStore() });
@@ -70,6 +71,7 @@ function setup(options: { enabled?: boolean; gateFails?: boolean } = {}) {
       if (jobId !== "el_own") throw new DomainError({ code: "elevenlabs_job_not_found", message: "not found" });
       return { jobId, fileName: "sfx-1.mp3", mimeType: "audio/mpeg", bytes: 7, sha256: "f".repeat(64), data: Buffer.from("ID3-sfx") };
     },
+    ...options.sounds,
   };
   const endpoint = createProducerMcpEndpoint({
     roleName: "GameDesign",
@@ -232,4 +234,114 @@ test("BL-300: the status read shows the switch, limits and credits used/left -- 
     outputFormats: ["mp3_44100_128"],
   });
   assert.doesNotMatch(JSON.stringify(view), /abcd|secret-host|eleven_v4/);
+});
+
+// Review fix (ADR 0083 §1): the module's own answers carry this computer's and other computers' usage (names, ids, USD) and each
+// output's absolute path and the actor. The role's answers are rebuilt from an allowlist, so none of it -- nor anything new -- passes.
+const LEAKY_USAGE = { todayChars: 100, monthChars: 900, activeChars: 40, activeJobs: 1, todayUsd: 0.12, monthUsd: 3.4, account: { ...STATUS.usage.account, todayUsd: 0.5, monthUsd: 7.7, keyKnown: true, otherComputers: [{ deviceId: "d2", hostname: "secret-host", todayChars: 200, monthChars: 3100, todayUsd: 0.38, monthUsd: 4.3, updatedAt: "2026-12-18T09:00:00.000Z", stale: false }] } };
+const LEAKY_JOB = {
+  jobId: "el_own",
+  channelId: "agent:gamedesign",
+  requestId: "req-1",
+  kind: "sfx",
+  model: "eleven_text_to_sound_v2",
+  text: "coin pickup",
+  params: { durationSeconds: 1.5, promptInfluence: 0.3, loop: false, outputFormat: "mp3_44100_128", internal: "x" },
+  status: "done",
+  chars: 60,
+  chargedChars: 60,
+  estimateUsd: 0.0117,
+  costUsd: 0.0117,
+  costBasis: "list_price",
+  outputs: [{ path: "elevenlabs/el_own/sfx-1.mp3", localPath: "/Users/someone/Library/Application Support/YTM/agents/gamedesign/elevenlabs/el_own/sfx-1.mp3", kind: "audio", mimeType: "audio/mpeg", bytes: 7, sha256: "f".repeat(64), sampleRateHz: 44100, durationSeconds: 1.5, assetId: null, note: null }],
+  error: null,
+  errorCode: null,
+  attempts: 1,
+  createdBy: "gamedesign",
+  createdAt: "2026-12-18T10:00:00.000Z",
+  submittedAt: "2026-12-18T10:00:01.000Z",
+  finishedAt: "2026-12-18T10:00:03.000Z",
+  video: null,
+  extraField: "never shown",
+};
+const ROLE_JOB = {
+  jobId: "el_own",
+  requestId: "req-1",
+  kind: "sfx",
+  model: "eleven_text_to_sound_v2",
+  text: "coin pickup",
+  params: { durationSeconds: 1.5, promptInfluence: 0.3, loop: false, outputFormat: "mp3_44100_128" },
+  status: "done",
+  chars: 60,
+  chargedChars: 60,
+  outputs: [{ fileName: "sfx-1.mp3", mimeType: "audio/mpeg", bytes: 7, sha256: "f".repeat(64), durationSeconds: 1.5 }],
+  error: null,
+  errorCode: null,
+  createdAt: "2026-12-18T10:00:00.000Z",
+  finishedAt: "2026-12-18T10:00:03.000Z",
+};
+const FORBIDDEN = /secret-host|d2|localPath|\/Users\/|Usd|createdBy|agent:gamedesign|extraField|internal/;
+
+test("BL-300 review: a dry run answers credits, whether it fits and credits used -- never other computers, ids, USD or anything else", async () => {
+  const dryRunAnswer = {
+    dryRun: true,
+    kind: "sfx",
+    chars: 1200,
+    credits: 1200,
+    creditsNote: "no duration: 1200 credits (30 s) reserved, counted at 40 per second of the result",
+    estimateUsd: 0.234,
+    allowed: false,
+    refusal: { code: "elevenlabs_limit_exceeded", message: "300 characters used or reserved today + 1200 is over the daily limit of 1000.", details: { limit: "per_day", limitChars: 1000, usedChars: 300, chars: 1200 } },
+    usage: LEAKY_USAGE,
+  };
+  const { endpoint, gamedesign } = setup({ sounds: { create: async () => dryRunAnswer } });
+  const token = (await gamedesign.issueToken({})).token;
+  const answer = await toolResult(await endpoint.handle(rpc(call("gamedesign_sfx_create_job", { text: "coin pickup", dryRun: true }), bearer(token))));
+  assert.equal(answer.isError, false);
+  assert.deepEqual(answer.payload, {
+    dryRun: true,
+    credits: 1200,
+    creditsNote: "no duration: 1200 credits (30 s) reserved, counted at 40 per second of the result",
+    allowed: false,
+    refusal: { code: "elevenlabs_limit_exceeded", message: "300 characters used or reserved today + 1200 is over the daily limit of 1000.", details: { limit: "per_day" } },
+    used: { todayCredits: 300, monthCredits: 4000, activeJobs: 1 },
+  });
+  assert.doesNotMatch(JSON.stringify(answer.payload), FORBIDDEN);
+});
+
+test("BL-300 review: a made job and a read job show the prompt, status, credits and file names -- never a path, price, actor or scope id", async () => {
+  const { endpoint, gamedesign } = setup({
+    sounds: {
+      create: async () => ({ provider: "elevenlabs", job: { ...LEAKY_JOB, status: "queued", outputs: [] }, usage: LEAKY_USAGE }),
+      getJob: async () => ({ job: LEAKY_JOB, usage: LEAKY_USAGE }),
+    },
+  });
+  const token = (await gamedesign.issueToken({})).token;
+  const made = await toolResult(await endpoint.handle(rpc(call("gamedesign_sfx_create_job", { text: "coin pickup" }), bearer(token))));
+  assert.deepEqual(made.payload, { provider: "elevenlabs", job: { ...ROLE_JOB, status: "queued", outputs: [] } });
+  assert.doesNotMatch(JSON.stringify(made.payload), FORBIDDEN);
+  const read = await toolResult(await endpoint.handle(rpc(call("gamedesign_sfx_get_job", { jobId: "el_own" }), bearer(token))));
+  assert.deepEqual(read.payload, { job: ROLE_JOB });
+  assert.doesNotMatch(JSON.stringify(read.payload), FORBIDDEN);
+});
+
+test("BL-300 review: a real GameDesign token is refused by the Producer's, the Factory's and the channel endpoint's verifiers", async () => {
+  // One store holds the issued token's hash for every role, and the channel store answers a row for any hash: only the token type can
+  // refuse it, never a missing row.
+  const shared = memoryTokenStore();
+  const token = (await createGamedesignTokenServices({ store: shared }).issueToken({})).token;
+  assert.match(token, /^ytom_gd_/);
+  const invalid = (error: unknown) => (error as { code?: string }).code === "AGENT_TOKEN_INVALID";
+  await assert.rejects(createProducerTokenServices({ store: shared }).verifyToken(token), invalid, "Producer");
+  await assert.rejects(createFactoryTokenServices({ store: shared }).verifyToken(token), invalid, "Factory");
+  const anyRow = { id: "t1", channelId: "UCchannel00000000000000", userId: "u1", tokenHash: "x", label: null, createdAt: new Date() };
+  const channelStore: AgentTokenStore = {
+    replace: async () => undefined,
+    revokeForChannel: async () => 0,
+    findActiveByHash: async (tokenHash) => ({ ...anyRow, tokenHash }),
+    findByHash: async (tokenHash) => ({ ...anyRow, tokenHash, revokedAt: null }),
+    listActive: async () => [anyRow],
+  };
+  const channel = createAgentTokenServices({ store: channelStore, getChannelConnectedUserId: async () => "u1", getLiveChannelIdForUser: async () => anyRow.channelId });
+  await assert.rejects(channel.verifyToken(token), invalid, "channel /api/mcp");
 });

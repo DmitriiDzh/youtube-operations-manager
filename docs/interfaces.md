@@ -2203,6 +2203,11 @@ publishing calendar, 1.9.0 (BL-191) the stored "Suggested videos" sources, 1.10.
 - **Tools:** `gamedesign_sfx_get_status`, `gamedesign_sfx_create_job` (paid; `text`, `durationSeconds?`, `promptInfluence?`, `loop?`,
   `outputFormat?`, `requestId?`, `dryRun?`; no channel or video), `gamedesign_sfx_get_job`, `gamedesign_sfx_get_file`. Any other name is
   `TOOL_NOT_FOUND` (logged).
+- **Answers (allowlisted, ADR 0083 §1):** a dry run `{ dryRun, credits, creditsNote?, allowed, refusal: { code, message, details? { limit } }
+  | null, used: { todayCredits, monthCredits, activeJobs } }`; a job `{ jobId, requestId, kind, model, text, params { durationSeconds,
+  promptInfluence, loop, outputFormat }, status, chars, chargedChars, outputs: [{ fileName, mimeType, bytes, sha256, durationSeconds }],
+  error, errorCode, createdAt, finishedAt }` (create: `{ provider, job, replayed? }`; get: `{ job }`). Never other computers, USD,
+  absolute paths, the actor or the scope id.
 - **Download:** `GET /api/mcp/gamedesign/files/<jobId>` with the same token: 200 raw bytes (`Content-Type`, `Content-Disposition`,
   `X-Content-SHA256`, `no-store`); 400 `validation_failed`, 404 `elevenlabs_job_not_found` (not the role's), 409 `elevenlabs_job_not_done`,
   413 `elevenlabs_file_too_large` (> 4 MiB), 503 `elevenlabs_output_failed` (gone, a link, or outside the role's folder).
