@@ -215,6 +215,8 @@ export const SNAPSHOT_DEVICE_LOCAL_TABLES: Readonly<Record<string, string>> = Ob
   factory_agent_tokens: "Factory Operator agent credential hash (plan F2); shared by the agent-tokens sync family, never by a snapshot (BL-160)",
   producer_agent_tokens: "Producer agent credential hash (BL-161); shared by the agent-tokens sync family, never by a snapshot (BL-160)",
   producer_call_log: "per-device log of the Producer agent's calls (BL-161; v124: a playlist write's target and details)",
+  gamedesign_agent_tokens: "GameDesign agent credential hash (BL-300, ADR 0083); shared by the agent-tokens sync family, never by a snapshot",
+  gamedesign_call_log: "per-device log of the GameDesign agent's calls (BL-300; the sound job a call named)",
   worker_action_log: "per-device log of channel agents' YouTube write calls (BL-215)",
   restart_requests: "per-device requests to restart this computer's server when idle, and the last restart (BL-220)",
   restart_holds: "per-device holds that keep this computer's server from restarting (BL-220)",

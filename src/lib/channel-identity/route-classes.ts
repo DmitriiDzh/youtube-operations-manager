@@ -136,6 +136,8 @@ export const API_TOP_LEVEL_ROUTE_CLASSES: Readonly<Record<string, ApiTopLevelRou
   "package-review-alerts": "local",
   presence: "local",
   "producer-agent-token": "local",
+  // BL-300 (ADR 0083): the GameDesign role's token management -- no channel.
+  "gamedesign-agent-token": "local",
   publishing: "youtube",
   "publishing-alerts": "local",
   quota: "local",
