@@ -1103,6 +1103,20 @@ test("BL-300: the agent names no channel or video and makes no music; the owner'
   }
 });
 
+test("BL-300: the per-day limit is shared -- agent and factory sound jobs count against the same 60 credits (48 + 48 > 60)", async () => {
+  const h = await harness({ settings: { maxCharsPerDay: 60 } });
+  const h2 = await harness({ settings: { maxCharsPerDay: 60 } });
+  try {
+    await h.services.createSoundJob(agentSfx(), "gamedesign", "sfx", AGENT);
+    assert.equal((await expectCode(h.services.createSoundJob(agentSfx({ text: "jump" }), "gamedesign", "sfx", AGENT), "elevenlabs_limit_exceeded")).limit, "per_day");
+    await h2.services.createSoundJob(agentSfx(), "gamedesign", "sfx", AGENT);
+    assert.equal((await expectCode(h2.services.createSoundJob(sfx(), "factory", "sfx"), "elevenlabs_limit_exceeded")).limit, "per_day");
+  } finally {
+    await h.cleanup();
+    await h2.cleanup();
+  }
+});
+
 test("BL-300: the agent reads only its own jobs and files; others' jobs, unfinished jobs, oversize files and paths outside its folder are refused", async () => {
   const h = await harness();
   try {

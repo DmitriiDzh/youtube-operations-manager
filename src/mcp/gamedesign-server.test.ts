@@ -174,6 +174,19 @@ test("BL-300: create passes the device mutation gate first (a dry run does not),
   ]);
 });
 
+test("BL-300: a create naming a channel or a video is refused before anything is made, and logged once", async () => {
+  const { endpoint, gamedesign, state, logged } = setup();
+  const token = (await gamedesign.issueToken({})).token;
+  for (const extra of [{ channelId: "UC1" }, { videoNumber: "V49" }]) {
+    const answer = (await (await endpoint.handle(rpc(call("gamedesign_sfx_create_job", { text: "ding", ...extra }), bearer(token)))).json()) as { result?: { isError?: boolean }; error?: unknown };
+    assert.ok(answer.error || answer.result?.isError);
+  }
+  assert.equal(state.created.length, 0);
+  assert.equal(state.mutationChecks, 0);
+  assert.equal(logged.length, 2, JSON.stringify(logged));
+  assert.ok(logged.every((entry) => entry.tool === "gamedesign_sfx_create_job" && entry.outcome === "error"));
+});
+
 test("BL-300: a refused mutation gate stops a paid create before the module is called", async () => {
   const { endpoint, gamedesign, state } = setup({ gateFails: true });
   const token = (await gamedesign.issueToken({})).token;

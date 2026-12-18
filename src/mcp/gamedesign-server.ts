@@ -97,7 +97,7 @@ export function createGamedesignMcpServer(deps: GamedesignToolDeps): McpServer {
   const server = new McpServer({ name: "youtube-operations-manager-gamedesign", version: GAMEDESIGN_API_VERSION });
 
   function register<T extends z.ZodRawShape>(name: string, description: string, input: z.ZodObject<T>, run: (args: z.infer<z.ZodObject<T>>) => Promise<{ payload: Record<string, unknown>; target?: string | null }>) {
-    server.registerTool(name, { description, inputSchema: input.shape } as never, (async (args: unknown) => {
+    server.registerTool(name, { description, inputSchema: input } as never, (async (args: unknown) => {
       const target = typeof record(args).jobId === "string" ? String(record(args).jobId).slice(0, 80) : null;
       let response: ToolResponse;
       let outcome: { outcome: "ok" | "error"; errorCode: string | null; target: string | null };
