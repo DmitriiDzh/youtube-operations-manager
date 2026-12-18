@@ -1930,6 +1930,34 @@ export const producerAgentTokens = sqliteTable("producer_agent_tokens", {
 });
 
 /**
+ * BL-300 (ADR 0083), SCHEMA_MIGRATIONS version 137. The GameDesign agent role's own token (`ytom_gd_...`): the same shape and rules
+ * as `producerAgentTokens` (hash only, one active row, no channel, no Google identity), its own table so no other token can be
+ * looked up as a GameDesign token or the reverse. Shared between devices by the `agent-tokens` family (role `gamedesign`).
+ */
+export const gamedesignAgentTokens = sqliteTable("gamedesign_agent_tokens", {
+  id: text("id").primaryKey(),
+  tokenHash: text("token_hash").notNull().unique(),
+  label: text("label"),
+  createdAt: integer("created_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+  revokedAt: integer("revoked_at", { mode: "timestamp" }),
+});
+
+/**
+ * BL-300, SCHEMA_MIGRATIONS version 137: one row per GameDesign MCP tool call, allowed or refused (the owner sees them on the role's
+ * card). `target` is the sound job a call named (null otherwise). Device-local; rows older than 90 days are pruned on insert.
+ */
+export const gamedesignCallLog = sqliteTable("gamedesign_call_log", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  at: integer("at", { mode: "timestamp" }).notNull(),
+  tool: text("tool").notNull(),
+  outcome: text("outcome").notNull(),
+  errorCode: text("error_code"),
+  target: text("target"),
+});
+
+/**
  * BL-161, SCHEMA_MIGRATIONS version 72: one row per Producer MCP tool call, allowed or refused (FO-REQ-0012 §2.4: the owner sees
  * what the Producer looked at). Device-local; rows older than 90 days are pruned on insert. Version 124 (owner TG 4782 review):
  * `target` and `details_json` say what a playlist write wrote (the playlist, privacy, video ids, the answer's counts); null otherwise.
@@ -6702,6 +6730,34 @@ export const SCHEMA_MIGRATIONS: SchemaMigration[] = [
       )`);
     },
   },
+  {
+    version: 137,
+    description:
+      "gamedesign_agent_tokens + gamedesign_call_log -- BL-300 (ADR 0083; owner TG 5919): the GameDesign agent role's own token (SHA-256 hash only, one active, no channel; shared between devices by the agent-tokens family) and its device-local per-call log. Additive (two new tables), existing data untouched",
+    apply: async (client) => {
+      await client.execute(
+        "CREATE TABLE IF NOT EXISTS gamedesign_agent_tokens (" +
+          "id TEXT PRIMARY KEY, " +
+          "token_hash TEXT NOT NULL UNIQUE, " +
+          "label TEXT, " +
+          "created_at INTEGER NOT NULL DEFAULT (unixepoch()), " +
+          "revoked_at INTEGER)"
+      );
+      await client.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS gamedesign_agent_tokens_one_active_idx ON gamedesign_agent_tokens((1)) WHERE revoked_at IS NULL"
+      );
+      await client.execute(
+        "CREATE TABLE IF NOT EXISTS gamedesign_call_log (" +
+          "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+          "at INTEGER NOT NULL, " +
+          "tool TEXT NOT NULL, " +
+          "outcome TEXT NOT NULL, " +
+          "error_code TEXT, " +
+          "target TEXT)"
+      );
+      await client.execute("CREATE INDEX IF NOT EXISTS gamedesign_call_log_at_idx ON gamedesign_call_log (at)");
+    },
+  },
 ];
 
 const CREATIVE_ASSET_COLUMNS = "id, channel_id, asset_type, reference_kind, reference_value, title, description, linked_video_id, provenance_json, created_at";
@@ -9341,11 +9397,81 @@ export async function listActiveProducerAgentTokens(database: AppDb = db): Promi
   return database.select(producerAgentTokenColumns).from(producerAgentTokens).where(isNull(producerAgentTokens.revokedAt));
 }
 
+// BL-300 (ADR 0083): the GameDesign role's token -- the same four operations as the producer token's, on its own table.
+
+const gamedesignAgentTokenColumns = {
+  id: gamedesignAgentTokens.id,
+  label: gamedesignAgentTokens.label,
+  createdAt: gamedesignAgentTokens.createdAt,
+  revokedAt: gamedesignAgentTokens.revokedAt,
+};
+
+/** Revokes any active GameDesign token and inserts the new one in ONE transaction (at most one active, also by index). */
+export async function replaceGamedesignAgentToken(input: { id: string; tokenHash: string; label: string | null }, database: AppDb = db): Promise<void> {
+  const now = new Date();
+  await database.transaction(async (tx) => {
+    await tx.update(gamedesignAgentTokens).set({ revokedAt: now }).where(isNull(gamedesignAgentTokens.revokedAt));
+    await tx.insert(gamedesignAgentTokens).values({ ...input, createdAt: now, revokedAt: null });
+  });
+}
+
+/** Returns the number of tokens revoked (0 when there was no active token). */
+export async function revokeGamedesignAgentTokens(database: AppDb = db): Promise<number> {
+  const revoked = await database.update(gamedesignAgentTokens).set({ revokedAt: new Date() }).where(isNull(gamedesignAgentTokens.revokedAt)).returning({ id: gamedesignAgentTokens.id });
+  return revoked.length;
+}
+
+export async function findActiveGamedesignAgentTokenByHash(tokenHash: string, database: AppDb = db): Promise<StoredProducerAgentToken | null> {
+  const rows = await database
+    .select(gamedesignAgentTokenColumns)
+    .from(gamedesignAgentTokens)
+    .where(and(eq(gamedesignAgentTokens.tokenHash, tokenHash), isNull(gamedesignAgentTokens.revokedAt)))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+export async function findGamedesignAgentTokenByHash(tokenHash: string, database: AppDb = db): Promise<StoredProducerAgentToken | null> {
+  const rows = await database.select(gamedesignAgentTokenColumns).from(gamedesignAgentTokens).where(eq(gamedesignAgentTokens.tokenHash, tokenHash)).limit(1);
+  return rows[0] ?? null;
+}
+
+export async function listActiveGamedesignAgentTokens(database: AppDb = db): Promise<StoredProducerAgentToken[]> {
+  return database.select(gamedesignAgentTokenColumns).from(gamedesignAgentTokens).where(isNull(gamedesignAgentTokens.revokedAt));
+}
+
+export type GamedesignCallLogEntry = { id: number; at: Date; tool: string; outcome: "ok" | "error"; errorCode: string | null; target: string | null };
+
+/** BL-300: records one GameDesign tool call and drops rows older than the retention (as the Producer's), in one transaction. */
+export async function insertGamedesignCallLogEntry(
+  entry: { at: Date; tool: string; outcome: "ok" | "error"; errorCode: string | null; target?: string | null },
+  database: AppDb = db
+): Promise<void> {
+  await database.transaction(async (tx) => {
+    await tx.insert(gamedesignCallLog).values({ ...entry, target: entry.target ?? null });
+    await tx.delete(gamedesignCallLog).where(lt(gamedesignCallLog.at, new Date(entry.at.getTime() - PRODUCER_CALL_LOG_RETENTION_MS)));
+  });
+}
+
+/** BL-300: the newest GameDesign calls first, within the retention. */
+export async function listGamedesignCallLogEntries(limit: number, database: AppDb = db, now: Date = new Date()): Promise<GamedesignCallLogEntry[]> {
+  const rows = await database
+    .select()
+    .from(gamedesignCallLog)
+    .where(gte(gamedesignCallLog.at, new Date(now.getTime() - PRODUCER_CALL_LOG_RETENTION_MS)))
+    .orderBy(desc(gamedesignCallLog.at), desc(gamedesignCallLog.id))
+    .limit(limit);
+  return rows.map((row) => ({ ...row, outcome: row.outcome === "ok" ? "ok" : "error" }));
+}
+
 // BL-160 (docs/roadmap/plans/PRODUCER_ROLE_PLAN.md §2): the three agent token tables as one list of records, and one transaction
 // that applies what `src/lib/agent-token-sync` decided from the other devices' reports. The hashes leave this layer; the tokens
 // themselves are never stored anywhere.
 
-export type AgentTokenSyncRole = "channel" | "factory" | "producer";
+export type AgentTokenSyncRole = "channel" | "factory" | "producer" | "gamedesign";
+
+/** BL-300: every role's own table, exhaustively (a new role is added here; it never falls through to another role's table). */
+const ROLE_TOKEN_TABLES = { factory: factoryAgentTokens, producer: producerAgentTokens, gamedesign: gamedesignAgentTokens } as const satisfies Record<Exclude<AgentTokenSyncRole, "channel">, unknown>;
+const tokenTableOf = (role: AgentTokenSyncRole) => (role === "channel" ? agentChannelTokens : ROLE_TOKEN_TABLES[role]);
 
 export type AgentTokenSyncRow = {
   role: AgentTokenSyncRole;
@@ -9358,7 +9484,7 @@ export type AgentTokenSyncRow = {
 };
 
 export async function listAgentTokenRowsForSync(database: AppDb = db): Promise<AgentTokenSyncRow[]> {
-  const [channel, factory, producer] = await Promise.all([
+  const [channel, factory, producer, gamedesign] = await Promise.all([
     database
       .select({ tokenHash: agentChannelTokens.tokenHash, channelId: agentChannelTokens.channelId, userId: agentChannelTokens.userId, label: agentChannelTokens.label, createdAt: agentChannelTokens.createdAt, revokedAt: agentChannelTokens.revokedAt })
       .from(agentChannelTokens),
@@ -9368,11 +9494,15 @@ export async function listAgentTokenRowsForSync(database: AppDb = db): Promise<A
     database
       .select({ tokenHash: producerAgentTokens.tokenHash, label: producerAgentTokens.label, createdAt: producerAgentTokens.createdAt, revokedAt: producerAgentTokens.revokedAt })
       .from(producerAgentTokens),
+    database
+      .select({ tokenHash: gamedesignAgentTokens.tokenHash, label: gamedesignAgentTokens.label, createdAt: gamedesignAgentTokens.createdAt, revokedAt: gamedesignAgentTokens.revokedAt })
+      .from(gamedesignAgentTokens),
   ]);
   return [
     ...channel.map((row) => ({ role: "channel" as const, ...row })),
     ...factory.map((row) => ({ role: "factory" as const, channelId: null, userId: null, ...row })),
     ...producer.map((row) => ({ role: "producer" as const, channelId: null, userId: null, ...row })),
+    ...gamedesign.map((row) => ({ role: "gamedesign" as const, channelId: null, userId: null, ...row })),
   ];
 }
 
@@ -9394,15 +9524,15 @@ export async function applyAgentTokenSyncPlan(
   if (plan.revoke.length === 0 && plan.insert.length === 0 && redate.length === 0) return;
   await database.transaction(async (tx) => {
     for (const item of redate) {
-      const table = item.role === "channel" ? agentChannelTokens : item.role === "factory" ? factoryAgentTokens : producerAgentTokens;
+      const table = tokenTableOf(item.role);
       await tx.update(table).set({ createdAt: item.createdAt }).where(and(eq(table.tokenHash, item.tokenHash), gt(table.createdAt, item.createdAt)));
     }
     for (const item of plan.revoke) {
-      const table = item.role === "channel" ? agentChannelTokens : item.role === "factory" ? factoryAgentTokens : producerAgentTokens;
+      const table = tokenTableOf(item.role);
       await tx.update(table).set({ revokedAt: item.revokedAt }).where(and(eq(table.tokenHash, item.tokenHash), isNull(table.revokedAt)));
     }
     for (const row of plan.insert) {
-      const table = row.role === "channel" ? agentChannelTokens : row.role === "factory" ? factoryAgentTokens : producerAgentTokens;
+      const table = tokenTableOf(row.role);
       // A learned hash that meanwhile exists here (issued or imported concurrently) is left exactly as it is -- in particular it must
       // never be measured against itself below and revoke itself (review round 3).
       const [known] = await tx.select({ tokenHash: table.tokenHash }).from(table).where(eq(table.tokenHash, row.tokenHash)).limit(1);
@@ -9430,7 +9560,7 @@ export async function applyAgentTokenSyncPlan(
         if (row.channelId === null || row.userId === null) throw new Error("a channel token needs its channel and Google account");
         await tx.insert(agentChannelTokens).values({ ...base, channelId: row.channelId, userId: row.userId }).onConflictDoNothing({ target: agentChannelTokens.tokenHash });
       } else {
-        const roleTable = row.role === "factory" ? factoryAgentTokens : producerAgentTokens;
+        const roleTable = ROLE_TOKEN_TABLES[row.role];
         await tx.insert(roleTable).values(base).onConflictDoNothing({ target: roleTable.tokenHash });
       }
     }

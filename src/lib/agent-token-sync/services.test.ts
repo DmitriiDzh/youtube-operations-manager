@@ -375,6 +375,31 @@ test("AC-ST-10 (real database): adopting a winning factory or producer token nev
 // everywhere, a token's createdAt is the earliest any device knows).
 // ---------------------------------------------------------------------------------------------------------------------------------
 
+test("BL-300 (real database): a learned GameDesign token lands in its own table and never revokes or replaces the Producer's", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "agent-token-sync-gd-"));
+  const client = createLibsqlClient({ url: `file:${path.join(dir, "test.db")}` });
+  try {
+    await initializeDatabaseSchema(client);
+    const database = drizzle(client) as unknown as AppDb;
+    await client.execute("INSERT INTO producer_agent_tokens (id, token_hash, created_at) VALUES ('p-local', 'producer-active', 1760004000)");
+    const at = new Date(1760004300 * 1000);
+    await applyAgentTokenSyncPlan({ revoke: [], insert: [{ id: "g-new", role: "gamedesign", tokenHash: "gamedesign-new", channelId: null, userId: null, label: "GD", createdAt: at, revokedAt: null }] }, database);
+    const rows = await listAgentTokenRowsForSync(database);
+    assert.deepEqual(
+      rows.map((row) => [row.role, row.tokenHash, row.revokedAt]).sort(),
+      [["gamedesign", "gamedesign-new", null], ["producer", "producer-active", null]]
+    );
+    const gd = await client.execute("SELECT id FROM gamedesign_agent_tokens WHERE revoked_at IS NULL");
+    assert.deepEqual(gd.rows.map((row) => row.id), ["g-new"]);
+    await applyAgentTokenSyncPlan({ revoke: [{ role: "gamedesign", tokenHash: "gamedesign-new", revokedAt: at }], insert: [] }, database);
+    const after = Object.fromEntries((await listAgentTokenRowsForSync(database)).map((row) => [row.tokenHash, row.revokedAt === null]));
+    assert.deepEqual(after, { "producer-active": true, "gamedesign-new": false });
+  } finally {
+    client.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("review: a revocation still reaches a device that was off for more than a week (reports never go stale)", async () => {
   const clock = { now: at("10:00") };
   const a = createDevice("dev-a", clock, { secrets: [SECRET("f")] });

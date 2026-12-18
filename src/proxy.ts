@@ -71,6 +71,8 @@ const EXEMPT_STOP_SWITCH_ROUTES = new Set([
   "DELETE /api/factory-agent-token",
   // Producer token (BL-161): the same kind of stop switch.
   "DELETE /api/producer-agent-token",
+  // GameDesign token (BL-300, ADR 0083): the same kind of stop switch.
+  "DELETE /api/gamedesign-agent-token",
   "POST /api/channel-connections/disconnect",
 ]);
 
@@ -94,6 +96,8 @@ const REMOTE_BLOCKED_PREFIXES = [
   "/api/agent-tokens",
   "/api/factory-agent-token",
   "/api/producer-agent-token",
+  // BL-300 (ADR 0083): the GameDesign role's token, like every other agent token, is managed on the Mac only.
+  "/api/gamedesign-agent-token",
   "/api/cloud-connection",
   "/api/operation-lock",
   // security review M2: this computer's paths, the hub's relay secret, the RunPod credentials and disconnecting a channel are the

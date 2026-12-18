@@ -124,6 +124,7 @@ Every section below was moved verbatim (2026-11-17, `docs/roadmap/plans/DOCS_SPL
 | BL-221 | the Content section redesign | `docs/architecture/web-ui.md` |
 | BL-266 | «Ролики и релизы» folded into «План» | `docs/architecture/web-ui.md` |
 | BL-228 | one-time paid approvals through the HUB "System" topic | `docs/architecture/agent-operations.md` |
+| BL-300 | the GameDesign agent role: sound effects only, `agent:` scope, loopback download (ADR 0083) | `docs/architecture/agent-operations.md` |
 | BL-229 | the music library per genre | `docs/architecture/media-review.md` |
 | BL-236 | speech in designed channel voices | `docs/architecture/media-review.md` |
 | BL-237 | disk hygiene | `docs/architecture/disk-hygiene.md` |

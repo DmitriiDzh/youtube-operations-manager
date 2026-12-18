@@ -6,7 +6,7 @@
  * them (AGENTS.md §M); verification itself stays in each token module and reads only this device's tables.
  */
 
-export type AgentTokenRole = "channel" | "factory" | "producer";
+export type AgentTokenRole = "channel" | "factory" | "producer" | "gamedesign";
 
 /** A token as this module sees it: never the token, only its SHA-256 and what it is for. */
 export type AgentTokenRecord = {

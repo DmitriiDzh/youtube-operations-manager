@@ -321,3 +321,22 @@ export function elevenlabsJobNotFound(jobId: string): DomainError {
 export function elevenlabsInvalidParams(field: string, message: string): DomainError {
   return new DomainError({ code: "elevenlabs_invalid_params", message, details: { field } });
 }
+
+/**
+ * BL-300 (ADR 0083): an agent ROLE with no channel (the GameDesign agent) may make sound effects on the same switch, key and limits.
+ * Its jobs are stored under a reserved channel id that no YouTube channel or draft can have (a colon); only the server sets it, never
+ * a caller (`createSoundJob`'s `agentScope` option), and its output goes to an app-data folder, not to a channel's workspace.
+ */
+export const ELEVENLABS_AGENT_SCOPES = ["gamedesign"] as const;
+export type ElevenlabsAgentScope = (typeof ELEVENLABS_AGENT_SCOPES)[number];
+
+export function agentScopeChannelId(scope: ElevenlabsAgentScope): string {
+  return `agent:${scope}`;
+}
+
+export function agentScopeOfChannelId(channelId: string): ElevenlabsAgentScope | null {
+  return ELEVENLABS_AGENT_SCOPES.find((scope) => agentScopeChannelId(scope) === channelId) ?? null;
+}
+
+/** BL-300: the largest finished file an agent role is handed (a 30 s pcm_48000 WAV is about 2.9 MB). */
+export const ELEVENLABS_AGENT_FILE_MAX_BYTES = 4 * 1024 * 1024;

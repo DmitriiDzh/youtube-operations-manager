@@ -125,6 +125,9 @@ export const DRAFT_TABLE_CLASSES: Readonly<Record<string, DraftTableEntry>> = Ob
   clip_review_drafts: { class: "draft" },
   script_review_drafts: { class: "draft" },
   producer_agent_tokens: { class: "not_channel_scoped" },
+  // BL-300 (ADR 0083): the GameDesign role's token and its call log name no channel.
+  gamedesign_agent_tokens: { class: "not_channel_scoped" },
+  gamedesign_call_log: { class: "not_channel_scoped" },
   producer_call_log: { class: "draft", note: "history: kept under the old id, read through the tombstone" },
   publishing_uploads: { class: "youtube_only" },
   quota_ledger: { class: "not_channel_scoped" },

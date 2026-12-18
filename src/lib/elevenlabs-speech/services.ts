@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import path from "node:path";
 import type { StoredElevenlabsSpeechJob, ElevenlabsSpeechJobStatusValue } from "@/lib/db";
 import type { DeviceSecretSlot } from "@/lib/device-secrets";
 import type { ElevenlabsApiClient } from "@/lib/media-gateway";
@@ -42,9 +43,13 @@ import {
   type ElevenlabsUsage,
   type ElevenlabsVoiceResolver,
   type ElevenlabsPeerSpendReport,
+  ELEVENLABS_AGENT_FILE_MAX_BYTES,
+  agentScopeChannelId,
+  agentScopeOfChannelId,
+  type ElevenlabsAgentScope,
 } from "./contracts";
 import { accountWideUsage, elevenlabsKeyFingerprint } from "./account";
-import { checkJobRules, createJobInputSchema, createMusicInputSchema, createSfxInputSchema, designVoiceInputSchema, getJobsInputSchema, parseWithSchema, setKeyInputSchema, updateSettingsInputSchema, type CreateJobInput } from "./schemas";
+import { checkJobRules, createAgentSfxInputSchema, createJobInputSchema, createMusicInputSchema, createSfxInputSchema, designVoiceInputSchema, getJobsInputSchema, parseWithSchema, setKeyInputSchema, updateSettingsInputSchema, type CreateJobInput } from "./schemas";
 
 // BL-236 (ADR 0057): the key, the owner's switch and character limits, the usage, job creation and reads, voice design and saving.
 // The worker that runs jobs is `./worker.ts`. Pure logic over injected ports; `./index.ts` wires the real ones.
@@ -69,12 +74,21 @@ export type ElevenlabsSpeechDeps = {
   api: ElevenlabsApiPort;
   /** The ElevenLabs key's slot in this computer's shared secret store (hint: its last 4 characters). */
   secret: DeviceSecretSlot;
-  workspace: { resolveOutputRoot(channelId: string): Promise<string> };
+  workspace: {
+    resolveOutputRoot(channelId: string): Promise<string>;
+    /** BL-300 (ADR 0083): the app-data folder of an agent role's sound jobs (absent: such jobs are refused). */
+    resolveAgentOutputRoot?(scope: ElevenlabsAgentScope): Promise<string>;
+  };
   files: {
     writeOutput(filePath: string, data: Buffer): Promise<{ bytes: number; sha256: string }>;
     writeManifest(filePath: string, manifest: unknown): Promise<void>;
     /** BL-291 (review): takes a timing sidecar away again when its take could not be written (a missing file is no error). */
     removeOutput(filePath: string): Promise<void>;
+    /**
+     * BL-300: a finished output's bytes, or its size when larger than `maxBytes` (then never read). A symbolic link, or a file whose
+     * real path is outside `root` (the role's own folder), is refused with `elevenlabs_output_failed`.
+     */
+    readOutput?(filePath: string, maxBytes: number, root: string): Promise<{ data: Buffer } | { tooLarge: number }>;
   };
   assets: {
     register(input: { channelId: string; assetType: "generated_audio"; referenceKind: "local_path"; referenceValue: string; title: string; provenance: Record<string, unknown> }): Promise<{ assetId: string }>;
@@ -414,7 +428,21 @@ export function createElevenlabsSpeechServices(deps: ElevenlabsSpeechDeps) {
     return null;
   }
 
+  async function agentOutputRoot(scope: ElevenlabsAgentScope): Promise<string> {
+    if (!deps.workspace.resolveAgentOutputRoot) throw new DomainError({ code: "elevenlabs_workspace_unavailable", message: "Agent sound effects are not available on this server.", details: { scope } });
+    return deps.workspace.resolveAgentOutputRoot(scope);
+  }
+
+  /** BL-300: an agent role's own sound job -- any other (another role's, a channel's, not sfx) is not found, never revealed. */
+  async function ownAgentJob(jobId: string, scope: ElevenlabsAgentScope, actor: string): Promise<StoredElevenlabsSpeechJob> {
+    const row = await deps.store.getJob(jobId);
+    if (!row || row.channelId !== agentScopeChannelId(scope) || row.createdBy !== actor || row.kind !== "sfx") throw elevenlabsJobNotFound(jobId);
+    return row;
+  }
+
   async function connected(channelId: string): Promise<void> {
+    // BL-300 (ADR 0083): an agent role's reserved scope id is never a channel a caller may name (only the server sets it).
+    if (agentScopeOfChannelId(channelId)) throw new DomainError({ code: "validation_failed", message: `${channelId} is not a channel.`, details: { channelId } });
     if (!(await deps.isChannelConnected(channelId))) {
       throw new DomainError({ code: "elevenlabs_workspace_unavailable", message: `${channelId} is not a channel connected on this computer (factory_list_channels).`, details: { channelId } });
     }
@@ -601,8 +629,16 @@ export function createElevenlabsSpeechServices(deps: ElevenlabsSpeechDeps) {
      * character (= credit) limits as speech; `text` holds the prompt. Credits: sfx 40/s of the given length (no length: the 30 s maximum
      * is reserved, the worker counts the real length); music 900/min. A dry run sends and stores nothing.
      */
-    async createSoundJob(raw: unknown, actor: string, kind: "sfx" | "music") {
-      const sfx = kind === "sfx" ? parseWithSchema(createSfxInputSchema, raw, "ElevenLabs sound effect job") : null;
+    async createSoundJob(raw: unknown, actor: string, kind: "sfx" | "music", options: { agentScope?: ElevenlabsAgentScope } = {}) {
+      // BL-300 (ADR 0083): an agent role's sound effect -- no channel or video in its input; the server sets the reserved scope.
+      const agentScope = options.agentScope ?? null;
+      if (agentScope && kind !== "sfx") throw new DomainError({ code: "validation_failed", message: "An agent role makes sound effects only." });
+      const sfx =
+        kind !== "sfx"
+          ? null
+          : agentScope
+            ? { ...parseWithSchema(createAgentSfxInputSchema, raw, "ElevenLabs sound effect job"), channelId: agentScopeChannelId(agentScope), videoNumber: undefined }
+            : parseWithSchema(createSfxInputSchema, raw, "ElevenLabs sound effect job");
       const music = kind === "music" ? parseWithSchema(createMusicInputSchema, raw, "ElevenLabs music job") : null;
       const input = (sfx ?? music)!;
       const prompt = sfx ? sfx.text : music!.prompt;
@@ -624,11 +660,15 @@ export function createElevenlabsSpeechServices(deps: ElevenlabsSpeechDeps) {
         }
         const precondition = await preconditions(settings);
         if (precondition && !input.dryRun) throw new DomainError({ code: precondition.code, message: precondition.message });
-        await connected(input.channelId);
-        await deps.workspace.resolveOutputRoot(input.channelId);
         let video: string | null = null;
-        if (deps.videoLink) video = await deps.videoLink.resolve({ channelId: input.channelId, videoNumber: input.videoNumber ?? null, storyboardId: null });
-        else if (input.videoNumber) throw new DomainError({ code: "video_not_found", message: "Video numbers are not available on this server", details: { videoNumber: input.videoNumber } });
+        if (agentScope) {
+          await agentOutputRoot(agentScope);
+        } else {
+          await connected(input.channelId);
+          await deps.workspace.resolveOutputRoot(input.channelId);
+          if (deps.videoLink) video = await deps.videoLink.resolve({ channelId: input.channelId, videoNumber: input.videoNumber ?? null, storyboardId: null });
+          else if (input.videoNumber) throw new DomainError({ code: "video_not_found", message: "Video numbers are not available on this server", details: { videoNumber: input.videoNumber } });
+        }
         const chars = sfx ? sfxCredits(sfx.durationSeconds ?? null) : musicCredits(music!.durationSeconds);
         const estimateUsd = sfx ? ceil4(chars * ELEVENLABS_USD_PER_CREDIT) : musicUsd(chars);
         const current = await usage();
@@ -754,6 +794,32 @@ export function createElevenlabsSpeechServices(deps: ElevenlabsSpeechDeps) {
       if (!apiKey) throw new DomainError({ code: "elevenlabs_key_missing", message: "No ElevenLabs API key is stored on this computer (Settings → Cloud APIs)." });
       const saved = await deps.api.createVoiceFromDesign(apiKey, input);
       return { providerVoiceId: saved.voiceId };
+    },
+
+    /** BL-300 (ADR 0083): an agent role's own sound job by id (`elevenlabs_job_not_found` for any other job). */
+    async getAgentSoundJob(jobId: string, scope: ElevenlabsAgentScope, actor: string) {
+      return { job: jobView(await ownAgentJob(jobId, scope, actor)) };
+    },
+
+    /**
+     * BL-300 (ADR 0083): the finished file of an agent role's own sound job, at most `ELEVENLABS_AGENT_FILE_MAX_BYTES`. The path is
+     * taken only from the job's stored output and must lie inside the role's own output folder; the size is checked before reading.
+     */
+    async readAgentSoundFile(jobId: string, scope: ElevenlabsAgentScope, actor: string) {
+      const row = await ownAgentJob(jobId, scope, actor);
+      const output = row.status === "done" && row.outputsJson ? (JSON.parse(row.outputsJson) as ElevenlabsJobOutput[])[0] : undefined;
+      if (!output) throw new DomainError({ code: "elevenlabs_job_not_done", message: `Job ${jobId} has no finished file (status ${row.status}).`, details: { jobId, status: row.status } });
+      const root = path.resolve(await agentOutputRoot(scope));
+      const file = path.resolve(output.localPath);
+      const relative = path.relative(root, file);
+      if (!deps.files.readOutput || relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
+        throw new DomainError({ code: "elevenlabs_output_failed", message: `The file of job ${jobId} is not available.`, details: { jobId } });
+      }
+      const read = await deps.files.readOutput(file, ELEVENLABS_AGENT_FILE_MAX_BYTES, root);
+      if ("tooLarge" in read) {
+        throw new DomainError({ code: "elevenlabs_file_too_large", message: `The file of job ${jobId} is ${read.tooLarge} bytes; at most ${ELEVENLABS_AGENT_FILE_MAX_BYTES} are handed over (ask for a shorter sound or an mp3 format).`, details: { jobId, bytes: read.tooLarge, maxBytes: ELEVENLABS_AGENT_FILE_MAX_BYTES } });
+      }
+      return { jobId, fileName: path.basename(file), mimeType: output.mimeType, bytes: read.data.length, sha256: createHash("sha256").update(read.data).digest("hex"), data: read.data };
     },
 
     /** One job by id, or the newest (≤ 50) with optional channel / status filters. */

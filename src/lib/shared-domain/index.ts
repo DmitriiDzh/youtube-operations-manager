@@ -308,6 +308,10 @@ export type DomainErrorCode =
   | "elevenlabs_limit_exceeded"
   | "elevenlabs_request_exists"
   | "elevenlabs_job_not_found"
+  // BL-300 (ADR 0083): an agent role's file hand-over.
+  | "elevenlabs_job_not_done"
+  | "elevenlabs_file_too_large"
+  | "elevenlabs_output_failed"
   | "elevenlabs_invalid_params"
   | "elevenlabs_input_unavailable"
   | "elevenlabs_workspace_unavailable"

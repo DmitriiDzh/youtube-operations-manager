@@ -122,3 +122,25 @@ in Settings -> Channels on that device, one channel per call: each call names `c
 change, approve, spend or start anything. Its calls are listed on its card. It is shared between devices like the other tokens. The same advice as in §5
 applies, more so because it reads every channel: keep its configuration outside every channel folder. On a Mac where several accounts can read the drive that holds
 the token files, any of those accounts can use them (`docs/TECHNICAL_DEBT.md` RISK-105, RISK-117).
+
+## 8. The GameDesign token (ADR 0083)
+
+The GameDesign role makes ElevenLabs sound effects and nothing else: its own token (`ytom_gd_...`, Settings -> AI Agent -> GameDesign
+token) works only on its own endpoint `POST http://127.0.0.1:3000/api/mcp/gamedesign`, with four tools (`gamedesign_sfx_get_status`,
+`_create_job`, `_get_job`, `_get_file`). It sees no channel; its sounds are paid from the owner's ElevenLabs credits under the same switch
+and limits, and are kept in the app's data folder. **Update every computer to this version before issuing the token** (ADR 0083 §5).
+
+Claude Code, in the GameDesign agent's own folder, with the token only in its launch environment (`YTM_GAMEDESIGN_TOKEN`), never in a
+file inside a channel folder:
+
+```json
+{ "mcpServers": { "ytm-gamedesign": { "type": "http", "url": "http://127.0.0.1:3000/api/mcp/gamedesign",
+  "headers": { "Authorization": "Bearer ${YTM_GAMEDESIGN_TOKEN}" } } } }
+```
+
+(in the folder's `.mcp.json`; Claude Code expands `${YTM_GAMEDESIGN_TOKEN}` when it starts, so the token itself is never written to a
+file. Do not use `claude mcp add --header "...$YTM_GAMEDESIGN_TOKEN"`: the shell would expand it and store the plaintext token.)
+
+A finished file is downloaded, never copied through a tool answer: `gamedesign_sfx_get_file` gives `downloadUrl` and `sha256`, then
+`curl -sf -H "Authorization: Bearer $YTM_GAMEDESIGN_TOKEN" -o coin.mp3 http://127.0.0.1:3000/api/mcp/gamedesign/files/<jobId>` and
+`shasum -a 256 coin.mp3`. The download obeys the same loopback check, MCP switch and token; its calls and downloads are listed on the card.

@@ -450,6 +450,8 @@ test("AC-H4: stop switches are exempt from recovery mode only; the operation loc
     ["DELETE", "/api/factory-agent-token"],
     // BL-161: revoking the Producer's token is the same kind of stop switch.
     ["DELETE", "/api/producer-agent-token"],
+    // BL-300: revoking the GameDesign token is the same kind of stop switch.
+    ["DELETE", "/api/gamedesign-agent-token"],
     ["POST", "/api/channel-connections/disconnect"],
     // BL-231: STOP of the factory's weekly build.
     ["POST", "/api/channels/UC1/weekly-build/stop"],
@@ -463,6 +465,8 @@ test("AC-H4: stop switches are exempt from recovery mode only; the operation loc
     ["POST", "/api/factory-agent-token/import"],
     ["POST", "/api/producer-agent-token"],
     ["POST", "/api/producer-agent-token/import"],
+    ["POST", "/api/gamedesign-agent-token"],
+    ["POST", "/api/gamedesign-agent-token/import"],
     ["PUT", "/api/logical-paths/value"],
     ["DELETE", "/api/logical-paths"],
     ["POST", "/api/channel-connections/disconnect/extra"],
@@ -592,7 +596,7 @@ test("AC-RA-3: switch on -- MCP and Mac-only routes 403, CSRF origin enforced, t
   const origin = { origin: "https://mac.tail1234.ts.net" };
   // BL-285 (owner TG 5342, 2026-12-03 -- the requirement changed: Google sign-in from the owner's other devices too):
   // `/api/auth/signin/google` left this list; its own test below.
-  for (const p of ["/api/mcp", "/api/mcp/factory", "/api/agent-tokens", "/api/cloud-credentials/export",
+  for (const p of ["/api/mcp", "/api/mcp/factory", "/api/mcp/gamedesign", "/api/mcp/gamedesign/files/el_1", "/api/agent-tokens", "/api/gamedesign-agent-token", "/api/cloud-credentials/export",
     "/api/media-generation/credentials", "/api/logical-paths/value",
     "/api/channel-connections/disconnect", "/api/social/meta/app", "/api/social/posting", "/api/social/disconnect"]) {
     const r = await proxy(remoteReq("POST", p, origin));

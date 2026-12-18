@@ -14,12 +14,50 @@ export const GLOBAL_DOCUMENT_KEY = "global";
 export const AGENT_TOKENS_REPORT_FORMAT = "ytm-agent-tokens";
 export const AGENT_TOKENS_REPORT_VERSION = 1;
 
+/** Every agent role this version knows. */
+export const AGENT_TOKEN_ROLES = ["channel", "factory", "producer", "gamedesign"] as const;
+
+/** Revoked tokens stay listed for good (a revocation must never be forgotten); a generous bound, not a working limit. */
+export const MAX_REPORTED_AGENT_TOKENS = 50_000;
+
+/** A well-formed role name: what a newer version could call a role. `Producer`, `producer ` or `` are not one (malformed). */
+const ROLE_NAME_PATTERN = /^[a-z][a-z0-9_]{0,31}$/;
+
+/** Whether an entry names a well-formed role this version does not know (a newer peer's role): the only kind that is left out. */
+function isUnknownRoleEntry(token: unknown): boolean {
+  const role = token && typeof token === "object" ? (token as { role?: unknown }).role : undefined;
+  return typeof role === "string" && ROLE_NAME_PATTERN.test(role) && !(AGENT_TOKEN_ROLES as readonly string[]).includes(role);
+}
+
+/**
+ * BL-300 (ADR 0083 §5): a peer running a NEWER version may list a token of a role this version does not know yet. Only such an entry
+ * (a `role` that is a well-formed role name outside `AGENT_TOKEN_ROLES`) is left out, so the rest of that peer's report -- its other
+ * tokens and revocations -- still counts here; nothing is lost, because this device accepts no token of a role it does not know anyway.
+ * Every other entry stays strictly checked (a malformed one, including a role like `Producer`, still refuses the whole report). A list
+ * over the bound is passed on whole, so the bound refuses it before anything is left out.
+ */
+function withoutUnknownRoles(tokens: unknown): unknown {
+  if (!Array.isArray(tokens) || tokens.length > MAX_REPORTED_AGENT_TOKENS) return tokens;
+  return tokens.filter((token) => !isUnknownRoleEntry(token));
+}
+
+/**
+ * How many entries of a raw (not yet parsed) report are left out as tokens of an unknown role -- for the log where a peer's report is
+ * merged (the stored report is the parsed one, so the count exists only there). 0 for anything that is not a report's token list.
+ */
+export function countUnknownRoleTokens(raw: unknown): number {
+  const tokens = raw && typeof raw === "object" ? (raw as { tokens?: unknown }).tokens : undefined;
+  if (!Array.isArray(tokens) || tokens.length > MAX_REPORTED_AGENT_TOKENS) return 0;
+  return tokens.filter(isUnknownRoleEntry).length;
+}
+
 /** A token as another device may see it: what it is for and whether it is revoked. */
 export const sharedAgentTokenSchema = z
   .object({
     /** SHA-256 hex of the whole token -- the only thing a device stores of a token. */
     hash: z.string().regex(/^[0-9a-f]{64}$/),
-    role: z.enum(["channel", "factory", "producer"]),
+    // BL-300: `gamedesign` added. A device older than BL-300 refuses a whole report naming it (strict enum) -- see ADR 0083 §5.
+    role: z.enum(AGENT_TOKEN_ROLES),
     /** The channel a channel token is bound to; null for a role token. */
     channelId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).nullable(),
     /**
@@ -43,8 +81,7 @@ export const agentTokensReportSchema = z
     version: z.literal(AGENT_TOKENS_REPORT_VERSION),
     deviceId: z.string().min(1).max(128),
     updatedAt: z.string().datetime({ offset: true }),
-    // Revoked tokens stay listed for good (a revocation must never be forgotten); a generous bound, not a working limit.
-    tokens: z.array(sharedAgentTokenSchema).max(50_000),
+    tokens: z.preprocess(withoutUnknownRoles, z.array(sharedAgentTokenSchema).max(MAX_REPORTED_AGENT_TOKENS)),
   })
   .strict();
 
