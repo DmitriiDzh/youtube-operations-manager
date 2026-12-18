@@ -15,12 +15,16 @@ ElevenLabs switch, key and credit limits.
 ## Decision
 
 1. **A fourth agent role, `gamedesign`.** Its own token type `ytom_gd_` (module `src/lib/gamedesign-agent-tokens/`, on the shared
-   `role-agent-tokens` core; tables `gamedesign_agent_tokens`, `gamedesign_call_log`, migration v137, both device-local and never in a
-   snapshot), its own endpoint `POST /api/mcp/gamedesign` (the Producer's endpoint code with its own verifier and tool list: loopback,
+   `role-agent-tokens` core; tables `gamedesign_agent_tokens`, `gamedesign_call_log`, migration v137, neither in a snapshot: the token
+   table holds only the token's SHA-256 hash and is shared between devices by the `agent-tokens` sync family (§5) like the other roles';
+   the call log is device-local), its own endpoint `POST /api/mcp/gamedesign` (the Producer's endpoint code with its own verifier and tool list: loopback,
    the MCP master switch, Bearer token, per-call re-verification, every call -- also a refused one -- logged). A closed list of four tools
    (`src/mcp/gamedesign-server.ts`): `gamedesign_sfx_get_status` (an allowlisted view: switch, key present, the shared limits, credits
    used and left -- never the key hint, other computers, prices or models), `gamedesign_sfx_create_job` (paid; the device mutation gate
-   first, except a dry run), `gamedesign_sfx_get_job`, `gamedesign_sfx_get_file`. No other role's token works there, and its token works
+   first, except a dry run), `gamedesign_sfx_get_job`, `gamedesign_sfx_get_file`. Their answers are allowlisted the same way: a dry run
+   gives credits, whether it fits, the refusal (code, message, which limit) and the credits used, never the module's usage (other
+   computers' names and ids, USD spend); a job gives its prompt, params, status, credits and each output's file name, type, size and
+   sha256, never a price, an absolute path or the actor. No other role's token works there, and its token works
    nowhere else. Settings → AI Agent has its card (issue, rotate, revoke, use an existing token, its call list). Its token management
    routes are Mac-only (`src/proxy.ts`), and revoking it is a recovery-mode stop switch like the other roles'.
 2. **The `agent:` scope.** The role's jobs are ordinary ElevenLabs sound jobs (`createSoundJob`, the same switch, key, per-job / per-day /
@@ -44,9 +48,11 @@ ElevenLabs switch, key and credit limits.
    peer's report with a strict role enum and therefore ignores the WHOLE report of a device that lists a `gamedesign` token -- that
    device's other new tokens and revocations would stop reaching it. So: **update every computer to this version before issuing a
    GameDesign token.** A report entry is never removed (revoked tokens stay listed for good), so revoking the token does not undo this
-   for an old device. From this version on the reader is tolerant: an entry whose `role` is a string this version does not know is
-   left out and the rest of the report counts (a device accepts no token of a role it does not know anyway); a malformed entry of a
-   known role still refuses the report. The report version is unchanged. Not publishing GameDesign tokens at all would remove the
+   for an old device. From this version on the reader is tolerant: an entry whose `role` is a well-formed role name
+   (`^[a-z][a-z0-9_]{0,31}$`) this version does not know is left out and the rest of the report counts (a device accepts no token of a
+   role it does not know anyway); every other entry -- a malformed one of a known role, or a role like `Producer` or `producer ` --
+   still refuses the report, and so does a list over the 50,000-entry bound (checked before anything is left out). How many entries
+   were left out is logged and returned where a peer's report is merged. The report version is unchanged. Not publishing GameDesign tokens at all would remove the
    ordering rule but also cross-device use; that is the owner's call and is not done.
 
 ## Consequences

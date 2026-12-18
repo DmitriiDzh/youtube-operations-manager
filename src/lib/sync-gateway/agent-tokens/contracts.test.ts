@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { agentTokensReportSchema } from "./contracts";
+import { agentTokensReportSchema, countUnknownRoleTokens } from "./contracts";
 
 // BL-300 (ADR 0083 §5), from the requirement: a peer's report naming a role this version does not know (a newer peer) must not cost
 // this device the rest of that report -- only that entry is left out. A malformed entry of a known role still refuses the report.
@@ -34,4 +34,27 @@ test("BL-300: a malformed entry -- a bad hash, a role that is not a string, a mi
   for (const bad of [token({ hash: "nothex" }), token({ role: 7 }), token({ role: undefined })]) {
     assert.equal(agentTokensReportSchema.safeParse(report([bad, token({ hash: "d".repeat(64) })])).success, false, JSON.stringify(bad));
   }
+});
+
+test("BL-300: only a well-formed role name counts as an unknown role -- 'Producer', 'producer ', '', a 33-character or a digit-first role refuses the report", () => {
+  for (const role of ["Producer", "producer ", "", "a".repeat(33), "9role", "story-teller"]) {
+    assert.equal(agentTokensReportSchema.safeParse(report([token({ role, hash: "c".repeat(64) }), token({ hash: "d".repeat(64) })])).success, false, JSON.stringify(role));
+  }
+  // The longest well-formed name (32 characters) is a newer role: left out, the rest counts.
+  const parsed = agentTokensReportSchema.safeParse(report([token({ role: `z${"a".repeat(30)}9`, hash: "c".repeat(64) }), token({ hash: "d".repeat(64) })]));
+  assert.equal(parsed.success, true);
+  assert.deepEqual(parsed.success && parsed.data.tokens.map((entry) => entry.hash), ["d".repeat(64)]);
+});
+
+test("BL-300: the 50,000-entry bound holds before anything is left out -- 50,001 unknown-role entries refuse the report", () => {
+  const many = Array.from({ length: 50_001 }, (_, i) => token({ role: "storyteller", hash: i.toString(16).padStart(64, "0") }));
+  assert.equal(agentTokensReportSchema.safeParse(report(many)).success, false);
+  assert.equal(countUnknownRoleTokens(report(many)), 0);
+  assert.equal(agentTokensReportSchema.safeParse(report(many.slice(0, 50_000))).success, true);
+});
+
+test("BL-300: the count of left-out entries is only the well-formed unknown roles", () => {
+  assert.equal(countUnknownRoleTokens(report([token({ role: "storyteller" }), token({ role: "narrator_2" }), token({}), token({ role: "Producer" })])), 2);
+  assert.equal(countUnknownRoleTokens(report([token({})])), 0);
+  assert.equal(countUnknownRoleTokens(null), 0);
 });
