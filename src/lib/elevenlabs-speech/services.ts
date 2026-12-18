@@ -83,8 +83,11 @@ export type ElevenlabsSpeechDeps = {
     writeManifest(filePath: string, manifest: unknown): Promise<void>;
     /** BL-291 (review): takes a timing sidecar away again when its take could not be written (a missing file is no error). */
     removeOutput(filePath: string): Promise<void>;
-    /** BL-300: a finished output's bytes, or its size when larger than `maxBytes` (then never read); a symbolic link is refused. */
-    readOutput?(filePath: string, maxBytes: number): Promise<{ data: Buffer } | { tooLarge: number }>;
+    /**
+     * BL-300: a finished output's bytes, or its size when larger than `maxBytes` (then never read). A symbolic link, or a file whose
+     * real path is outside `root` (the role's own folder), is refused with `elevenlabs_output_failed`.
+     */
+    readOutput?(filePath: string, maxBytes: number, root: string): Promise<{ data: Buffer } | { tooLarge: number }>;
   };
   assets: {
     register(input: { channelId: string; assetType: "generated_audio"; referenceKind: "local_path"; referenceValue: string; title: string; provenance: Record<string, unknown> }): Promise<{ assetId: string }>;
@@ -809,7 +812,7 @@ export function createElevenlabsSpeechServices(deps: ElevenlabsSpeechDeps) {
       if (!deps.files.readOutput || relative === "" || relative.startsWith("..") || path.isAbsolute(relative)) {
         throw new DomainError({ code: "elevenlabs_output_failed", message: `The file of job ${jobId} is not available.`, details: { jobId } });
       }
-      const read = await deps.files.readOutput(file, ELEVENLABS_AGENT_FILE_MAX_BYTES);
+      const read = await deps.files.readOutput(file, ELEVENLABS_AGENT_FILE_MAX_BYTES, root);
       if ("tooLarge" in read) {
         throw new DomainError({ code: "elevenlabs_file_too_large", message: `The file of job ${jobId} is ${read.tooLarge} bytes; at most ${ELEVENLABS_AGENT_FILE_MAX_BYTES} are handed over (ask for a shorter sound or an mp3 format).`, details: { jobId, bytes: read.tooLarge, maxBytes: ELEVENLABS_AGENT_FILE_MAX_BYTES } });
       }

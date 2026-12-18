@@ -31,7 +31,7 @@ export type ProducerMcpEndpointDeps = {
   /** Throws `AGENT_TOKEN_INVALID` for a missing/unknown/revoked/wrong-type token; returns the binding otherwise. */
   verifyToken(token: string): Promise<{ tokenId: string }>;
   /** Builds the per-request MCP server (only the Producer's tools) for this one verified session. */
-  createServer(options: { session: ProducerMcpSession }): McpServer;
+  createServer(options: { session: ProducerMcpSession; origin: string }): McpServer;
   /** Whether a name is one of the Producer's tools (an unknown name is logged as `TOOL_NOT_FOUND`). */
   isProducerTool(name: string): boolean;
   /** Logs a call the MCP layer refused before any tool ran (FO-REQ-0012 §2.4: every call is logged). Best effort. */
@@ -85,7 +85,7 @@ function refusedBatchReason(body: unknown): string | null {
   return null;
 }
 
-function errorResponse(status: number, code: ProducerMcpErrorCode, message: string, headers?: Record<string, string>): Response {
+export function errorResponse(status: number, code: ProducerMcpErrorCode, message: string, headers?: Record<string, string>): Response {
   return new Response(JSON.stringify({ error: { code, message } }), {
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store", ...headers },
@@ -98,8 +98,36 @@ function bearerToken(headers: Headers): string | null {
   return match ? match[1] : null;
 }
 
-export function createProducerMcpEndpoint(deps: ProducerMcpEndpointDeps) {
+/**
+ * BL-300 (ADR 0083): the checks every role endpoint makes after the loopback and method checks -- the MCP master switch (403), a
+ * Bearer token (401), the token's verification (401 for a refused token, 503 for a database failure). Shared by the MCP endpoint and
+ * the GameDesign file download (AGENTS.md §D): one implementation of the role's credential gate.
+ */
+export async function verifyRoleRequest(
+  request: Request,
+  deps: Pick<ProducerMcpEndpointDeps, "isConnectionEnabled" | "verifyToken" | "roleName">
+): Promise<{ token: string; binding: { tokenId: string } } | Response> {
   const roleName = deps.roleName ?? "Producer";
+  if (!(await deps.isConnectionEnabled())) {
+    return errorResponse(403, "MCP_CONNECTION_DISABLED", "The MCP / agent connection is switched off. Turn it on in Settings → AI Agent.");
+  }
+  const token = bearerToken(request.headers);
+  if (!token) {
+    return errorResponse(401, "AGENT_TOKEN_REQUIRED", `A ${roleName} token is required: send it as 'Authorization: Bearer <token>'. Issue one in Settings → AI Agent.`);
+  }
+  try {
+    return { token, binding: await deps.verifyToken(token) };
+  } catch (error) {
+    // Only a real "token not accepted" is a 401. A database/initialization failure must not tell the
+    // Producer its (perfectly good) token was revoked -- that would send the operator chasing the wrong problem.
+    if (!isDomainError(error) || error.code !== "AGENT_TOKEN_INVALID") {
+      return errorResponse(503, "AGENT_ENDPOINT_UNAVAILABLE", "The app could not verify the token right now (database unavailable). Open the app and check /recovery, then retry.");
+    }
+    return errorResponse(401, "AGENT_TOKEN_INVALID", `The ${roleName} token is unknown or has been revoked. Issue a new one in Settings → AI Agent.`);
+  }
+}
+
+export function createProducerMcpEndpoint(deps: ProducerMcpEndpointDeps) {
   async function handle(request: Request): Promise<Response> {
     if (!isLoopbackRequest(request.headers)) {
       return errorResponse(403, "AGENT_ENDPOINT_NOT_LOOPBACK", "This endpoint only accepts requests addressed to this computer (localhost / 127.0.0.1).");
@@ -107,25 +135,9 @@ export function createProducerMcpEndpoint(deps: ProducerMcpEndpointDeps) {
     if (request.method !== "POST") {
       return errorResponse(405, "AGENT_ENDPOINT_METHOD_NOT_ALLOWED", "Only POST is supported (stateless Streamable HTTP).", { allow: "POST" });
     }
-    if (!(await deps.isConnectionEnabled())) {
-      return errorResponse(403, "MCP_CONNECTION_DISABLED", "The MCP / agent connection is switched off. Turn it on in Settings → AI Agent.");
-    }
-
-    const token = bearerToken(request.headers);
-    if (!token) {
-      return errorResponse(401, "AGENT_TOKEN_REQUIRED", `A ${roleName} token is required: send it as 'Authorization: Bearer <token>'. Issue one in Settings → AI Agent.`);
-    }
-    let binding: { tokenId: string };
-    try {
-      binding = await deps.verifyToken(token);
-    } catch (error) {
-      // Only a real "token not accepted" is a 401. A database/initialization failure must not tell the
-      // Producer its (perfectly good) token was revoked -- that would send the operator chasing the wrong problem.
-      if (!isDomainError(error) || error.code !== "AGENT_TOKEN_INVALID") {
-        return errorResponse(503, "AGENT_ENDPOINT_UNAVAILABLE", "The app could not verify the token right now (database unavailable). Open the app and check /recovery, then retry.");
-      }
-      return errorResponse(401, "AGENT_TOKEN_INVALID", `The ${roleName} token is unknown or has been revoked. Issue a new one in Settings → AI Agent.`);
-    }
+    const verified = await verifyRoleRequest(request, deps);
+    if (verified instanceof Response) return verified;
+    const { token, binding } = verified;
 
     const recorded: string[] = [];
     const callKey = (tool: string, channelId: string | null) => `${tool}\u0000${channelId ?? ""}`;
@@ -155,7 +167,8 @@ export function createProducerMcpEndpoint(deps: ProducerMcpEndpointDeps) {
       });
     }
     // No `runInAgentSession` here, on purpose: the server enters the scope of the channel each call names, per call.
-    const server = deps.createServer({ session });
+    // BL-300: the request's own (loopback-checked) origin, for a role that hands out a download address on this same server.
+    const server = deps.createServer({ session, origin: new URL(request.url).origin });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     let status = 500;
     try {

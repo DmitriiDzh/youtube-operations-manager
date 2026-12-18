@@ -85,6 +85,7 @@ function setup(options: { enabled?: boolean; gateFails?: boolean } = {}) {
         reverify: () => session.reverify(),
         recordCall: async (entry) => void logged.push(entry),
         noteRecorded: (tool) => session.noteRecorded(tool, null),
+        origin: "http://127.0.0.1:3000",
       }),
     isProducerTool: (name) => GAMEDESIGN_TOOL_NAMES.includes(name),
     recordRefusedCall: async (call) => void logged.push({ tool: call.tool, outcome: "error", errorCode: call.errorCode }),
@@ -195,15 +196,22 @@ test("BL-300: a refused mutation gate stops a paid create before the module is c
   assert.equal(state.created.length, 0);
 });
 
-test("BL-300: the file tool hands over its own file as base64 with name, mime and sha256; others' and oversize files are refused", async () => {
+// BL-300 stage 2 (coordinator decision 1, ADR 0083 §4): the requirement changed -- base64 inside a tool answer is unusable for a
+// model (it would have to retype the bytes), so the tool now answers metadata and a loopback download address, never the bytes.
+test("BL-300: the file tool answers its own file's name, mime, size, sha256 and download address -- never the bytes; others' and oversize files are refused", async () => {
   const { endpoint, gamedesign } = setup();
   const token = (await gamedesign.issueToken({})).token;
   const file = await toolResult(await endpoint.handle(rpc(call("gamedesign_sfx_get_file", { jobId: "el_own" }), bearer(token))));
   assert.equal(file.isError, false);
-  assert.deepEqual(
-    [file.payload.fileName, file.payload.mimeType, file.payload.bytes, file.payload.encoding, Buffer.from(String(file.payload.data), "base64").toString("utf8")],
-    ["sfx-1.mp3", "audio/mpeg", 7, "base64", "ID3-sfx"]
-  );
+  assert.deepEqual(file.payload, {
+    jobId: "el_own",
+    fileName: "sfx-1.mp3",
+    mimeType: "audio/mpeg",
+    bytes: 7,
+    sha256: "f".repeat(64),
+    downloadPath: "/api/mcp/gamedesign/files/el_own",
+    downloadUrl: "http://127.0.0.1:3000/api/mcp/gamedesign/files/el_own",
+  });
   for (const [jobId, code] of [["el_factory", "elevenlabs_job_not_found"], ["el_big", "elevenlabs_file_too_large"]]) {
     const refused = await toolResult(await endpoint.handle(rpc(call("gamedesign_sfx_get_file", { jobId }), bearer(token))));
     assert.deepEqual([refused.isError, (refused.payload.error as { code: string }).code], [true, code]);

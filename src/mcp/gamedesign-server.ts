@@ -9,7 +9,18 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { isDomainError } from "@/lib/shared-domain";
 
-export const GAMEDESIGN_API_VERSION = "1.0.0";
+// The GameDesign API's own version, independent of every other role's. 1.0.0 (BL-300 stage 1) never left its feature branch: it handed
+// the file over as base64 inside the tool answer. 1.1.0 (BL-300 stage 2, ADR 0083 §4): gamedesign_sfx_get_file answers metadata and a
+// loopback download address instead (no `encoding` / `data`); the bytes come from GET /api/mcp/gamedesign/files/<jobId>.
+export const GAMEDESIGN_API_VERSION = "1.1.0";
+
+/** The download address of a job's file on this server (the same loopback origin and token as the MCP endpoint). */
+export function gamedesignDownloadPath(jobId: string): string {
+  return `/api/mcp/gamedesign/files/${encodeURIComponent(jobId)}`;
+}
+
+/** The name a file download is logged under on the role's card (it is a plain GET, not an MCP tool). */
+export const GAMEDESIGN_DOWNLOAD_LOG_NAME = "gamedesign_sfx_download";
 
 /** The role's whole tool list (the endpoint logs any other name as TOOL_NOT_FOUND). */
 export const GAMEDESIGN_TOOL_NAMES: readonly string[] = ["gamedesign_sfx_get_status", "gamedesign_sfx_create_job", "gamedesign_sfx_get_job", "gamedesign_sfx_get_file"];
@@ -32,6 +43,8 @@ export type GamedesignToolDeps = {
   recordCall(entry: { tool: string; outcome: "ok" | "error"; errorCode: string | null; target: string | null }): Promise<void>;
   /** Tells the endpoint the call was logged here (so it does not log it again as refused). */
   noteRecorded(tool: string): void;
+  /** This server's loopback origin as the request reached it (e.g. http://127.0.0.1:3000), for the download address. */
+  origin: string;
 };
 
 type ToolResponse = { content: Array<{ type: "text"; text: string }>; structuredContent?: Record<string, unknown>; isError?: boolean };
@@ -127,7 +140,7 @@ export function createGamedesignMcpServer(deps: GamedesignToolDeps): McpServer {
 
   register(
     "gamedesign_sfx_create_job",
-    `ONE sound effect through ElevenLabs Sound Effects, PAID from the owner's credits: { text (the sound, e.g. 'soft felt ding, short, warm'; <= 1000 characters), durationSeconds? (0.5-30; omitted: ElevenLabs picks it and 1,200 credits are reserved until it finishes), promptInfluence? (0-1, default 0.3), loop? (a seamless loop), outputFormat? (mp3_44100_128 default | mp3_44100_192 | mp3_44100_96 | mp3_44100_64 | pcm_24000 | pcm_44100 | pcm_48000 saved as WAV), requestId? (yours: the same id with the same request returns the first job; other content: elevenlabs_request_exists), dryRun? (true: { credits, estimateUsd, allowed, refusal } only, nothing sent) } -> { provider: 'elevenlabs', job } (status queued; sent within seconds). Credits: 40 per second. Then poll gamedesign_sfx_get_job and fetch the file with gamedesign_sfx_get_file. Refusals: elevenlabs_disabled (the owner's switch), elevenlabs_key_missing, elevenlabs_limit_exceeded (details.limit per_job | per_day | per_month | active_jobs), validation_failed, operation_lock_held / device_in_recovery_mode. Terms (ElevenLabs): use the sounds inside your own work, never as a standalone sound library for others. ${JOB_SHAPE}`,
+    `ONE sound effect through ElevenLabs Sound Effects, PAID from the owner's credits: { text (the sound, e.g. 'soft felt ding, short, warm'; <= 1000 characters), durationSeconds? (0.5-30; omitted: ElevenLabs picks it and 1,200 credits are reserved until it finishes), promptInfluence? (0-1, default 0.3), loop? (a seamless loop), outputFormat? (mp3_44100_128 default | mp3_44100_192 | mp3_44100_96 | mp3_44100_64 | pcm_24000 | pcm_44100 | pcm_48000 saved as WAV), requestId? (yours: the same id with the same request returns the first job; other content: elevenlabs_request_exists), dryRun? (true: { credits, estimateUsd, allowed, refusal } only, nothing sent) } -> { provider: 'elevenlabs', job } (status queued; sent within seconds). Credits: 40 per second. Then poll gamedesign_sfx_get_job and download the file as gamedesign_sfx_get_file says. Refusals: elevenlabs_disabled (the owner's switch), elevenlabs_key_missing, elevenlabs_limit_exceeded (details.limit per_job | per_day | per_month | active_jobs), validation_failed, operation_lock_held / device_in_recovery_mode. Terms (ElevenLabs): use the sounds inside your own work, never as a standalone sound library for others. ${JOB_SHAPE}`,
     createInput,
     async (args) => {
       if (!args.dryRun) await deps.assertMutationAllowed();
@@ -145,11 +158,12 @@ export function createGamedesignMcpServer(deps: GamedesignToolDeps): McpServer {
 
   register(
     "gamedesign_sfx_get_file",
-    "The finished audio file of one of YOUR done sound-effect jobs, to save into your own project: { jobId } -> { jobId, fileName (sfx-1.mp3 | sfx-1.wav), mimeType, bytes, sha256, encoding: 'base64', data }. Decode data from base64 and write it as fileName; check sha256. Files over 4 MiB (4194304 bytes) are refused with elevenlabs_file_too_large (ask for a shorter sound or an mp3 format). A large answer may be saved by your client to a file: decode that file's data field (e.g. with python3 -c or base64 -d). Refusals: elevenlabs_job_not_found (not yours or unknown), elevenlabs_job_not_done (still running or failed), elevenlabs_file_too_large, elevenlabs_output_failed (the file is gone). Read-only.",
+    "Where to download the finished audio file of one of YOUR done sound-effect jobs: { jobId } -> { jobId, fileName (sfx-1.mp3 | sfx-1.wav), mimeType, bytes, sha256, downloadPath (/api/mcp/gamedesign/files/<jobId>), downloadUrl (the same on this server) }. Download it yourself, never by copying bytes through this answer: curl -sf -H \"Authorization: Bearer $YTM_GAMEDESIGN_TOKEN\" -o <your file> <downloadUrl> (the same token as this endpoint, read from your environment; the answer is the raw file with its Content-Type), then check sha256 (shasum -a 256). Files over 4 MiB (4194304 bytes) are refused with elevenlabs_file_too_large (ask for a shorter sound or an mp3 format). Refusals (here and on the download): elevenlabs_job_not_found (not yours or unknown), elevenlabs_job_not_done (still running or failed), elevenlabs_file_too_large, elevenlabs_output_failed (the file is gone). Read-only.",
     jobIdInput,
     async (args) => {
       const file = await deps.sounds.readFile(args.jobId);
-      return { payload: { jobId: file.jobId, fileName: file.fileName, mimeType: file.mimeType, bytes: file.bytes, sha256: file.sha256, encoding: "base64", data: file.data.toString("base64") }, target: args.jobId };
+      const downloadPath = gamedesignDownloadPath(file.jobId);
+      return { payload: { jobId: file.jobId, fileName: file.fileName, mimeType: file.mimeType, bytes: file.bytes, sha256: file.sha256, downloadPath, downloadUrl: `${deps.origin}${downloadPath}` }, target: args.jobId };
     }
   );
 

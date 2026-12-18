@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
+import { readAgentOutputFile } from "./adapters/agent-output-file";
 import { hostname } from "node:os";
 import { writeFileAtomic } from "@/lib/atomic-json-file";
 import { createAssetCatalogCore } from "@/lib/asset-catalog";
@@ -74,12 +75,7 @@ function buildDeps(): ElevenlabsSpeechDeps {
       },
     },
     files: {
-      async readOutput(filePath, maxBytes) {
-        const info = await lstat(filePath);
-        if (!info.isFile()) throw new DomainError({ code: "elevenlabs_output_failed", message: "The output is not a regular file." });
-        if (info.size > maxBytes) return { tooLarge: info.size };
-        return { data: await readFile(filePath) };
-      },
+      readOutput: readAgentOutputFile,
       async writeOutput(filePath, data) {
         await writeFileAtomic(filePath, data);
         return { bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") };

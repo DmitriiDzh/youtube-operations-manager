@@ -17,7 +17,7 @@ const endpoint = createProducerMcpEndpoint({
   roleName: "GameDesign",
   isConnectionEnabled: getMcpConnectionEnabled,
   verifyToken: (token) => createGamedesignTokenCore().verifyToken(token),
-  createServer: ({ session }) =>
+  createServer: ({ session, origin }) =>
     createGamedesignMcpServer({
       sounds: gamedesignSoundsForProduction(),
       assertMutationAllowed: () => assertDeviceAvailableForMutation(rawSqlClient),
@@ -27,6 +27,7 @@ const endpoint = createProducerMcpEndpoint({
         await insertGamedesignCallLogEntry({ at: new Date(), ...entry });
       },
       noteRecorded: (tool) => session.noteRecorded(tool, null),
+      origin,
     }),
   isProducerTool: (name) => GAMEDESIGN_TOOL_NAMES.includes(name),
   async recordRefusedCall(call) {
