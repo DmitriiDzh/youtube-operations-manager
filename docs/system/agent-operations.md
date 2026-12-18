@@ -100,3 +100,11 @@
   другого (id записи — время в целых секундах). Публикация файла — жёсткая ссылка (не заменяет), `.tmp-*` старше часа удаляются,
   прерванный проход дописывается как он был. Два писателя — только по выбору владельца (RISK-152).
 - MCP/API не менялись (версии те же).
+
+### 2.9ce Роль GameDesign (BL-300, ADR 0083) — **IMPLEMENTED на ветке `feature/bl-300-gamedesign-mcp`, не влито**
+
+- Токен `ytom_gd_`: `src/lib/gamedesign-agent-tokens/` (общее ядро `role-agent-tokens`), таблицы `gamedesign_agent_tokens` и `gamedesign_call_log` (v137, только на устройстве), синхронизация через семейство `agent-tokens` (роль `gamedesign`; с этой версии запись с незнакомой ролью отбрасывается одна, а не весь отчёт).
+- Эндпоинт `POST /api/mcp/gamedesign` (`src/app/api/mcp/gamedesign/route.ts`) — код эндпоинта Producer (`producer-mcp-endpoint`, общая проверка `verifyRoleRequest`) с сервером `src/mcp/gamedesign-server.ts`: ровно 4 инструмента, GameDesign API 1.1.0.
+- Звуки: `elevenlabs-speech` `createSoundJob(..., { agentScope: "gamedesign" })`, `getAgentSoundJob`, `readAgentSoundFile` через `src/composition/speech.ts` `gamedesignSoundsForProduction`; область `agent:gamedesign` не может назвать ни один вызывающий; файлы в `<appDataDir>/agent-sounds/gamedesign/`, чтение — `elevenlabs-speech/adapters/agent-output-file.ts` (без ссылок, реальный путь внутри папки роли, ≤ 4 MiB).
+- Загрузка: `GET /api/mcp/gamedesign/files/<jobId>` — тот же loopback, выключатель MCP и токен; только свои готовые задачи; журнал `gamedesign_sfx_download`.
+- Web UI: `src/components/gamedesign-agent-token-settings.tsx` (Settings → AI Agent), маршруты `/api/gamedesign-agent-token` (+ `/import`, `/calls`), только с Mac (`src/proxy.ts`).

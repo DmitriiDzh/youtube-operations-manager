@@ -256,3 +256,14 @@ Plan: `docs/roadmap/plans/SYSTEM_TOPIC_PLAN.md`. Built on `feature/bl-228-system
   connection (restart: until the deadline; others: 10 minutes), pins `restart current`'s id and treats a later `serverStartedAt` as done.
 - **Client limits (stage 0):** Claude Code 2.1.322 kills an HTTP MCP call after ~60 s by default; the server entry's `timeout`
   (ms) raises it. Hence the 50 s default; the CLI is the path for long waits.
+
+## BL-300 — the GameDesign agent role (ADR 0083; on its branch, not in dev yet)
+
+A fourth role token (`ytom_gd_`) on the shared `role-agent-tokens` core and the agent-tokens sync family, served by the Producer's
+endpoint code (`createProducerMcpEndpoint` with its own verifier and a closed four-tool server, `src/mcp/gamedesign-server.ts`). The
+credential gate (MCP switch, Bearer token, 401 / 503) is one function, `verifyRoleRequest`, shared by the endpoint and the role's file
+download `GET /api/mcp/gamedesign/files/<jobId>`, so the bytes of a finished sound never pass through a tool answer. The role spends
+through `elevenlabs-speech` only (one implementation of the switch, key and limits); its jobs carry the reserved channel id
+`agent:gamedesign` set by the server, are invisible to channel workers and their lists, and their files live in the app-data folder
+`agent-sounds/gamedesign/`, read by an adapter that resolves real paths and refuses links. The `agent-tokens` report reader drops only
+entries of an unknown role (forward tolerance); devices older than BL-300 must be updated before a GameDesign token is issued.

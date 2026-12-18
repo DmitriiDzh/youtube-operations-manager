@@ -2722,3 +2722,11 @@ Batches now send the channel baseline `defaultAudioLanguage` (a left-out snippet
 - **Gate(s):** none for YouTube writes (no YouTube write is added). **Re-evaluate:** when a second agent role asks for the
   same, when draft keys gain any YouTube-reaching tool, or if a Producer-created draft is seen spending outside what the
   owner expected.
+
+## RISK-168 — Devices older than BL-300 drop a whole agent-tokens report that lists a GameDesign token — OPEN, 2026-12-18
+
+A device running a version before BL-300 checks a peer's agent-tokens report with a strict role list, so a report naming a
+`gamedesign` token is ignored as a whole there: that peer's other new tokens and revocations stop reaching it. Entries are never
+removed, so revoking the GameDesign token does not undo it. Mitigation: update every computer before issuing the token (Settings card
+text, ADR 0083 §5, `docs/AGENT_ISOLATION_SETUP.md` §8); from BL-300 on the reader drops only an unknown role's entry. Re-evaluate:
+close once every device of the owner runs BL-300 or later.
