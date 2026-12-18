@@ -57,6 +57,7 @@ function fakeDeps() {
       getJobs: async (input: unknown) => {
         const jobId = (input as { jobId?: string }).jobId;
         if (jobId === "el_J") return { provider: "elevenlabs", job: { jobId, channelId: JAPAN } };
+        if (jobId === "el_GD") return { provider: "elevenlabs", job: { jobId, channelId: "agent:gamedesign" } };
         if (jobId === "gm_T") return { provider: "gemini", job: { jobId, channelId: TROPICO } };
         return note("speech.getJobs")(input);
       },
@@ -432,4 +433,16 @@ test("AC-RC-27: agent_review_changes_check reaches the check for the own channel
   const ok = (await tool.handler({ channelId: TROPICO, video: "V31", changes: [{ fromSeconds: 0, toSeconds: 8.5, areas: ["picture"], text: "x" }, "bad"] })) as { isError?: boolean };
   assert.equal(ok.isError, undefined);
   assert.deepEqual(calls, [`review_changes.check:${JSON.stringify({ channelId: TROPICO, video: "V31", changes: [{ fromSeconds: 0, toSeconds: 8.5, areas: ["picture"], text: "x" }, "bad"] })}`]);
+});
+
+// BL-300 stage 2 (ADR 0083; coordinator decision 4): the GameDesign role's sound jobs (scope `agent:gamedesign`) belong to no channel,
+// so a channel worker neither reads one by id, nor lists one, nor names the scope as its channel.
+test("BL-300: a channel worker cannot see, list or act on the GameDesign agent's sound jobs", async () => {
+  const { deps, calls } = fakeDeps();
+  const pinned = pinFactoryDepsToChannel(() => deps, TROPICO, async () => undefined);
+  await assert.rejects(async () => pinned.speech.getJobs({ jobId: "el_GD" }), code("gemini_job_not_found"));
+  await assert.rejects(async () => pinned.speech.getJobs({ channelId: "agent:gamedesign" }), code("CHANNEL_NOT_ACTIVE"));
+  await assert.rejects(async () => pinned.speech.createJob({ provider: "elevenlabs", channelId: "agent:gamedesign", voice: "v", text: "hi" }), code("CHANNEL_NOT_ACTIVE"));
+  await assert.rejects(async () => pinned.speech.createSound("sfx", { text: "ding" }), code("validation_failed"));
+  assert.ok(!calls.some((c) => c.includes("agent:gamedesign")), JSON.stringify(calls));
 });

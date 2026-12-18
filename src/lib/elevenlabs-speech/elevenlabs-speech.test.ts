@@ -1145,3 +1145,25 @@ test("BL-300: the agent reads only its own jobs and files; others' jobs, unfinis
     await h.cleanup();
   }
 });
+
+// BL-300 stage 2 (coordinator decision 4): the agent's reserved scope id is never a channel anyone may name -- a Factory or a channel
+// worker naming `agent:gamedesign` makes nothing (not even a dry run), so nothing of theirs lands in the role's folder or log; the
+// owner's and the Factory's own job list still shows the agent's jobs (all spend stays visible).
+test("BL-300: naming the agent scope as a channel is refused for speech, sound effects and music; the job list still shows agent jobs", async () => {
+  const h = await harness();
+  try {
+    const before = h.store.jobs.size;
+    await expectCode(h.services.createSoundJob(sfx({ channelId: "agent:gamedesign" }), "factory", "sfx"), "validation_failed");
+    await expectCode(h.services.createSoundJob(sfx({ channelId: "agent:gamedesign", dryRun: true }), "factory", "sfx"), "validation_failed");
+    await expectCode(h.services.createJob(take({ channelId: "agent:gamedesign" }), "factory"), "validation_failed");
+    assert.equal(h.store.jobs.size, before);
+
+    const made = (await h.services.createSoundJob(agentSfx(), "gamedesign", "sfx", AGENT)) as { job: { jobId: string } };
+    const listed = (await h.services.getJobs({})) as { jobs: Array<{ jobId: string; channelId: string }> };
+    assert.deepEqual(listed.jobs.find((job) => job.jobId === made.job.jobId)?.channelId, "agent:gamedesign");
+    const forChannel = (await h.services.getJobs({ channelId: "UC1" })) as { jobs: Array<{ jobId: string }> };
+    assert.equal(forChannel.jobs.some((job) => job.jobId === made.job.jobId), false, "a channel's list never shows the agent's job");
+  } finally {
+    await h.cleanup();
+  }
+});

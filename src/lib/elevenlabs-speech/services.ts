@@ -45,6 +45,7 @@ import {
   type ElevenlabsPeerSpendReport,
   ELEVENLABS_AGENT_FILE_MAX_BYTES,
   agentScopeChannelId,
+  agentScopeOfChannelId,
   type ElevenlabsAgentScope,
 } from "./contracts";
 import { accountWideUsage, elevenlabsKeyFingerprint } from "./account";
@@ -440,6 +441,8 @@ export function createElevenlabsSpeechServices(deps: ElevenlabsSpeechDeps) {
   }
 
   async function connected(channelId: string): Promise<void> {
+    // BL-300 (ADR 0083): an agent role's reserved scope id is never a channel a caller may name (only the server sets it).
+    if (agentScopeOfChannelId(channelId)) throw new DomainError({ code: "validation_failed", message: `${channelId} is not a channel.`, details: { channelId } });
     if (!(await deps.isChannelConnected(channelId))) {
       throw new DomainError({ code: "elevenlabs_workspace_unavailable", message: `${channelId} is not a channel connected on this computer (factory_list_channels).`, details: { channelId } });
     }
