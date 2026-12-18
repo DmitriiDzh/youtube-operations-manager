@@ -138,8 +138,8 @@ file inside a channel folder:
   "headers": { "Authorization": "Bearer ${YTM_GAMEDESIGN_TOKEN}" } } } }
 ```
 
-or `claude mcp add --transport http ytm-gamedesign http://127.0.0.1:3000/api/mcp/gamedesign --header "Authorization: Bearer $YTM_GAMEDESIGN_TOKEN"`
-(the shell expands the variable when the entry is written).
+(in the folder's `.mcp.json`; Claude Code expands `${YTM_GAMEDESIGN_TOKEN}` when it starts, so the token itself is never written to a
+file. Do not use `claude mcp add --header "...$YTM_GAMEDESIGN_TOKEN"`: the shell would expand it and store the plaintext token.)
 
 A finished file is downloaded, never copied through a tool answer: `gamedesign_sfx_get_file` gives `downloadUrl` and `sha256`, then
 `curl -sf -H "Authorization: Bearer $YTM_GAMEDESIGN_TOKEN" -o coin.mp3 http://127.0.0.1:3000/api/mcp/gamedesign/files/<jobId>` and

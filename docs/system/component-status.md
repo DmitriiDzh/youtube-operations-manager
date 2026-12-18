@@ -2,6 +2,11 @@
 
 ## 4. Статус компонентов
 
+### 2.9ce2 Роль GameDesign (BL-300, ADR 0083) — **IMPLEMENTED на ветке `feature/bl-300-gamedesign-mcp`, не влито**
+- Токен `ytom_gd_`, MCP `/api/mcp/gamedesign` (4 инструмента звуковых эффектов ElevenLabs, GameDesign API 1.1.0), загрузка файла
+  `GET /api/mcp/gamedesign/files/<jobId>`, карточка в Settings → AI Agent (подробно `docs/system/agent-operations.md` §2.9ce). Схема v137
+  (две новые таблицы на устройстве). Живая приёмка — после влития, обновления всех компьютеров и перезапуска; реального вызова ElevenLabs в разработке не было.
+
 ### 2.9cd2 Вид «Эпизоды» (BL-297, ADR 0082) — **IMPLEMENTED на ветке `feature/bl-297-episode-page`, не влито**
 - Модуль `src/lib/episode-overview/` (только чтение), читатели эпизодов в пяти модулях проверок, маршрут `/api/channels/[channelId]/episodes`,
   Producer API 1.48.0, вкладка Медиа → «Эпизоды» только у канала-сериала (подробно `docs/system/media-review.md` §2.9cd). Схема не меняется.

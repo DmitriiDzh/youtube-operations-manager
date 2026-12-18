@@ -48,7 +48,7 @@ function setup(options: { enabled?: boolean } = {}) {
     verifyToken: (token) => gamedesign.verifyToken(token),
     async readFile(jobId) {
       reads.push(jobId);
-      if (REFUSALS[jobId]) throw new DomainError({ code: REFUSALS[jobId], message: `refused ${jobId}` });
+      if (REFUSALS[jobId]) throw new DomainError({ code: REFUSALS[jobId] as ConstructorParameters<typeof DomainError>[0]["code"], message: `refused ${jobId}` });
       if (jobId !== "el_own") throw new DomainError({ code: "elevenlabs_job_not_found", message: "not found" });
       return { jobId, fileName: "sfx-1.wav", mimeType: "audio/wav", bytes: 8, sha256: "a".repeat(64), data: Buffer.from("RIFFdata") };
     },
@@ -107,7 +107,8 @@ test("BL-300: the MCP master switch off is a 403; a request not addressed to thi
 
   const on = setup();
   const good = (await on.gamedesign.issueToken({})).token;
-  for (const headers of [{ host: "mac-mini.example.ts.net" }, { origin: "https://evil.example" }, { "x-forwarded-for": "100.64.0.7" }]) {
+  const notLoopback: Array<Record<string, string>> = [{ host: "mac-mini.example.ts.net" }, { origin: "https://evil.example" }, { "x-forwarded-for": "100.64.0.7" }];
+  for (const headers of notLoopback) {
     const response = await on.handler(...get("el_own", { ...bearer(good), ...headers }));
     assert.deepEqual([response.status, await codeOf(response)], [403, "AGENT_ENDPOINT_NOT_LOOPBACK"]);
   }

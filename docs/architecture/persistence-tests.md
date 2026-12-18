@@ -4,6 +4,10 @@
 
 ### 7.1 Schema (additive to the pre-existing baseline tables)
 
+- **v137 (BL-300, ADR 0083):** `gamedesign_agent_tokens` (the GameDesign role's token hash, one active, no channel; shared by the
+  agent-tokens sync family, never in a snapshot) and `gamedesign_call_log` (device-local per-call log: tool or download, outcome, error
+  code, the sound job named). Additive; existing data untouched.
+
 ```text
 users     (unchanged)   — id, email, name, image, accessToken, refreshToken, tokenExpiry, oauthScope, selectedChannelId
 rules     (unchanged)   — auto-playlisting match rules, unrelated to sync

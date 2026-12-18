@@ -10,6 +10,7 @@ import type { StoredElevenlabsSpeechJob } from "@/lib/db";
 import type { ElevenlabsSpeechRequest, ElevenlabsSpeechResult, ElevenlabsTimedSpeechResult, ElevenlabsVoiceDesignResult } from "@/lib/media-gateway";
 import { DomainError, isDomainError } from "@/lib/shared-domain";
 import { elevenlabsKeyFingerprint } from "./account";
+import { readAgentOutputFile } from "./adapters/agent-output-file";
 import { charCount } from "./contracts";
 import { createElevenlabsSpendSharePublisher } from "./spend-share";
 import { createElevenlabsSpeechServices, type ElevenlabsSpeechDeps, type ElevenlabsStore } from "./services";
@@ -180,11 +181,8 @@ async function harness(options: { enabled?: boolean; withKey?: boolean; settings
         order.push(`remove ${path.basename(p)}`);
         await rm(p, { force: true });
       },
-      async readOutput(p, maxBytes) {
-        const info = await (await import("node:fs/promises")).lstat(p);
-        if (!info.isFile()) throw new DomainError({ code: "elevenlabs_output_failed", message: "not a regular file" });
-        return info.size > maxBytes ? { tooLarge: info.size } : { data: await readFile(p) };
-      },
+      // BL-300 stage 2: the production reader itself, with the root the service passes (links and paths outside refused there).
+      readOutput: readAgentOutputFile,
     },
     assets: {
       register: async (input) => {

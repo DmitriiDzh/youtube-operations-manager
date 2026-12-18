@@ -145,6 +145,7 @@ YouTube Read Gateway (src/lib/youtube-read-gateway/, googleapis) + Write Gateway
 | 2.9cd | Вид «Эпизоды» (BL-297): модуль `episode-overview` (только чтение, порт на модуль проверок), `episodeId`/`episodeStage` у отправок и в манифесте, Producer API 1.48.0, Медиа → «Эпизоды» у канала-сериала, 7 плашек открывают проверку с фильтром | IMPLEMENTED на ветке `feature/bl-297-episode-page` | `docs/system/media-review.md` |
 | 2.9cd2 | Вид «Эпизоды» (BL-297), статус компонента | IMPLEMENTED на ветке | `docs/system/component-status.md` |
 | 2.9ce | Роль GameDesign (BL-300): токен `ytom_gd_`, MCP `/api/mcp/gamedesign` (4 инструмента звуковых эффектов ElevenLabs), область `agent:gamedesign`, папка `agent-sounds`, загрузка файла по loopback, карточка в Settings → AI Agent, v137 | IMPLEMENTED на ветке `feature/bl-300-gamedesign-mcp` | `docs/system/agent-operations.md` |
+| 2.9ce2 | Роль GameDesign (BL-300), статус компонента | IMPLEMENTED на ветке | `docs/system/component-status.md` |
 | 2.9bh | Решения владельца будят Продюсера | IMPLEMENTED, влито в `dev` (`b598da19`) | `docs/system/agent-operations.md` |
 | 2.9bo2 | Теги видео только на чтение | IMPLEMENTED | `docs/system/component-status.md` |
 | 2.9br2 | Настройки публикации канала: статус | IMPLEMENTED на ветке | `docs/system/component-status.md` |
