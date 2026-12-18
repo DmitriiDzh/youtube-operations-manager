@@ -159,6 +159,22 @@ export async function createElevenlabsSound(kind: "sfx" | "music", input: unknow
   return { provider: "elevenlabs", ...record(await (await elevenlabsCore()).createSoundJob(input, actor, kind)) };
 }
 
+/** BL-300 (ADR 0083): the actor every GameDesign sound job is recorded under (its jobs are found only under it). */
+export const GAMEDESIGN_SOUND_ACTOR = "gamedesign";
+
+/**
+ * BL-300 (ADR 0083): the GameDesign role's sound effects -- the same `createSoundJob` (switch, key, limits) as the Factory's, in the
+ * role's own scope (no channel, app-data output) and actor; it reads only its own jobs and files.
+ */
+export function gamedesignSoundsForProduction() {
+  return {
+    status: async () => record(await (await elevenlabsCore()).getStatus()),
+    create: async (input: unknown) => ({ provider: "elevenlabs", ...record(await (await elevenlabsCore()).createSoundJob(input, GAMEDESIGN_SOUND_ACTOR, "sfx", { agentScope: "gamedesign" })) }),
+    getJob: async (jobId: string) => record(await (await elevenlabsCore()).getAgentSoundJob(jobId, "gamedesign", GAMEDESIGN_SOUND_ACTOR)),
+    readFile: async (jobId: string) => (await elevenlabsCore()).readAgentSoundFile(jobId, "gamedesign", GAMEDESIGN_SOUND_ACTOR),
+  };
+}
+
 /** ElevenLabs as a speech provider (the `elevenlabs-speech` module). */
 function elevenlabsSpeechPort(): SpeechProviderPort {
   return {

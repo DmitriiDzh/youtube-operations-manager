@@ -55,10 +55,11 @@ test("AC-DC-40: a table with a channel_id column is draft or youtube_only; a not
 // Review fix 4 (schema 134) moved `creative_assets` to draft: a draft's generated files are registered there (18 draft, 49 youtube_only).
 // BL-293 (schema 135) added `clip_review_drafts`, a draft table (the owner's drafts on a draft channel's clips): 149 tables, 19 draft.
 // BL-295 (schema 136) added `script_review_drafts`, a draft table (the owner's marks on a draft channel's script reviews): 150 tables, 20 draft.
-test("the measured inventory (review fixes): 150 tables (148 in db.ts migrations + draft_channels + schema_meta), 69 with channel_id (20 draft, 49 youtube_only)", async () => {
+// BL-300 (schema 137) added `gamedesign_agent_tokens` and `gamedesign_call_log`, neither with a channel_id: 152 tables, the rest unchanged.
+test("the measured inventory (review fixes): 152 tables (150 in db.ts migrations + draft_channels + schema_meta), 69 with channel_id (20 draft, 49 youtube_only)", async () => {
   const schema = await realSchema();
   const withChannelId = [...schema].filter(([, columns]) => columns.includes("channel_id")).map(([t]) => t);
-  assert.equal(schema.size, 150);
+  assert.equal(schema.size, 152);
   assert.equal(withChannelId.length, 69);
   assert.equal(withChannelId.filter((t) => DRAFT_TABLE_CLASSES[t].class === "draft").length, 20);
   assert.equal(withChannelId.filter((t) => DRAFT_TABLE_CLASSES[t].class === "youtube_only").length, 49);

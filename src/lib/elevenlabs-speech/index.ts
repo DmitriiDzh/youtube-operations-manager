@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { rm } from "node:fs/promises";
+import { lstat, mkdir, readFile, rm } from "node:fs/promises";
+import path from "node:path";
 import { hostname } from "node:os";
 import { writeFileAtomic } from "@/lib/atomic-json-file";
 import { createAssetCatalogCore } from "@/lib/asset-catalog";
@@ -65,8 +66,20 @@ function buildDeps(): ElevenlabsSpeechDeps {
           unavailable: (reason) => new DomainError({ code: "elevenlabs_workspace_unavailable", message: `The channel's workspace folder cannot receive outputs: ${reason}`, details: { channelId, reason } }),
         });
       },
+      // BL-300 (ADR 0083): an agent role's sound effects live in the app's own data folder, one folder per role.
+      async resolveAgentOutputRoot(scope) {
+        const root = path.join(appDataPaths.appDataDir, "agent-sounds", scope);
+        await mkdir(root, { recursive: true });
+        return root;
+      },
     },
     files: {
+      async readOutput(filePath, maxBytes) {
+        const info = await lstat(filePath);
+        if (!info.isFile()) throw new DomainError({ code: "elevenlabs_output_failed", message: "The output is not a regular file." });
+        if (info.size > maxBytes) return { tooLarge: info.size };
+        return { data: await readFile(filePath) };
+      },
       async writeOutput(filePath, data) {
         await writeFileAtomic(filePath, data);
         return { bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") };

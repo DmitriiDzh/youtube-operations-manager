@@ -155,6 +155,12 @@ async function harness(options: { enabled?: boolean; withKey?: boolean; settings
         if (channelId === "UC_NOWS") throw new DomainError({ code: "elevenlabs_workspace_unavailable", message: "no workspace" });
         return fromYtm;
       },
+      // BL-300: an agent role's own app-data folder (never a channel workspace).
+      async resolveAgentOutputRoot(scope) {
+        const agentRoot = path.join(root, "agent-sounds", scope);
+        await mkdir(agentRoot, { recursive: true });
+        return agentRoot;
+      },
     },
     files: {
       async writeOutput(p, data) {
@@ -173,6 +179,11 @@ async function harness(options: { enabled?: boolean; withKey?: boolean; settings
       async removeOutput(p) {
         order.push(`remove ${path.basename(p)}`);
         await rm(p, { force: true });
+      },
+      async readOutput(p, maxBytes) {
+        const info = await (await import("node:fs/promises")).lstat(p);
+        if (!info.isFile()) throw new DomainError({ code: "elevenlabs_output_failed", message: "not a regular file" });
+        return info.size > maxBytes ? { tooLarge: info.size } : { data: await readFile(p) };
       },
     },
     assets: {
@@ -1046,6 +1057,76 @@ test("BL-291 AC-8: without timing a take that cannot be written fails as before 
     const row = h.store.jobs.get(job.jobId)!;
     assert.deepEqual([row.status, row.errorCode, row.costBasis, row.chargedChars], ["failed", "elevenlabs_output_failed", "list_price", 120]);
     assert.match(row.error ?? "", /^The speech was generated \(and charged\) but could not be written: ENOSPC/);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+// BL-300 (ADR 0083; owner TG 5919): the GameDesign role makes sound effects on the SAME switch and limits, has no channel, sees only
+// its own jobs and is handed its own finished file (bounded). Expected values by hand from the requirement.
+const agentSfx = (overrides: Record<string, unknown> = {}) => ({ text: "coin pickup, bright, short", durationSeconds: 1.2, ...overrides });
+const AGENT = { agentScope: "gamedesign" as const };
+
+test("BL-300: an agent sound job needs no channel, is stored in its own scope and actor, and its file goes to its app-data folder, not a channel's", async () => {
+  const h = await harness();
+  try {
+    const made = (await h.services.createSoundJob(agentSfx(), "gamedesign", "sfx", AGENT)) as { job: { jobId: string; chars: number } };
+    assert.equal(made.job.chars, 48);
+    const row = h.store.jobs.get(made.job.jobId)!;
+    assert.deepEqual([row.channelId, row.createdBy, row.kind, row.video], ["agent:gamedesign", "gamedesign", "sfx", null]);
+    await h.runTick();
+    assert.equal(h.store.jobs.get(made.job.jobId)!.status, "done");
+    const file = path.join(h.root, "agent-sounds", "gamedesign", "elevenlabs", made.job.jobId, "sfx-1.mp3");
+    assert.equal(await readFile(file, "utf8"), "ID3-sfx");
+    await assert.rejects(readFile(path.join(h.fromYtm, "elevenlabs", made.job.jobId, "sfx-1.mp3")));
+    assert.equal(h.registered.length, 0, "no channel asset catalog entry for an agent sound");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("BL-300: the agent names no channel or video and makes no music; the owner's switch and the credit limits hold for it", async () => {
+  const h = await harness({ settings: { maxCharsPerJob: 40 } });
+  const off = await harness({ enabled: false });
+  try {
+    for (const bad of [agentSfx({ channelId: "UC1" }), agentSfx({ videoNumber: "V49" }), agentSfx({ durationSeconds: 31 })]) {
+      await expectCode(h.services.createSoundJob(bad, "gamedesign", "sfx", AGENT), "validation_failed");
+    }
+    await expectCode(h.services.createSoundJob(music({ channelId: undefined }), "gamedesign", "music", AGENT), "validation_failed");
+    assert.equal((await expectCode(h.services.createSoundJob(agentSfx(), "gamedesign", "sfx", AGENT), "elevenlabs_limit_exceeded")).limit, "per_job");
+    await expectCode(off.services.createSoundJob(agentSfx(), "gamedesign", "sfx", AGENT), "elevenlabs_disabled");
+    assert.equal(h.store.jobs.size + off.store.jobs.size, 0);
+    assert.equal(h.calls.length + off.calls.length, 0);
+  } finally {
+    await h.cleanup();
+    await off.cleanup();
+  }
+});
+
+test("BL-300: the agent reads only its own jobs and files; others' jobs, unfinished jobs, oversize files and paths outside its folder are refused", async () => {
+  const h = await harness();
+  try {
+    const own = (await h.services.createSoundJob(agentSfx(), "gamedesign", "sfx", AGENT)) as { job: { jobId: string } };
+    const factory = (await h.services.createSoundJob(sfx(), "factory", "sfx")) as { job: { jobId: string } };
+    const otherActor = (await h.services.createSoundJob(agentSfx({ text: "door creak" }), "factory", "sfx", AGENT)) as { job: { jobId: string } };
+    await expectCode(h.services.readAgentSoundFile(own.job.jobId, "gamedesign", "gamedesign"), "elevenlabs_job_not_done");
+    await h.runTick();
+    assert.equal(((await h.services.getAgentSoundJob(own.job.jobId, "gamedesign", "gamedesign")).job as { jobId: string }).jobId, own.job.jobId);
+    for (const id of [factory.job.jobId, otherActor.job.jobId, "el_unknown"]) {
+      await expectCode(h.services.getAgentSoundJob(id, "gamedesign", "gamedesign"), "elevenlabs_job_not_found");
+      await expectCode(h.services.readAgentSoundFile(id, "gamedesign", "gamedesign"), "elevenlabs_job_not_found");
+    }
+    const got = await h.services.readAgentSoundFile(own.job.jobId, "gamedesign", "gamedesign");
+    assert.deepEqual([got.fileName, got.mimeType, got.data.toString("utf8"), got.bytes, got.sha256], ["sfx-1.mp3", "audio/mpeg", "ID3-sfx", 7, sha256Of(Buffer.from("ID3-sfx"))]);
+    const row = h.store.jobs.get(own.job.jobId)!;
+    const output = (JSON.parse(row.outputsJson!) as Array<Record<string, unknown>>)[0];
+    await (await import("node:fs/promises")).writeFile(String(output.localPath), Buffer.alloc(4 * 1024 * 1024 + 1));
+    const tooLarge = await expectCode(h.services.readAgentSoundFile(own.job.jobId, "gamedesign", "gamedesign"), "elevenlabs_file_too_large");
+    assert.deepEqual([tooLarge.bytes, tooLarge.maxBytes], [4 * 1024 * 1024 + 1, 4 * 1024 * 1024]);
+    // A stored path pointing outside the role's folder (a channel's take) is never read.
+    const outside = path.join(h.fromYtm, "elevenlabs", factory.job.jobId, "sfx-1.mp3");
+    h.store.jobs.set(own.job.jobId, { ...row, outputsJson: JSON.stringify([{ ...output, localPath: outside }]) });
+    await expectCode(h.services.readAgentSoundFile(own.job.jobId, "gamedesign", "gamedesign"), "elevenlabs_output_failed");
   } finally {
     await h.cleanup();
   }

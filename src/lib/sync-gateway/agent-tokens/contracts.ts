@@ -19,7 +19,8 @@ export const sharedAgentTokenSchema = z
   .object({
     /** SHA-256 hex of the whole token -- the only thing a device stores of a token. */
     hash: z.string().regex(/^[0-9a-f]{64}$/),
-    role: z.enum(["channel", "factory", "producer"]),
+    // BL-300: `gamedesign` added. A device not yet updated refuses a report naming it (strict enum) -- see ADR 0083 §compatibility.
+    role: z.enum(["channel", "factory", "producer", "gamedesign"]),
     /** The channel a channel token is bound to; null for a role token. */
     channelId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).nullable(),
     /**

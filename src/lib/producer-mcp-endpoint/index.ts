@@ -36,6 +36,8 @@ export type ProducerMcpEndpointDeps = {
   isProducerTool(name: string): boolean;
   /** Logs a call the MCP layer refused before any tool ran (FO-REQ-0012 §2.4: every call is logged). Best effort. */
   recordRefusedCall(call: ProducerRefusedCall): Promise<void>;
+  /** BL-300: how the role is named in its refusals (default "Producer"); the GameDesign endpoint reuses this one (AGENTS.md §D). */
+  roleName?: string;
 };
 
 /**
@@ -97,6 +99,7 @@ function bearerToken(headers: Headers): string | null {
 }
 
 export function createProducerMcpEndpoint(deps: ProducerMcpEndpointDeps) {
+  const roleName = deps.roleName ?? "Producer";
   async function handle(request: Request): Promise<Response> {
     if (!isLoopbackRequest(request.headers)) {
       return errorResponse(403, "AGENT_ENDPOINT_NOT_LOOPBACK", "This endpoint only accepts requests addressed to this computer (localhost / 127.0.0.1).");
@@ -110,7 +113,7 @@ export function createProducerMcpEndpoint(deps: ProducerMcpEndpointDeps) {
 
     const token = bearerToken(request.headers);
     if (!token) {
-      return errorResponse(401, "AGENT_TOKEN_REQUIRED", "A Producer token is required: send it as 'Authorization: Bearer <token>'. Issue one in Settings → AI Agent.");
+      return errorResponse(401, "AGENT_TOKEN_REQUIRED", `A ${roleName} token is required: send it as 'Authorization: Bearer <token>'. Issue one in Settings → AI Agent.`);
     }
     let binding: { tokenId: string };
     try {
@@ -121,7 +124,7 @@ export function createProducerMcpEndpoint(deps: ProducerMcpEndpointDeps) {
       if (!isDomainError(error) || error.code !== "AGENT_TOKEN_INVALID") {
         return errorResponse(503, "AGENT_ENDPOINT_UNAVAILABLE", "The app could not verify the token right now (database unavailable). Open the app and check /recovery, then retry.");
       }
-      return errorResponse(401, "AGENT_TOKEN_INVALID", "The Producer token is unknown or has been revoked. Issue a new one in Settings → AI Agent.");
+      return errorResponse(401, "AGENT_TOKEN_INVALID", `The ${roleName} token is unknown or has been revoked. Issue a new one in Settings → AI Agent.`);
     }
 
     const recorded: string[] = [];

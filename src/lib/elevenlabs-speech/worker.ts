@@ -18,6 +18,7 @@ import {
   sfxCredits,
   isDomainError,
   ownEntry,
+  agentScopeOfChannelId,
   type ElevenlabsAlignmentSidecar,
   type ElevenlabsCostBasis,
   type ElevenlabsJobManifest,
@@ -101,7 +102,11 @@ export function createElevenlabsWorker(deps: ElevenlabsSpeechDeps) {
     }
     let dir: string;
     try {
-      dir = path.join(await deps.workspace.resolveOutputRoot(job.channelId), ELEVENLABS_OUTPUT_SUBDIR, job.jobId);
+      // BL-300 (ADR 0083): an agent role's job (the reserved scope id) goes to its app-data folder, never to a channel workspace.
+      const scope = agentScopeOfChannelId(job.channelId);
+      if (scope && !deps.workspace.resolveAgentOutputRoot) throw new Error("agent sound effects are not available on this server");
+      const root = scope ? await deps.workspace.resolveAgentOutputRoot!(scope) : await deps.workspace.resolveOutputRoot(job.channelId);
+      dir = path.join(root, ELEVENLABS_OUTPUT_SUBDIR, job.jobId);
     } catch (error) {
       await fail(job, "submitting", { errorCode: "elevenlabs_output_failed", error: `The output folder is not available: ${error instanceof Error ? error.message : String(error)}`, charged: false });
       return;
@@ -197,7 +202,8 @@ export function createElevenlabsWorker(deps: ElevenlabsSpeechDeps) {
     }
     let assetId: string | null = null;
     let note: string | null = null;
-    try {
+    // BL-300: an agent role's sound belongs to no channel, so it is not put into any channel's asset catalog.
+    if (!agentScopeOfChannelId(job.channelId)) try {
       assetId =
         (await deps.assets.findByLocalPath(job.channelId, localPath))?.assetId ??
         (

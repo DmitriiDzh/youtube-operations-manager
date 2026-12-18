@@ -43,6 +43,9 @@ export const createSfxInputSchema = z
   .strict();
 export type CreateSfxInput = z.infer<typeof createSfxInputSchema>;
 
+/** BL-300 (ADR 0083): an agent role's sound effect -- no channel and no video (the server sets the reserved scope). Still strict. */
+export const createAgentSfxInputSchema = createSfxInputSchema.omit({ channelId: true, videoNumber: true });
+
 /** BL-253: a music track from a prompt (instrumental by default). */
 export const createMusicInputSchema = z
   .object({
