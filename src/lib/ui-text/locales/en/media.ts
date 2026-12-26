@@ -32,6 +32,8 @@ export const media = {
   "media.models.load": "Load models",
   "media.models.summary": "{count, plural, one {# file} other {# files}}, {size} ≈ ${usd}/month of the volume’s price",
   "media.models.usageError": "Volume listing: {error}",
+  "media.models.noVolumeNotSet": "No network volume is set (models and runtimes live on one). Create a volume in the RunPod console and choose it in Setup → Network volume.",
+  "media.models.noVolumeNotFound": "Network volume {volume} no longer exists on the RunPod account (deleted). Create a new volume in the RunPod console and choose it in Setup → Network volume.",
   "media.models.storageLine": "Volume {volume}{dataCenter}: {size} GB rented{usage} · ${usd}/month",
   "media.models.storageUsage": " · {used} GB used · {free} GB free",
   "media.models.sizeError": "Volume size: {error}",

@@ -429,7 +429,14 @@ export type MediaControlEventView = { at: string; actor: "owner" | "factory" | "
  * Hugging Face cache and folder markers: they take space too), `exchangeBytes` everything under `exchange/`.
  */
 export type MediaVolumeUsage = { totalBytes: number; modelsBytes: number; exchangeBytes: number; otherBytes: number; objectCount: number };
-export type MediaStorageStatus = { volumeId: string; dataCenterId: string | null; sizeGb: number; usedGb: number | null; freeGb: number | null; monthlyUsd: number };
+/**
+ * "No RunPod network volume" (owner, 2026-12-26): none is set, or RunPod answers 404 for the set id. An expected,
+ * informational state (`severity: "info"`), answered by the storage/model/runtime reads instead of an error; a session
+ * start is refused with `media_no_network_volume` carrying the same reason and hint. See `network-volume.ts`.
+ */
+export type MediaNoNetworkVolume = { state: "no_network_volume"; reason: "not_set" | "not_found"; volumeId: string | null; severity: "info"; message: string; hint: string };
+export type MediaStorageAnswer = MediaStorageStatus | MediaNoNetworkVolume;
+export type MediaStorageStatus = { state: "ok"; volumeId: string; dataCenterId: string | null; sizeGb: number; usedGb: number | null; freeGb: number | null; monthlyUsd: number };
 
 /**
  * BL-132 (plan §2.2, owner addition A1): which templates use which model file. `registry` = whether the factory template

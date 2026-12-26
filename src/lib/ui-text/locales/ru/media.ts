@@ -33,6 +33,8 @@ export const media: Record<keyof typeof en, string> = {
   "media.models.load": "Загрузить список моделей",
   "media.models.summary": "{count, plural, one {# файл} few {# файла} many {# файлов} other {# файла}}, {size} ≈ ${usd}/мес. от стоимости тома",
   "media.models.usageError": "Список файлов тома: {error}",
+  "media.models.noVolumeNotSet": "Сетевой том не выбран (модели и рантаймы хранятся на нём). Создайте том в консоли RunPod и выберите его в «Настройка → Сетевой том».",
+  "media.models.noVolumeNotFound": "Сетевого тома {volume} больше нет в аккаунте RunPod (удалён). Создайте новый том в консоли RunPod и выберите его в «Настройка → Сетевой том».",
   "media.models.storageLine": "Том {volume}{dataCenter}: арендовано {size} ГБ{usage} · ${usd}/мес.",
   "media.models.storageUsage": " · занято {used} ГБ · свободно {free} ГБ",
   "media.models.sizeError": "Размер тома: {error}",

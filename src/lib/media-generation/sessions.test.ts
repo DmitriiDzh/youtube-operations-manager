@@ -92,6 +92,10 @@ type PodState = { status: string; costPerHr: number };
 
 function fakeRunpod(
   opts: {
+    /** RunPod answers 404 for the configured network volume (deleted in the console). */
+    noVolume?: boolean;
+    /** The volume read itself fails (RunPod unreachable). */
+    volumeReadFails?: boolean;
     createFails?: boolean;
     runningAfterPolls?: number;
     terminateSticks?: boolean;
@@ -153,6 +157,13 @@ function fakeRunpod(
   });
   const client = {
     ...(opts.catalog ? { listGpuTypes: async () => opts.catalog!() } : {}),
+    // The configured volume exists (the session start reads it, owner 2026-12-26); `noVolume` = RunPod's 404 for it.
+    async getNetworkVolume(id: string) {
+      calls.push(`getNetworkVolume:${id}`);
+      if (opts.noVolume) return null;
+      if (opts.volumeReadFails) throw new Error("fetch failed: ECONNRESET");
+      return { id, name: "models", dataCenterId: "EU-RO-1", sizeGb: 150, usedSizeGb: null, createdAt: null };
+    },
     async createPod(input: { env?: Record<string, string>; gpu?: { id: string; allowedCudaVersions?: string[]; minCudaVersion?: string } }) {
       opts.onCreate?.(createInputs.length);
       createInputs.push(input);
@@ -3084,4 +3095,41 @@ test("FO-REQ-0035 follow-up: the watcher closes an abandoned start with the appr
   const row = f.mem.rows.get(requested.sessionId)!;
   assert.equal(row.status, "failed");
   assert.match(row.error ?? "", /HTTP 500: authentication failed/);
+});
+
+// Requirement (owner OK TG 4017, 2026-12-26): start_session without a network volume is refused with a clear reason and
+// the hint, before any session row or pod exists; a RunPod network error is not reported as "no volume". AC-P14-03: a
+// plain request stays local (zero RunPod calls), so the check lives in the Factory's start and in the approve.
+const factoryStart = { channelId: "UC1" };
+test("a Factory start without a network volume is refused with media_no_network_volume before any row or pod", async () => {
+  const gone = fixture({ runpod: fakeRunpod({ noVolume: true }) });
+  await assert.rejects(gone.services.factoryStartSession(factoryStart), (e: unknown) => isDomainError(e) && e.code === "media_no_network_volume" && (e.details as { reason?: string }).reason === "not_found");
+  assert.equal(gone.runpod.createInputs.length, 0);
+  assert.deepEqual(await gone.services.listSessions(), []);
+  const unset = fixture({ settings: { networkVolumeId: null } });
+  await assert.rejects(unset.services.factoryStartSession(factoryStart), (e: unknown) => isDomainError(e) && e.code === "media_no_network_volume" && (e.details as { reason?: string }).reason === "not_set" && /RunPod console/.test(e.message));
+  assert.deepEqual(unset.runpod.calls, []);
+  const unreachable = fixture({ runpod: fakeRunpod({ volumeReadFails: true }) });
+  await assert.rejects(unreachable.services.factoryStartSession(factoryStart), (e: unknown) => !(isDomainError(e) && e.code === "media_no_network_volume") && /ECONNRESET/.test(String((e as Error).message)));
+});
+
+test("a Factory start whose volume disappears between the request and the approve surfaces media_no_network_volume and leaves no pending row", async () => {
+  const runpod = fakeRunpod();
+  const f = fixture({ runpod });
+  let reads = 0;
+  (runpod.client as { getNetworkVolume: (id: string) => Promise<unknown> }).getNetworkVolume = async (id: string) =>
+    ++reads === 1 ? { id, name: "models", dataCenterId: "EU-RO-1", sizeGb: 150, usedSizeGb: null, createdAt: null } : null;
+  await assert.rejects(f.services.factoryStartSession(factoryStart), (e: unknown) => isDomainError(e) && e.code === "media_no_network_volume");
+  assert.equal(runpod.createInputs.length, 0);
+  assert.equal((await f.services.listSessions()).filter((x) => x.status === "pending").length, 0);
+});
+
+test("approving a pending session after the volume was deleted is refused with media_no_network_volume; no pod is created", async () => {
+  const runpod = fakeRunpod();
+  const f = fixture({ runpod });
+  const session = await f.services.requestSession(operatorRequest);
+  (runpod.client as { getNetworkVolume: (id: string) => Promise<unknown> }).getNetworkVolume = async () => null;
+  const error = await f.services.approveAndStartSession({ sessionId: session.sessionId }).then(() => null, (e: unknown) => e as { code?: string; message?: string });
+  assert.equal(error?.code, "media_no_network_volume", String(error?.message));
+  assert.equal(runpod.createInputs.length, 0);
 });

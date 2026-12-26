@@ -1,10 +1,11 @@
 import { z } from "zod";
 import type { HuggingFaceFileInfo, RunpodApiClient, RunpodS3Client } from "@/lib/media-gateway";
 import { sleep } from "@/lib/shared-async";
-import { DomainError, EXCHANGE_PREFIX, MEDIA_MODEL_FOLDERS, NETWORK_VOLUME_USD_PER_GB_MONTH, type MediaModelEntry, type MediaModelUsage, type MediaSettings, type MediaStorageStatus, type MediaVolumeUsage } from "./contracts";
+import { DomainError, EXCHANGE_PREFIX, MEDIA_MODEL_FOLDERS, NETWORK_VOLUME_USD_PER_GB_MONTH, type MediaModelEntry, type MediaModelUsage, type MediaSettings, type MediaNoNetworkVolume, type MediaStorageAnswer, type MediaVolumeUsage } from "./contracts";
 import { findLivePodByName, terminateAndConfirm } from "./pod-lifecycle";
 import { parseWithSchema } from "./schemas";
 import type { VolumeLock } from "./volume-lock";
+import { noNetworkVolumeAfterFailure, requireNetworkVolume, resolveNetworkVolume } from "./network-volume";
 
 // ---------------------------------------------------------------------------
 // Phase 14 slice 4 (docs/roadmap/plans/PHASE_14_PLAN.md §2.6 "Models", owner decision D5): what is on
@@ -367,13 +368,15 @@ export function createMediaModelServices(deps: ModelServiceDependencies) {
     },
 
     /** BL-132 (plan §2.2): the network volume's rented size, use, free space and monthly cost, as RunPod reports it. */
-    async storageStatus(): Promise<MediaStorageStatus> {
+    async storageStatus(): Promise<MediaStorageAnswer> {
       const settings = await deps.base.getSettings();
-      if (!settings.networkVolumeId) throw new DomainError({ code: "media_generation_not_configured", message: "No network volume is chosen (Servers → Setup)." });
-      const volume = await (await deps.base.resolveRunpodClient()).getNetworkVolume(settings.networkVolumeId);
-      if (!volume) throw new DomainError({ code: "media_settings_invalid", message: `RunPod has no network volume ${settings.networkVolumeId} on this account.`, details: { volumeId: settings.networkVolumeId } });
+      // No volume (none set, or RunPod's 404 for the set id) is an expected state, not an error (owner, 2026-12-26).
+      const resolved = await resolveNetworkVolume(deps.base);
+      if (resolved.state !== "ok") return resolved;
+      const volume = resolved.volume;
       const usedGb = volume.usedSizeGb;
       return {
+        state: "ok",
         volumeId: volume.id,
         dataCenterId: volume.dataCenterId ?? settings.datacenterId ?? null,
         sizeGb: volume.sizeGb,
@@ -397,8 +400,21 @@ export function createMediaModelServices(deps: ModelServiceDependencies) {
     },
 
     /** BL-132: the model list with each file's verified SHA-256 (from this device's pulls) and the templates using it. */
-    async listModelsWithUsage(): Promise<{ models: MediaModelEntry[]; registry: MediaModelUsage["registry"]; registryError: string | null }> {
-      const [files, usage, pulls] = await Promise.all([listModelFiles(), usageOrUnknown(), readPulls()]);
+    async listModelsWithUsage(): Promise<{ models: MediaModelEntry[]; registry: MediaModelUsage["registry"]; registryError: string | null; volume?: MediaNoNetworkVolume }> {
+      const [listing, usage, pulls] = await Promise.all([
+        // No volume: an empty list with the informational state, not an error (owner, 2026-12-26); other S3 failures throw.
+        listModelFiles().then(
+          (files) => ({ files }),
+          async (error: unknown) => {
+            const missing = await noNetworkVolumeAfterFailure(deps.base);
+            if (!missing) throw error;
+            return { files: [] as Awaited<ReturnType<typeof listModelFiles>>, volume: missing };
+          }
+        ),
+        usageOrUnknown(),
+        readPulls(),
+      ]);
+      const files = listing.files;
       const hashes = new Map<string, string>();
       const licenses = new Map<string, { licenseId: string | null; licenseUrl: string | null }>();
       for (const pull of pulls) {
@@ -408,6 +424,7 @@ export function createMediaModelServices(deps: ModelServiceDependencies) {
         if (pull.licenseId !== undefined || pull.licenseUrl !== undefined) licenses.set(pull.expectedKey, { licenseId: pull.licenseId ?? null, licenseUrl: pull.licenseUrl ?? null });
       }
       return {
+        ...("volume" in listing ? { volume: listing.volume } : {}),
         registry: usage.registry,
         registryError: usage.registryError,
         models: files.map((f) => ({
@@ -517,9 +534,10 @@ export function createMediaModelServices(deps: ModelServiceDependencies) {
         details: { repoId: parsed.repoId, file: parsed.file },
       });
     }
+    // A deleted volume (RunPod's 404) is refused with its own code before any pull pod; a network failure throws as itself.
+    const volume = await requireNetworkVolume(deps.base);
     const client = await deps.base.resolveRunpodClient();
-    const volume = await client.getNetworkVolume(settings.networkVolumeId);
-    if (volume && volume.usedSizeGb !== null) {
+    if (volume.usedSizeGb !== null) {
       // RunPod sizes are decimal GB; the file must fit in what is left (a staged file is moved, never copied).
       const freeBytes = Math.max(0, (volume.sizeGb - volume.usedSizeGb) * 1e9);
       if (hub.bytes > freeBytes) {

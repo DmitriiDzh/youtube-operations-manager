@@ -121,6 +121,7 @@ export type DomainErrorCode =
   | "runtime_repo_not_visible_to_token"
   | "media_runtime_incompatible"
   | "media_runtime_not_ready"
+  | "media_no_network_volume"
   | "media_runtime_activation_disabled"
   | "media_container_stuck"
   | "capability_not_supported"
