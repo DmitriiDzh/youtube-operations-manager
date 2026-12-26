@@ -93,6 +93,7 @@ const DOMAIN_ERROR_STATUS = {
   runtime_repo_not_visible_to_token: 403,
   media_runtime_incompatible: 409,
   media_runtime_not_ready: 409,
+  media_no_network_volume: 409,
   media_runtime_activation_disabled: 403,
   media_container_stuck: 503,
   capability_not_supported: 422,

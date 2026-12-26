@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { RunpodS3Client } from "@/lib/media-gateway";
-import { DomainError, isDomainError, RUNTIME_ID_PATTERN, type MediaSettings } from "./contracts";
+import { DomainError, isDomainError, RUNTIME_ID_PATTERN, type MediaNoNetworkVolume, type MediaSettings } from "./contracts";
 import type { MediaControlEvent, PullActor } from "./models";
 import { parseWithSchema } from "./schemas";
+import { noNetworkVolumeAfterFailure } from "./network-volume";
 
 // ---------------------------------------------------------------------------
 // BL-200 (FO-REQ-0029, ADR 0043, docs/roadmap/plans/POD_RUNTIMES_PLAN.md) -- pod runtime profiles. A profile pins ComfyUI and
@@ -207,6 +208,8 @@ export type RuntimeDeps = {
   clock: { now(): Date };
   /** Stage 2: the runtime ids whose build is running on this computer (the build module's job list). */
   buildingRuntimeIds?: () => Promise<Set<string>>;
+  /** Owner, 2026-12-26: tells a failed listing caused by a missing network volume (→ the informational state) from others. */
+  volumeSource?: Parameters<typeof noNetworkVolumeAfterFailure>[0];
 };
 
 function parseJson<T>(schema: z.ZodType<T>, text: string | null): T | null {
@@ -303,10 +306,21 @@ export function createRuntimeServices(deps: RuntimeDeps) {
 
   return {
     /** Every profile on the volume, newest first, with its build / test state and whether it is the active one. */
-    async listRuntimes(): Promise<{ runtimes: RuntimeView[]; activeRuntimeId: string | null }> {
-      const [s3, settings, building] = await Promise.all([deps.s3(), deps.getSettings(), deps.buildingRuntimeIds?.() ?? new Set<string>()]);
-      // FO-MSG-0019: only the folders one level down -- never the ~20 000 files of each runtime's venv (that listing timed out).
-      const ids = (await s3.listFolders(RUNTIMES_PREFIX))
+    async listRuntimes(): Promise<{ runtimes: RuntimeView[]; activeRuntimeId: string | null; volume?: MediaNoNetworkVolume }> {
+      let s3: Awaited<ReturnType<typeof deps.s3>>;
+      let folders: string[];
+      try {
+        s3 = await deps.s3();
+        // FO-MSG-0019: only the folders one level down -- never the ~20 000 files of each runtime's venv (that listing timed out).
+        folders = await s3.listFolders(RUNTIMES_PREFIX);
+      } catch (error) {
+        // No volume (none set, or RunPod's 404 for the set id): no runtimes, with the informational state (owner, 2026-12-26).
+        const missing = deps.volumeSource ? await noNetworkVolumeAfterFailure(deps.volumeSource) : null;
+        if (!missing) throw error;
+        return { runtimes: [], activeRuntimeId: (await deps.getSettings()).activeRuntimeId, volume: missing };
+      }
+      const [settings, building] = await Promise.all([deps.getSettings(), deps.buildingRuntimeIds?.() ?? new Set<string>()]);
+      const ids = folders
         .map((folder) => folder.slice(RUNTIMES_PREFIX.length).replace(/\/$/, ""))
         .filter((id) => RUNTIME_ID_PATTERN.test(id));
       const profiles = (await Promise.all(ids.map((id) => readProfile(s3, id)))).filter((p): p is RuntimeProfile => p !== null);

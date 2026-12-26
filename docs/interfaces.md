@@ -2880,3 +2880,6 @@ job-run, exchange-janitor; the pod-side `pod/pod-start.sh`, `pod/Caddyfile`, `po
 -> Next: [docs/troubleshooting.md](./troubleshooting.md)
 
 <- [Back to README](../README.md)
+
+
+`1.63.0` = no RunPod network volume (owner TG 4017, 2026-12-26; additive except one shape): `factory_media_storage_status` answers `{ storage: { state: "no_network_volume", reason: "not_set" | "not_found", volumeId, severity: "info", message, hint } }` instead of an error when no volume is set or RunPod answers 404 for the set id (a present volume carries `state: "ok"`); `factory_media_list_models` / `factory_media_list_runtimes` answer an empty list plus `volume` (that state) when their S3 listing fails because the volume is missing; `factory_media_start_session` is refused with `media_no_network_volume` (HTTP 409, details `{ reason, volumeId, hint }`) before any session row or pod. A RunPod network failure is never reported as "no volume" (it stays `runpod_api_unavailable` / `runpod_s3_unavailable`). Consumers (health, summaries) show `severity: "info"` as informational, not as a fault.

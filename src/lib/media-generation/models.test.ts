@@ -78,6 +78,8 @@ function testLock(opts: { heldBy?: string } = {}) {
 
 function fixture(
   opts: {
+    /** The S3 listing fails (a deleted volume's bucket). */
+    listFails?: boolean;
     objects?: Map<string, number>;
     podStatus?: string;
     createFails?: boolean;
@@ -129,6 +131,7 @@ function fixture(
   const s3 = {
     async listAllObjects(prefix: string) {
       calls.push(`list:${prefix}`);
+      if (opts.listFails) throw new Error("RunPod S3 request failed: HTTP 404 NoSuchBucket");
       return [...objects.entries()].filter(([k]) => k.startsWith(prefix)).map(([key, size]) => ({ key, size, lastModified: null, etag: null }));
     },
     async headObject(key: string) {
@@ -1029,9 +1032,11 @@ test("plan §2.2: a deletion is refused while a pull or a session holds the volu
 
 test("AC-FM-05: storage status reports rented size, used, free and the monthly cost of the rented size", async () => {
   const f = fixture({ volume: { sizeGb: 150, usedSizeGb: 37.5 } });
-  assert.deepEqual(await f.services.storageStatus(), { volumeId: "vol-eu", dataCenterId: "EU-RO-1", sizeGb: 150, usedGb: 37.5, freeGb: 112.5, monthlyUsd: 10.5 });
+  assert.deepEqual(await f.services.storageStatus(), { state: "ok", volumeId: "vol-eu", dataCenterId: "EU-RO-1", sizeGb: 150, usedGb: 37.5, freeGb: 112.5, monthlyUsd: 10.5 });
   const unknown = fixture({ volume: { sizeGb: 50, usedSizeGb: null } });
   const status = await unknown.services.storageStatus();
+  assert.equal(status.state, "ok");
+  if (status.state !== "ok") return;
   assert.deepEqual([status.usedGb, status.freeGb, status.monthlyUsd], [null, null, 3.5]);
 });
 
@@ -1148,4 +1153,22 @@ test("AC-HF-04 (review): a public repo never reads the stored token -- an unread
   assert.equal(pull.status, "running");
   assert.equal(reads, 0);
   assert.ok(!f.calls.some((c) => c.startsWith("env:")));
+});
+
+// Requirement (owner OK TG 4017, 2026-12-26): with no RunPod network volume, storage_status and list_models answer an
+// informational state instead of an error; a volume that exists keeps answering normally.
+test("storage_status without a volume: no_network_volume (not_found for a deleted id), not an error", async () => {
+  const gone = await fixture({ volume: null }).services.storageStatus();
+  assert.equal(gone.state, "no_network_volume");
+  if (gone.state !== "no_network_volume") return;
+  assert.deepEqual([gone.reason, gone.volumeId, gone.severity], ["not_found", "vol-eu", "info"]);
+  assert.match(gone.hint, /RunPod console/);
+});
+
+test("list_models without a volume: an empty list with the state; with the volume present an S3 failure is still an error", async () => {
+  const gone = await fixture({ volume: null, listFails: true }).services.listModelsWithUsage();
+  assert.deepEqual(gone.models, []);
+  assert.equal(gone.volume?.reason, "not_found");
+  await assert.rejects(fixture({ volume: { sizeGb: 150, usedSizeGb: null }, listFails: true }).services.listModelsWithUsage(), /NoSuchBucket/);
+  assert.equal("volume" in (await fixture({ volume: { sizeGb: 150, usedSizeGb: null } }).services.listModelsWithUsage()), false);
 });

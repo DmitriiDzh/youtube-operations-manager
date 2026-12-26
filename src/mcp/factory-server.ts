@@ -281,7 +281,13 @@ import { isReportVCode, isStrictSCode, VIDEO_CODE_PATTERN } from "@/lib/shared-v
 // image.aspectRatio become optional in the shape (an upscale takes neither; every other job still needs both). A job keeps every part
 // Google returns (outputs gain part: background | layer | svg | preview | upscaled; inputs gain the roles base_image | mask);
 // factory_gemini_get_status's Nano Banana 3 entry gains options. Every other model refuses the new fields. Additive.
-export const FACTORY_API_VERSION = "1.62.0";
+// Owner TG 4017 (the Operator's analysis TG 4016, 2026-12-26): 1.63.0 -- "no RunPod network volume" is an expected,
+// informational state: factory_media_storage_status answers { storage: { state: "no_network_volume", reason: not_set | not_found,
+// volumeId, severity: "info", message, hint } } (a present volume now carries state: "ok"); factory_media_list_models and
+// factory_media_list_runtimes answer an empty list plus `volume` (that state) when their S3 listing fails because the volume is
+// missing; factory_media_start_session is refused with media_no_network_volume (details { reason, volumeId, hint }) before any
+// session or pod. A RunPod network failure stays an error (never reported as "no volume").
+export const FACTORY_API_VERSION = "1.63.0";
 
 /** The complete, explicit allowlist of tools. A new name must be added here deliberately, with its test. */
 export const FACTORY_TOOL_NAMES = [
@@ -1006,7 +1012,7 @@ export function createFactoryMcpServer(deps: FactoryToolDeps, options: FactorySe
     "factory_media_storage_status",
     {
       description:
-        "The RunPod network volume that holds the media models: { storage: { volumeId, dataCenterId, sizeGb, usedGb, freeGb, monthlyUsd } } as RunPod reports it (RunPod bills the rented size). Read-only; one RunPod API call.",
+        "The RunPod network volume that holds the media models: { storage: { state: "ok", volumeId, dataCenterId, sizeGb, usedGb, freeGb, monthlyUsd } } as RunPod reports it (RunPod bills the rented size). 1.63.0: with no volume -- none set, or RunPod answers 404 for the set id (deleted) -- an expected, informational answer instead of an error: { storage: { state: "no_network_volume", reason: "not_set" | "not_found", volumeId, severity: "info", message, hint } }; a RunPod network failure is still an error. Read-only; at most one RunPod API call.",
       inputSchema: emptyInput,
     },
     async () => successResult(await deps.media.storageStatus())

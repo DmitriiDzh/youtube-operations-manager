@@ -18,6 +18,8 @@ import {
   type MediaKind,
   type MediaModelEntry,
   type MediaSettings,
+  type MediaNoNetworkVolume,
+  type MediaStorageAnswer,
   type MediaStorageStatus,
   type MediaTemplateSyncResult,
   type MediaVolumeUsage,
@@ -260,6 +262,8 @@ export function ModelsCard({ configured, active }: { configured: boolean; active
   const [registry, setRegistry] = useState<{ state: "ok" | "unavailable"; error: string | null }>({ state: "ok", error: null });
   const [events, setEvents] = useState<MediaControlEventView[]>([]);
   const [storage, setStorage] = useState<MediaStorageStatus | null>(null);
+  // Owner, 2026-12-26: no network volume (none set, or deleted on RunPod) is an expected state, shown as information.
+  const [noVolume, setNoVolume] = useState<MediaNoNetworkVolume | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [usage, setUsage] = useState<MediaVolumeUsage | null>(null);
   const [usageError, setUsageError] = useState<string | null>(null);
@@ -283,9 +287,10 @@ export function ModelsCard({ configured, active }: { configured: boolean; active
           (err: unknown) => setError(err instanceof Error ? err.message : t("media.models.listFailed"))
         ),
         // The volume's size comes from RunPod, not S3: a failure there must not hide the listing.
-        requestJson<{ storage: MediaStorageStatus }>("/api/media-generation/storage").then(
+        requestJson<{ storage: MediaStorageAnswer }>("/api/media-generation/storage").then(
           (data) => {
-            setStorage(data.storage);
+            setStorage(data.storage.state === "ok" ? data.storage : null);
+            setNoVolume(data.storage.state === "ok" ? null : data.storage);
             setStorageError(null);
           },
           (err: unknown) => setStorageError(err instanceof Error ? err.message : t("media.models.sizeFailed"))
@@ -412,6 +417,11 @@ export function ModelsCard({ configured, active }: { configured: boolean; active
                 usage: storage.usedGb !== null ? t("media.models.storageUsage", { used: storage.usedGb, free: storage.freeGb ?? 0 }) : "",
                 usd: usd(storage.monthlyUsd),
               })}
+            </p>
+          )}
+          {noVolume && (
+            <p className="text-xs text-zinc-400">
+              {noVolume.reason === "not_set" ? t("media.models.noVolumeNotSet") : t("media.models.noVolumeNotFound", { volume: noVolume.volumeId ?? "" })}
             </p>
           )}
           {storageError && <p className="text-xs text-amber-400">{t("media.models.sizeError", { error: storageError })}</p>}

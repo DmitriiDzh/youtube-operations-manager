@@ -21,6 +21,7 @@ import { findLivePodByName, terminateAndConfirm as terminateAndConfirmPod, type 
 import { describeVolumeLockHolder, type VolumeLock } from "./volume-lock";
 import { round2 } from "@/lib/shared-money";
 import { parseWithSchema, rejectSessionInputSchema, requestSessionInputSchema, sessionIdInputSchema, stopSessionInputSchema } from "./schemas";
+import { noNetworkVolume, noNetworkVolumeError, requireNetworkVolume } from "./network-volume";
 
 // ---------------------------------------------------------------------------
 // Phase 14 slice 2 (docs/roadmap/plans/PHASE_14_PLAN.md §2.3, owner decisions D2/D3): a generation
@@ -625,9 +626,13 @@ export function createMediaSessionServices(deps: SessionServiceDependencies) {
 
     // Preconditions, none of which changes the row.
     const [settings, overview] = await Promise.all([deps.base.getSettings(), deps.base.getOverview()]);
+    // No network volume (owner, 2026-12-26): refused with its own reason and hint before any row or pod -- not set (no
+    // RunPod call), or RunPod's 404 for the set id (one read; a network failure throws as itself, never as "no volume").
+    if (!settings.networkVolumeId) throw noNetworkVolumeError(noNetworkVolume("not_set", null));
     if (!overview.ready) {
       throw new DomainError({ code: "media_generation_not_configured", message: `Media generation is not ready: ${overview.missing.join(", ")}.`, details: { missing: overview.missing } });
     }
+    await requireNetworkVolume(deps.base);
     const now = deps.clock.now();
     // The approve reads RunPod's pod list fresh (no cache): a slot freed seconds ago must count as free.
     const [localSpent, open, others] = await Promise.all([spentTodayUsd(now), deps.store.listOpen(), otherDevicesUsage(now, { fresh: true })]);
@@ -1478,9 +1483,13 @@ export function createMediaSessionServices(deps: SessionServiceDependencies) {
       const parsed = parseWithSchema(requestSessionInputSchema, input, "media session request");
       const now = deps.clock.now();
       const [settings, overview] = await Promise.all([deps.base.getSettings(), deps.base.getOverview()]);
+      // No network volume (owner, 2026-12-26): refused with its own reason and hint before any row or pod -- not set (no
+      // RunPod call), or RunPod's 404 for the set id (one read; a network failure throws as itself, never as "no volume").
+      if (!settings.networkVolumeId) throw noNetworkVolumeError(noNetworkVolume("not_set", null));
       if (!overview.ready) {
         throw new DomainError({ code: "media_generation_not_configured", message: `Media generation is not ready: ${overview.missing.join(", ")}.`, details: { missing: overview.missing } });
       }
+      await requireNetworkVolume(deps.base);
       if (settings.gpuOnDemandPricePerHr === null) {
         throw new DomainError({ code: "media_settings_invalid", message: "The GPU's price is unknown -- reload the catalog and save the GPU again in Servers → Setup." });
       }

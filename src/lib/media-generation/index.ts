@@ -147,6 +147,7 @@ function buildCore(jobScheduling: JobScheduling) {
     github,
     githubToken: () => githubToken.readGithubToken(),
     getSettings: () => base.getSettings(),
+    volumeSource: { getSettings: () => base.getSettings(), resolveRunpodClient: () => base.resolveRunpodClient() },
     events: createMediaControlEventSink(),
     clock: { now },
     buildingRuntimeIds: async () => new Set((await runtimeBuilds.listRuntimeBuilds()).filter((j) => j.status === "running").map((j) => j.runtimeId)),
