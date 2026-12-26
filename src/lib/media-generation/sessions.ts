@@ -1474,8 +1474,8 @@ export function createMediaSessionServices(deps: SessionServiceDependencies) {
     },
 
     /**
-     * A pending request with a LOCAL estimate (AC-P14-03): no RunPod call; the GPU price saved with
-     * the settings is the input. A request that does not fit today's remaining cap is still created
+     * A pending request with a LOCAL estimate (AC-P14-03): no RunPod call (the network volume is NOT read here; it is
+     * checked at approve and at the Factory's own start); the GPU price saved with the settings is the input. A request that does not fit today's remaining cap is still created
      * and flagged. Refused when the feature is not ready. Since slice 6 (owner, 2026-10-05) any number of requests may
      * be pending; how many may hold a pod at once is bounded at approve (`maxConcurrentSessions`).
      */
@@ -1483,13 +1483,9 @@ export function createMediaSessionServices(deps: SessionServiceDependencies) {
       const parsed = parseWithSchema(requestSessionInputSchema, input, "media session request");
       const now = deps.clock.now();
       const [settings, overview] = await Promise.all([deps.base.getSettings(), deps.base.getOverview()]);
-      // No network volume (owner, 2026-12-26): refused with its own reason and hint before any row or pod -- not set (no
-      // RunPod call), or RunPod's 404 for the set id (one read; a network failure throws as itself, never as "no volume").
-      if (!settings.networkVolumeId) throw noNetworkVolumeError(noNetworkVolume("not_set", null));
       if (!overview.ready) {
         throw new DomainError({ code: "media_generation_not_configured", message: `Media generation is not ready: ${overview.missing.join(", ")}.`, details: { missing: overview.missing } });
       }
-      await requireNetworkVolume(deps.base);
       if (settings.gpuOnDemandPricePerHr === null) {
         throw new DomainError({ code: "media_settings_invalid", message: "The GPU's price is unknown -- reload the catalog and save the GPU again in Servers → Setup." });
       }
@@ -1615,6 +1611,9 @@ export function createMediaSessionServices(deps: SessionServiceDependencies) {
       runtimeId?: string | null;
     }): Promise<{ session: MediaSession; approved: boolean; heldBy: string | null; gpuSkipped: GpuSkip[] | null }> {
       const settings = await deps.base.getSettings();
+      // No network volume (owner, 2026-12-26): the Factory's start is refused with its own reason and hint before any row
+      // exists (requestSession stays local, AC-P14-03). Not set: no RunPod call; set: one read (404 = gone).
+      await requireNetworkVolume(deps.base);
       // BL-159 (AC-SC-01): the call's value, else the template's; either may only raise the owner's floor (at placement).
       const ownMinCuda = input.minCudaVersion ?? input.templateMinCudaVersion ?? undefined;
       const pending = await services.requestSession({
@@ -1665,6 +1664,12 @@ export function createMediaSessionServices(deps: SessionServiceDependencies) {
         return { session, approved: true, heldBy: null, gpuSkipped };
       } catch (error) {
         // A DEVICE limit (daily cap, concurrency, a pull on the volume, settings changed): the request stays pending.
+        // The volume was deleted between the request and the approve: that is not a device limit. The request is withdrawn
+        // (no pending row stays behind) and the error surfaces as media_no_network_volume.
+        if (error instanceof DomainError && error.code === "media_no_network_volume") {
+          await deps.store.transition(row.id, ["pending"], { status: "rejected", stoppedAt: deps.clock.now(), stopReason: "withdrawn: no RunPod network volume" });
+          throw error;
+        }
         const reason = error instanceof Error ? error.message : String(error);
         await recordSessionEvent({ actor: "factory", action: "session_held_for_owner", subject: row.id, details: { reason } });
         const latest = await requireRow(row.id);

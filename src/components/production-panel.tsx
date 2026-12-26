@@ -259,7 +259,7 @@ export function ServersPanel({
         </FeatureErrorBoundary>
       </div>
       <div className={tab === "models" ? "space-y-6" : "hidden"}>
-        {overview ? <ModelsCard configured={overview.credentials.configured && Boolean(overview.settings.networkVolumeId)} active={tab === "models"} /> : runpodPlaceholder}
+        {overview ? <ModelsCard configured={overview.credentials.configured} active={tab === "models"} /> : runpodPlaceholder}
       </div>
       <div className={tab === "templates" ? "space-y-6" : "hidden"}>
         <WorkflowTemplatesCard />

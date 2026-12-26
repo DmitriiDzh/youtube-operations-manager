@@ -58,12 +58,30 @@ test("a network error is not 'no volume': it is thrown as itself", async () => {
   assert.equal(await noNetworkVolumeAfterFailure(source({ volumeId: "likj1mmbg2", answer: "network" })), null);
 });
 
-test("a volume that exists (a new id set later in Settings) is ok, read fresh on every call (no cache)", async () => {
-  const s = source({ volumeId: "vol-new", answer: "exists" });
-  assert.equal((await resolveNetworkVolume(s)).state, "ok");
+test("no cache: the stored id switches from a deleted volume (404) to a new one (exists); the next call reads the new id", async () => {
+  const calls: string[] = [];
+  let storedId: string | null = "vol-old";
+  const s = {
+    getSettings: async () => ({ networkVolumeId: storedId, activeRuntimeId: null }),
+    resolveRunpodClient: async () => ({
+      async getNetworkVolume(id: string): Promise<RunpodNetworkVolume | null> {
+        calls.push(`getNetworkVolume:${id}`);
+        return id === "vol-old" ? null : { ...volume, id };
+      },
+    }),
+  };
+  const before = await resolveNetworkVolume(s);
+  assert.deepEqual({ state: before.state, reason: "reason" in before ? before.reason : null }, { state: "no_network_volume", reason: "not_found" });
+  storedId = "vol-new";
+  const after = await resolveNetworkVolume(s);
+  assert.equal(after.state, "ok");
   assert.equal((await requireNetworkVolume(s)).id, "vol-new");
-  assert.deepEqual(s.calls, ["getNetworkVolume:vol-new", "getNetworkVolume:vol-new"]);
+  assert.deepEqual(calls, ["getNetworkVolume:vol-old", "getNetworkVolume:vol-new", "getNetworkVolume:vol-new"]);
   assert.equal(await noNetworkVolumeAfterFailure(s), null); // the volume exists: the S3 failure was something else
+});
+
+test("the hint also tells to check which RunPod account the API key belongs to", () => {
+  assert.match(NO_NETWORK_VOLUME_HINT, /which RunPod account the API key belongs to/);
 });
 
 test("requireNetworkVolume refuses without a volume with media_no_network_volume, the reason and the hint", async () => {

@@ -92,6 +92,9 @@ export function createFactoryMediaDeps(): FactoryToolDeps["media"] {
       // only in THOSE sessions -- another session (a channel's, the owner's) behaves like one that does not exist.
       startSession: async (input) => {
         const core = createMediaGenerationCore();
+        // No network volume: refused first, with its own reason and hint -- before the channel and template checks (the template
+        // check reads S3 and would answer media_generation_not_configured).
+        await core.assertNetworkVolume();
         // BL-287 stage 4 (ADR 0079 §3): a connected channel or an active draft of this computer (its outputs go to the draft's folder);
         // the factory limits, the owner's switch and every other check below are the same for both.
         const available = await isChannelAvailableHere(input.channelId, async (id) => (await channelConnections.listConnectedChannels()).some((c) => c.channelId === id));

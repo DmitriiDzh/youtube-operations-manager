@@ -5,7 +5,7 @@ import { DomainError, EXCHANGE_PREFIX, MEDIA_MODEL_FOLDERS, NETWORK_VOLUME_USD_P
 import { findLivePodByName, terminateAndConfirm } from "./pod-lifecycle";
 import { parseWithSchema } from "./schemas";
 import type { VolumeLock } from "./volume-lock";
-import { noNetworkVolumeAfterFailure, resolveNetworkVolume } from "./network-volume";
+import { noNetworkVolumeAfterFailure, requireNetworkVolume, resolveNetworkVolume } from "./network-volume";
 
 // ---------------------------------------------------------------------------
 // Phase 14 slice 4 (docs/roadmap/plans/PHASE_14_PLAN.md §2.6 "Models", owner decision D5): what is on
@@ -534,9 +534,10 @@ export function createMediaModelServices(deps: ModelServiceDependencies) {
         details: { repoId: parsed.repoId, file: parsed.file },
       });
     }
+    // A deleted volume (RunPod's 404) is refused with its own code before any pull pod; a network failure throws as itself.
+    const volume = await requireNetworkVolume(deps.base);
     const client = await deps.base.resolveRunpodClient();
-    const volume = await client.getNetworkVolume(settings.networkVolumeId);
-    if (volume && volume.usedSizeGb !== null) {
+    if (volume.usedSizeGb !== null) {
       // RunPod sizes are decimal GB; the file must fit in what is left (a staged file is moved, never copied).
       const freeBytes = Math.max(0, (volume.sizeGb - volume.usedSizeGb) * 1e9);
       if (hub.bytes > freeBytes) {

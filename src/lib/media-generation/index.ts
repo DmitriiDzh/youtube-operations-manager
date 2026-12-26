@@ -37,6 +37,7 @@ import { createVolumeLock } from "./volume-lock";
 import { createVolumeMigrationServices } from "./volume-migration";
 import { accountWideUsage, buildSessionsReport, deriveOtherDevices, stopPeerSession, type OtherDevicesView, type SessionJobsInput } from "./cross-device";
 import { podNameFor } from "./sessions";
+import { requireNetworkVolume } from "./network-volume";
 import { createMediaSessionsShareCoreForProduction, createMediaSettingsCoreForProduction, SHARED_CURRENT_JOBS_MAX, type MediaSettingValue } from "@/lib/sync-gateway";
 import { changedSharedFields, createSettingsSync } from "./settings-sync";
 import { createStoryboardGateForProduction } from "@/lib/storyboards";
@@ -555,6 +556,10 @@ function buildCore(jobScheduling: JobScheduling) {
     listRuntimeTests: runtimeTests.listRuntimeTests,
     setActiveRuntime,
     assertTemplateFitsRuntime,
+    /** Throws `media_no_network_volume` (reason, hint) when the volume is not set or gone; one RunPod read when set. */
+    assertNetworkVolume: async () => {
+      await requireNetworkVolume({ getSettings: () => base.getSettings(), resolveRunpodClient: () => base.resolveRunpodClient() });
+    },
     getHfToken: hfToken.getHfToken,
     setHfToken: hfToken.setHfToken,
     testHfToken: hfToken.testHfToken,

@@ -407,7 +407,7 @@ export function ModelsCard({ configured, active }: { configured: boolean; active
             )}
           </div>
           {storage && models && <VolumeUsageBar breakdown={volumeUsageBreakdown({ rentedGb: storage.sizeGb, models, usage })} />}
-          {usageError && <p className="text-xs text-amber-400">{t("media.models.usageError", { error: usageError })}</p>}
+          {usageError && !noVolume && <p className="text-xs text-amber-400">{t("media.models.usageError", { error: usageError })}</p>}
           {storage && (
             <p className="text-xs text-zinc-400">
               {t("media.models.storageLine", {

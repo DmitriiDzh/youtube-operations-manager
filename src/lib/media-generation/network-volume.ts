@@ -8,12 +8,12 @@ import { DomainError, type MediaNoNetworkVolume } from "./contracts";
  * volume is an EXPECTED absence: the storage, model and runtime reads answer with this informational state instead of an
  * error, and a session start is refused with the reason and the hint, before any session row or pod exists.
  *
- * The one resolver every media surface uses (§D). RunPod's `GET /networkvolumes/{id}` is the only discriminator: its 404
+ * The one resolver every media surface uses (§D). RunPod's `GET /network-volumes/{id}` is the only discriminator: its 404
  * (`getNetworkVolume` → null) means "the volume is gone"; any other failure (network, 5xx, a rejected key) is thrown as it
  * is, so "RunPod cannot be reached" is never reported as "there is no volume". Nothing is cached: a new id set in Settings
  * is read on the next call. The stored id is never cleared here (it is account-bound and shared across devices, BL-150).
  */
-export const NO_NETWORK_VOLUME_HINT = "Create a network volume in the RunPod console, then choose it (or enter its id) in Settings → Servers → Setup → Network volume.";
+export const NO_NETWORK_VOLUME_HINT = "Create a network volume in the RunPod console, then choose it (or enter its id) in Settings → Servers → Setup → Network volume. Or check which RunPod account the API key belongs to.";
 
 export type NetworkVolumeState = { state: "ok"; volume: RunpodNetworkVolume } | MediaNoNetworkVolume;
 

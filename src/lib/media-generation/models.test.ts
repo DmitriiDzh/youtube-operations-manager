@@ -52,7 +52,7 @@ function createTestModelServices(
     return new Proxy(inner, {
       get(target, prop, receiver) {
         const value = Reflect.get(target, prop, receiver);
-        if (value === undefined && prop === "getNetworkVolume") return async () => null; // size unknown: no free-space check
+        if (value === undefined && prop === "getNetworkVolume") return async (id: string) => ({ id, name: "v", dataCenterId: "EU-RO-1", sizeGb: 100, usedSizeGb: null, createdAt: null }); // exists, usage unknown: no free-space check
         return value;
       },
     });
@@ -896,6 +896,14 @@ test("AC-FM-04: a file larger than the volume's free space is refused (media_vol
   assert.equal((await fits.services.startPull({ repoId: "a/b", file: "ok.safetensors", folder: "checkpoints" })).status, "running");
   const unknown = fixture({ hub: fakeHub({ bytes: 999e9 }), volume: { sizeGb: 50, usedSizeGb: null } });
   assert.equal((await unknown.services.startPull({ repoId: "a/b", file: "x.safetensors", folder: "checkpoints" })).status, "running");
+});
+
+// Requirement (owner OK TG 4017, 2026-12-26): a deleted network volume is refused with its own code, never a pull pod for it.
+test("a pull for a deleted volume (RunPod 404) is refused with media_no_network_volume and creates no pod", async () => {
+  const gone = fixture({ hub: fakeHub({ bytes: 1e9 }), volume: null });
+  await assert.rejects(gone.services.startPull({ repoId: "a/b", file: "x.safetensors", folder: "checkpoints" }), (e: unknown) => isDomainError(e) && e.code === "media_no_network_volume" && (e.details as { reason?: string }).reason === "not_found");
+  assert.ok(!gone.calls.some((c) => c.startsWith("createPod")));
+  assert.equal(await gone.services.hasActivePull(), false);
 });
 
 test("AC-FM-02: the pod's mismatch verdict fails the pull with both hashes, nothing is under models/, and the pull's staging + verdict keys are deleted", async () => {
