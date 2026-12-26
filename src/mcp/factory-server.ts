@@ -1012,7 +1012,7 @@ export function createFactoryMcpServer(deps: FactoryToolDeps, options: FactorySe
     "factory_media_storage_status",
     {
       description:
-        "The RunPod network volume that holds the media models: { storage: { state: "ok", volumeId, dataCenterId, sizeGb, usedGb, freeGb, monthlyUsd } } as RunPod reports it (RunPod bills the rented size). 1.63.0: with no volume -- none set, or RunPod answers 404 for the set id (deleted) -- an expected, informational answer instead of an error: { storage: { state: "no_network_volume", reason: "not_set" | "not_found", volumeId, severity: "info", message, hint } }; a RunPod network failure is still an error. Read-only; at most one RunPod API call.",
+        "The RunPod network volume that holds the media models: { storage: { state: 'ok', volumeId, dataCenterId, sizeGb, usedGb, freeGb, monthlyUsd } } as RunPod reports it (RunPod bills the rented size). 1.63.0: with no volume -- none set, or RunPod answers 404 for the set id (deleted) -- an expected, informational answer instead of an error: { storage: { state: 'no_network_volume', reason: 'not_set' | 'not_found', volumeId, severity: 'info', message, hint } }; a RunPod network failure is still an error. Read-only; at most one RunPod API call.",
       inputSchema: emptyInput,
     },
     async () => successResult(await deps.media.storageStatus())
