@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import type { RunpodNetworkVolume } from "@/lib/media-gateway";
+
 import { isDomainError } from "./contracts";
 import { NO_NETWORK_VOLUME_HINT, noNetworkVolumeAfterFailure, requireNetworkVolume, resolveNetworkVolume } from "./network-volume";
 import { createRuntimeServices } from "./runtimes";
@@ -9,7 +11,7 @@ import { createRuntimeServices } from "./runtimes";
 // a new one is created later. "No volume" is an expected state: none set, or RunPod's 404 for the set id. A network failure
 // is NOT "no volume". No real RunPod call: every source below is a fake.
 
-const volume = { id: "vol-new", name: "models", dataCenterId: "EU-RO-1", sizeGb: 40, usedSizeGb: null };
+const volume: RunpodNetworkVolume = { id: "vol-new", name: "models", dataCenterId: "EU-RO-1", sizeGb: 40, usedSizeGb: null, createdAt: null };
 
 function source(opts: { volumeId: string | null; answer: "exists" | "404" | "network" }) {
   const calls: string[] = [];
@@ -17,7 +19,7 @@ function source(opts: { volumeId: string | null; answer: "exists" | "404" | "net
     calls,
     getSettings: async () => ({ networkVolumeId: opts.volumeId, activeRuntimeId: null }),
     resolveRunpodClient: async () => ({
-      async getNetworkVolume(id: string) {
+      async getNetworkVolume(id: string): Promise<RunpodNetworkVolume | null> {
         calls.push(`getNetworkVolume:${id}`);
         if (opts.answer === "network") throw new Error("fetch failed: ECONNREFUSED");
         return opts.answer === "404" ? null : { ...volume, id };

@@ -161,7 +161,7 @@ function fakeRunpod(
     async getNetworkVolume(id: string) {
       if (opts.noVolume) return null;
       if (opts.volumeReadFails) throw new Error("fetch failed: ECONNRESET");
-      return { id, name: "models", dataCenterId: "EU-RO-1", sizeGb: 150, usedSizeGb: null };
+      return { id, name: "models", dataCenterId: "EU-RO-1", sizeGb: 150, usedSizeGb: null, createdAt: null };
     },
     async createPod(input: { env?: Record<string, string>; gpu?: { id: string; allowedCudaVersions?: string[]; minCudaVersion?: string } }) {
       opts.onCreate?.(createInputs.length);
