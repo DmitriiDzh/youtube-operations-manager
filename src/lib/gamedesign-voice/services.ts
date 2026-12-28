@@ -11,7 +11,6 @@ import {
   GAMEDESIGN_VOICE_RUNNER as R,
   batchNotFound,
   isDomainError,
-  voiceDisabled,
   type GamedesignBatchContent,
   type GamedesignBatchStatus,
   type GamedesignBatchView,
@@ -35,7 +34,6 @@ import {
   parseWithSchema,
   pickInputSchema,
   rejectInputSchema,
-  settingsInputSchema,
   speechBatchInputSchema,
 } from "./schemas";
 
@@ -45,8 +43,6 @@ import {
 // wires the real ones.
 
 export type GamedesignVoiceStore = {
-  getSettingsJson(): Promise<string | null>;
-  setSettingsJson(json: string): Promise<void>;
   insertBatch(batch: StoredGamedesignVoiceBatch, takes: StoredGamedesignVoiceTake[]): Promise<boolean>;
   getBatch(batchId: string): Promise<StoredGamedesignVoiceBatch | null>;
   getBatchByRequest(role: string, requestId: string): Promise<StoredGamedesignVoiceBatch | null>;
@@ -99,11 +95,6 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
   const now = () => deps.clock.now();
   const log = (line: string) => deps.log?.(`[gamedesign-voice] ${line}`);
 
-  async function enabled(): Promise<boolean> {
-    const stored = parseJson<{ enabled?: unknown }>(await deps.store.getSettingsJson(), {});
-    return typeof stored.enabled === "boolean" ? stored.enabled : D.enabled;
-  }
-
   async function ownBatch(batchId: string): Promise<StoredGamedesignVoiceBatch> {
     const row = await deps.store.getBatch(batchId);
     if (!row || row.role !== GAMEDESIGN_VOICE_ROLE) throw batchNotFound(batchId);
@@ -143,10 +134,6 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
   async function batchView(row: StoredGamedesignVoiceBatch, withTakes: boolean) {
     const takes = await deps.store.listTakes(row.batchId);
     return { batch: view(row, takes), ...(withTakes ? { takes: takes.map(takeView) } : {}) };
-  }
-
-  async function assertEnabled(): Promise<void> {
-    if (!(await enabled())) throw voiceDisabled();
   }
 
   // -- submit ---------------------------------------------------------------------------------------------------------------------
@@ -254,7 +241,6 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
   async function submitSpeech(raw: unknown) {
     const input = parseWithSchema(speechBatchInputSchema, raw, "voice batch");
     if (!input.dryRun) await deps.assertDeviceAvailable();
-    await assertEnabled();
     const catalog = deps.speech.catalog();
     const model = input.model ?? catalog.defaultModel;
     if (!catalog.models.includes(model)) throw new DomainError({ code: "validation_failed", message: `${model} is not a speech model here (${catalog.models.join(", ")}).`, details: { field: "model" } });
@@ -301,7 +287,6 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
   async function submitDesign(raw: unknown) {
     const input = parseWithSchema(designBatchInputSchema, raw, "voice design batch");
     if (!input.dryRun) await deps.assertDeviceAvailable();
-    await assertEnabled();
     const catalog = deps.speech.catalog();
     for (let i = 0; i < input.voices.length; i += 1) {
       for (let j = 0; j < i; j += 1) {
@@ -354,8 +339,7 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
   async function approve(batchId: string, raw: unknown, by: string) {
     const input = parseWithSchema(approveInputSchema, raw, "approval");
     await deps.assertDeviceAvailable();
-    // Off, an approval would only be stopped by the next step: it is refused and the batch keeps waiting.
-    await assertEnabled();
+    // No switch precondition (owner's Q7, 28.12): approved while ElevenLabs is off, the batch waits `paused` until it is back on.
     return deps.withLock(async () => {
       const row = await ownBatch(batchId);
       const at = now();
@@ -451,20 +435,6 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
       if (!(GAMEDESIGN_RUNNING_STATUSES as readonly string[]).includes(row.status) || !(await stopRunning(row, at, "stopped"))) throw invalidState(await ownBatch(batchId), "stopped");
       await audit({ batchId, action: "stopped", by, at: at.toISOString(), contentHash: row.contentHash, credits: 0, comment: null });
       return batchView(await ownBatch(batchId), false);
-    });
-  }
-
-  async function setEnabled(raw: unknown) {
-    const input = parseWithSchema(settingsInputSchema, raw, "voice settings");
-    await deps.assertDeviceAvailable();
-    return deps.withLock(async () => {
-      await deps.store.setSettingsJson(JSON.stringify({ enabled: input.enabled }));
-      if (!input.enabled) {
-        // Off: every approved batch stops, its unsent takes are cancelled (nothing charged); the sfx path is not touched.
-        const at = now();
-        for (const row of await deps.store.listBatches({ role: GAMEDESIGN_VOICE_ROLE, statuses: GAMEDESIGN_RUNNING_STATUSES, limit: 1000 })) await stopRunning(row, at, "stopped");
-      }
-      return { enabled: input.enabled };
     });
   }
 
@@ -640,17 +610,13 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
     return { takes, inFlight };
   }
 
-  async function runBatch(row: StoredGamedesignVoiceBatch, on: boolean, takes: StoredGamedesignVoiceTake[], budget: { inFlight: number }): Promise<void> {
+  async function runBatch(row: StoredGamedesignVoiceBatch, takes: StoredGamedesignVoiceTake[], budget: { inFlight: number }): Promise<void> {
     const at = now();
     // A design claim older than the call window (or found at a start, `recoverOnStart`) is never sent again.
     for (const take of takes.filter((t) => t.status === "sending" && (!t.sentAt || at.getTime() - t.sentAt.getTime() >= R.designCallWindowMs))) {
       if (await deps.store.updateTake({ batchId: row.batchId, lineId: take.lineId, take: take.take }, "sending", { status: "unknown_outcome", errorCode: "unknown_outcome", updatedAt: at })) take.status = "unknown_outcome";
     }
     if (!(GAMEDESIGN_RUNNING_STATUSES as readonly string[]).includes(row.status)) return; // settling: only its sent takes are followed
-    if (!on) {
-      await stopRunning(row, at, "stopped");
-      return;
-    }
     if (row.decidedAt && at.getTime() >= row.decidedAt.getTime() + D.renderWindowMs) {
       await stopRunning(row, at, "expired_unsent");
       return;
@@ -683,7 +649,6 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
       for (const row of await deps.store.listBatches({ role: GAMEDESIGN_VOICE_ROLE, statuses: ["pending_approval"], limit: 1000 })) {
         if (row.expiresAt.getTime() <= at.getTime()) await expirePending(row, at);
       }
-      const on = await enabled();
       const rows = await deps.store.listBatches({ role: GAMEDESIGN_VOICE_ROLE, statuses: [...GAMEDESIGN_RUNNING_STATUSES, ...GAMEDESIGN_SETTLING_STATUSES], limit: 200 });
       // The role's in-flight cap holds across ALL its batches; the oldest approval is served first.
       rows.sort((a, b) => (a.decidedAt?.getTime() ?? 0) - (b.decidedAt?.getTime() ?? 0));
@@ -700,7 +665,7 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
         const ready = prepared.get(row.batchId);
         if (!ready) continue;
         try {
-          await runBatch(row, on, ready.takes, budget);
+          await runBatch(row, ready.takes, budget);
         } catch (error) {
           log(`batch ${row.batchId} step failed: ${error instanceof Error ? error.message : String(error)}`);
         }
@@ -745,11 +710,10 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
 
   return {
     async getStatus() {
-      const [on, limits, voices, pending] = await Promise.all([enabled(), deps.speech.limits(), deps.voices.list(), deps.store.listBatches({ role: GAMEDESIGN_VOICE_ROLE, statuses: ["pending_approval"], limit: 1000 })]);
+      const [limits, voices, pending] = await Promise.all([deps.speech.limits(), deps.voices.list(), deps.store.listBatches({ role: GAMEDESIGN_VOICE_ROLE, statuses: ["pending_approval"], limit: 1000 })]);
       const catalog = deps.speech.catalog();
       const at = now();
       return {
-        enabled: on,
         elevenlabsEnabled: limits.elevenlabsEnabled,
         keyConfigured: limits.keyConfigured,
         limits: { maxCreditsPerJob: limits.maxCreditsPerJob, maxCreditsPerDay: limits.maxCreditsPerDay, maxCreditsPerMonth: limits.monthLimitCredits, maxActiveJobs: limits.maxActiveJobs },
@@ -776,7 +740,6 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
     async pick(raw: unknown) {
       const input = parseWithSchema(pickInputSchema, raw, "voice pick");
       await deps.assertDeviceAvailable();
-      await assertEnabled();
       return deps.withLock(async () => {
         const voices = await deps.voices.list();
         const voice = voices.find((v) => v.voiceId === input.voiceId);
@@ -817,8 +780,6 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
     approve,
     reject,
     stop,
-    getSettings: async () => ({ enabled: await enabled() }),
-    setEnabled,
 
     // -- the runner (the server's loop, stage 3) ----------------------------------------------------------------------------------
     tick,
@@ -828,16 +789,16 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
 
 export type GamedesignVoiceServices = ReturnType<typeof createGamedesignVoiceServices>;
 
-/** The role's surface (its MCP endpoint only): no decision, no stop, no switch, no runner. */
+/** The role's surface (its MCP endpoint only): no decision, no stop, no runner. */
 export function gamedesignVoiceRoleSurface(service: GamedesignVoiceServices) {
   const { getStatus, listVoices, submitSpeech, submitDesign, pick, getBatch, listBatches, withdraw } = service;
   return { getStatus, listVoices, submitSpeech, submitDesign, pick, getBatch, listBatches, withdraw };
 }
 
-/** The owner's surface (the Web UI's routes only): the decision, stop and the switch. */
+/** The owner's surface (the Web UI's routes only): the decision and stop (no switch of its own: the ElevenLabs switch, Q7). */
 export function gamedesignVoiceOwnerSurface(service: GamedesignVoiceServices) {
-  const { listBatches, ownerGetBatch, approve, reject, stop, getSettings, setEnabled, getStatus, listVoices } = service;
-  return { listBatches, getBatch: ownerGetBatch, approve, reject, stop, getSettings, setEnabled, getStatus, listVoices };
+  const { listBatches, ownerGetBatch, approve, reject, stop, getStatus, listVoices } = service;
+  return { listBatches, getBatch: ownerGetBatch, approve, reject, stop, getStatus, listVoices };
 }
 
 export type GamedesignVoiceRoleSurface = ReturnType<typeof gamedesignVoiceRoleSurface>;

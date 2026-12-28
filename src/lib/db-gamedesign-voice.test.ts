@@ -8,14 +8,12 @@ import { createLibsqlClient } from "@/lib/libsql-client";
 import {
   getGamedesignVoiceBatch,
   getGamedesignVoiceBatchByRequest,
-  getGamedesignVoiceSettingsJson,
   initializeDatabaseSchema,
   insertChannelVoice,
   insertGamedesignVoiceBatch,
   listChannelVoices,
   listGamedesignVoiceBatches,
   listGamedesignVoiceTakes,
-  setGamedesignVoiceSettingsJson,
   updateGamedesignVoiceBatch,
   updateGamedesignVoiceTake,
   type AppDb,
@@ -102,11 +100,9 @@ test("v138: the approval compare-and-set -- wrong hash, past the expiry, right, 
   });
 });
 
-test("v138: the voice switch is a device setting (unset: null); a role voice is stored under the reserved scope id", async () => {
+// The former first half (a device setting for a separate voice switch) went with the switch itself: owner's answer Q7, 28.12.
+test("v138: a role voice is stored under the reserved scope id", async () => {
   await withDb(async (db) => {
-    assert.equal(await getGamedesignVoiceSettingsJson(db), null);
-    await setGamedesignVoiceSettingsJson(JSON.stringify({ enabled: true }), db);
-    assert.equal(await getGamedesignVoiceSettingsJson(db), '{"enabled":true}');
     const at = new Date(t0);
     assert.equal(await insertChannelVoice({ voiceId: "vc_role1", channelId: "agent:gamedesign", name: "Guard", provider: "elevenlabs", providerVoiceId: null, description: "a gruff guard", model: null, status: "draft", previewsJson: "[]", approvedPreviewId: null, error: null, createdAt: at, createdBy: "gamedesign-voice", approvedAt: null, approvedBy: null, updatedAt: at }, db), true);
     assert.deepEqual((await listChannelVoices({ channelId: "agent:gamedesign" }, db)).map((v) => v.voiceId), ["vc_role1"]);

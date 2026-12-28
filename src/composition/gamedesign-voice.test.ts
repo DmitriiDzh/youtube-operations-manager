@@ -16,7 +16,7 @@ import { createGamedesignVoicePorts, gamedesignVoiceProviderPort, lazyGamedesign
 
 // BL-302 (ADR 0084, GD_VOICE_PLAN.md §14) stage-2 acceptance, over the REAL `elevenlabs-speech` services and worker and the REAL voice
 // registry (role scope) with in-memory stores and a fake ElevenLabs. Expected values are worked out by hand from the plan, never
-// copied from a run. Fixture (plan §14): ElevenLabs ON, key stored, voice switch ON, per job 2,000 / per day 10,000 / per month 30,000
+// copied from a run. Fixture (plan §14): ElevenLabs ON, key stored (no voice switch of its own, owner's Q7), per job 2,000 / per day 10,000 / per month 30,000
 // / active 5, nothing used; role voices "Guard" (vc_gva) and "Child" (vc_gvb) approved, vc_gvc a draft; channel UC1 has vc_1.
 
 const KEY = "sk_live_TESTKEY_0123456789abcd";
@@ -78,13 +78,10 @@ function voiceStore(): VoiceStore & { rows: Map<string, StoredChannelVoice> } {
 function batchStore(): GamedesignVoiceStore & { batches: Map<string, StoredGamedesignVoiceBatch>; takes: Map<string, StoredGamedesignVoiceTake> } {
   const batches = new Map<string, StoredGamedesignVoiceBatch>();
   const takes = new Map<string, StoredGamedesignVoiceTake>();
-  let settings: string | null = null;
   const key = (t: { batchId: string; lineId: string; take: number }) => `${t.batchId}|${t.lineId}|${t.take}`;
   return {
     batches,
     takes,
-    getSettingsJson: async () => settings,
-    setSettingsJson: async (json) => void (settings = json),
     async insertBatch(batch, rows) {
       if (batch.requestId && [...batches.values()].some((b) => b.role === batch.role && b.requestId === batch.requestId)) return false;
       batches.set(batch.batchId, { ...batch });
@@ -131,7 +128,7 @@ const voiceRow = (voiceId: string, channelId: string, name: string, status: Stor
   updatedAt: new Date(2026, 11, 1),
 });
 
-async function harness(options: { settings?: Record<string, unknown>; voiceOn?: boolean; at?: Date } = {}) {
+async function harness(options: { settings?: Record<string, unknown>; at?: Date } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), "gd-voice-"));
   let keyFileText: string | null = null;
   const keyAccess: KeyFileAccess = { read: async () => keyFileText, write: async (c) => void (keyFileText = JSON.stringify(c)), remove: async () => void (keyFileText = null), randomBytes: (n) => Buffer.alloc(n, 9) };
@@ -225,7 +222,6 @@ async function harness(options: { settings?: Record<string, unknown>; voiceOn?: 
     },
     log: () => undefined,
   });
-  if (options.voiceOn !== false) await gd.setEnabled({ enabled: true });
   const speechJobs = () => [...elStore.jobs.values()].filter((j) => j.createdBy === "gamedesign-voice" && j.kind === "speech");
   return {
     root, clock, elStore, voices, calls, speech, worker, registry, store, audits, gd, speechJobs,
@@ -463,47 +459,51 @@ test("AC-14: a take whose credits differ from its quote is never created; the ba
   }
 });
 
-test("AC-9/AC-10: the voice switch off refuses submit/design/pick and stops approved batches (queued takes cancelled, nothing charged); ElevenLabs off or no key pauses and resumes", async () => {
+test("AC-9/AC-10 (amended, owner's Q7): ElevenLabs off refuses submit/design/pick; approved batches pause (approve still allowed) and resume; queued takes follow the worker; no key pauses and resumes", async () => {
   const h = await harness();
   try {
     const a = (await h.gd.submitSpeech({ lines: lines3() })) as Batch;
     await h.gd.approve(a.batch.batchId, { contentHash: a.batch.contentHash }, "owner");
     await h.gd.tick();
-    assert.equal(h.speechJobs().length, 2);
-    const pendingOne = (await h.gd.submitSpeech({ lines: lines3("p".repeat(10)) })) as Batch;
-    await h.gd.setEnabled({ enabled: false });
-    await expectCode(h.gd.approve(pendingOne.batch.batchId, { contentHash: pendingOne.batch.contentHash }, "owner"), "gamedesign_voice_disabled");
-    assert.equal(h.store.batches.get(pendingOne.batch.batchId)!.status, "pending_approval");
-    for (const call of [h.gd.submitSpeech({ lines: lines3() }), h.gd.submitDesign({ voices: [{ name: "Sentry", description: "a stern young sentry" }] }), h.gd.pick({ voiceId: "vc_gvc", previewId: "p1" })]) await expectCode(call, "gamedesign_voice_disabled");
-    const stopped = (await h.gd.getBatch({ batchId: a.batch.batchId })) as Batch;
-    assert.equal(stopped.batch.status, "stopped");
-    assert.deepEqual(stopped.takes!.map((t) => t.status), ["cancelled", "cancelled", "cancelled"]);
-    assert.deepEqual(h.speechJobs().map((j) => [j.status, j.costBasis]), [["failed", "not_charged"], ["failed", "not_charged"]]);
-    await h.runWorker();
-    assert.equal(h.calls.length, 0);
-    // The role's sound effects are untouched by the voice switch.
-    const sfx = (await h.speech.createSoundJob({ text: "coin pickup", durationSeconds: 1 }, "gamedesign", "sfx", { agentScope: "gamedesign" })) as { job: { status: string } };
-    assert.equal(sfx.job.status, "queued");
-
-    await h.gd.setEnabled({ enabled: true });
-    const b = (await h.gd.submitSpeech({ lines: lines3() })) as Batch;
-    await h.gd.approve(b.batch.batchId, { contentHash: b.batch.contentHash }, "owner");
+    assert.equal(h.speechJobs().length, 2, "the role's in-flight cap: 2 of a's 3 takes queued");
+    h.clock.at = new Date(h.clock.at.getTime() + 60_000);
+    const p = (await h.gd.submitSpeech({ lines: lines3("p".repeat(10)) })) as Batch;
     await h.speech.updateSettings({ enabled: false });
-    await expectCode(h.gd.submitSpeech({ lines: lines3() }), "elevenlabs_disabled");
-    await expectCode(h.gd.pick({ voiceId: "vc_gvc", previewId: "p1" }), "elevenlabs_disabled");
+    const before = h.store.batches.size;
+    for (const call of [h.gd.submitSpeech({ lines: lines3() }), h.gd.submitDesign({ voices: [{ name: "Sentry", description: "a stern young sentry" }] }), h.gd.pick({ voiceId: "vc_gvc", previewId: "p1" })]) await expectCode(call, "elevenlabs_disabled");
+    assert.equal(h.store.batches.size, before, "nothing stored");
     const dry = (await h.gd.submitSpeech({ lines: lines3(), dryRun: true })) as { allowed: boolean; refusal: { code: string } };
     assert.deepEqual([dry.allowed, dry.refusal.code], [false, "elevenlabs_disabled"]);
+    // The owner's decision has no switch precondition; the approved batch waits paused like every other.
+    assert.equal(((await h.gd.approve(p.batch.batchId, { contentHash: p.batch.contentHash }, "owner")) as Batch).batch.status, "approved");
     await h.gd.tick();
-    assert.deepEqual([((await h.gd.getBatch({ batchId: b.batch.batchId })) as Batch).batch.pausedReason, h.speechJobs().length], ["elevenlabs_disabled", 2]);
+    const pausedA = (await h.gd.getBatch({ batchId: a.batch.batchId })) as Batch;
+    const pausedP = (await h.gd.getBatch({ batchId: p.batch.batchId })) as Batch;
+    assert.deepEqual([pausedA.batch.status, pausedA.batch.pausedReason, pausedP.batch.status, pausedP.batch.pausedReason, h.speechJobs().length], ["paused", "elevenlabs_disabled", "paused", "elevenlabs_disabled", 2]);
+    // The two takes queued before the switch-off follow the ElevenLabs worker: failed, not charged, never re-sent by the batch.
+    await h.runWorker();
+    assert.equal(h.calls.length, 0, "nothing reaches ElevenLabs while the switch is off");
     await h.speech.updateSettings({ enabled: true });
+    await h.gd.tick();
+    const resumedA = (await h.gd.getBatch({ batchId: a.batch.batchId })) as Batch;
+    assert.deepEqual(resumedA.takes!.map((t) => [t.lineId, t.status, t.errorCode]), [["L1", "failed", "elevenlabs_disabled"], ["L2", "failed", "elevenlabs_disabled"], ["L3", "created", null]]);
+    assert.deepEqual([resumedA.batch.status, resumedA.batch.pausedReason, ((await h.gd.getBatch({ batchId: p.batch.batchId })) as Batch).batch.status, h.speechJobs().length], ["rendering", null, "rendering", 4]);
+
+    // AC-10: no key → submit refused; the approved batch pauses with nothing sent and resumes once a key is stored.
     await h.speech.clearKey();
     await expectCode(h.gd.submitSpeech({ lines: lines3() }), "elevenlabs_key_missing");
     await h.gd.tick();
-    assert.deepEqual([((await h.gd.getBatch({ batchId: b.batch.batchId })) as Batch).batch.pausedReason, h.speechJobs().length], ["elevenlabs_key_missing", 2]);
+    assert.deepEqual([((await h.gd.getBatch({ batchId: p.batch.batchId })) as Batch).batch.pausedReason, h.speechJobs().length], ["elevenlabs_key_missing", 4]);
     await h.speech.setKey({ apiKey: KEY });
     await h.gd.tick();
-    const resumed = (await h.gd.getBatch({ batchId: b.batch.batchId })) as Batch;
-    assert.deepEqual([resumed.batch.status, resumed.batch.pausedReason, h.speechJobs().length], ["rendering", null, 4]);
+    assert.deepEqual([((await h.gd.getBatch({ batchId: p.batch.batchId })) as Batch).batch.status, ((await h.gd.getBatch({ batchId: p.batch.batchId })) as Batch).batch.pausedReason], ["rendering", null]);
+    for (let i = 0; i < 3; i += 1) {
+      await h.runWorker();
+      await h.gd.tick();
+    }
+    const endA = (await h.gd.getBatch({ batchId: a.batch.batchId })) as Batch;
+    assert.deepEqual([endA.batch.status, endA.batch.progress.done, endA.batch.progress.failed, endA.batch.progress.chargedCredits], ["done_with_errors", 1, 2, 10]);
+    assert.equal(((await h.gd.getBatch({ batchId: p.batch.batchId })) as Batch).batch.status, "done");
   } finally {
     await h.cleanup();
   }
@@ -649,7 +649,7 @@ test("§M: a voice module that fails to build answers gamedesign_voice_unavailab
   await expectCode(get(), "gamedesign_voice_unavailable");
   await expectCode(get(), "gamedesign_voice_unavailable");
   assert.equal(builds, 2, "a failed build is retried next time, never cached");
-  const h = await harness({ voiceOn: false });
+  const h = await harness();
   try {
     const sfx = (await h.speech.createSoundJob({ text: "door creak", durationSeconds: 1 }, "gamedesign", "sfx", { agentScope: "gamedesign" })) as { job: { jobId: string } };
     await h.runWorker();

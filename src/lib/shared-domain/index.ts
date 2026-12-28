@@ -320,7 +320,6 @@ export type DomainErrorCode =
   | "elevenlabs_rate_limited"
   | "elevenlabs_request_rejected"
   // BL-302 (ADR 0084, GD_VOICE_PLAN.md §3): the GameDesign voice batches.
-  | "gamedesign_voice_disabled"
   | "gamedesign_voice_unavailable"
   | "gamedesign_batch_too_large"
   | "gamedesign_pending_limit"

@@ -78,4 +78,3 @@ export const listBatchesInputSchema = z.object({ status: z.enum(GAMEDESIGN_BATCH
 export const listVoicesInputSchema = z.object({ status: z.enum(["draft", "approved", "archived"]).optional() }).strict();
 export const approveInputSchema = z.object({ contentHash: z.string().regex(/^[0-9a-f]{64}$/, "the SHA-256 the screen showed") }).strict();
 export const rejectInputSchema = z.object({ comment: z.string().trim().max(1000).optional() }).strict();
-export const settingsInputSchema = z.object({ enabled: z.boolean() }).strict();

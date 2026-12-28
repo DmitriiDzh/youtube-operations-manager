@@ -16,14 +16,13 @@ export const GAMEDESIGN_VOICE_ROLE = "gamedesign";
 export const GAMEDESIGN_VOICE_ACTOR = "gamedesign-voice";
 
 /**
- * The owner's answers to GD_VOICE_PLAN.md §12 are not in yet (2026-12-28): these are the plan's DEFAULTS, one constant each.
- * Q1 (no voice conversion) is structural: no conversion function exists anywhere (`no-clone.test.ts`). Q2 (voice design is its own
- * approved batch) is the `design` batch kind. Q4 (approval from the phone) is the owner routes' gate (stage 4). Q5 (rendering starts
- * on approval) is the runner's rule: an approved batch is picked up by the next tick.
+ * The owner's answers to GD_VOICE_PLAN.md §12 (TG 7105-7108, 2026-12-28), one constant each where they are numbers.
+ * Q1 (conversion only into the role's designed voices) is a later stage 5: no conversion function exists yet (`no-clone.test.ts`).
+ * Q2 (voice design is its own approved batch) is the `design` batch kind. Q4 (approval from the phone) is the owner routes' gate
+ * (stage 4). Q5 (rendering starts on approval; a batch over the day's cap waits for the next day) is the runner's rule. Q7: NO switch
+ * of its own -- the owner's ElevenLabs switch governs this module.
  */
 export const GAMEDESIGN_VOICE_DEFAULTS = Object.freeze({
-  /** Q7: the voice switch exists and is OFF until the owner turns it on (device-local). */
-  enabled: false,
   /** Q6: a batch waits 72 h for the owner's answer ... */
   pendingTtlMs: 72 * 60 * 60_000,
   /** ... and an approved one sends takes for 7 days after the approval. */
@@ -208,6 +207,3 @@ export function batchNotFound(batchId: string): DomainError {
   return new DomainError({ code: "gamedesign_batch_not_found", message: `No voice batch ${batchId} of this role.`, details: { batchId } });
 }
 
-export function voiceDisabled(): DomainError {
-  return new DomainError({ code: "gamedesign_voice_disabled", message: "GameDesign voice work is turned off on this computer (the owner's «Озвучка GameDesign» switch)." });
-}

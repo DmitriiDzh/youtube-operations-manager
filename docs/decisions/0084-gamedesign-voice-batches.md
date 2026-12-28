@@ -24,7 +24,8 @@ requires that «каждая платная партия — с моим да и
 
 1. **A feature module `src/lib/gamedesign-voice/`** (AGENTS.md §M) owns batches and their runner; it reaches ElevenLabs only through
    `elevenlabs-speech` (no second client) and voices only through `voice-registry`, both given the reserved scope `agent:gamedesign` the way
-   BL-300 gave it to sound effects. Its own owner switch, device-local, default off; off or failing, the four sfx tools are unaffected.
+   BL-300 gave it to sound effects. No switch of its own (owner's answer Q7, 2026-12-28): the owner's ElevenLabs switch governs it; off,
+   an approved batch pauses and resumes when the switch is back on. Failing, the four sfx tools are unaffected.
 2. **Batches.** The role submits a *design* batch (1–5 voice descriptions) or a *speech* batch (≤ 300 lines × 1–3 takes, ≤ 500 characters
    per line, ≤ 20,000 credits, mp3 only) of its own approved voices. The server stores the canonical content (including each line's
    resolved ElevenLabs voice), its SHA-256 and a quote: exact characters, credits as an upper bound of 1 per character, per-voice
@@ -43,7 +44,9 @@ requires that «каждая платная партия — с моим да и
 5. **Picking a designed voice** saves one preview as an account voice (free in credits, one voice slot and one voice operation of the shared
    account) under a role ceiling (default 10 voices).
 6. **No voice conversion.** Speech-to-speech stays outside the owner's «designed voices only, no cloning» rule (ADR 0057,
-   `no-clone.test.ts`) unless the owner lifts it explicitly; reference audio is never sent to the design endpoint.
+   `no-clone.test.ts`) unless the owner lifts it explicitly; reference audio is never sent to the design endpoint. The owner's answer
+   (Q1, 2026-12-28) allows conversion only INTO the role's own registry-designed voices (no IVC/PVC cloning, no real people); it is a
+   separate stage 5 of the plan with its own acceptance criteria, and until then the guard stays unchanged.
 7. **What the role sees**: characters and credits, statuses, file names, sizes and SHA-256, download addresses on the same loopback gate as
    ADR 0083 §4; never USD, absolute paths, ElevenLabs voice ids, the actor or other computers. USD estimates are shown to the owner only.
 8. **Schema v138** (or the next free number at build time): two device-local tables (`gamedesign_voice_batches`, `gamedesign_voice_takes`); voices and jobs use the existing tables.

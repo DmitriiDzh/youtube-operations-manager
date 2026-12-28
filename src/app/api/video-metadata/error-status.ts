@@ -235,7 +235,6 @@ const DOMAIN_ERROR_STATUS = {
   elevenlabs_rate_limited: 429,
   elevenlabs_request_rejected: 422,
   // BL-302 (ADR 0084): the GameDesign voice batches (the owner's routes, stage 4).
-  gamedesign_voice_disabled: 409,
   gamedesign_voice_unavailable: 503,
   gamedesign_batch_too_large: 422,
   gamedesign_pending_limit: 409,

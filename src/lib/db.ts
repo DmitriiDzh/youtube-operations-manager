@@ -9642,18 +9642,6 @@ export async function updateGamedesignVoiceTake(
   return rows.length === 1;
 }
 
-// BL-302: the owner's «Озвучка GameDesign» switch and its settings on THIS computer (device-local; "" = never set: the defaults).
-const GAMEDESIGN_VOICE_SETTINGS_KEY = "gamedesign_voice_settings";
-
-export async function getGamedesignVoiceSettingsJson(database: AppDb = db): Promise<string | null> {
-  const value = await getAppSetting(GAMEDESIGN_VOICE_SETTINGS_KEY, database);
-  return value ? value : null;
-}
-
-export async function setGamedesignVoiceSettingsJson(json: string, database: AppDb = db): Promise<void> {
-  await setAppSetting(GAMEDESIGN_VOICE_SETTINGS_KEY, json, database);
-}
-
 // BL-160 (docs/roadmap/plans/PRODUCER_ROLE_PLAN.md §2): the three agent token tables as one list of records, and one transaction
 // that applies what `src/lib/agent-token-sync` decided from the other devices' reports. The hashes leave this layer; the tokens
 // themselves are never stored anywhere.
