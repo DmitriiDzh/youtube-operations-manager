@@ -254,7 +254,7 @@ test("BL-302: the channels' registry refuses the reserved agent scope; the role'
   try {
     const agent = "agent:gamedesign";
     const voicesBefore = h.store.rows.size;
-    await expectCode(h.services.design(design({ channelId: agent })), "validation_failed");
+    await expectCode(h.services.design(design({ channelId: agent }), "factory"), "validation_failed");
     await expectCode(h.services.list({ channelId: agent }), "validation_failed");
     await expectCode(h.services.get(agent, "vc_x"), "validation_failed");
     await expectCode(h.services.approve({ channelId: agent, voiceId: "vc_x", previewId: "p1" }, "owner"), "validation_failed");

@@ -252,6 +252,9 @@ export const YOUTUBE_DATA_CLASSIFICATION: Readonly<Record<string, YoutubeDataCla
   // BL-300 (ADR 0083): the GameDesign role touches no YouTube data (ElevenLabs sound effects only).
   gamedesign_agent_tokens: notApiData("agent credentials (hashes)"),
   gamedesign_call_log: notApiData("which GameDesign sound-effect tool was called, when, and for which sound job"),
+  // BL-302 (ADR 0084): the role's ElevenLabs voice batches and their takes -- no YouTube data.
+  gamedesign_voice_batches: notApiData("the GameDesign role's ElevenLabs voice batches, their quotes and the owner's decisions"),
+  gamedesign_voice_takes: notApiData("the takes of the GameDesign voice batches and their ElevenLabs jobs"),
   // v124 (owner TG 4782 review): a playlist write's row also names the playlist and the video ids it sent -- our own channels' ids, as
   // in worker_action_log.
   producer_call_log: authorized("which Producer tool was called for which channel, when, and for a playlist write which of our own playlists and videos it wrote to"),
