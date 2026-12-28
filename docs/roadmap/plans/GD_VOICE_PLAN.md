@@ -59,9 +59,14 @@ device mutation gate first (`operation_lock_held` / `device_in_recovery_mode`), 
 | `gamedesign_voice_batch_withdraw` | local write | `{ batchId }` → `{ batch }`: before the owner's decision → `withdrawn`; after approval → `stopped` (no new take; queued, unsent takes cancelled; sent ones finish and count) |
 
 `batch` = `{ batchId (gdb_…), kind: design | speech, status, note, quote, contentHash (display only), createdAt, expiresAt, decision {
-status, comment, at } | null, progress { takes, done, failed, cancelled, pending, chargedCredits }, pausedReason | null }`. Statuses:
-`pending_approval → approved → rendering → done | done_with_errors | stopped | expired_unsent`; `pending_approval → rejected | withdrawn |
-expired`. `quote` = `{ lines, takes, characters, credits, creditsBasis: "1 credit per character (upper bound)", perVoice [{ voiceId, name,
+status, comment, at } | null, progress { takes, done, failed, cancelled, pending, chargedCredits }, pausedReason | null, failedReason |
+null }`. Statuses: `pending_approval → approved → rendering ⇄ paused → done | done_with_errors | stopped | expired_unsent | failed`;
+`pending_approval → rejected | withdrawn | expired`. `paused` (`pausedReason`: `per_day`, `per_month`, `active_jobs`, `elevenlabs_disabled`,
+`elevenlabs_key_missing`) creates no new take and resumes by itself when the reason is gone, within the approval's 7 days; jobs already
+queued follow the ElevenLabs module's own switch and key behaviour. `stopped`: the owner's «Остановить», the role's withdraw, or the
+voice switch turned off — unsent takes `cancelled`. `failed` (`failedReason`: `gamedesign_batch_changed`, `gamedesign_quote_mismatch`): an
+integrity check of §5.3 failed; nothing more is sent. A `cancelled` take stays cancelled for good (its request id would only replay the
+cancelled job): voicing it is a new batch and a new yes. `quote` = `{ lines, takes, characters, credits, creditsBasis: "1 credit per character (upper bound)", perVoice [{ voiceId, name,
 lines, characters }], model, outputFormat, fits { perJob, today, thisMonth }, usedToday, usedThisMonth, limits }`.
 
 Download: `GET /api/mcp/gamedesign/files/<jobId>` (unchanged gate, ADR 0083 §4) also serves the role's own done **speech** takes (log name
@@ -73,7 +78,7 @@ the role folder). The role downloads each take with `curl` and checks `sha256`, 
 batch alone is over the month's limit), `voice_not_approved` (a draft, archived or unknown role voice — a channel's voice is unknown here),
 `gamedesign_batch_too_large`* (over §4's bounds), `gamedesign_pending_limit`* (10 pending per role), `gamedesign_batch_not_found`*
 (unknown or not the role's), `gamedesign_batch_request_exists`* (same `requestId`, other content), `gamedesign_batch_invalid_state`*
-(withdraw after it finished), `gamedesign_voice_slots_ceiling`* (the role's saved-voice ceiling, §6), `operation_lock_held` /
+(withdraw after it finished), `gamedesign_voice_slots_ceiling`* (the role's saved-voice ceiling, §6), `voice_name_taken` (design), `voice_invalid_state` (pick), `operation_lock_held` /
 `device_in_recovery_mode`, and on files `elevenlabs_job_not_found` / `elevenlabs_job_not_done` / `elevenlabs_file_too_large` /
 `elevenlabs_output_failed`.
 
@@ -118,10 +123,19 @@ Model: ADR 0053 (+ Amendment 1, review 6) — what runs is the **stored** conten
    credits equal its quoted credits, credits charged + reserved + this take ≤ approved credits, and the registry still resolves the line's
    `voiceId` to the same `providerVoiceId` with status `approved` (passed to `elevenlabs-speech` as `expectedProviderVoiceId` and checked
    again under its create lock). A changed or archived voice fails that line's takes (`gamedesign_voice_changed`), never re-voices them.
-4. **Idempotency.** Each take has a deterministic request id `gdv-<batchId>-<lineId>-t<n>`; `elevenlabs-speech` returns the existing job for
-   the same id and content (`getJobByRequest`), so a crash, a restart or a double tick never creates a second paid take. Take rows move by
-   conditional updates (`pending → created(jobId) → done | failed | cancelled`). A take whose outcome is unknown (`unknown_outcome`) is never
-   sent again; a failed take is not retried by the batch — re-voicing it is a new batch and a new yes.
+4. **Idempotency.** Each speech take has a deterministic request id `gdv-<batchId>-<lineId>-t<n>`; `elevenlabs-speech` returns the existing
+   job for the same id and content (`getJobByRequest`), so a crash, a restart or a double tick never creates a second paid take. Batch jobs
+   are created under their own actor `gamedesign-voice` (not the role's sfx actor `gamedesign`), so the role's own sfx `requestId`s live in
+   another namespace and can never collide with or replay a batch take. Take rows move by conditional updates (`pending → created(jobId) →
+   done | failed | cancelled`). A take whose outcome is unknown (`unknown_outcome`) is never sent again; a failed take is not retried by the
+   batch — re-voicing it is a new batch and a new yes.
+4a. **Design batches** are bound the same way. Canonical content `{ schema: "gd-voice-design/1", kind: "design", model: "eleven_ttv_v3",
+   previews: 3, voices: [{ designId (d1…d5), name, description, previewText (resolved: the module's default preview text when none was
+   given), characters }] }`; one row per voice in `gamedesign_voice_takes` (`line_id = designId`, take 1). `designVoice` calls ElevenLabs
+   inline (no worker queue, no request id), so the send rule is ADR 0053's: the runner claims the row `pending → sending` (conditional
+   update, `sent_at` stored) **before** the call, then `done (voiceId, jobId) | failed`; a row found `sending` after a restart, or older
+   than the design call window, becomes `unknown_outcome` and is never sent again. A name already used by a role voice (not archived) is
+   refused at submit (`voice_name_taken`) and re-checked before the call (row `failed`, no call).
 5. **Expiry.** A pending batch expires after 72 hours; an approved batch sends takes for 7 days after the approval, then the unsent ones are
    cancelled (`expired_unsent`).
 6. **Only one path makes the role's speech:** `elevenlabs-speech` `createJob` / `designVoice` with `agentScope` are called only by the
@@ -169,7 +183,7 @@ Mac-only.
 
 ## 9. Data and schema
 
-- Schema **v138**, additive, device-local (not in a snapshot or sync family; the role's endpoint is loopback on one computer):
+- Schema **v138** (or the next free number when stage 2 builds it), additive, device-local (not in a snapshot or sync family; the role's endpoint is loopback on one computer):
   `gamedesign_voice_batches` (`batch_id` pk, `role`, `kind`, `status`, `request_id` + `request_hash` unique per role, `content_json`,
   `content_hash`, `quote_json`, `note`, `created_at`, `expires_at`, `decided_at`, `decided_by`, `decision_comment`, `approved_hash`,
   `approved_credits`, `paused_reason`, `finished_at`, `updated_at`) and `gamedesign_voice_takes` (`batch_id`, `line_id`, `take`, unique
@@ -237,9 +251,9 @@ designed voices take a slot (the slot page does not say; we assume they do); the
 | Stage | Scope (a complete, testable unit) | Budget |
 |---|---|---|
 | 1 (this) | Plan, ADR 0084 (Proposed), WRITE_AUTHORIZATIONS proposed entry, BL-302 row | done |
-| 2 — core | `elevenlabs-speech`: `agentScope` on `createJob` and `designVoice`, `expectedProviderVoiceId`, the kind parameter of `ownAgentJob`/file read; gateway `textToSpeech` `voice_settings` + `seed`; widen the no-clone endpoint pattern (§7); `voice-registry`: reserved scope (output root, refusal from channel callers); new `src/lib/gamedesign-voice/` (contracts, schemas, services: submit/quote/hash, decide, withdraw, expiry, runner step) with the store adapter and migration v138; service tests for §14's AC-1…AC-14 | ≤ 100 calls |
-| 3 — role surface | 8 tools in `gamedesign-server.ts` (GD API 1.2.0, closed-list test updated), allowlisted views, the download route for speech takes, the preview route, composition wiring, the runner tick (instrumentation, off with the switch), endpoint tests for AC-15…AC-20 | ≤ 100 calls |
-| 4 — owner UI + docs | the «Озвучка» section and owner routes, UI-text keys in every language, ADR 0084 → Accepted wording, WRITE_AUTHORIZATIONS final, SYSTEM_MAP / ARCHITECTURE / `docs/system/agent-operations.md` / ROADMAP_STATUS; full `npm test`, lint, build; independent review before the merge question | ≤ 100 calls |
+| 2 — core | `elevenlabs-speech`: `agentScope` on `createJob` and `designVoice`, `expectedProviderVoiceId`, the kind parameter of `ownAgentJob`/file read; gateway `textToSpeech` `voice_settings` + `seed`; widen the no-clone endpoint pattern (§7); `voice-registry`: reserved scope (output root, refusal from channel callers); new `src/lib/gamedesign-voice/` (contracts, schemas, services: submit/quote/hash, decide, withdraw, expiry, runner step) with the store adapter and migration v138 (or the next free number at build time); service-level tests for AC-1…AC-8, AC-10, AC-12 (runner and service halves), AC-13, AC-14, AC-19, AC-21…AC-25, and the service halves of AC-9 (disabled refusal, cancel) and AC-11 (scope refusal from channel callers, `vc_1` refused, sfx kind pin) | ≤ 100 calls |
+| 3 — role surface | 8 tools in `gamedesign-server.ts` (GD API 1.2.0, closed-list test updated), allowlisted views, the download route for speech takes, the preview route, composition wiring, the runner tick (instrumentation, off with the switch), endpoint tests for the tool halves of AC-9 and AC-11, AC-16…AC-18, AC-20 and AC-25 through the tool | ≤ 100 calls |
+| 4 — owner UI + docs | the «Озвучка» section and owner routes, UI-text keys in every language, ADR 0084 → Accepted wording, WRITE_AUTHORIZATIONS final, SYSTEM_MAP / ARCHITECTURE / `docs/system/agent-operations.md` / ROADMAP_STATUS; route tests for AC-15 and the route half of AC-12 (double «Одобрить», «Отклонить» after approval, `gamedesign_batch_changed` / `_expired`); full `npm test`, lint, build; independent review before the merge question | ≤ 100 calls |
 
 ## 14. Acceptance criteria (from the requirement; expected values by hand, AGENTS.md §L)
 
@@ -253,7 +267,7 @@ Fixture unless stated: ElevenLabs switch ON, key stored, voice switch ON, limits
   of runner ticks; the role has no tool that starts it.
 - **AC-4 changed batch refused**: approving with a `contentHash` other than the stored one → `gamedesign_batch_changed`, status stays
   `pending_approval`; changing a stored line in the DB after approval → the runner sends nothing more and marks the batch failed
-  (`gamedesign_batch_changed`); a new submit with one character changed gets a different `contentHash` and its own `pending_approval`.
+  with `failedReason: gamedesign_batch_changed`; a new submit with one character changed gets a different `contentHash` and its own `pending_approval`.
 - **AC-5 voice changed after approval**: `gv_a` archived after approval → its takes `failed` with `gamedesign_voice_changed`, no job
   created for them; takes of `gv_b` proceed; status `done_with_errors`.
 - **AC-6 per-job cap and line cap**: owner's per-job limit set to 300 → a line of 301 characters → `elevenlabs_limit_exceeded`,
@@ -264,9 +278,11 @@ Fixture unless stated: ElevenLabs switch ON, key stored, voice switch ON, limits
   the local midnight the 6th is created; the approval is not repeated.
 - **AC-8 month cap**: a batch whose credits alone exceed the month's limit → refused at submit with `per_month`.
 - **AC-9 switch off**: voice switch OFF → `gamedesign_voice_batch_submit`, `_design_submit`, `_pick` refuse `gamedesign_voice_disabled`;
-  an approved batch creates no new take and its queued, unsent jobs are cancelled (charged 0); `gamedesign_sfx_create_job` still works.
-  ElevenLabs switch OFF → submit (non-dry) refuses `elevenlabs_disabled`; dry run answers `allowed: false` with that refusal.
-- **AC-10 key missing** → `elevenlabs_key_missing` on submit; an approved batch pauses, nothing is sent.
+  an approved batch becomes `stopped`, its queued, unsent takes `cancelled` (charged 0), no new take; `gamedesign_sfx_create_job` still
+  works. ElevenLabs switch OFF → submit (non-dry) refuses `elevenlabs_disabled`; dry run answers `allowed: false` with that refusal; an
+  approved batch becomes `paused` (`elevenlabs_disabled`) and resumes when the switch is back on.
+- **AC-10 key missing** → `elevenlabs_key_missing` on submit; an approved batch becomes `paused` (`elevenlabs_key_missing`), nothing is
+  sent, and resumes once a key is stored.
 - **AC-11 isolation**: `gamedesign_voice_batch_get` of an unknown id → `gamedesign_batch_not_found`; `gamedesign_voice_list` never shows
   `vc_1`; a batch line naming `vc_1` → `voice_not_approved`; `gamedesign_sfx_get_job` on a voice take's job id →
   `elevenlabs_job_not_found`; the Factory and Producer tool lists contain no `gamedesign_voice_*` tool; any channel caller naming
@@ -276,8 +292,8 @@ Fixture unless stated: ElevenLabs switch ON, key stored, voice switch ON, limits
   ElevenLabs job per take (deterministic request id; `replayed`).
 - **AC-13 expiry**: pending 72 h + 1 s → `expired`, approve → `gamedesign_batch_expired`; approved 7 days ago with unsent takes → those
   takes `cancelled`, batch `expired_unsent`.
-- **AC-14 approved credits ceiling**: a take whose credits differ from its quote (corrupted row) → not created, batch failed; charged +
-  reserved never exceeds `approved_credits`.
+- **AC-14 approved credits ceiling**: a take whose credits differ from its quote (corrupted row) → not created, batch `failed` with
+  `gamedesign_quote_mismatch`; charged + reserved never exceeds `approved_credits`.
 - **AC-15 who approves**: the approve route without an owner session → 401; with the GameDesign token → refused; no MCP tool of any role
   changes a batch's decision.
 - **AC-16 withdraw**: pending → `withdrawn` (approve then → refused); approved with 3 of 6 takes sent → `stopped`, the unsent 3 cancelled.
@@ -288,6 +304,15 @@ Fixture unless stated: ElevenLabs switch ON, key stored, voice switch ON, limits
 - **AC-19 voice slots ceiling**: with 10 picked role voices, the 11th pick → `gamedesign_voice_slots_ceiling`, nothing sent.
 - **AC-20 module failure**: the `gamedesign-voice` factory throws → the 8 voice tools answer `gamedesign_voice_unavailable`, the 4 sfx tools
   pass their existing tests.
+- **AC-21 design quote**: voices "Sentry" (preview text of 120 characters) and "Kid" (150) → `characters = credits = 270`, `voices 2`;
+  a voice without a preview text is counted at the character count of the module's default preview text; `dryRun` stores nothing.
+- **AC-22 unapproved design sends nothing**: a pending design batch makes no `designVoice` call and no registry row after any ticks.
+- **AC-23 design idempotency**: two runner ticks at once → exactly one `designVoice` call per voice; a row left `sending` by a crash →
+  `unknown_outcome` at the next start, no second call, the batch `done_with_errors`.
+- **AC-24 design names**: a voice named "guard" while the role has an approved "Guard" → `voice_name_taken` at submit; two equal names in
+  one batch → `validation_failed`; the channel voice `vc_1`'s name does not collide (another scope).
+- **AC-25 pick**: a done design with previews p1–p3 → pick p2 → the voice `approved` with `approvedPreviewId = p2`, exactly one save call,
+  and a speech batch may name it; pick on an approved voice → `voice_invalid_state`; pick of `vc_1` → `voice_not_found`.
 
 ## 15. Handoff note for stage 2 (core)
 

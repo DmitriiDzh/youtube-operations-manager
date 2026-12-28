@@ -37,14 +37,16 @@ requires that «каждая платная партия — с моим да и
    credits, the approved total and the voice's unchanged identity. The owner's per-job, daily, monthly and active-job caps are checked per
    take and never raised by an approval: a take over a cap pauses the batch until the cap allows it (within 7 days of the approval, then the
    unsent takes are cancelled). At most 2 takes of the role in flight and one active-job slot always left to others. A failed or
-   unknown-outcome take is never re-sent by the batch; re-voicing needs a new batch and a new approval.
+   unknown-outcome take is never re-sent by the batch; re-voicing needs a new batch and a new approval. Batch jobs run under their own actor `gamedesign-voice` (a request-id namespace apart
+   from the role's sfx). A voice design call (made inline, without a request id) is claimed in its row before the call; a claim found
+   after a restart is an unknown outcome and is never sent again.
 5. **Picking a designed voice** saves one preview as an account voice (free in credits, one voice slot and one voice operation of the shared
    account) under a role ceiling (default 10 voices).
 6. **No voice conversion.** Speech-to-speech stays outside the owner's «designed voices only, no cloning» rule (ADR 0057,
    `no-clone.test.ts`) unless the owner lifts it explicitly; reference audio is never sent to the design endpoint.
 7. **What the role sees**: characters and credits, statuses, file names, sizes and SHA-256, download addresses on the same loopback gate as
    ADR 0083 §4; never USD, absolute paths, ElevenLabs voice ids, the actor or other computers. USD estimates are shown to the owner only.
-8. **Schema v138**: two device-local tables (`gamedesign_voice_batches`, `gamedesign_voice_takes`); voices and jobs use the existing tables.
+8. **Schema v138** (or the next free number at build time): two device-local tables (`gamedesign_voice_batches`, `gamedesign_voice_takes`); voices and jobs use the existing tables.
    GameDesign API 1.2.0 (additive: eight `gamedesign_voice_*` tools).
 
 ## Consequences
