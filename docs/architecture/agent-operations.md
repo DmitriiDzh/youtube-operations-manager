@@ -257,7 +257,7 @@ Plan: `docs/roadmap/plans/SYSTEM_TOPIC_PLAN.md`. Built on `feature/bl-228-system
 - **Client limits (stage 0):** Claude Code 2.1.322 kills an HTTP MCP call after ~60 s by default; the server entry's `timeout`
   (ms) raises it. Hence the 50 s default; the CLI is the path for long waits.
 
-## BL-300 — the GameDesign agent role (ADR 0083; on its branch, not in dev yet)
+## BL-300 — the GameDesign agent role (ADR 0083; merged into `dev` 0d9bdfb2, 2026-12-18)
 
 A fourth role token (`ytom_gd_`) on the shared `role-agent-tokens` core and the agent-tokens sync family, served by the Producer's
 endpoint code (`createProducerMcpEndpoint` with its own verifier and a closed four-tool server, `src/mcp/gamedesign-server.ts`). The
@@ -268,7 +268,7 @@ through `elevenlabs-speech` only (one implementation of the switch, key and limi
 `agent-sounds/gamedesign/`, read by an adapter that resolves real paths and refuses links. The `agent-tokens` report reader drops only
 entries of an unknown role (forward tolerance); devices older than BL-300 must be updated before a GameDesign token is issued.
 
-## BL-302 — GameDesign voice lines (ADR 0084; on `feature/bl-302-gd-voice`, not in dev yet)
+## BL-302 — GameDesign voice lines (ADR 0084; merged into `dev` 9997e777, 2026-12-28)
 
 Module `gamedesign-voice` (`src/lib/gamedesign-voice/`) owns the batches (design, speech), their immutable content, quote and content
 hash, and knows nothing of ElevenLabs, the web or the role's token: it reaches the world only through ports wired in

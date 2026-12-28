@@ -1,6 +1,6 @@
 # 0084. GameDesign voice lines: paid ElevenLabs batches that run only after the owner approves exactly the quoted batch
 
-Status: **Accepted** on the owner's merge (owner answers 2026-12-28: no switch of its own, the ElevenLabs switch governs; voice conversion is a later stage 5; approval window 72 h; built in stages 2-4 on `feature/bl-302-gd-voice`). Requested by the owner (TG 7063, TG 7075).
+Status: **Accepted** on the owner's merge (owner answers 2026-12-28: no switch of its own, the ElevenLabs switch governs; voice conversion is a later stage 5; approval window 72 h; built in stages 2-4 on `feature/bl-302-gd-voice`; merged into `dev` 9997e777 on the owner's «Да, мердж», TG 7120). Requested by the owner (TG 7063, TG 7075).
 Amends ADR 0083 (the GameDesign role: «sound effects only») and applies the approval model of ADR 0053 (+ Amendment 1) to a new queue.
 Builds on ADR 0057 (ElevenLabs speech, designed voices only) and ADR 0081's owner-decision pattern.
 
