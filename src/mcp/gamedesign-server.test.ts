@@ -387,6 +387,12 @@ type ToolAnswer = { isError: boolean; payload: Record<string, unknown> };
 const errorCode = (answer: ToolAnswer) => (answer.payload.error as { code: string } | undefined)?.code;
 const batchOf = (answer: ToolAnswer) => answer.payload.batch as { batchId: string; kind: string; status: string; contentHash: string; quote: Record<string, unknown>; progress: Record<string, number> };
 
+/** AC-17 over every answer a test got, refusals included (their message and details too). */
+function assertNoSecrets(answers: ToolAnswer[], root: string): void {
+  const text = JSON.stringify(answers.map((a) => a.payload));
+  for (const secret of ["estimateUsd", "costUsd", "Usd", "localPath", "providerVoiceId", "createdBy", HOSTNAME, "agent:gamedesign", "gamedesign-voice", "el_guard", "el_child", "el_sumire", root]) assert.ok(!text.includes(secret), secret);
+}
+
 async function voiceSetup(options: { gateFails?: boolean } = {}) {
   const h = await harness();
   const sounds: GamedesignToolDeps["sounds"] = {
@@ -473,15 +479,14 @@ test("BL-302 AC-1/AC-3/AC-18/AC-17: a speech batch through the tools -- the quot
     await tool("gamedesign_voice_list", {});
     // AC-17 over every answer of this test.
     assert.ok(answers.every((a) => !a.isError), JSON.stringify(answers.filter((a) => a.isError)));
-    const text = JSON.stringify(answers.map((a) => a.payload));
-    for (const secret of ["estimateUsd", "costUsd", "Usd", "localPath", "providerVoiceId", "createdBy", HOSTNAME, "agent:gamedesign", "gamedesign-voice", "el_guard", "el_child", h.root]) assert.ok(!text.includes(secret), secret);
+    assertNoSecrets(answers, h.root);
   } finally {
     await h.cleanup();
   }
 });
 
 test("BL-302 AC-9 (amended, owner's Q7): with the ElevenLabs switch off the three spending tools refuse elevenlabs_disabled and store nothing; a dry run answers allowed false", async () => {
-  const { h, tool } = await voiceSetup();
+  const { h, tool, answers } = await voiceSetup();
   try {
     await h.speech.updateSettings({ enabled: false });
     const calls: Array<[string, Record<string, unknown>]> = [
@@ -494,6 +499,7 @@ test("BL-302 AC-9 (amended, owner's Q7): with the ElevenLabs switch off the thre
     assert.deepEqual([dry.payload.allowed, (dry.payload.refusal as { code: string }).code], [false, "elevenlabs_disabled"]);
     assert.deepEqual([h.store.batches.size, h.calls.length], [0, 0]);
     assert.equal((await tool("gamedesign_voice_get_status")).payload.elevenlabsEnabled, false);
+    assertNoSecrets(answers, h.root);
   } finally {
     await h.cleanup();
   }
@@ -514,7 +520,7 @@ test("BL-302: the voice writes pass the device mutation gate first (a dry run do
 });
 
 test("BL-302 AC-11: through the tools the role sees only its own batches and voices; a channel voice is unknown; a take's job is not an sfx job; no other role lists a voice tool", async () => {
-  const { h, tool } = await voiceSetup();
+  const { h, tool, answers } = await voiceSetup();
   try {
     assert.equal(errorCode(await tool("gamedesign_voice_batch_get", { batchId: "gdb_00000000000000ff" })), "gamedesign_batch_not_found");
     const voices = (await tool("gamedesign_voice_list", {})).payload.voices as Array<{ voiceId: string }>;
@@ -528,13 +534,14 @@ test("BL-302 AC-11: through the tools the role sees only its own batches and voi
     assert.ok(jobId, "the take has its ElevenLabs job");
     assert.equal(errorCode(await tool("gamedesign_sfx_get_job", { jobId })), "elevenlabs_job_not_found");
     for (const names of [FACTORY_TOOL_NAMES as readonly string[], PRODUCER_TOOL_NAMES, WORKER_FACTORY_TOOL_NAMES]) assert.deepEqual(names.filter((name) => name.startsWith("gamedesign_")), []);
+    assertNoSecrets(answers, h.root);
   } finally {
     await h.cleanup();
   }
 });
 
 test("BL-302 AC-16: withdraw through the tool -- pending → withdrawn (the owner can no longer approve); approved with 3 of 6 sent → stopped, the unsent 3 cancelled; withdrawn twice → refused", async () => {
-  const { h, tool, logged } = await voiceSetup();
+  const { h, tool, logged, answers } = await voiceSetup();
   try {
     const lines = ["L1", "L2", "L3"].map((lineId) => ({ lineId, voiceId: "vc_gva", text: "x".repeat(10) }));
     const a = batchOf(await tool("gamedesign_voice_batch_submit", { lines }));
@@ -553,13 +560,14 @@ test("BL-302 AC-16: withdraw through the tool -- pending → withdrawn (the owne
     const takes = (await tool("gamedesign_voice_batch_get", { batchId: b.batchId })).payload.takes as Array<{ status: string }>;
     assert.deepEqual(["done", "created", "cancelled"].map((status) => takes.filter((t) => t.status === status).length), [2, 1, 3]);
     assert.equal(errorCode(await tool("gamedesign_voice_batch_withdraw", { batchId: b.batchId })), "gamedesign_batch_invalid_state");
+    assertNoSecrets(answers, h.root);
   } finally {
     await h.cleanup();
   }
 });
 
 test("BL-302 AC-25/AC-21: a design batch through the tools; after the owner's yes the drafts list three downloadable previews; pick p2 saves once and a speech batch may name it; pick again or a channel voice is refused", async () => {
-  const { h, tool, logged, renderAll } = await voiceSetup();
+  const { h, tool, logged, renderAll, answers } = await voiceSetup();
   try {
     const design = await tool("gamedesign_voice_design_submit", { voices: [{ name: "Sentry", description: "a stern young sentry", previewText: "s".repeat(120) }, { name: "Kid", description: "a cheeky small kid", previewText: "k".repeat(150) }] });
     const d = batchOf(design);
@@ -584,6 +592,7 @@ test("BL-302 AC-25/AC-21: a design batch through the tools; after the owner's ye
     assert.equal(errorCode(await tool("gamedesign_voice_pick", { voiceId: sentry.voiceId, previewId: "p1" })), "voice_invalid_state");
     assert.equal(errorCode(await tool("gamedesign_voice_pick", { voiceId: "vc_1", previewId: "p1" })), "voice_not_found");
     assert.equal(h.calls.filter((c) => c.method === "createVoiceFromDesign").length, 1);
+    assertNoSecrets(answers, h.root);
   } finally {
     await h.cleanup();
   }

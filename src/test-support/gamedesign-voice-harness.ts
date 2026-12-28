@@ -9,8 +9,7 @@ import type { StoredChannelVoice, StoredElevenlabsSpeechJob, StoredGamedesignVoi
 import { createElevenlabsSpeechServices, createElevenlabsWorker, ELEVENLABS_AGENT_FILE_MAX_BYTES, readAgentOutputFile, type ElevenlabsSpeechDeps, type ElevenlabsStore } from "@/lib/elevenlabs-speech";
 import { createGamedesignVoiceServices, type GamedesignVoiceAuditEntry, type GamedesignVoiceStore } from "@/lib/gamedesign-voice";
 import { DomainError, isDomainError } from "@/lib/shared-domain";
-import { createVoiceRegistryServices, createVoiceResolver, type VoiceStore } from "@/lib/voice-registry";
-import { createAgentVoiceFiles } from "@/lib/voice-registry/adapters/files";
+import { createAgentVoiceFiles, createVoiceRegistryServices, createVoiceResolver, type VoiceStore } from "@/lib/voice-registry";
 import { createGamedesignVoiceFiles, createGamedesignVoicePorts, GAMEDESIGN_VOICE_JOB_ACTOR, gamedesignVoiceProviderPort } from "@/composition/gamedesign-voice";
 
 // BL-302 (ADR 0084, GD_VOICE_PLAN.md §14): the acceptance fixture shared by the composition tests and the role's MCP tool tests -- the

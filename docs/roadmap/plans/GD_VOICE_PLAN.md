@@ -402,7 +402,7 @@ tests (the four sfx tools, the call log, the closed tool list); `src/app/api/mcp
   every text a UI-text key in every locale (BL-152); then ADR 0084 → Accepted, WRITE_AUTHORIZATIONS final, SYSTEM_MAP / ARCHITECTURE /
   `docs/system/agent-operations.md` / ROADMAP_STATUS.
 
-### 15.3 Handoff for stage 4 (owner UI + docs) — stage 3 done (2026-12-28, four commits on `feature/bl-302-gd-voice`)
+### 15.3 Handoff for stage 4 (owner UI + docs) — stage 3 done (2026-12-28, four commits on `feature/bl-302-gd-voice`, 82ab492a…)
 
 **Done in stage 3.**
 - The owner's answers (TG 7105–7108) applied first: **Q7** — no voice switch of its own (setting `gamedesign_voice_settings`, code
@@ -432,8 +432,9 @@ the ElevenLabs switch governs it; the list-price USD for the owner only); UI-tex
 WRITE_AUTHORIZATIONS final, SYSTEM_MAP / ARCHITECTURE / `docs/system/agent-operations.md` (the GameDesign row still says four tools,
 GD API 1.1.0) / ROADMAP_STATUS; full `npm test`, lint, build; independent review. A server restart is needed after the merge (new loop).
 
-**Open risks (carried, not fixed here).** (a) `tick` holds the module lock across the inline design call (up to 270 s per voice): a
-role submit / withdraw / pick or an owner decision waits behind it — now live with the runner; claim under the lock, call outside it.
+**Open risks (carried, not fixed here).** (a) `tick` holds the module lock across the inline design calls: a design batch of 5 voices can
+hold it up to 5 × 270 s; the role's submit / pick / withdraw and the owner's approve / reject / stop wait behind it (reads do not) —
+now live with the runner; claim under the lock, call outside it.
 (b) A take whose job was created but whose row is still `pending` (a crash in that window) and that is stopped / expired before the next
 tick replays it: the row is `cancelled` but the queued job still runs — look it up by its request id and cancel it (needs an
 `elevenlabs-speech` lookup by request id; the window is ≤ one tick after a restart). (c) Settled batches stay in the tick's list (limit

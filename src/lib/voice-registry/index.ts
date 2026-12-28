@@ -11,6 +11,8 @@ import { createVoiceRegistryServices, createVoiceResolver } from "./services";
 // ---------------------------------------------------------------------------
 
 export * from "./contracts";
+/** The files port of an agent role's registry over its own folder (BL-302: the role's acceptance fixture builds it as production does). */
+export { createAgentVoiceFiles };
 export { createVoiceRegistryServices, createVoiceResolver, voiceView, type VoiceFilesPort, type VoiceRegistryDeps, type VoiceRegistryServices, type VoiceStore } from "./services";
 
 /** The registry over the real database and the channel workspaces, with the providers the caller wires. */
