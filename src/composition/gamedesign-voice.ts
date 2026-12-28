@@ -1,7 +1,9 @@
 import { DomainError, isDomainError } from "@/lib/shared-domain";
 import type {
+  GamedesignBatchView,
   GamedesignRoleVoice,
   GamedesignSpeechPort,
+  GamedesignVoiceOwnerSurface,
   GamedesignVoiceServices,
   GamedesignVoicesPort,
 } from "@/lib/gamedesign-voice";
@@ -174,6 +176,47 @@ export function createGamedesignVoiceFiles(args: { speech: () => Promise<FileSpe
 
 export type GamedesignVoiceFiles = ReturnType<typeof createGamedesignVoiceFiles>;
 
+// -- the owner's screen (stage 4) ------------------------------------------------------------------------------------------------
+
+/** A batch as the owner's screen shows it: the module's view plus the list-price USD of its credits (the owner only, AC-17). */
+export type GamedesignOwnerBatch = GamedesignBatchView & { estimateUsd: number };
+
+/** How many batches the owner's card lists (every one waiting for him, then the newest others; the module's list cap). */
+export const GAMEDESIGN_OWNER_LIST_LIMIT = 50;
+
+/**
+ * Pure: the owner's side of the voice batches for the Web routes (GD_VOICE_PLAN.md §8). The USD estimate is computed HERE from the
+ * quote's credits and model (`listPriceUsd` in production), never in `gamedesign-voice`'s views, which the role shares (AC-17). The
+ * overview lists every batch waiting for the owner first (a separate read, so an old pending batch never falls off the list),
+ * then the newest others.
+ */
+export function gamedesignVoiceOwnerView(surface: GamedesignVoiceOwnerSurface, priceUsd: (model: string, credits: number) => number) {
+  const priced = (batch: GamedesignBatchView): GamedesignOwnerBatch => ({ ...batch, estimateUsd: priceUsd(batch.quote.model, batch.quote.credits) });
+  const pricedAnswer = async <T extends { batch: GamedesignBatchView }>(answer: Promise<T>) => {
+    const value = await answer;
+    return { ...value, batch: priced(value.batch) };
+  };
+  return {
+    async overview() {
+      const [pending, recent, status, voices] = await Promise.all([
+        surface.listBatches({ status: "pending_approval", limit: GAMEDESIGN_OWNER_LIST_LIMIT }),
+        surface.listBatches({ limit: GAMEDESIGN_OWNER_LIST_LIMIT }),
+        surface.getStatus(),
+        surface.listVoices({}),
+      ]);
+      const seen = new Set(pending.batches.map((b) => b.batchId));
+      const batches = [...pending.batches, ...recent.batches.filter((b) => !seen.has(b.batchId))].map(priced);
+      return { status, voices: voices.voices, batches };
+    },
+    batch: (batchId: string) => pricedAnswer(surface.getBatch(batchId)),
+    approve: (batchId: string, input: unknown, by: string) => pricedAnswer(surface.approve(batchId, input, by)),
+    reject: (batchId: string, input: unknown, by: string) => pricedAnswer(surface.reject(batchId, input, by)),
+    stop: (batchId: string, by: string) => pricedAnswer(surface.stop(batchId, by)),
+  };
+}
+
+export type GamedesignVoiceOwnerView = ReturnType<typeof gamedesignVoiceOwnerView>;
+
 // -- production ---------------------------------------------------------------------------------------------------------------
 
 async function gamedesignRoleRoot(): Promise<string> {
@@ -235,6 +278,13 @@ export async function gamedesignVoiceRoleForProduction() {
   const service = await gamedesignVoiceForProduction();
   const { gamedesignVoiceRoleSurface } = await import("@/lib/gamedesign-voice");
   return gamedesignVoiceRoleSurface(service);
+}
+
+/** The owner's surface of the one voice service (the Web routes), with the list-price USD; loaded on first use like the role's. */
+export async function gamedesignVoiceOwnerForProduction(): Promise<GamedesignVoiceOwnerView> {
+  const service = await gamedesignVoiceForProduction();
+  const [{ gamedesignVoiceOwnerSurface }, { listPriceUsd }] = await Promise.all([import("@/lib/gamedesign-voice"), import("@/lib/elevenlabs-speech")]);
+  return gamedesignVoiceOwnerView(gamedesignVoiceOwnerSurface(service), listPriceUsd);
 }
 
 /** The role's voice files in this process: the files route (done takes) and the preview route; independent of the voice service. */
