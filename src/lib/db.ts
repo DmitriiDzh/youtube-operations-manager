@@ -9581,7 +9581,8 @@ export async function insertGamedesignVoiceBatch(batch: StoredGamedesignVoiceBat
     });
     return true;
   } catch (error) {
-    if (String(error).includes("UNIQUE")) return false;
+    // The driver wraps the constraint error: its message is on `cause` ("Failed query: …" on the outer one).
+    if (`${String(error)} ${String((error as { cause?: unknown })?.cause ?? "")}`.includes("UNIQUE")) return false;
     throw error;
   }
 }

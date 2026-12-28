@@ -420,6 +420,34 @@ for (const [used, created, paused] of [[40, 6, false], [41, 5, true]] as const) 
   });
 }
 
+test("plan §4: at most 2 of the role's takes in flight across ALL its batches; one active-job slot is always left to the others", async () => {
+  const h = await harness();
+  try {
+    const a = (await h.gd.submitSpeech({ lines: lines3() })) as Batch;
+    const b = (await h.gd.submitSpeech({ lines: lines3("v".repeat(10)) })) as Batch;
+    for (const x of [a, b]) await h.gd.approve(x.batch.batchId, { contentHash: x.batch.contentHash }, "owner");
+    await h.gd.tick();
+    assert.equal(h.speechJobs().length, 2, "two approved batches still share the role's 2");
+    await h.runWorker();
+    // The Factory now holds 3 of the 5 active slots: the role may add 1 (3 + 1 = 4 = 5 - 1).
+    const factory = (n: number) => {
+      for (let i = 0; i < n; i += 1) h.elStore.jobs.set(`el_factory_${i}`, { ...h.speechJobs()[0], jobId: `el_factory_${i}`, channelId: "UC1", requestId: null, createdBy: "factory", status: "running", chars: 1 });
+    };
+    factory(3);
+    await h.gd.tick();
+    assert.equal(h.speechJobs().filter((j) => j.status === "queued").length, 1);
+    // A 4th Factory job: no slot left for the role; with nothing of its own in flight the batch says why it waits.
+    await h.runWorker();
+    factory(4);
+    await h.gd.tick();
+    assert.equal(h.speechJobs().length, 3);
+    const waiting = [await h.gd.getBatch({ batchId: a.batch.batchId }), await h.gd.getBatch({ batchId: b.batch.batchId })] as Batch[];
+    assert.ok(waiting.some((x) => x.batch.pausedReason === "active_jobs"), JSON.stringify(waiting.map((x) => x.batch.pausedReason)));
+  } finally {
+    await h.cleanup();
+  }
+});
+
 test("AC-14: a take whose credits differ from its quote is never created; the batch fails gamedesign_quote_mismatch", async () => {
   const h = await harness();
   try {
@@ -442,7 +470,10 @@ test("AC-9/AC-10: the voice switch off refuses submit/design/pick and stops appr
     await h.gd.approve(a.batch.batchId, { contentHash: a.batch.contentHash }, "owner");
     await h.gd.tick();
     assert.equal(h.speechJobs().length, 2);
+    const pendingOne = (await h.gd.submitSpeech({ lines: lines3("p".repeat(10)) })) as Batch;
     await h.gd.setEnabled({ enabled: false });
+    await expectCode(h.gd.approve(pendingOne.batch.batchId, { contentHash: pendingOne.batch.contentHash }, "owner"), "gamedesign_voice_disabled");
+    assert.equal(h.store.batches.get(pendingOne.batch.batchId)!.status, "pending_approval");
     for (const call of [h.gd.submitSpeech({ lines: lines3() }), h.gd.submitDesign({ voices: [{ name: "Sentry", description: "a stern young sentry" }] }), h.gd.pick({ voiceId: "vc_gvc", previewId: "p1" })]) await expectCode(call, "gamedesign_voice_disabled");
     const stopped = (await h.gd.getBatch({ batchId: a.batch.batchId })) as Batch;
     assert.equal(stopped.batch.status, "stopped");
@@ -459,6 +490,7 @@ test("AC-9/AC-10: the voice switch off refuses submit/design/pick and stops appr
     await h.gd.approve(b.batch.batchId, { contentHash: b.batch.contentHash }, "owner");
     await h.speech.updateSettings({ enabled: false });
     await expectCode(h.gd.submitSpeech({ lines: lines3() }), "elevenlabs_disabled");
+    await expectCode(h.gd.pick({ voiceId: "vc_gvc", previewId: "p1" }), "elevenlabs_disabled");
     const dry = (await h.gd.submitSpeech({ lines: lines3(), dryRun: true })) as { allowed: boolean; refusal: { code: string } };
     assert.deepEqual([dry.allowed, dry.refusal.code], [false, "elevenlabs_disabled"]);
     await h.gd.tick();

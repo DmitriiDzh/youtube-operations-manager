@@ -1,6 +1,7 @@
 # GameDesign voice lines: owner-approved paid batches through ElevenLabs (BL-302)
 
-Status: **proposed** (stage 1, plan and docs only, on `feature/bl-302-gd-voice` from `dev` 551efea8). Nothing is built. ADR 0084
+Status: **proposed**; stage 1 (plan, docs) and stage 2 (core module, schema v138, no tools/UI yet — §15.1) built on
+`feature/bl-302-gd-voice` from `dev` 551efea8. ADR 0084
 (Proposed) records the decisions; `docs/WRITE_AUTHORIZATIONS.md` carries the proposed entry. Building starts only after the owner
 approves this plan and answers (or accepts the defaults of) §12.
 
@@ -51,7 +52,7 @@ device mutation gate first (`operation_lock_held` / `device_in_recovery_mode`), 
 |---|---|---|
 | `gamedesign_voice_get_status` | read | `{}` → `{ enabled (the voice switch), elevenlabsEnabled, keyConfigured, limits {maxCreditsPerJob, maxCreditsPerDay, maxCreditsPerMonth, maxActiveJobs}, used {todayCredits, monthCredits, activeJobs}, month {limitCredits, usedCredits, leftCredits, resetAt}, role {voices, pendingBatches, maxPendingBatches}, batchLimits {maxLines, maxTakes, maxLineChars, maxBatchCredits}, models, outputFormats }` |
 | `gamedesign_voice_list` | read | `{ status? }` → `{ voices: [{ voiceId, name, description, status: draft \| approved \| archived, model, previews: [{ previewId, fileName, mimeType, bytes, sha256, durationSeconds, downloadPath, downloadUrl }], approvedPreviewId, createdAt }] }` — only the role's scope, never a channel's voice |
-| `gamedesign_voice_design_submit` | local write (paid only after the owner's yes) | `{ voices: [{ name (1–60), description (1–1000), previewText? (100–1000) }] (1–5), model?: eleven_ttv_v3, note? (≤ 500), requestId?, dryRun? }` → `{ batch }` status `pending_approval` (or the quote only with `dryRun`) |
+| `gamedesign_voice_design_submit` | local write (paid only after the owner's yes) | `{ voices: [{ name (1–60), description (10–1000), previewText? (100–500: the voice registry's bounds, §15.1) }] (1–5), model?: eleven_ttv_v3, note? (≤ 500), requestId?, dryRun? }` → `{ batch }` status `pending_approval` (or the quote only with `dryRun`) |
 | `gamedesign_voice_pick` | free ElevenLabs account write | `{ voiceId, previewId }` → `{ voice }` approved (saves that preview as an account voice through the registry's `approve`, actor `gamedesign-voice`; uses one voice slot and one voice operation, §6) |
 | `gamedesign_voice_batch_submit` | local write (paid only after the owner's yes) | `{ lines: [{ lineId ([A-Za-z0-9._-]{1,40}, unique), voiceId (an APPROVED role voice), text (1–500 chars) }] (1–300), takes? (1–3, default 1), model? (a key of `ELEVENLABS_SPEECH_MODELS`, default the module's), outputFormat? (mp3_* only), voiceSettings? { stability, similarityBoost, style (0–1), speed (0.7–1.2), useSpeakerBoost }, seed? (0–4294967295; take n uses seed + n − 1), note?, requestId?, dryRun? }` → `{ batch }` |
 | `gamedesign_voice_batch_get` | read | `{ batchId }` → `{ batch }` with per-take `{ lineId, take, status, jobId, credits, fileName, bytes, sha256, downloadPath, downloadUrl }` |
@@ -61,7 +62,7 @@ device mutation gate first (`operation_lock_held` / `device_in_recovery_mode`), 
 `batch` = `{ batchId (gdb_…), kind: design | speech, status, note, quote, contentHash (display only), createdAt, expiresAt, decision {
 status, comment, at } | null, progress { takes, done, failed, cancelled, pending, chargedCredits }, pausedReason | null, failedReason |
 null }`. Statuses: `pending_approval → approved → rendering ⇄ paused → done | done_with_errors | stopped | expired_unsent | failed`;
-`pending_approval → rejected | withdrawn | expired`. `paused` (`pausedReason`: `per_day`, `per_month`, `active_jobs`, `elevenlabs_disabled`,
+`pending_approval → rejected | withdrawn | expired`. `paused` (`pausedReason`: `per_job` (the owner lowered it after the approval), `per_day`, `per_month`, `active_jobs`, `elevenlabs_disabled`,
 `elevenlabs_key_missing`) creates no new take and resumes by itself when the reason is gone, within the approval's 7 days; jobs already
 queued follow the ElevenLabs module's own switch and key behaviour. `stopped`: the owner's «Остановить», the role's withdraw, or the
 voice switch turned off — unsent takes `cancelled`. `failed` (`failedReason`: `gamedesign_batch_changed`, `gamedesign_quote_mismatch`): an
@@ -252,7 +253,7 @@ designed voices take a slot (the slot page does not say; we assume they do); the
 |---|---|---|
 | 1 (this) | Plan, ADR 0084 (Proposed), WRITE_AUTHORIZATIONS proposed entry, BL-302 row | done |
 | 2 — core | `elevenlabs-speech`: `agentScope` on `createJob` and `designVoice`, `expectedProviderVoiceId`, the kind parameter of `ownAgentJob`/file read; gateway `textToSpeech` `voice_settings` + `seed`; widen the no-clone endpoint pattern (§7); `voice-registry`: reserved scope (output root, refusal from channel callers); new `src/lib/gamedesign-voice/` (contracts, schemas, services: submit/quote/hash, decide, withdraw, expiry, runner step) with the store adapter and migration v138 (or the next free number at build time); service-level tests for AC-1…AC-8, AC-10, AC-12 (runner and service halves), AC-13, AC-14, AC-19, AC-21…AC-25, and the service halves of AC-9 (disabled refusal, cancel) and AC-11 (scope refusal from channel callers, `vc_1` refused, sfx kind pin) | ≤ 100 calls |
-| 3 — role surface | 8 tools in `gamedesign-server.ts` (GD API 1.2.0, closed-list test updated), allowlisted views, the download route for speech takes, the preview route, composition wiring, the runner tick (instrumentation, off with the switch), endpoint tests for the tool halves of AC-9 and AC-11, AC-16…AC-18, AC-20 and AC-25 through the tool | ≤ 100 calls |
+| 3 — role surface | 8 tools in `gamedesign-server.ts` (GD API 1.2.0, closed-list test updated), allowlisted views, the download route for speech takes, the preview route, the runner tick (instrumentation, off with the switch), endpoint tests for the tool halves of AC-9 and AC-11, AC-16…AC-18, AC-20 and AC-25 through the tool | ≤ 100 calls |
 | 4 — owner UI + docs | the «Озвучка» section and owner routes, UI-text keys in every language, ADR 0084 → Accepted wording, WRITE_AUTHORIZATIONS final, SYSTEM_MAP / ARCHITECTURE / `docs/system/agent-operations.md` / ROADMAP_STATUS; route tests for AC-15 and the route half of AC-12 (double «Одобрить», «Отклонить» after approval, `gamedesign_batch_changed` / `_expired`); full `npm test`, lint, build; independent review before the merge question | ≤ 100 calls |
 
 ## 14. Acceptance criteria (from the requirement; expected values by hand, AGENTS.md §L)
@@ -335,6 +336,18 @@ canonicaliser); (5) Q1, Q2 and Q5 are structural (no conversion function; `desig
 Q3/Q6/Q7 are constants in `GAMEDESIGN_VOICE_DEFAULTS`, Q4 belongs to the owner routes; (6) the ElevenLabs reference was not re-fetched:
 `voice_settings`/`seed` stay UNVERIFIED (§11); (7) the owner's decision is audited through `video_edit_audit_events` with
 `channel_id = 'agent:gamedesign'`, `video_id = 'gamedesign_voice:<batchId>'` (the voice-castings pattern).
+
+Review fixes in the same stage: the role's ≤ 2 in-flight takes are counted across ALL its batches (oldest approval first); `pick` also
+needs the ElevenLabs switch and key; `approve` is refused while the voice switch is off (the batch keeps waiting); a real-libSQL test of
+the v138 helpers (`src/lib/db-gamedesign-voice.test.ts`) found and fixed the request-id uniqueness check (the driver's error carries
+it on `cause`). Two test expectations of the first draft were the test's own arithmetic, corrected: AC-4 cancels 3 takes (3 lines × 1
+take), AC-13 checks 72 h − 1 s / + 1 s (the plan states only + 1 s).
+
+Open for stage 3 (not fixed in stage 2): (a) `tick` holds the module lock across the inline design call (up to 270 s per voice), so an
+owner approve / role submit waits behind it — claim under the lock, call outside it; (b) a job created by ElevenLabs' module while its
+take row is still `pending` (a crash in that window) and then a stop / failure / expiry: the row becomes `cancelled` but the queued job
+is still sent — on stop, look the job up by its request id (`getJobByRequest`) and cancel it; (c) settled batches stay in the tick's
+list (limit 200) — bound them by `finished_at`; (d) §11 not re-read.
 
 ### 15.2 Handoff for stage 3 (role surface: MCP tools, download/preview routes, runner) and stage 4 (owner UI)
 

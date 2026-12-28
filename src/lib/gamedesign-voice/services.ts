@@ -354,6 +354,8 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
   async function approve(batchId: string, raw: unknown, by: string) {
     const input = parseWithSchema(approveInputSchema, raw, "approval");
     await deps.assertDeviceAvailable();
+    // Off, an approval would only be stopped by the next step: it is refused and the batch keeps waiting.
+    await assertEnabled();
     return deps.withLock(async () => {
       const row = await ownBatch(batchId);
       const at = now();
@@ -519,17 +521,17 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
     return null;
   }
 
-  async function renderSpeech(row: StoredGamedesignVoiceBatch, content: GamedesignSpeechContent, takes: StoredGamedesignVoiceTake[], inFlightAtStart: number): Promise<GamedesignPausedReason | null> {
+  /** `budget.inFlight`: the ROLE's takes queued or running across all its batches (≤ 2 together, not per batch). */
+  async function renderSpeech(row: StoredGamedesignVoiceBatch, content: GamedesignSpeechContent, takes: StoredGamedesignVoiceTake[], budget: { inFlight: number }): Promise<GamedesignPausedReason | null> {
     const limits = await deps.speech.limits();
     const precondition = preconditionRefusal(limits);
     if (precondition) return PAUSE_CODES[precondition.code];
     const voices = new Map((await deps.voices.list()).map((v) => [v.voiceId, v]));
     const order = new Map(content.lines.map((l, i) => [l.lineId, i]));
     const pending = takes.filter((t) => t.status === "pending").sort((a, b) => (order.get(a.lineId) ?? 0) - (order.get(b.lineId) ?? 0) || a.take - b.take);
-    let inFlight = inFlightAtStart;
     for (const take of pending) {
-      if (inFlight >= R.maxRoleInFlight) return null;
-      if (limits.activeJobs >= limits.maxActiveJobs - R.slotsLeftToOthers) return inFlight === 0 ? "active_jobs" : null;
+      if (budget.inFlight >= R.maxRoleInFlight) return null;
+      if (limits.activeJobs >= limits.maxActiveJobs - R.slotsLeftToOthers) return budget.inFlight === 0 ? "active_jobs" : null;
       const line = content.lines.find((l) => l.lineId === take.lineId);
       const key = { batchId: row.batchId, lineId: take.lineId, take: take.take };
       const at = now();
@@ -567,7 +569,7 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
         take.status = "created";
         take.jobId = created.jobId;
       }
-      inFlight += 1;
+      budget.inFlight += 1;
       limits.activeJobs += 1;
       limits.todayCredits += take.credits;
       limits.monthUsedCredits += take.credits;
@@ -631,9 +633,14 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
     if (await deps.store.updateBatch(row.batchId, { statuses: GAMEDESIGN_RUNNING_STATUSES }, { status, pausedReason: null, finishedAt: at, updatedAt: at })) row.status = status;
   }
 
-  async function runBatch(row: StoredGamedesignVoiceBatch, on: boolean): Promise<void> {
+  /** Follows a batch's sent takes; answers its takes and how many of them are still queued or running at ElevenLabs. */
+  async function prepareBatch(row: StoredGamedesignVoiceBatch): Promise<{ takes: StoredGamedesignVoiceTake[]; inFlight: number }> {
     const takes = await deps.store.listTakes(row.batchId);
     const inFlight = row.kind === "speech" ? await syncTakes(row, takes) : 0;
+    return { takes, inFlight };
+  }
+
+  async function runBatch(row: StoredGamedesignVoiceBatch, on: boolean, takes: StoredGamedesignVoiceTake[], budget: { inFlight: number }): Promise<void> {
     const at = now();
     // A design claim older than the call window (or found at a start, `recoverOnStart`) is never sent again.
     for (const take of takes.filter((t) => t.status === "sending" && (!t.sentAt || at.getTime() - t.sentAt.getTime() >= R.designCallWindowMs))) {
@@ -658,7 +665,7 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
       await failBatch(row, "gamedesign_batch_changed", at);
       return;
     }
-    const pause = content.kind === "speech" ? await renderSpeech(row, content, takes, inFlight) : await renderDesign(row, content, takes);
+    const pause = content.kind === "speech" ? await renderSpeech(row, content, takes, budget) : await renderDesign(row, content, takes);
     if (!(GAMEDESIGN_RUNNING_STATUSES as readonly string[]).includes(row.status)) return;
     const fresh = await deps.store.getBatch(row.batchId);
     if (!fresh || !(GAMEDESIGN_RUNNING_STATUSES as readonly string[]).includes(fresh.status)) return;
@@ -678,9 +685,22 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
       }
       const on = await enabled();
       const rows = await deps.store.listBatches({ role: GAMEDESIGN_VOICE_ROLE, statuses: [...GAMEDESIGN_RUNNING_STATUSES, ...GAMEDESIGN_SETTLING_STATUSES], limit: 200 });
+      // The role's in-flight cap holds across ALL its batches; the oldest approval is served first.
+      rows.sort((a, b) => (a.decidedAt?.getTime() ?? 0) - (b.decidedAt?.getTime() ?? 0));
+      const prepared = new Map<string, { takes: StoredGamedesignVoiceTake[]; inFlight: number }>();
       for (const row of rows) {
         try {
-          await runBatch(row, on);
+          prepared.set(row.batchId, await prepareBatch(row));
+        } catch (error) {
+          log(`batch ${row.batchId} takes could not be followed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      const budget = { inFlight: [...prepared.values()].reduce((sum, p) => sum + p.inFlight, 0) };
+      for (const row of rows) {
+        const ready = prepared.get(row.batchId);
+        if (!ready) continue;
+        try {
+          await runBatch(row, on, ready.takes, budget);
         } catch (error) {
           log(`batch ${row.batchId} step failed: ${error instanceof Error ? error.message : String(error)}`);
         }
@@ -762,6 +782,9 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
         const voice = voices.find((v) => v.voiceId === input.voiceId);
         if (!voice) throw new DomainError({ code: "voice_not_found", message: `No voice ${input.voiceId} of this role.`, details: { voiceId: input.voiceId } });
         if (voice.status !== "draft") throw new DomainError({ code: "voice_invalid_state", message: `Voice ${voice.voiceId} is ${voice.status}; only a draft is picked.`, details: { voiceId: voice.voiceId, status: voice.status } });
+        // Saving is free in credits but it is the role's ElevenLabs work: the owner's ElevenLabs switch and key apply too.
+        const precondition = preconditionRefusal(await deps.speech.limits());
+        if (precondition) throw new DomainError(precondition);
         const saved = await savedVoiceCount(voices);
         if (saved >= D.maxRoleVoices) throw new DomainError({ code: "gamedesign_voice_slots_ceiling", message: `This role already saved ${saved} voices (at most ${D.maxRoleVoices}); the owner frees slots in ElevenLabs.`, details: { voices: saved, maxVoices: D.maxRoleVoices } });
         return { voice: roleVoiceView(await deps.voices.pick({ voiceId: input.voiceId, previewId: input.previewId })) };
