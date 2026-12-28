@@ -126,7 +126,8 @@ export function createElevenlabsWorker(deps: ElevenlabsSpeechDeps) {
         timing = await deps.api.textToSpeechWithTimestamps(apiKey, { voiceId: params.voice.providerVoiceId, text: job.text, modelId: job.model, outputFormat: params.outputFormat });
         result = timing;
       } else {
-        result = await deps.api.textToSpeech(apiKey, { voiceId: params.voice.providerVoiceId, text: job.text, modelId: job.model, outputFormat: params.outputFormat });
+        // BL-302: an agent role's take carries its approved voice settings and seed (absent on every other take).
+        result = await deps.api.textToSpeech(apiKey, { voiceId: params.voice.providerVoiceId, text: job.text, modelId: job.model, outputFormat: params.outputFormat, ...(params.voiceSettings ? { voiceSettings: params.voiceSettings } : {}), ...(params.seed !== undefined ? { seed: params.seed } : {}) });
       }
     } catch (error) {
       const verdict = classify(error);

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createChannelWorkspacesCore } from "@/lib/channel-workspaces";
-import { createVoiceFiles } from "./adapters/files";
+import { createAgentVoiceFiles, createVoiceFiles } from "./adapters/files";
 import { createVoiceStore } from "./adapters/store";
 import type { VoiceProvider, VoiceProviderPort } from "./contracts";
 import { createVoiceRegistryServices, createVoiceResolver } from "./services";
@@ -22,6 +22,21 @@ export function createVoiceRegistryForProduction(providers: Partial<Record<Voice
     providers,
     clock: { now: () => new Date() },
     generateId: () => randomUUID().replace(/-/g, "").slice(0, 20),
+  });
+}
+
+/**
+ * BL-302 (ADR 0084): the registry of ONE agent role's reserved scope (`agent:<role>`): its voices only, previews under `outputRoot()`
+ * (the role's app-data folder, given by the composition). The channels' registry above refuses that scope id.
+ */
+export function createAgentVoiceRegistryForProduction(scope: string, outputRoot: () => Promise<string>, providers: Partial<Record<VoiceProvider, VoiceProviderPort>>) {
+  return createVoiceRegistryServices({
+    store: createVoiceStore(),
+    files: createAgentVoiceFiles(outputRoot),
+    providers,
+    clock: { now: () => new Date() },
+    generateId: () => randomUUID().replace(/-/g, "").slice(0, 20),
+    scope,
   });
 }
 

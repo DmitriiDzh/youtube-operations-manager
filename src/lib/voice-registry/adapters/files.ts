@@ -11,6 +11,18 @@ import type { VoiceFilesPort } from "../services";
 
 type WorkspaceLookup = (channelId: string) => Promise<{ configured: false } | { configured: true; path: string }>;
 
+/** BL-302 (ADR 0084): an agent role's previews live in its app-data folder (`root()`, made by the caller), never a channel workspace. */
+export function createAgentVoiceFiles(root: () => Promise<string>): VoiceFilesPort {
+  return {
+    outputRoot: async () => root(),
+    async write(filePath, data) {
+      await writeFileAtomic(filePath, data);
+      return { bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") };
+    },
+    join: (...parts) => path.join(...parts),
+  };
+}
+
 export function createVoiceFiles(getWorkspace: WorkspaceLookup): VoiceFilesPort {
   return {
     async outputRoot(channelId) {

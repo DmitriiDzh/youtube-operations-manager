@@ -2,6 +2,7 @@ import type { StoredChannelVoice } from "@/lib/db";
 import { DomainError } from "@/lib/shared-domain";
 import {
   VOICE_PREVIEWS_SUBDIR,
+  isReservedVoiceScope,
   voiceNotFound,
   type VoicePreview,
   type VoiceProvider,
@@ -35,6 +36,11 @@ export type VoiceRegistryDeps = {
   providers: Partial<Record<VoiceProvider, VoiceProviderPort>>;
   clock: { now(): Date };
   generateId(): string;
+  /**
+   * BL-302 (ADR 0084): the reserved scope this registry serves (an agent role's `agent:<role>`), and nothing else. Absent: the
+   * channels' registry, which refuses every reserved id.
+   */
+  scope?: string;
 };
 
 function parsePreviews(json: string): VoicePreview[] {
@@ -107,7 +113,14 @@ export function createVoiceResolver(store: Pick<VoiceStore, "list">) {
 export function createVoiceRegistryServices(deps: VoiceRegistryDeps) {
   const now = () => deps.clock.now();
 
+  /** BL-302: the channels' registry never serves a reserved scope id; an agent role's registry serves its own scope only. */
+  function checkScope(channelId: string): void {
+    const refused = deps.scope !== undefined ? channelId !== deps.scope : isReservedVoiceScope(channelId);
+    if (refused) throw new DomainError({ code: "validation_failed", message: `${channelId} is not a channel.`, details: { channelId } });
+  }
+
   async function ownVoice(channelId: string, voiceId: string): Promise<StoredChannelVoice> {
+    checkScope(channelId);
     const row = await deps.store.get(voiceId);
     // Channel scope is checked here (Playbook §6.6): another channel's voice is "not found", never shown or changed.
     if (!row || row.channelId !== channelId) throw voiceNotFound(voiceId);
@@ -139,6 +152,7 @@ export function createVoiceRegistryServices(deps: VoiceRegistryDeps) {
 
     async list(raw: unknown): Promise<{ voices: VoiceView[] }> {
       const input = parseWithSchema(listVoicesSchema, raw, "voice list");
+      checkScope(input.channelId);
       const rows = await deps.store.list({ channelId: input.channelId, ...(input.provider ? { provider: input.provider } : {}) });
       return { voices: rows.filter((row) => input.includeArchived || row.status !== "archived").map(voiceView) };
     },
@@ -156,6 +170,7 @@ export function createVoiceRegistryServices(deps: VoiceRegistryDeps) {
      */
     async design(raw: unknown, actor: string): Promise<{ voice: VoiceView }> {
       const input = parseWithSchema(designVoiceSchema, raw, "voice design");
+      checkScope(input.channelId);
       const provider = providerOf(input.provider);
       const root = await deps.files.outputRoot(input.channelId);
       const voiceId = `vc_${deps.generateId()}`;

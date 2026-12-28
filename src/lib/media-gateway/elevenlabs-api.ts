@@ -40,7 +40,32 @@ export const ELEVENLABS_SPEECH_TIMEOUT_MS = 270_000;
 /** A 10,000-character take is a few minutes of audio; 100 MB is far above any real answer and stops an endless stream. */
 export const ELEVENLABS_MAX_AUDIO_BYTES = 100 * 1024 * 1024;
 
-export type ElevenlabsSpeechRequest = { voiceId: string; text: string; modelId: string; outputFormat: string };
+/**
+ * BL-302 (ADR 0084): a take's voice settings as ElevenLabs' text-to-speech reference names them (`voice_settings { stability,
+ * similarity_boost, style, use_speaker_boost, speed }`, read 2026-12-28; the reference gives no numeric ranges -- UNVERIFIED, the
+ * caller bounds them). Only the fields given are sent.
+ */
+export type ElevenlabsVoiceSettings = { stability?: number; similarityBoost?: number; style?: number; speed?: number; useSpeakerBoost?: boolean };
+
+/** BL-302: `voiceSettings` and `seed` (0-4294967295; determinism not guaranteed by ElevenLabs) are optional and sent only when given. */
+export type ElevenlabsSpeechRequest = { voiceId: string; text: string; modelId: string; outputFormat: string; voiceSettings?: ElevenlabsVoiceSettings | null; seed?: number | null };
+
+/** BL-302: the JSON body of a speech take (`text`, `model_id`, and `voice_settings` / `seed` only when the request carries them). */
+export function elevenlabsSpeechBody(request: ElevenlabsSpeechRequest): Record<string, unknown> {
+  const body: Record<string, unknown> = { text: request.text, model_id: request.modelId };
+  const settings = request.voiceSettings;
+  if (settings) {
+    const sent: Record<string, unknown> = {};
+    if (settings.stability !== undefined) sent.stability = settings.stability;
+    if (settings.similarityBoost !== undefined) sent.similarity_boost = settings.similarityBoost;
+    if (settings.style !== undefined) sent.style = settings.style;
+    if (settings.useSpeakerBoost !== undefined) sent.use_speaker_boost = settings.useSpeakerBoost;
+    if (settings.speed !== undefined) sent.speed = settings.speed;
+    if (Object.keys(sent).length > 0) body.voice_settings = sent;
+  }
+  if (request.seed !== undefined && request.seed !== null) body.seed = request.seed;
+  return body;
+}
 
 /** BL-291: ElevenLabs' per-character timing of a take, as it answered it (seconds from the take's start). */
 export type ElevenlabsCharacterAlignment = { characters: string[]; characterStartTimesSeconds: number[]; characterEndTimesSeconds: number[] };
@@ -345,7 +370,7 @@ export function createElevenlabsApiClient(args: { fetchImpl?: Fetch; authorize?:
     async textToSpeech(apiKey: string, request: ElevenlabsSpeechRequest): Promise<ElevenlabsSpeechResult> {
       const context = { call: "text_to_speech", model: request.modelId, outputFormat: request.outputFormat };
       const url = `${baseUrl}/v1/text-to-speech/${encodeURIComponent(request.voiceId)}?output_format=${encodeURIComponent(request.outputFormat)}`;
-      return audioCall(apiKey, url, { text: request.text, model_id: request.modelId }, context);
+      return audioCall(apiKey, url, elevenlabsSpeechBody(request), context);
     },
 
     /**
@@ -355,7 +380,7 @@ export function createElevenlabsApiClient(args: { fetchImpl?: Fetch; authorize?:
     async textToSpeechWithTimestamps(apiKey: string, request: ElevenlabsSpeechRequest): Promise<ElevenlabsTimedSpeechResult> {
       const context = { call: "text_to_speech.with_timestamps", model: request.modelId, outputFormat: request.outputFormat };
       const url = `${baseUrl}/v1/text-to-speech/${encodeURIComponent(request.voiceId)}/with-timestamps?output_format=${encodeURIComponent(request.outputFormat)}`;
-      return timedAudioCall(apiKey, url, { text: request.text, model_id: request.modelId }, context, request.outputFormat);
+      return timedAudioCall(apiKey, url, elevenlabsSpeechBody(request), context, request.outputFormat);
     },
 
     /** BL-253: one sound effect; the answer is the audio itself. Never retried here. */

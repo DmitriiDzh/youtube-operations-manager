@@ -116,6 +116,8 @@ async function harness(options: { enabled?: boolean; withKey?: boolean; settings
   const faults = { failWrites: new Set<string>() };
   const registered: Array<{ localPath: string; folder: string[] }> = [];
   const clock = { at: options.now ?? new Date(2026, 9, 29, 15, 0, 0) };
+  /** BL-302: the GameDesign role's approved voices (voice id → ElevenLabs voice id); a test archives or re-saves one by editing it. */
+  const agentVoices = new Map<string, string>([["vc_guard", "el_voice_guard"]]);
   let id = 0;
   const deps: ElevenlabsSpeechDeps = {
     store,
@@ -198,6 +200,7 @@ async function harness(options: { enabled?: boolean; withKey?: boolean; settings
     voices: {
       async resolve(input) {
         if (input.channelId === "UC1" && input.voice === "Sumire") return { voiceId: "vc_s", name: "Sumire", providerVoiceId: "el_voice_sumire" };
+        if (input.channelId === "agent:gamedesign" && agentVoices.has(input.voice)) return { voiceId: input.voice, name: "Guard", providerVoiceId: agentVoices.get(input.voice)! };
         throw new DomainError({ code: "voice_not_approved", message: "not approved", details: { reason: "not_found" } });
       },
     },
@@ -212,7 +215,7 @@ async function harness(options: { enabled?: boolean; withKey?: boolean; settings
   calls.length = 0;
   subscriptionCalls.length = 0; // the key save's own read is set-up, not part of a test
   await services.updateSettings({ enabled: options.enabled ?? true, ...(options.settings ?? {}) });
-  return { root, fromYtm, store, calls, subscriptionCalls, account, behaviour, order, faults, registered, clock, services, worker, runTick: async () => Promise.all(await worker.tick()), keyFileText: () => keyFileText, cleanup: () => rm(root, { recursive: true, force: true }) };
+  return { agentVoices, root, fromYtm, store, calls, subscriptionCalls, account, behaviour, order, faults, registered, clock, services, worker, runTick: async () => Promise.all(await worker.tick()), keyFileText: () => keyFileText, cleanup: () => rm(root, { recursive: true, force: true }) };
 }
 
 async function expectCode(promise: Promise<unknown>, code: string): Promise<Record<string, unknown>> {
@@ -1161,6 +1164,92 @@ test("BL-300: naming the agent scope as a channel is refused for speech, sound e
     assert.deepEqual(listed.jobs.find((job) => job.jobId === made.job.jobId)?.channelId, "agent:gamedesign");
     const forChannel = (await h.services.getJobs({ channelId: "UC1" })) as { jobs: Array<{ jobId: string }> };
     assert.equal(forChannel.jobs.some((job) => job.jobId === made.job.jobId), false, "a channel's list never shows the agent's job");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+// BL-302 (ADR 0084, GD_VOICE_PLAN.md §5): the GameDesign voice batches' takes -- an agent-scope speech take in the role's approved
+// voice, with its approved voice settings and seed, in the role's folder; refused when the voice is no longer the approved one.
+// Expected values by hand from the plan.
+const agentTake = (overrides: Record<string, unknown> = {}) => ({ voice: "vc_guard", text: "Halt! Who goes there?", model: "eleven_v3", outputFormat: "mp3_44100_128", requestId: "gdv-abc-L1-t1", ...overrides });
+
+test("BL-302: an agent speech take is stored in the role's scope, sends its voice settings and seed, lands in the app-data folder and replays by request id", async () => {
+  const h = await harness();
+  try {
+    const input = agentTake({ voiceSettings: { stability: 0.4, similarityBoost: 0.8, style: 0, speed: 1.1, useSpeakerBoost: true }, seed: 7 });
+    const made = (await h.services.createJob(input, "gamedesign-voice", { ...AGENT, expectedProviderVoiceId: "el_voice_guard" })) as { job: { jobId: string; chars: number } };
+    assert.equal(made.job.chars, 21);
+    const row = h.store.jobs.get(made.job.jobId)!;
+    assert.deepEqual([row.channelId, row.createdBy, row.kind, row.video], ["agent:gamedesign", "gamedesign-voice", "speech", null]);
+    const replay = (await h.services.createJob(input, "gamedesign-voice", { ...AGENT, expectedProviderVoiceId: "el_voice_guard" })) as { job: { jobId: string }; replayed?: boolean };
+    assert.deepEqual([replay.job.jobId, replay.replayed], [made.job.jobId, true]);
+    await h.runTick();
+    assert.equal(h.store.jobs.get(made.job.jobId)!.status, "done");
+    assert.deepEqual(h.calls.map((c) => c.method), ["textToSpeech"]);
+    assert.deepEqual(h.calls[0].request, { voiceId: "el_voice_guard", text: "Halt! Who goes there?", modelId: "eleven_v3", outputFormat: "mp3_44100_128", voiceSettings: { stability: 0.4, similarityBoost: 0.8, style: 0, speed: 1.1, useSpeakerBoost: true }, seed: 7 });
+    assert.equal(await readFile(path.join(h.root, "agent-sounds", "gamedesign", "elevenlabs", made.job.jobId, "take-1.mp3"), "utf8"), "ID3-take");
+    assert.equal(h.registered.length, 0, "no channel asset catalog entry for an agent take");
+    // The take is read back only as the role's own SPEECH job under its actor; the sfx reads (kind sfx) never see it.
+    assert.equal(((await h.services.getAgentSoundJob(made.job.jobId, "gamedesign", "gamedesign-voice", "speech")).job as { jobId: string }).jobId, made.job.jobId);
+    await expectCode(h.services.getAgentSoundJob(made.job.jobId, "gamedesign", "gamedesign-voice"), "elevenlabs_job_not_found");
+    await expectCode(h.services.getAgentSoundJob(made.job.jobId, "gamedesign", "gamedesign", "speech"), "elevenlabs_job_not_found");
+    await expectCode(h.services.readAgentSoundFile(made.job.jobId, "gamedesign", "gamedesign"), "elevenlabs_job_not_found");
+    assert.equal((await h.services.readAgentSoundFile(made.job.jobId, "gamedesign", "gamedesign-voice", "speech")).fileName, "take-1.mp3");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("BL-302: an agent take whose voice changed or is gone is refused before anything is stored; a take without settings sends none", async () => {
+  const h = await harness();
+  try {
+    const changed = await expectCode(h.services.createJob(agentTake(), "gamedesign-voice", { ...AGENT, expectedProviderVoiceId: "el_voice_OTHER" }), "voice_not_approved");
+    assert.equal(changed.reason, "changed");
+    h.agentVoices.delete("vc_guard");
+    await expectCode(h.services.createJob(agentTake(), "gamedesign-voice", { ...AGENT, expectedProviderVoiceId: "el_voice_guard" }), "voice_not_approved");
+    assert.equal(h.store.jobs.size, 0);
+    h.agentVoices.set("vc_guard", "el_voice_guard");
+    // The role names no channel, video or timing; its settings stay within the plan's ranges.
+    for (const bad of [agentTake({ channelId: "UC1" }), agentTake({ videoNumber: "V49" }), agentTake({ timestamps: true }), agentTake({ seed: 4_294_967_296 }), agentTake({ voiceSettings: { speed: 1.3 } }), agentTake({ voiceSettings: { pitch: 1 } })]) {
+      await expectCode(h.services.createJob(bad, "gamedesign-voice", AGENT), "validation_failed");
+    }
+    // The Factory's take schema is unchanged: no voice settings or seed there.
+    await expectCode(h.services.createJob(take({ seed: 1 }), "factory"), "validation_failed");
+    const plain = (await h.services.createJob(agentTake({ requestId: "gdv-abc-L1-t2" }), "gamedesign-voice", AGENT)) as { job: { jobId: string } };
+    await h.runTick();
+    assert.equal(h.store.jobs.get(plain.job.jobId)!.status, "done");
+    assert.deepEqual(h.calls[0].request, { voiceId: "el_voice_guard", text: "Halt! Who goes there?", modelId: "eleven_v3", outputFormat: "mp3_44100_128" });
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("BL-302: the role cancels only its own queued take; another actor's or a channel's job is not found", async () => {
+  const h = await harness();
+  try {
+    const own = (await h.services.createJob(agentTake(), "gamedesign-voice", AGENT)) as { job: { jobId: string } };
+    const factory = (await h.services.createJob(take(), "factory")) as { job: { jobId: string } };
+    await expectCode(h.services.cancelAgentJob(factory.job.jobId, "gamedesign", "gamedesign-voice", "speech"), "elevenlabs_job_not_found");
+    const done = await h.services.cancelAgentJob(own.job.jobId, "gamedesign", "gamedesign-voice", "speech");
+    assert.deepEqual([done.cancelled, done.job.status, done.job.costBasis], [true, "failed", "not_charged"]);
+    assert.equal((await h.services.cancelAgentJob(own.job.jobId, "gamedesign", "gamedesign-voice", "speech")).cancelled, false);
+    assert.equal(h.store.jobs.get(factory.job.jobId)!.status, "queued");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("BL-302: an agent voice design names no channel and is recorded in the role's scope; a channel caller naming the scope is refused", async () => {
+  const h = await harness();
+  try {
+    const designed = await h.services.designVoice({ description: "a gruff old city guard", previewText: "x".repeat(120) }, "gamedesign-voice", AGENT);
+    assert.equal(designed.previews.length, 3);
+    const row = h.store.jobs.get(designed.jobId)!;
+    assert.deepEqual([row.channelId, row.kind, row.chars, row.createdBy], ["agent:gamedesign", "voice_design", 120, "gamedesign-voice"]);
+    await expectCode(h.services.designVoice({ channelId: "UC1", description: "a gruff old city guard" }, "gamedesign-voice", AGENT), "validation_failed");
+    await expectCode(h.services.designVoice({ channelId: "agent:gamedesign", description: "a gruff old city guard" }, "factory"), "validation_failed");
+    assert.equal(h.calls.filter((c) => c.method === "designVoice").length, 1);
   } finally {
     await h.cleanup();
   }

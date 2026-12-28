@@ -165,7 +165,12 @@ export type ElevenlabsJobOutput = {
 };
 
 /** BL-291: `timestamps` is present (true) only when the take was asked with its timing; absent otherwise (older jobs unchanged). */
-export type ElevenlabsSpeechParams = { voice: { voiceId: string; name: string; providerVoiceId: string }; outputFormat: ElevenlabsOutputFormat; timestamps?: true };
+/**
+ * BL-302 (ADR 0084): an agent role's take may carry voice settings and a seed (sent to ElevenLabs as `voice_settings` / `seed`);
+ * both are absent on every other take (older jobs unchanged).
+ */
+export type ElevenlabsTakeVoiceSettings = { stability?: number; similarityBoost?: number; style?: number; speed?: number; useSpeakerBoost?: boolean };
+export type ElevenlabsSpeechParams = { voice: { voiceId: string; name: string; providerVoiceId: string }; outputFormat: ElevenlabsOutputFormat; timestamps?: true; voiceSettings?: ElevenlabsTakeVoiceSettings; seed?: number };
 /** BL-253: `text` of the job is the sound prompt. */
 export type ElevenlabsSfxParams = { durationSeconds: number | null; promptInfluence: number | null; loop: boolean; outputFormat: ElevenlabsOutputFormat };
 /** BL-253: `text` of the job is the music prompt. */
