@@ -30,7 +30,7 @@ import { isChannelAvailableHere } from "@/lib/draft-channels/active";
 // ---------------------------------------------------------------------------
 
 export * from "./contracts";
-export { createElevenlabsSpeechServices, settingsFromJson, listPriceUsd, countedChars, type ElevenlabsSpeechDeps, type ElevenlabsStore, type ElevenlabsDesignedVoice } from "./services";
+export { createElevenlabsSpeechServices, settingsFromJson, listPriceUsd, countedChars, type ElevenlabsSpeechDeps, type ElevenlabsSpeechServices, type ElevenlabsStore, type ElevenlabsDesignedVoice } from "./services";
 export { createElevenlabsWorker } from "./worker";
 export { accountWideUsage, elevenlabsKeyFingerprint, ELEVENLABS_FINGERPRINT_LABEL, ELEVENLABS_PEER_STALE_AFTER_MS } from "./account";
 export { createElevenlabsSpendSharePublisher, ELEVENLABS_SPEND_REPUBLISH_MS } from "./spend-share";

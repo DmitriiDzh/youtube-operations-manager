@@ -234,6 +234,17 @@ const DOMAIN_ERROR_STATUS = {
   elevenlabs_unavailable: 503,
   elevenlabs_rate_limited: 429,
   elevenlabs_request_rejected: 422,
+  // BL-302 (ADR 0084): the GameDesign voice batches (the owner's routes, stage 4).
+  gamedesign_voice_disabled: 409,
+  gamedesign_voice_unavailable: 503,
+  gamedesign_batch_too_large: 422,
+  gamedesign_pending_limit: 409,
+  gamedesign_batch_not_found: 404,
+  gamedesign_batch_request_exists: 409,
+  gamedesign_batch_invalid_state: 409,
+  gamedesign_batch_changed: 409,
+  gamedesign_batch_expired: 410,
+  gamedesign_voice_slots_ceiling: 409,
   // BL-278 (ADR 0077): vidIQ.
   vidiq_disabled: 409,
   vidiq_key_missing: 409,
