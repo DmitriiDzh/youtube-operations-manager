@@ -1,0 +1,301 @@
+# GameDesign voice lines: owner-approved paid batches through ElevenLabs (BL-302)
+
+Status: **proposed** (stage 1, plan and docs only, on `feature/bl-302-gd-voice` from `dev` 551efea8). Nothing is built. ADR 0084
+(Proposed) records the decisions; `docs/WRITE_AUTHORIZATIONS.md` carries the proposed entry. Building starts only after the owner
+approves this plan and answers (or accepts the defaults of) §12.
+
+Sources (the requirement):
+- Owner TG 7063 (2026-12-28): the GameDesign agent may voice NPC lines through ElevenLabs, the same ElevenLabs account; «каждая платная
+  партия — с моим да и ценой (знаки/кредиты)».
+- Owner TG 7075: no separate key; a YT Manager feature; the voice tools are added to the EXISTING GameDesign MCP role (ADR 0083, BL-300,
+  `src/mcp/gamedesign-server.ts`); shared key, shared credit limits. Flow: voice design from a text description → quote a batch
+  (characters + credits) → the OWNER approves that batch in the YT Manager UI → render the batch → files the GD agent downloads.
+- Not this repository's work (AGENTS.md §B): the GD agent's catalog, ASR check, local processing, its spend journal and how it runs its
+  experiments. Its expected volumes are used below only to size limits and acceptance cases: first use 141 lines, 4,230 characters
+  (8,460 with two takes), 7 voice types; an experiment of ~25 lines × 3 base voices + a child voice.
+
+## 1. What exists and what is reused (no second implementation, AGENTS.md §D)
+
+| Need | Existing piece | Gap the build closes |
+|---|---|---|
+| ElevenLabs HTTP | `src/lib/media-gateway/elevenlabs-api.ts` (the one funnel): `textToSpeech`, `designVoice` (`POST /v1/text-to-voice/design`), `createVoiceFromDesign` (`POST /v1/text-to-voice`) | `textToSpeech` sends only `text` + `model_id`; voice settings and `seed` are added to that same function (no new client) |
+| Paid jobs, switch, key, caps, spend share | `src/lib/elevenlabs-speech/` `createJob` (speech), `designVoice`, `limitRefusal`, `usage`, `monthlyLimit`, worker, spend-share across devices | `createJob` and `designVoice` call `connected(channelId)`, which refuses the `agent:` scope; an `agentScope` option is added exactly as BL-300 added it to `createSoundJob` |
+| Role's own jobs and files | `ownAgentJob` (pins `kind === "sfx"`), `readAgentSoundFile`, `agent-output-file.ts` (no links, real path inside the role folder, ≤ 4 MiB) | the kind pin becomes a parameter: the sfx tools keep `sfx` only, the voice tools get `speech` only |
+| Designed voices | `src/lib/voice-registry/` (draft → approved; approving saves one preview at ElevenLabs; `createVoiceResolver` returns only APPROVED voices of the given scope) | channel-keyed, previews written into the channel's `From YTM/`; it gains the reserved scope `agent:gamedesign` (output root = the role's app-data folder) and refuses that id from every channel caller |
+| Role endpoint, token, log, loopback download | `src/mcp/gamedesign-server.ts`, `POST /api/mcp/gamedesign`, `GET /api/mcp/gamedesign/files/<jobId>` (ADR 0083 §1, §4) | eight new tools; the download route serves the role's own speech takes too; a preview route |
+| Owner approval of exact content | ADR 0053 + Amendment 1 (System-topic approvals): stored `{action, args}` is the only thing executed; the hash is display only; one-time; expiry; re-check on confirm | the same model, applied to a new local queue (`gamedesign-voice`), decided in the Web UI only |
+
+## 2. Module boundaries (AGENTS.md §M)
+
+- **New feature module `src/lib/gamedesign-voice/`** (contracts / schemas / services / adapters, the house pattern): batches (submit, quote,
+  owner decision, withdraw, expiry), the batch runner, the role's views. It imports **no other feature module**: it gets ports —
+  `speech` (the new agent-scope functions of `elevenlabs-speech`), `voices` (the `voice-registry` with the role's scope), `usage`
+  (limits and used credits, read through `elevenlabs-speech`), `audit`, `clock`, `store`. Wiring in `src/composition/` (next to
+  `gamedesignSoundsForProduction` in `speech.ts`, or a new `gamedesign-voice.ts` if `speech.ts` grows too far).
+- **Its own owner switch «Озвучка GameDesign» (device-local, default OFF).** Off: every voice tool except the reads refuses
+  `gamedesign_voice_disabled`, the runner creates no take, and this role's speech jobs still queued (not yet sent) are cancelled through
+  the existing `cancelJob` (nothing charged). The four sfx tools, the role's token and the sfx download are untouched by it. The
+  ElevenLabs switch (all ElevenLabs spend) stays above it: off → `elevenlabs_disabled` as today.
+- **Failure isolation:** the voice tools are registered behind a lazy port; a failing or absent `gamedesign-voice` makes only those tools
+  answer `gamedesign_voice_unavailable`; the sfx tools keep working (test: the module's factory throws → sfx create/get/file still pass).
+- `elevenlabs-speech` and `voice-registry` stay unaware of batches: they only gain the scope option. The batch → job binding lives in the
+  new module and in one composition function.
+
+## 3. Tools (GameDesign API 1.1.0 → **1.2.0**, additive; the closed list grows from 4 to 12)
+
+All answers are allowlisted like ADR 0083 §1: **credits and characters, never USD, never an absolute path, never the ElevenLabs
+`voice_id`, the actor, other computers or the key hint.** Every call is logged on the role's card (refusals too). Local writes pass the
+device mutation gate first (`operation_lock_held` / `device_in_recovery_mode`), except `dryRun`.
+
+| Tool | Kind | Input → answer |
+|---|---|---|
+| `gamedesign_voice_get_status` | read | `{}` → `{ enabled (the voice switch), elevenlabsEnabled, keyConfigured, limits {maxCreditsPerJob, maxCreditsPerDay, maxCreditsPerMonth, maxActiveJobs}, used {todayCredits, monthCredits, activeJobs}, month {limitCredits, usedCredits, leftCredits, resetAt}, role {voices, pendingBatches, maxPendingBatches}, batchLimits {maxLines, maxTakes, maxLineChars, maxBatchCredits}, models, outputFormats }` |
+| `gamedesign_voice_list` | read | `{ status? }` → `{ voices: [{ voiceId, name, description, status: draft \| approved \| archived, model, previews: [{ previewId, fileName, mimeType, bytes, sha256, durationSeconds, downloadPath, downloadUrl }], approvedPreviewId, createdAt }] }` — only the role's scope, never a channel's voice |
+| `gamedesign_voice_design_submit` | local write (paid only after the owner's yes) | `{ voices: [{ name (1–60), description (1–1000), previewText? (100–1000) }] (1–5), model?: eleven_ttv_v3, note? (≤ 500), requestId?, dryRun? }` → `{ batch }` status `pending_approval` (or the quote only with `dryRun`) |
+| `gamedesign_voice_pick` | free ElevenLabs account write | `{ voiceId, previewId }` → `{ voice }` approved (saves that preview as an account voice through the registry's `approve`, actor `gamedesign`; uses one voice slot and one voice operation, §6) |
+| `gamedesign_voice_batch_submit` | local write (paid only after the owner's yes) | `{ lines: [{ lineId ([A-Za-z0-9._-]{1,40}, unique), voiceId (an APPROVED role voice), text (1–500 chars) }] (1–300), takes? (1–3, default 1), model? (a key of `ELEVENLABS_SPEECH_MODELS`, default the module's), outputFormat? (mp3_* only), voiceSettings? { stability, similarityBoost, style (0–1), speed (0.7–1.2), useSpeakerBoost }, seed? (0–4294967295; take n uses seed + n − 1), note?, requestId?, dryRun? }` → `{ batch }` |
+| `gamedesign_voice_batch_get` | read | `{ batchId }` → `{ batch }` with per-take `{ lineId, take, status, jobId, credits, fileName, bytes, sha256, downloadPath, downloadUrl }` |
+| `gamedesign_voice_batch_list` | read | `{ status?, limit? (≤ 50) }` → `{ batches }` (summaries, newest first, only the role's) |
+| `gamedesign_voice_batch_withdraw` | local write | `{ batchId }` → `{ batch }`: before the owner's decision → `withdrawn`; after approval → `stopped` (no new take; queued, unsent takes cancelled; sent ones finish and count) |
+
+`batch` = `{ batchId (gdb_…), kind: design | speech, status, note, quote, contentHash (display only), createdAt, expiresAt, decision {
+status, comment, at } | null, progress { takes, done, failed, cancelled, pending, chargedCredits }, pausedReason | null }`. Statuses:
+`pending_approval → approved → rendering → done | done_with_errors | stopped | expired_unsent`; `pending_approval → rejected | withdrawn |
+expired`. `quote` = `{ lines, takes, characters, credits, creditsBasis: "1 credit per character (upper bound)", perVoice [{ voiceId, name,
+lines, characters }], model, outputFormat, fits { perJob, today, thisMonth }, usedToday, usedThisMonth, limits }`.
+
+Download: `GET /api/mcp/gamedesign/files/<jobId>` (unchanged gate, ADR 0083 §4) also serves the role's own done **speech** takes (log name
+`gamedesign_voice_download`); previews: `GET /api/mcp/gamedesign/voices/<voiceId>/previews/<previewId>` (the same gate; real path inside
+the role folder). The role downloads each take with `curl` and checks `sha256`, exactly as for sounds.
+
+**Refusal codes** (new ones marked *): `validation_failed`, `gamedesign_voice_disabled`*, `gamedesign_voice_unavailable`*,
+`elevenlabs_disabled`, `elevenlabs_key_missing`, `elevenlabs_limit_exceeded` (`details.limit` `per_job` + `lineId`, or `per_month` when the
+batch alone is over the month's limit), `voice_not_approved` (a draft, archived or unknown role voice — a channel's voice is unknown here),
+`gamedesign_batch_too_large`* (over §4's bounds), `gamedesign_pending_limit`* (10 pending per role), `gamedesign_batch_not_found`*
+(unknown or not the role's), `gamedesign_batch_request_exists`* (same `requestId`, other content), `gamedesign_batch_invalid_state`*
+(withdraw after it finished), `gamedesign_voice_slots_ceiling`* (the role's saved-voice ceiling, §6), `operation_lock_held` /
+`device_in_recovery_mode`, and on files `elevenlabs_job_not_found` / `elevenlabs_job_not_done` / `elevenlabs_file_too_large` /
+`elevenlabs_output_failed`.
+
+## 4. Quote and limits
+
+- **Characters are exact**: `charCount` (code points, audio tags such as `[whispers]` included) of each line × `takes`. A design batch counts
+  each voice's preview text (the default preview text when none is given) once per voice.
+- **Credits = characters, as an upper bound** (`creditsBasis`). ElevenLabs states 1 credit per character for Eleven v3 on the website and
+  that API generations are discounted (UNVERIFIED rate, §11); Flash/Turbo are cheaper. The existing limits already count characters this
+  way, so a quote never under-states what the limits will count. Voice design: charged by the preview text's characters, three previews
+  per call (help centre; a product guide says billed once for the three — UNVERIFIED which is current; we count once per call, as
+  `designVoice` does today, and the account read after the call corrects the month).
+- **Bounds per batch** (defaults, constants in the module): ≤ 300 lines, takes 1–3, ≤ 900 takes, ≤ 20,000 credits, ≤ 500 characters per
+  line, mp3 formats only (a 500-character line stays far under the 4 MiB download cap at ≤ 192 kbps even for slow speech; WAV would
+  not). The first use fits: 141 lines × 2 takes = 282 takes, 8,460 credits.
+- **The owner's caps are checked per take, at render, never raised by an approval:** `maxCharsPerJob` (2,000) applies to each take (a
+  line), so a line over it is refused at submit (`per_job`); a batch whose total alone exceeds the month's limit is refused at submit
+  (`per_month`) because it could never finish; `per_day`, the month's remainder and `active_jobs` are reported in `quote.fits` at submit and
+  checked again for every take when it is created. A take refused by a cap **pauses** the batch (`pausedReason: per_day | per_month`) —
+  the approval stays, nothing over a cap is sent, the batch resumes after the local midnight / the account's reset and is never re-priced.
+- **Feeding a 282-take batch without starving the Operator:** the runner keeps at most 2 of the role's takes queued or running, and only
+  while the module's active jobs are below `maxActiveJobs − 1`, so one slot is always left to the Factory Operator and the channels.
+- Every take is an ordinary `elevenlabs_speech_jobs` row (kind `speech`, scope `agent:gamedesign`, actor `gamedesign`), so it counts in
+  this computer's usage, the spend report shared with the other computers and the account month exactly like the Operator's; a design is a
+  `voice_design` row. The owner's ElevenLabs card and the Factory's job lists show them (all spend visible, ADR 0083 §2).
+
+## 5. The owner's approval, bound to exactly the quoted batch
+
+Model: ADR 0053 (+ Amendment 1, review 6) — what runs is the **stored** content, never something re-sent by the agent.
+
+1. **Immutable after submit.** `batch_submit` resolves every `voiceId` to the registry's approved voice and stores the canonical content
+   `{ schema: "gd-voice-batch/1", kind, model, outputFormat, voiceSettings, seed, takes, lines: [{ lineId, voiceId, providerVoiceId, text,
+   characters }] }` with `contentHash = SHA-256(canonical JSON)` and the quote derived from it. There is **no edit tool**: any change (text,
+   voice, model, settings, takes, a line added or removed) is a new batch with a new approval; the old one is withdrawn or expires.
+2. **The owner decides in the Web UI only** (owner session; no MCP role, no agent token, no Telegram message decides). The approve call
+   carries the `contentHash` the screen showed; the store applies one conditional update `pending_approval → approved WHERE content_hash =
+   ? AND expires_at > now`. A mismatch is `gamedesign_batch_changed` (the screen reloads), an expired one `gamedesign_batch_expired`, a
+   decided one returns its current state (idempotent; a second «Одобрить» changes nothing, «Отклонить» after an approval is refused). The
+   decision (who, when, credits approved, the hash) is stored on the batch and written to the app's audit log (`gamedesign_voice:<batchId>`).
+3. **Render takes only the stored rows.** Approval starts rendering (default, §12 Q5); the runner builds each take from the stored content.
+   Before creating a take it re-checks: status `approved`/`rendering`, the stored content still hashes to the approved hash, the take's
+   credits equal its quoted credits, credits charged + reserved + this take ≤ approved credits, and the registry still resolves the line's
+   `voiceId` to the same `providerVoiceId` with status `approved` (passed to `elevenlabs-speech` as `expectedProviderVoiceId` and checked
+   again under its create lock). A changed or archived voice fails that line's takes (`gamedesign_voice_changed`), never re-voices them.
+4. **Idempotency.** Each take has a deterministic request id `gdv-<batchId>-<lineId>-t<n>`; `elevenlabs-speech` returns the existing job for
+   the same id and content (`getJobByRequest`), so a crash, a restart or a double tick never creates a second paid take. Take rows move by
+   conditional updates (`pending → created(jobId) → done | failed | cancelled`). A take whose outcome is unknown (`unknown_outcome`) is never
+   sent again; a failed take is not retried by the batch — re-voicing it is a new batch and a new yes.
+5. **Expiry.** A pending batch expires after 72 hours; an approved batch sends takes for 7 days after the approval, then the unsent ones are
+   cancelled (`expired_unsent`).
+6. **Only one path makes the role's speech:** `elevenlabs-speech` `createJob` / `designVoice` with `agentScope` are called only by the
+   `gamedesign-voice` composition (an inventory test greps `src/` for other callers), and the role has no direct create tool.
+
+## 6. Voice design and voice slots
+
+- A design batch, once approved, runs one `designVoice` call per voice (3 previews each, the existing Voice Design v3 path) through the
+  registry's `design` with the role's scope; previews land in `<appDataDir>/agent-sounds/gamedesign/elevenlabs/voices/<voiceId>/` and are
+  downloadable by the role. The voice is a **draft** until picked.
+- `gamedesign_voice_pick` saves one preview as an account voice (`POST /v1/text-to-voice`, free in credits). It takes **one custom voice
+  slot and one monthly voice operation** of the shared account (help centre: Starter 10 slots / 65 operations, Creator 30 / 95), shared with
+  the channels' voices, and these are not counted by any character limit. So the role gets a ceiling of saved voices (default 10,
+  `gamedesign_voice_slots_ceiling`), and ElevenLabs' own refusal when the account is full is passed through as `elevenlabs_unavailable`
+  with its message (exact error shape UNVERIFIED). Archiving a role voice in YT Manager does not free the account slot; the owner deletes it
+  in ElevenLabs (stated on the card).
+- Never sent: `reference_audio_base64` (the design endpoint accepts reference audio; that is outside «designed voices only»).
+
+## 7. Voice conversion (speech-to-speech): not in this plan
+
+The stated experiment has 5 of its 10 timbres by voice conversion. The owner's standing rule (TG 2026-10-29 msg 3816: «designed voices
+only, no cloning anywhere») is enforced by `src/lib/media-gateway/no-clone.test.ts` and the gateway's "deliberately absent" note, which name
+speech-to-speech. Building it needs the owner's explicit lifting of that rule for this role (§12 Q1); it is not planned here. ElevenLabs'
+reference page fetched on 2026-12-28 shows the path as `POST /v1/voice-changer/{voice_id}` (multipart `audio`, `model_id` e.g.
+`eleven_multilingual_sts_v2`, `seed`, `remove_background_noise`), and the API pricing page lists "Voice Changer … $0.12 per minute".
+**Risk:** the guard's endpoint pattern matches `/v1/speech-to-speech`, not `voice-changer`; widening the guard is a small hardening fix
+worth doing in stage 2 regardless of Q1. Alternatives inside the current rule: the 5 extra timbres as 5 more designed voices (a design
+batch), or the role's local processing.
+
+## 8. Owner UI
+
+Settings → «ИИ-агент» → the GameDesign card gets a section **«Озвучка»**: the voice switch (`ToggleSwitch` with a visible label), the
+role's voices (name, description, status, preview players), and **«Партии на одобрение»** at the top when any is pending:
+
+- per batch: kind (дизайн / озвучка), the agent's note, lines, takes, voices (name + description), model, format, **characters, credits and
+  the list-price USD estimate** (USD shown to the owner only), whether it fits today's / this month's limits (and how much is left), the
+  expiry; expandable full table of lines (line id, voice, text, characters);
+- buttons «Одобрить за N кредитов» (an inline confirm row, no native dialog) and «Отклонить» (comment optional);
+- running and finished batches below with progress, paused reason and «Остановить».
+
+Owner routes (session, same-origin): `GET /api/gamedesign-voice/batches`, `POST …/<batchId>/approve` `{ contentHash }`, `…/reject`
+`{ comment? }`, `…/stop`, `PUT /api/gamedesign-voice/settings` `{ enabled }`. Every text is a UI-text key in every language (BL-152).
+Default (§12 Q4): reachable from the owner's phone through the proxy's remote gate like the other owner decisions; the token routes stay
+Mac-only.
+
+## 9. Data and schema
+
+- Schema **v138**, additive, device-local (not in a snapshot or sync family; the role's endpoint is loopback on one computer):
+  `gamedesign_voice_batches` (`batch_id` pk, `role`, `kind`, `status`, `request_id` + `request_hash` unique per role, `content_json`,
+  `content_hash`, `quote_json`, `note`, `created_at`, `expires_at`, `decided_at`, `decided_by`, `decision_comment`, `approved_hash`,
+  `approved_credits`, `paused_reason`, `finished_at`, `updated_at`) and `gamedesign_voice_takes` (`batch_id`, `line_id`, `take`, unique
+  together; `request_id`, `job_id`, `status`, `credits`, `charged_credits`, `error_code`, `updated_at`). The switch is a device-local
+  setting.
+- Voices: rows in the existing `channel_voices` with `channel_id = 'agent:gamedesign'` (no schema change); jobs: the existing
+  `elevenlabs_speech_jobs`. Files: `<appDataDir>/agent-sounds/gamedesign/elevenlabs/<jobId>/take-1.mp3` and `…/voices/<voiceId>/`.
+- Not in snapshots, not synced: a second computer neither sees nor runs this role's batches (it has no role endpoint traffic anyway).
+
+## 10. Risks
+
+1. **Spend size**: the first use is 8,460 credits — 85 % of the default daily cap and 28 % of the default 30,000 monthly — shared with the
+   channels. The quote's `fits` and the screen's «осталось» make it visible; caps are never raised by an approval.
+2. **Voice slots** (§6) can run out for the channels too; the role ceiling and the card's warning mitigate it.
+3. **Unverified API facts** (§11): `voice_settings` / `seed` on `textToSpeech`, credits per character on the API, error shape when slots are
+   full. First real call is the owner's batch; the module stores ElevenLabs' answer and the account read corrects the month.
+4. **Approval by a stolen owner session** — the same exposure as every owner decision (password session, pinned login); no new gap.
+5. **Plaintext role token on the agent side** — unchanged (RISK-105, RISK-117).
+6. **The no-clone guard misses the `voice-changer` path** (§7).
+
+## 11. ElevenLabs API facts (fetched 2026-12-28 through a summarising fetcher; to be re-read by stage 2 before coding)
+
+- Voice design `POST /v1/text-to-voice/design` — https://elevenlabs.io/docs/api-reference/text-to-voice/design : `voice_description`
+  (required), `model_id` (`eleven_multilingual_ttv_v2` default, `eleven_ttv_v3`, `eleven_ttv_v4`), `text` (100–1000 characters) or
+  `auto_generate_text`, `loudness`, `seed`, `guidance_scale`, `should_enhance`, `quality`, `reference_audio_base64`, `prompt_strength`,
+  `?output_format=`; answer `previews[].{audio_base_64, generated_voice_id, media_type, duration_secs, language}`, `text`. No price on the page.
+- Save a voice `POST /v1/text-to-voice` — https://elevenlabs.io/docs/api-reference/text-to-voice/create : `voice_name`,
+  `voice_description`, `generated_voice_id`, `labels?` → `voice_id`. No price or slot statement on the page.
+- Speech `POST /v1/text-to-speech/{voice_id}` — https://elevenlabs.io/docs/api-reference/text-to-speech/convert : `text`, `model_id`,
+  `language_code`, `voice_settings { stability, similarity_boost, style, use_speaker_boost, speed }` (no numeric ranges on the page), `seed`
+  (0–4294967295, determinism not guaranteed), `previous_text` / `next_text`, `apply_text_normalization`, `?output_format=`.
+- Voice changer — https://elevenlabs.io/docs/api-reference/speech-to-speech/convert (shows `POST /v1/voice-changer/{voice_id}`).
+- Prices — https://elevenlabs.io/pricing/api : TTS $0.08 / 1K characters (Eleven v4, v3, Multilingual v2), $0.04 (v4 Turbo, Flash/Turbo);
+  Voice Changer $0.12/min; no credits-per-character rate and no voice-design price stated.
+- Eleven v3: "1 credit per character on the website", API "discounted" —
+  https://elevenlabs.io/docs/help-center/product/core-capabilities/text-to-speech/how-much-does-it-cost-to-generate-using-eleven-v3-alpha
+- Voice design cost: charged by the preview text's characters, three options per generation —
+  https://elevenlabs.io/docs/help-center/product/voices/voice-design/how-much-does-voice-design-cost.md
+- Slots and voice operations per tier (Free 3/55, Starter 10/65, Creator 30/95, Pro 160/290) —
+  https://elevenlabs.io/docs/help-center/account/general/how-many-voice-slots-do-i-get-per-tier-and-how-can-i-increase-it.md
+
+**UNVERIFIED:** the API credit rate per character (we count 1 as the upper bound); whether three previews are billed once; whether
+designed voices take a slot (the slot page does not say; we assume they do); the error when slots are full; numeric ranges of
+`voice_settings` (the plan's 0–1 and speed 0.7–1.2 are assumptions to re-check); the owner's current tier; the capabilities page
+(https://elevenlabs.io/docs/capabilities/voice-design) answered 403 to the fetcher; the voice-changer path name.
+
+## 12. Вопросы владельцу (у каждого — ответ по умолчанию)
+
+1. **Смена голоса (voice conversion) нарушает ваше правило «только придуманные голоса, никакого клонирования».** Разрешить его для
+   GameDesign? *По умолчанию: нет, не строим. 5 «конверсионных» тембров эксперимента — либо 5 дополнительных придуманных голосов
+   (дизайн), либо обработка на стороне GD.*
+2. **Дизайн голоса тоже платный** (символы текста-образца, 3 варианта за раз). Тоже через ваше «да»? *По умолчанию: да, отдельной
+   партией «дизайн» с ценой.*
+3. **Сохранение выбранного голоса бесплатно, но занимает место для голосов в аккаунте ElevenLabs** (их общее число зависит от тарифа и
+   делится с каналами). Кто выбирает вариант и сколько мест отдать GD? *По умолчанию: выбирает агент GD сам, не больше 10 голосов; на
+   карточке видно, сколько занято. Какой у вас тариф ElevenLabs сейчас?*
+4. **Одобрять партии можно и с телефона** (как другие ваши решения), или только на Mac? *По умолчанию: и с телефона.*
+5. **Начинать озвучку сразу после вашего «да»?** *По умолчанию: да; партия, упёршаяся в дневной лимит, ждёт следующего дня сама.*
+6. **Срок:** партия ждёт вашего ответа 3 дня, одобренная озвучивается в течение 7 дней. *По умолчанию: так.*
+7. **Отдельный выключатель «Озвучка GameDesign»** (выключен, пока вы его не включите; звуковые эффекты он не трогает). *По умолчанию:
+   есть, выключен.*
+
+## 13. Stages (one branch `feature/bl-302-gd-voice`, merged into `dev` once, after the owner's «да, мерджи»)
+
+| Stage | Scope (a complete, testable unit) | Budget |
+|---|---|---|
+| 1 (this) | Plan, ADR 0084 (Proposed), WRITE_AUTHORIZATIONS proposed entry, BL-302 row | done |
+| 2 — core | `elevenlabs-speech`: `agentScope` on `createJob` and `designVoice`, `expectedProviderVoiceId`, the kind parameter of `ownAgentJob`/file read; gateway `textToSpeech` `voice_settings` + `seed`; widen the no-clone endpoint pattern (§7); `voice-registry`: reserved scope (output root, refusal from channel callers); new `src/lib/gamedesign-voice/` (contracts, schemas, services: submit/quote/hash, decide, withdraw, expiry, runner step) with the store adapter and migration v138; service tests for §14's AC-1…AC-14 | ≤ 100 calls |
+| 3 — role surface | 8 tools in `gamedesign-server.ts` (GD API 1.2.0, closed-list test updated), allowlisted views, the download route for speech takes, the preview route, composition wiring, the runner tick (instrumentation, off with the switch), endpoint tests for AC-15…AC-20 | ≤ 100 calls |
+| 4 — owner UI + docs | the «Озвучка» section and owner routes, UI-text keys in every language, ADR 0084 → Accepted wording, WRITE_AUTHORIZATIONS final, SYSTEM_MAP / ARCHITECTURE / `docs/system/agent-operations.md` / ROADMAP_STATUS; full `npm test`, lint, build; independent review before the merge question | ≤ 100 calls |
+
+## 14. Acceptance criteria (from the requirement; expected values by hand, AGENTS.md §L)
+
+Fixture unless stated: ElevenLabs switch ON, key stored, voice switch ON, limits per job 2,000 / per day 10,000 / per month 30,000 / active
+5, nothing used; role voices `gv_a` "Guard" and `gv_b` "Child" approved, `gv_c` draft; channel UC1 has an approved voice `vc_1`.
+
+- **AC-1 quote**: lines L1 "Halt! Who goes there?" (21 characters) and L2 "Run!" (4), voice `gv_a`, takes 2 → `quote.characters = 50`,
+  `credits = 50`, `perVoice = [{ gv_a, lines 2, characters 50 }]`, `fits.today = true`; `dryRun` stores nothing (no batch, no job).
+- **AC-2 first-use size**: 141 lines totalling 4,230 characters, takes 2 → `characters = credits = 8,460`, accepted (≤ 20,000).
+- **AC-3 unapproved batch refused**: a submitted batch in `pending_approval` produces no ElevenLabs job and no API call after any number
+  of runner ticks; the role has no tool that starts it.
+- **AC-4 changed batch refused**: approving with a `contentHash` other than the stored one → `gamedesign_batch_changed`, status stays
+  `pending_approval`; changing a stored line in the DB after approval → the runner sends nothing more and marks the batch failed
+  (`gamedesign_batch_changed`); a new submit with one character changed gets a different `contentHash` and its own `pending_approval`.
+- **AC-5 voice changed after approval**: `gv_a` archived after approval → its takes `failed` with `gamedesign_voice_changed`, no job
+  created for them; takes of `gv_b` proceed; status `done_with_errors`.
+- **AC-6 per-job cap and line cap**: owner's per-job limit set to 300 → a line of 301 characters → `elevenlabs_limit_exceeded`,
+  `details.limit = per_job`, `lineId` named; 300 → accepted. Per-job 2,000 (default): 501 characters → `validation_failed` (line cap), 500
+  → accepted; the per-job limit applies to each take, never to the batch total (8,460 is not refused by a 2,000 per-job limit).
+- **AC-7 day cap at render (boundary)**: three lines of 10 characters, takes 2 (60 credits), day cap 100: used 40 → all 6 takes created
+  (40 + 60 = 100, not over); used 41 → 5 takes created, the 6th not, batch `paused` with `per_day` (41 + 50 = 91, + 10 = 101 > 100); after
+  the local midnight the 6th is created; the approval is not repeated.
+- **AC-8 month cap**: a batch whose credits alone exceed the month's limit → refused at submit with `per_month`.
+- **AC-9 switch off**: voice switch OFF → `gamedesign_voice_batch_submit`, `_design_submit`, `_pick` refuse `gamedesign_voice_disabled`;
+  an approved batch creates no new take and its queued, unsent jobs are cancelled (charged 0); `gamedesign_sfx_create_job` still works.
+  ElevenLabs switch OFF → submit (non-dry) refuses `elevenlabs_disabled`; dry run answers `allowed: false` with that refusal.
+- **AC-10 key missing** → `elevenlabs_key_missing` on submit; an approved batch pauses, nothing is sent.
+- **AC-11 isolation**: `gamedesign_voice_batch_get` of an unknown id → `gamedesign_batch_not_found`; `gamedesign_voice_list` never shows
+  `vc_1`; a batch line naming `vc_1` → `voice_not_approved`; `gamedesign_sfx_get_job` on a voice take's job id →
+  `elevenlabs_job_not_found`; the Factory and Producer tool lists contain no `gamedesign_voice_*` tool; any channel caller naming
+  `agent:gamedesign` (Factory voice design / list / speech) → `validation_failed`.
+- **AC-12 double approve / double render**: a second «Одобрить» returns the batch unchanged (one audit entry, one decision); «Отклонить»
+  after approval → refused; two runner ticks at once, or a restart between creating a job and storing its id, create exactly one
+  ElevenLabs job per take (deterministic request id; `replayed`).
+- **AC-13 expiry**: pending 72 h + 1 s → `expired`, approve → `gamedesign_batch_expired`; approved 7 days ago with unsent takes → those
+  takes `cancelled`, batch `expired_unsent`.
+- **AC-14 approved credits ceiling**: a take whose credits differ from its quote (corrupted row) → not created, batch failed; charged +
+  reserved never exceeds `approved_credits`.
+- **AC-15 who approves**: the approve route without an owner session → 401; with the GameDesign token → refused; no MCP tool of any role
+  changes a batch's decision.
+- **AC-16 withdraw**: pending → `withdrawn` (approve then → refused); approved with 3 of 6 takes sent → `stopped`, the unsent 3 cancelled.
+- **AC-17 allowlist**: no role answer contains `estimateUsd`, `costUsd`, `localPath`, `providerVoiceId`, `createdBy`, a hostname or
+  `agent:gamedesign`.
+- **AC-18 download**: a done take → the bytes with `X-Content-SHA256` equal to `batch_get`'s `sha256`; another role's or a channel's job →
+  404 `elevenlabs_job_not_found`; a preview outside the role folder (symlink) → `elevenlabs_output_failed`.
+- **AC-19 voice slots ceiling**: with 10 picked role voices, the 11th pick → `gamedesign_voice_slots_ceiling`, nothing sent.
+- **AC-20 module failure**: the `gamedesign-voice` factory throws → the 8 voice tools answer `gamedesign_voice_unavailable`, the 4 sfx tools
+  pass their existing tests.
+
+## 15. Handoff note for stage 2 (core)
+
+Read (ranges, not whole files): this plan §2–§9 and §14; `docs/decisions/0084-gamedesign-voice-batches.md`; ADR 0083 §1–§2;
+ADR 0053 lines 20–60 (approval model). Code: `src/lib/elevenlabs-speech/services.ts` 404–450 (`limitRefusal`, `preconditions`,
+`agentOutputRoot`, `ownAgentJob`, `connected`), 556–711 (`createJob`, `createSoundJob` — copy the `agentScope` pattern), 713–823
+(`designVoice`, `saveDesignedVoice`, the agent reads); `contracts.ts` 325–342 (agent scope), 80–122 (limits); `schemas.ts` 13–47;
+`worker.ts` 100–130 and 200–220 (agent root, no asset registration for the scope); `src/lib/media-gateway/elevenlabs-api.ts` 1–35 and
+345–400 and `no-clone.test.ts`; `src/lib/voice-registry/contracts.ts`, `services.ts` 73–240 (resolver, design, approve);
+`src/composition/speech.ts` 150–215. Migrations: `src/lib/db.ts` around the v137 entry (line ~6734) and `db-merge-numbering.test.ts`.
+Do not touch the MCP server or the UI in stage 2.
