@@ -167,6 +167,22 @@ test("proxy gates the voice-casting decision route like any other real mutation;
   }
 });
 
+// BL-302 (GD_VOICE_PLAN.md §8): the owner's decisions on the GameDesign voice batches are real local mutations -- gated like the
+// voice-casting decision, never exempt; the card's reads and a voice preview are not gated.
+test("proxy gates the GameDesign voice-batch decisions like any other real mutation; the card's reads pass", async () => {
+  await acquireOperationLock(rawSqlClient, "import");
+  try {
+    for (const action of ["approve", "reject", "stop"]) {
+      assert.equal((await proxy(mutatingRequest(`/api/gamedesign-voice/batches/gdb_0000000000000001/${action}`))).status, 409, action);
+    }
+    for (const p of ["/api/gamedesign-voice/batches", "/api/gamedesign-voice/batches/gdb_0000000000000001", "/api/gamedesign-voice/voices/vc_gd1/previews/p1"]) {
+      assert.notEqual((await proxy(readRequest(p))).status, 409, p);
+    }
+  } finally {
+    await releaseOperationLock(rawSqlClient);
+  }
+});
+
 // Phase 8 (BL-058): analytics/collect is a real local-state mutation (writes video_metrics_daily
 // rows) -- unlike ai-localization's own `generate` (exempted because it persists nothing), this
 // must stay behind the ordinary gate, not be added to EXEMPT_READ_ONLY_PATH_SUFFIXES.

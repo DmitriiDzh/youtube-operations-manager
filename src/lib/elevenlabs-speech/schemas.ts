@@ -61,6 +61,34 @@ export const createMusicInputSchema = z
   .strict();
 export type CreateMusicInput = z.infer<typeof createMusicInputSchema>;
 
+/**
+ * BL-302 (ADR 0084): an agent role's speech take -- no channel, no video, no timing (the server sets the reserved scope); voice
+ * settings and a seed are allowed here only (the Factory's take schema is unchanged). Ranges per GD_VOICE_PLAN.md §3 (ElevenLabs'
+ * reference states none -- UNVERIFIED).
+ */
+export const createAgentSpeechInputSchema = z
+  .object({
+    voice: z.string().trim().min(1).max(80),
+    text: z.string().trim().min(1).max(ELEVENLABS_LIMITS.maxTextChars),
+    model: z.string().min(1).max(80).optional(),
+    outputFormat: z.enum(ELEVENLABS_OUTPUT_FORMATS).optional(),
+    requestId: z.string().regex(ELEVENLABS_REQUEST_ID_PATTERN, "a request id: up to 120 letters, digits, '.', '_' or '-'").optional(),
+    dryRun: z.boolean().optional(),
+    voiceSettings: z
+      .object({
+        stability: z.number().min(0).max(1).optional(),
+        similarityBoost: z.number().min(0).max(1).optional(),
+        style: z.number().min(0).max(1).optional(),
+        speed: z.number().min(0.7).max(1.2).optional(),
+        useSpeakerBoost: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+    seed: z.number().int().min(0).max(4_294_967_295).optional(),
+  })
+  .strict();
+export type CreateAgentSpeechInput = z.infer<typeof createAgentSpeechInputSchema>;
+
 export const designVoiceInputSchema = z
   .object({
     channelId: z.string().trim().min(1).max(64),
@@ -69,6 +97,9 @@ export const designVoiceInputSchema = z
     count: z.number().int().min(1).max(ELEVENLABS_LIMITS.maxPreviews).optional(),
   })
   .strict();
+
+/** BL-302 (ADR 0084): an agent role's voice design -- the same fields without a channel (the server sets the reserved scope). */
+export const designAgentVoiceInputSchema = designVoiceInputSchema.omit({ channelId: true });
 
 export const getJobsInputSchema = z
   .object({
@@ -98,7 +129,7 @@ export const setKeyInputSchema = z
   .strict();
 
 /** A known model, and a text within that model's own character limit. */
-export function checkJobRules(input: CreateJobInput, model: string): void {
+export function checkJobRules(input: Pick<CreateJobInput, "text">, model: string): void {
   const spec = ownEntry(ELEVENLABS_SPEECH_MODELS, model);
   if (!spec) throw elevenlabsInvalidParams("model", `${model} is not a speech model here (${Object.keys(ELEVENLABS_SPEECH_MODELS).join(", ")}).`);
   const max = Math.min(spec.maxChars, ELEVENLABS_LIMITS.maxTextChars);

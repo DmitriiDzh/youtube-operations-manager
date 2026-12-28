@@ -138,6 +138,8 @@ export const API_TOP_LEVEL_ROUTE_CLASSES: Readonly<Record<string, ApiTopLevelRou
   "producer-agent-token": "local",
   // BL-300 (ADR 0083): the GameDesign role's token management -- no channel.
   "gamedesign-agent-token": "local",
+  // BL-302: the owner's voice-batch routes -- no channel, no YouTube credentials.
+  "gamedesign-voice": "local",
   publishing: "youtube",
   "publishing-alerts": "local",
   quota: "local",

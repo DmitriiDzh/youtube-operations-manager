@@ -7,7 +7,7 @@ import type { StoredChannelVoice } from "@/lib/db";
 import { isDomainError } from "@/lib/shared-domain";
 import type { VoiceProviderPort } from "./contracts";
 import { createVoiceRegistryServices, type VoiceStore } from "./services";
-import { createVoiceFiles } from "./adapters/files";
+import { createAgentVoiceFiles, createVoiceFiles } from "./adapters/files";
 
 // BL-236 (FO-REQ-0050 §1, ADR 0057) acceptance: a channel's voices are designed from a description (several previews kept as files),
 // the owner approves ONE preview which becomes the voice; a speech job resolves only an APPROVED voice of that channel and provider;
@@ -241,6 +241,48 @@ test("review item 2: a failed design archives its reserved draft (the name is fr
     assert.equal(draft.status, "draft");
     assert.equal(draft.previews.length, 1, "the one preview written before the failure is kept");
     assert.match(draft.error ?? "", /2 of 3 previews could not be written/);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+// BL-302 (ADR 0084, GD_VOICE_PLAN.md §2/§6, AC-11): an agent role's voices live in the reserved scope `agent:gamedesign`. The channels'
+// registry refuses that id from every caller (Factory voice design / list / get / approve / rename / preview); the role's registry
+// serves that scope only, its previews in the role's app-data folder, and a channel's voice is unknown to it.
+test("BL-302: the channels' registry refuses the reserved agent scope; the role's registry serves only its scope, from its own folder", async () => {
+  const h = await harness();
+  try {
+    const agent = "agent:gamedesign";
+    const voicesBefore = h.store.rows.size;
+    await expectCode(h.services.design(design({ channelId: agent }), "factory"), "validation_failed");
+    await expectCode(h.services.list({ channelId: agent }), "validation_failed");
+    await expectCode(h.services.get(agent, "vc_x"), "validation_failed");
+    await expectCode(h.services.approve({ channelId: agent, voiceId: "vc_x", previewId: "p1" }, "owner"), "validation_failed");
+    await expectCode(h.services.update({ channelId: agent, voiceId: "vc_x", archived: true }), "validation_failed");
+    await expectCode(h.services.previewFile(agent, "vc_x", "p1"), "validation_failed");
+    assert.equal(h.store.rows.size, voicesBefore);
+    assert.equal(h.elevenlabs.calls.length, 0, "nothing designed or saved for a refused scope");
+
+    const channelVoice = (await h.services.design(design({ name: "Sumire" }), "factory")).voice;
+    const roleRoot = path.join(h.root, "agent-sounds", "gamedesign");
+    let id = 0;
+    const role = createVoiceRegistryServices({
+      store: h.store,
+      files: createAgentVoiceFiles(async () => roleRoot),
+      providers: { elevenlabs: h.elevenlabs.port },
+      clock: { now: () => new Date(Date.UTC(2026, 11, 28, 12)) },
+      generateId: () => `gd${++id}`,
+      scope: agent,
+    });
+    // Same name as the channel's voice: another scope, no collision.
+    const roleVoice = (await role.design(design({ channelId: agent, name: "Sumire" }), "gamedesign-voice")).voice;
+    assert.equal(roleVoice.channelId, agent);
+    assert.equal(await readFile(path.join(roleRoot, "elevenlabs", "voices", roleVoice.voiceId, "preview-1.mp3"), "utf8"), "AUDIO-1");
+    assert.deepEqual((await role.list({ channelId: agent })).voices.map((v) => v.voiceId), [roleVoice.voiceId]);
+    await expectCode(role.list({ channelId: "UC1" }), "validation_failed");
+    await expectCode(role.get(agent, channelVoice.voiceId), "voice_not_found");
+    await expectCode(role.approve({ channelId: agent, voiceId: channelVoice.voiceId, previewId: "p1" }, "gamedesign-voice"), "voice_not_found");
+    assert.equal((await role.previewFile(agent, roleVoice.voiceId, "p2")).localPath, path.join(roleRoot, "elevenlabs", "voices", roleVoice.voiceId, "preview-2.mp3"));
   } finally {
     await h.cleanup();
   }

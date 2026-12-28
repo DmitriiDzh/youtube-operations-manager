@@ -79,6 +79,15 @@ export type VoiceProviderPort = {
   save(input: { channelId: string; name: string; description: string; providerRef: string }): Promise<{ providerVoiceId: string }>;
 };
 
+/**
+ * BL-302 (ADR 0084): an agent role's reserved scope id (`agent:<role>`, the id BL-300 gave the GameDesign role's jobs) has a colon,
+ * which no YouTube channel or draft id has. The channels' registry refuses such an id from every caller (`validation_failed`); only a
+ * registry built for that one scope (`createAgentVoiceRegistryForProduction`) serves it, and it serves nothing else.
+ */
+export function isReservedVoiceScope(channelId: string): boolean {
+  return channelId.includes(":");
+}
+
 export function voiceNotFound(voiceId: string): DomainError {
   return new DomainError({ code: "voice_not_found", message: `No voice ${voiceId} on this channel.`, details: { voiceId } });
 }

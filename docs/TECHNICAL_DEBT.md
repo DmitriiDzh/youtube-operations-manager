@@ -2730,3 +2730,12 @@ A device running a version before BL-300 checks a peer's agent-tokens report wit
 removed, so revoking the GameDesign token does not undo it. Mitigation: update every computer before issuing the token (Settings card
 text, ADR 0083 §5, `docs/AGENT_ISOLATION_SETUP.md` §8); from BL-300 on the reader drops only an unknown role's entry. Re-evaluate:
 close once every device of the owner runs BL-300 or later.
+
+## RISK-169 — Owner POST routes that rely only on the session cookie accept a request from another localhost page — OPEN, 2026-12-28
+
+`voice-castings` decide (and any other owner POST route that checks only the session cookie, with no same-origin and JSON check of its
+own) can be sent by a page on another localhost port (same site, so the Lax cookie goes along; a `text/plain` body needs no preflight);
+the proxy's same-origin check applies to remote requests only. BL-302's approve / reject / stop routes close it themselves (the Origin
+host must equal Host, or `Sec-Fetch-Site: same-origin`; `Content-Type: application/json`; else 403 / 415). Fix for the rest = the same
+check, ideally one shared helper. Re-evaluate: before any page other than the app is served on this Mac's localhost (a game prototype,
+a dev tool), or when the next owner decision route is added.

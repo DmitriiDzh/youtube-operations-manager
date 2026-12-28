@@ -319,6 +319,16 @@ export type DomainErrorCode =
   | "elevenlabs_unavailable"
   | "elevenlabs_rate_limited"
   | "elevenlabs_request_rejected"
+  // BL-302 (ADR 0084, GD_VOICE_PLAN.md §3): the GameDesign voice batches.
+  | "gamedesign_voice_unavailable"
+  | "gamedesign_batch_too_large"
+  | "gamedesign_pending_limit"
+  | "gamedesign_batch_not_found"
+  | "gamedesign_batch_request_exists"
+  | "gamedesign_batch_invalid_state"
+  | "gamedesign_batch_changed"
+  | "gamedesign_batch_expired"
+  | "gamedesign_voice_slots_ceiling"
   // BL-278 (ADR 0077, VIDIQ_INTEGRATION_PLAN.md): the vidIQ gateway (allowlist, drift, transport) and vidiq-research (switch, key,
   // budget, ledger). `vidiq_tool_error` is a ledger code only (a tool answered isError).
   | "vidiq_disabled"

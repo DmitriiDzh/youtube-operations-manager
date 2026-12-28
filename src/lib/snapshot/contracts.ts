@@ -217,6 +217,8 @@ export const SNAPSHOT_DEVICE_LOCAL_TABLES: Readonly<Record<string, string>> = Ob
   producer_call_log: "per-device log of the Producer agent's calls (BL-161; v124: a playlist write's target and details)",
   gamedesign_agent_tokens: "GameDesign agent credential hash (BL-300, ADR 0083); shared by the agent-tokens sync family, never by a snapshot",
   gamedesign_call_log: "per-device log of the GameDesign agent's calls (BL-300; the sound job a call named)",
+  gamedesign_voice_batches: "per-device GameDesign voice batches awaiting or after the owner's approval (BL-302, ADR 0084); the role's endpoint is on one computer",
+  gamedesign_voice_takes: "per-device takes of the GameDesign voice batches and their ElevenLabs jobs (BL-302)",
   worker_action_log: "per-device log of channel agents' YouTube write calls (BL-215)",
   restart_requests: "per-device requests to restart this computer's server when idle, and the last restart (BL-220)",
   restart_holds: "per-device holds that keep this computer's server from restarting (BL-220)",

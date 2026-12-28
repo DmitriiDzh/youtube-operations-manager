@@ -6,6 +6,9 @@ endpoint) and ADR 0057 / BL-253 (ElevenLabs sound effects, the Factory Operator'
 
 **Date:** 2026-12-18. **Backlog:** BL-300.
 
+**Amended by ADR 0084 (Proposed, 2026-12-28, BL-302):** voice lines and designed voices through paid batches the owner approves one by
+one. Until 0084 is accepted and built, everything below stands unchanged.
+
 ## Context
 
 The owner's GameDesign agent (a separate Claude session in its own folder, outside every channel) needs sound effects for game

@@ -1958,6 +1958,60 @@ export const gamedesignCallLog = sqliteTable("gamedesign_call_log", {
 });
 
 /**
+ * BL-302 (ADR 0084, GD_VOICE_PLAN.md §9), SCHEMA_MIGRATIONS version 138: an agent role's paid ElevenLabs batch (voice design or
+ * speech) that runs only after the owner approves exactly its stored content. `content_json` is the canonical content and
+ * `content_hash` its SHA-256; the approval stores the hash it approved. Device-local (not in a snapshot or a sync family). `role`
+ * names the agent role (no channel).
+ */
+export const gamedesignVoiceBatches = sqliteTable(
+  "gamedesign_voice_batches",
+  {
+    batchId: text("batch_id").primaryKey(),
+    role: text("role").notNull(),
+    kind: text("kind").notNull(),
+    status: text("status").notNull(),
+    requestId: text("request_id"),
+    requestHash: text("request_hash"),
+    contentJson: text("content_json").notNull(),
+    contentHash: text("content_hash").notNull(),
+    quoteJson: text("quote_json").notNull(),
+    note: text("note"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    decidedAt: integer("decided_at", { mode: "timestamp_ms" }),
+    decidedBy: text("decided_by"),
+    decisionComment: text("decision_comment"),
+    approvedHash: text("approved_hash"),
+    approvedCredits: integer("approved_credits"),
+    pausedReason: text("paused_reason"),
+    failedReason: text("failed_reason"),
+    finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [uniqueIndex("gamedesign_voice_batches_request_idx").on(table.role, table.requestId)]
+);
+
+/** BL-302, version 138: one take of a batch (a speech line's take n, or a design batch's voice as take 1) and its ElevenLabs job. */
+export const gamedesignVoiceTakes = sqliteTable(
+  "gamedesign_voice_takes",
+  {
+    batchId: text("batch_id").notNull(),
+    lineId: text("line_id").notNull(),
+    take: integer("take").notNull(),
+    requestId: text("request_id"),
+    jobId: text("job_id"),
+    voiceId: text("voice_id"),
+    status: text("status").notNull(),
+    credits: integer("credits").notNull(),
+    chargedCredits: integer("charged_credits"),
+    errorCode: text("error_code"),
+    sentAt: integer("sent_at", { mode: "timestamp_ms" }),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.batchId, table.lineId, table.take] })]
+);
+
+/**
  * BL-161, SCHEMA_MIGRATIONS version 72: one row per Producer MCP tool call, allowed or refused (FO-REQ-0012 §2.4: the owner sees
  * what the Producer looked at). Device-local; rows older than 90 days are pruned on insert. Version 124 (owner TG 4782 review):
  * `target` and `details_json` say what a playlist write wrote (the playlist, privacy, video ids, the answer's counts); null otherwise.
@@ -6758,6 +6812,55 @@ export const SCHEMA_MIGRATIONS: SchemaMigration[] = [
       await client.execute("CREATE INDEX IF NOT EXISTS gamedesign_call_log_at_idx ON gamedesign_call_log (at)");
     },
   },
+  {
+    version: 138,
+    description:
+      "gamedesign_voice_batches + gamedesign_voice_takes -- BL-302 (ADR 0084, GD_VOICE_PLAN.md §9; owner TG 7063/7075): the GameDesign role's paid ElevenLabs batches (voice design, speech) that run only after the owner approves their exact stored content (SHA-256), and each batch's takes with their ElevenLabs job. Device-local. Additive (two new tables), existing data untouched",
+    apply: async (client) => {
+      await client.execute(
+        "CREATE TABLE IF NOT EXISTS gamedesign_voice_batches (" +
+          "batch_id TEXT PRIMARY KEY, " +
+          "role TEXT NOT NULL, " +
+          "kind TEXT NOT NULL, " +
+          "status TEXT NOT NULL, " +
+          "request_id TEXT, " +
+          "request_hash TEXT, " +
+          "content_json TEXT NOT NULL, " +
+          "content_hash TEXT NOT NULL, " +
+          "quote_json TEXT NOT NULL, " +
+          "note TEXT, " +
+          "created_at INTEGER NOT NULL, " +
+          "expires_at INTEGER NOT NULL, " +
+          "decided_at INTEGER, " +
+          "decided_by TEXT, " +
+          "decision_comment TEXT, " +
+          "approved_hash TEXT, " +
+          "approved_credits INTEGER, " +
+          "paused_reason TEXT, " +
+          "failed_reason TEXT, " +
+          "finished_at INTEGER, " +
+          "updated_at INTEGER NOT NULL)"
+      );
+      await client.execute("CREATE UNIQUE INDEX IF NOT EXISTS gamedesign_voice_batches_request_idx ON gamedesign_voice_batches (role, request_id)");
+      await client.execute("CREATE INDEX IF NOT EXISTS gamedesign_voice_batches_status_idx ON gamedesign_voice_batches (role, status)");
+      await client.execute(
+        "CREATE TABLE IF NOT EXISTS gamedesign_voice_takes (" +
+          "batch_id TEXT NOT NULL, " +
+          "line_id TEXT NOT NULL, " +
+          "take INTEGER NOT NULL, " +
+          "request_id TEXT, " +
+          "job_id TEXT, " +
+          "voice_id TEXT, " +
+          "status TEXT NOT NULL, " +
+          "credits INTEGER NOT NULL, " +
+          "charged_credits INTEGER, " +
+          "error_code TEXT, " +
+          "sent_at INTEGER, " +
+          "updated_at INTEGER NOT NULL, " +
+          "PRIMARY KEY (batch_id, line_id, take))"
+      );
+    },
+  },
 ];
 
 const CREATIVE_ASSET_COLUMNS = "id, channel_id, asset_type, reference_kind, reference_value, title, description, linked_video_id, provenance_json, created_at";
@@ -9461,6 +9564,82 @@ export async function listGamedesignCallLogEntries(limit: number, database: AppD
     .orderBy(desc(gamedesignCallLog.at), desc(gamedesignCallLog.id))
     .limit(limit);
   return rows.map((row) => ({ ...row, outcome: row.outcome === "ok" ? "ok" : "error" }));
+}
+
+// BL-302 (ADR 0084): the GameDesign voice batches' store -- compare-and-set updates only (a status moves only from the state the caller
+// read; the owner's approval also only while the stored hash is the one he saw and before the expiry).
+
+export type StoredGamedesignVoiceBatch = typeof gamedesignVoiceBatches.$inferSelect;
+export type StoredGamedesignVoiceTake = typeof gamedesignVoiceTakes.$inferSelect;
+
+/** Inserts a batch and its takes in one transaction; false when the role already used that request id (the unique index). */
+export async function insertGamedesignVoiceBatch(batch: StoredGamedesignVoiceBatch, takes: StoredGamedesignVoiceTake[], database: AppDb = db): Promise<boolean> {
+  try {
+    await database.transaction(async (tx) => {
+      await tx.insert(gamedesignVoiceBatches).values(batch);
+      for (let i = 0; i < takes.length; i += 200) await tx.insert(gamedesignVoiceTakes).values(takes.slice(i, i + 200));
+    });
+    return true;
+  } catch (error) {
+    // The driver wraps the constraint error: its message is on `cause` ("Failed query: …" on the outer one).
+    if (`${String(error)} ${String((error as { cause?: unknown })?.cause ?? "")}`.includes("UNIQUE")) return false;
+    throw error;
+  }
+}
+
+export async function getGamedesignVoiceBatch(batchId: string, database: AppDb = db): Promise<StoredGamedesignVoiceBatch | null> {
+  const [row] = await database.select().from(gamedesignVoiceBatches).where(eq(gamedesignVoiceBatches.batchId, batchId));
+  return row ?? null;
+}
+
+export async function getGamedesignVoiceBatchByRequest(role: string, requestId: string, database: AppDb = db): Promise<StoredGamedesignVoiceBatch | null> {
+  const [row] = await database.select().from(gamedesignVoiceBatches).where(and(eq(gamedesignVoiceBatches.role, role), eq(gamedesignVoiceBatches.requestId, requestId)));
+  return row ?? null;
+}
+
+/** A role's batches, newest first, optionally of some statuses only. */
+export async function listGamedesignVoiceBatches(filter: { role: string; statuses?: readonly string[]; limit: number }, database: AppDb = db): Promise<StoredGamedesignVoiceBatch[]> {
+  const conditions = [eq(gamedesignVoiceBatches.role, filter.role), filter.statuses ? inArray(gamedesignVoiceBatches.status, [...filter.statuses]) : undefined].filter((c) => c !== undefined);
+  return database.select().from(gamedesignVoiceBatches).where(and(...conditions)).orderBy(desc(gamedesignVoiceBatches.createdAt), desc(gamedesignVoiceBatches.batchId)).limit(filter.limit);
+}
+
+/**
+ * Compare-and-set on a batch: only while its status is one of `from.statuses`, and (when given) its content hash equals
+ * `from.contentHash` and it expires after `from.expiresAfter`. True when the row changed.
+ */
+export async function updateGamedesignVoiceBatch(
+  batchId: string,
+  from: { statuses: readonly string[]; contentHash?: string; expiresAfter?: Date },
+  set: Partial<Omit<StoredGamedesignVoiceBatch, "batchId" | "role" | "kind" | "contentJson" | "contentHash" | "quoteJson" | "createdAt">>,
+  database: AppDb = db
+): Promise<boolean> {
+  const conditions = [
+    eq(gamedesignVoiceBatches.batchId, batchId),
+    inArray(gamedesignVoiceBatches.status, [...from.statuses]),
+    from.contentHash !== undefined ? eq(gamedesignVoiceBatches.contentHash, from.contentHash) : undefined,
+    from.expiresAfter !== undefined ? gt(gamedesignVoiceBatches.expiresAt, from.expiresAfter) : undefined,
+  ].filter((c) => c !== undefined);
+  const rows = await database.update(gamedesignVoiceBatches).set(set).where(and(...conditions)).returning({ batchId: gamedesignVoiceBatches.batchId });
+  return rows.length === 1;
+}
+
+export async function listGamedesignVoiceTakes(batchId: string, database: AppDb = db): Promise<StoredGamedesignVoiceTake[]> {
+  return database.select().from(gamedesignVoiceTakes).where(eq(gamedesignVoiceTakes.batchId, batchId)).orderBy(asc(gamedesignVoiceTakes.lineId), asc(gamedesignVoiceTakes.take));
+}
+
+/** Compare-and-set on one take's status. */
+export async function updateGamedesignVoiceTake(
+  key: { batchId: string; lineId: string; take: number },
+  fromStatus: string,
+  set: Partial<Omit<StoredGamedesignVoiceTake, "batchId" | "lineId" | "take" | "credits">>,
+  database: AppDb = db
+): Promise<boolean> {
+  const rows = await database
+    .update(gamedesignVoiceTakes)
+    .set(set)
+    .where(and(eq(gamedesignVoiceTakes.batchId, key.batchId), eq(gamedesignVoiceTakes.lineId, key.lineId), eq(gamedesignVoiceTakes.take, key.take), eq(gamedesignVoiceTakes.status, fromStatus)))
+    .returning({ batchId: gamedesignVoiceTakes.batchId });
+  return rows.length === 1;
 }
 
 // BL-160 (docs/roadmap/plans/PRODUCER_ROLE_PLAN.md §2): the three agent token tables as one list of records, and one transaction

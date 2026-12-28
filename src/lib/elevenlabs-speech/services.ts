@@ -47,9 +47,11 @@ import {
   agentScopeChannelId,
   agentScopeOfChannelId,
   type ElevenlabsAgentScope,
+  type ElevenlabsJobKind,
+  type ElevenlabsTakeVoiceSettings,
 } from "./contracts";
 import { accountWideUsage, elevenlabsKeyFingerprint } from "./account";
-import { checkJobRules, createAgentSfxInputSchema, createJobInputSchema, createMusicInputSchema, createSfxInputSchema, designVoiceInputSchema, getJobsInputSchema, parseWithSchema, setKeyInputSchema, updateSettingsInputSchema, type CreateJobInput } from "./schemas";
+import { checkJobRules, createAgentSfxInputSchema, createAgentSpeechInputSchema, createJobInputSchema, designAgentVoiceInputSchema, createMusicInputSchema, createSfxInputSchema, designVoiceInputSchema, getJobsInputSchema, parseWithSchema, setKeyInputSchema, updateSettingsInputSchema, type CreateJobInput } from "./schemas";
 
 // BL-236 (ADR 0057): the key, the owner's switch and character limits, the usage, job creation and reads, voice design and saving.
 // The worker that runs jobs is `./worker.ts`. Pure logic over injected ports; `./index.ts` wires the real ones.
@@ -173,9 +175,12 @@ export function jobView(row: StoredElevenlabsSpeechJob): ElevenlabsJobView {
   };
 }
 
-function requestHash(input: CreateJobInput, model: string, outputFormat: string): string {
-  // BL-291: `timestamps` only when true, so a take without it hashes exactly as before.
-  const canonical = { channelId: input.channelId, voice: input.voice, text: input.text, model, outputFormat, ...(input.videoNumber ? { videoNumber: input.videoNumber } : {}), ...(input.timestamps ? { timestamps: true } : {}) };
+/** BL-302: a take's input -- the Factory's, or an agent role's (no channel of its own; voice settings and a seed allowed). */
+type SpeechTakeInput = CreateJobInput & { voiceSettings?: ElevenlabsTakeVoiceSettings; seed?: number };
+
+function requestHash(input: SpeechTakeInput, model: string, outputFormat: string): string {
+  // BL-291: `timestamps` only when true, so a take without it hashes exactly as before. BL-302: likewise voice settings and a seed.
+  const canonical = { channelId: input.channelId, voice: input.voice, text: input.text, model, outputFormat, ...(input.videoNumber ? { videoNumber: input.videoNumber } : {}), ...(input.timestamps ? { timestamps: true } : {}), ...(input.voiceSettings ? { voiceSettings: input.voiceSettings } : {}), ...(input.seed !== undefined ? { seed: input.seed } : {}) };
   return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 }
 
@@ -433,10 +438,13 @@ export function createElevenlabsSpeechServices(deps: ElevenlabsSpeechDeps) {
     return deps.workspace.resolveAgentOutputRoot(scope);
   }
 
-  /** BL-300: an agent role's own sound job -- any other (another role's, a channel's, not sfx) is not found, never revealed. */
-  async function ownAgentJob(jobId: string, scope: ElevenlabsAgentScope, actor: string): Promise<StoredElevenlabsSpeechJob> {
+  /**
+   * BL-300: an agent role's own job -- any other (another role's, a channel's, another actor's, another kind) is not found, never
+   * revealed. BL-302: the kind is the caller's (the sfx tools pass `sfx`, the voice batches `speech`).
+   */
+  async function ownAgentJob(jobId: string, scope: ElevenlabsAgentScope, actor: string, kind: ElevenlabsJobKind): Promise<StoredElevenlabsSpeechJob> {
     const row = await deps.store.getJob(jobId);
-    if (!row || row.channelId !== agentScopeChannelId(scope) || row.createdBy !== actor || row.kind !== "sfx") throw elevenlabsJobNotFound(jobId);
+    if (!row || row.channelId !== agentScopeChannelId(scope) || row.createdBy !== actor || row.kind !== kind) throw elevenlabsJobNotFound(jobId);
     return row;
   }
 
@@ -552,9 +560,17 @@ export function createElevenlabsSpeechServices(deps: ElevenlabsSpeechDeps) {
       };
     },
 
-    /** One take (or, with dryRun, what it would count and whether it fits). Serialized; a repeated requestId replays the first job. */
-    async createJob(raw: unknown, actor: string) {
-      const input = parseWithSchema(createJobInputSchema, raw, "ElevenLabs speech job");
+    /**
+     * One take (or, with dryRun, what it would count and whether it fits). Serialized; a repeated requestId replays the first job.
+     * BL-302 (ADR 0084): `agentScope` makes it an agent role's take (the server sets the reserved scope; app-data output; voices of
+     * that scope only); `expectedProviderVoiceId` refuses the take (`voice_not_approved`, reason `changed`) unless the voice still
+     * resolves, under the create lock, to that ElevenLabs voice.
+     */
+    async createJob(raw: unknown, actor: string, options: { agentScope?: ElevenlabsAgentScope; expectedProviderVoiceId?: string } = {}) {
+      const agentScope = options.agentScope ?? null;
+      const input: SpeechTakeInput = agentScope
+        ? { ...parseWithSchema(createAgentSpeechInputSchema, raw, "ElevenLabs speech job"), channelId: agentScopeChannelId(agentScope) }
+        : parseWithSchema(createJobInputSchema, raw, "ElevenLabs speech job");
       const model = input.model ?? ELEVENLABS_DEFAULT_MODEL;
       await ensureFreshAccount(await getSettings()); // BL-250: outside the lock, so a slow ElevenLabs never blocks creation
       return deps.withCreateLock(async () => {
@@ -571,18 +587,26 @@ export function createElevenlabsSpeechServices(deps: ElevenlabsSpeechDeps) {
         checkJobRules(input, model);
         const precondition = await preconditions(settings);
         if (precondition && !input.dryRun) throw new DomainError({ code: precondition.code, message: precondition.message });
-        await connected(input.channelId);
-        await deps.workspace.resolveOutputRoot(input.channelId);
+        if (agentScope) {
+          await agentOutputRoot(agentScope);
+        } else {
+          await connected(input.channelId);
+          await deps.workspace.resolveOutputRoot(input.channelId);
+        }
         let voice: ElevenlabsSpeechParams["voice"] | null = null;
         let voiceRefusal: ElevenlabsRefusal | null = null;
         try {
           voice = await deps.voices.resolve({ channelId: input.channelId, provider: "elevenlabs", voice: input.voice });
+          if (options.expectedProviderVoiceId !== undefined && voice.providerVoiceId !== options.expectedProviderVoiceId) {
+            throw new DomainError({ code: "voice_not_approved", message: `The voice "${input.voice}" is no longer the ElevenLabs voice this take was approved with.`, details: { voice: input.voice, provider: "elevenlabs", reason: "changed" } });
+          }
         } catch (error) {
           if (!input.dryRun || !isDomainError(error) || error.code !== "voice_not_approved") throw error;
           voiceRefusal = { code: "voice_not_approved", message: error.message, details: error.details as Record<string, unknown> | undefined };
         }
         let video: string | null = null;
-        if (deps.videoLink) video = await deps.videoLink.resolve({ channelId: input.channelId, videoNumber: input.videoNumber ?? null, storyboardId: null });
+        if (agentScope) video = null;
+        else if (deps.videoLink) video = await deps.videoLink.resolve({ channelId: input.channelId, videoNumber: input.videoNumber ?? null, storyboardId: null });
         else if (input.videoNumber) throw new DomainError({ code: "video_not_found", message: "Video numbers are not available on this server", details: { videoNumber: input.videoNumber } });
         const chars = charCount(input.text);
         const estimateUsd = listPriceUsd(model, chars);
@@ -591,7 +615,7 @@ export function createElevenlabsSpeechServices(deps: ElevenlabsSpeechDeps) {
         if (input.dryRun) return { dryRun: true, chars, estimateUsd, allowed: refusal === null, refusal, usage: current };
         if (refusal) throw new DomainError({ code: refusal.code, message: refusal.message, details: refusal.details });
         const at = now();
-        const params: ElevenlabsSpeechParams = { voice: voice!, outputFormat, ...(input.timestamps ? { timestamps: true as const } : {}) };
+        const params: ElevenlabsSpeechParams = { voice: voice!, outputFormat, ...(input.timestamps ? { timestamps: true as const } : {}), ...(input.voiceSettings ? { voiceSettings: input.voiceSettings } : {}), ...(input.seed !== undefined ? { seed: input.seed } : {}) };
         const row: StoredElevenlabsSpeechJob = {
           jobId: `el_${deps.generateId()}`,
           channelId: input.channelId,
@@ -714,8 +738,12 @@ export function createElevenlabsSpeechServices(deps: ElevenlabsSpeechDeps) {
      * Voice Design v3 (PAID: its preview text is counted against the character limits and recorded as a `voice_design` job). Returns
      * the previews for the voice registry to keep; nothing is saved at ElevenLabs until one is approved (`saveDesignedVoice`).
      */
-    async designVoice(raw: unknown, actor: string): Promise<ElevenlabsDesignedVoice> {
-      const input = parseWithSchema(designVoiceInputSchema, raw, "ElevenLabs voice design");
+    async designVoice(raw: unknown, actor: string, options: { agentScope?: ElevenlabsAgentScope } = {}): Promise<ElevenlabsDesignedVoice> {
+      // BL-302 (ADR 0084): an agent role's design -- no channel in its input; the server sets the reserved scope.
+      const agentScope = options.agentScope ?? null;
+      const input = agentScope
+        ? { ...parseWithSchema(designAgentVoiceInputSchema, raw, "ElevenLabs voice design"), channelId: agentScopeChannelId(agentScope) }
+        : parseWithSchema(designVoiceInputSchema, raw, "ElevenLabs voice design");
       const previewText = input.previewText ?? ELEVENLABS_LIMITS.defaultPreviewText;
       const count = input.count ?? ELEVENLABS_LIMITS.maxPreviews;
       await ensureFreshAccount(await getSettings()); // BL-250
@@ -723,7 +751,7 @@ export function createElevenlabsSpeechServices(deps: ElevenlabsSpeechDeps) {
         const settings = await getSettings();
         const precondition = await preconditions(settings);
         if (precondition) throw new DomainError({ code: precondition.code, message: precondition.message });
-        await connected(input.channelId);
+        if (!agentScope) await connected(input.channelId);
         const chars = charCount(previewText);
         const current = await usage();
         const refusal = limitRefusal(settings, current, chars, await monthlyLimit(settings, current));
@@ -797,16 +825,27 @@ export function createElevenlabsSpeechServices(deps: ElevenlabsSpeechDeps) {
     },
 
     /** BL-300 (ADR 0083): an agent role's own sound job by id (`elevenlabs_job_not_found` for any other job). */
-    async getAgentSoundJob(jobId: string, scope: ElevenlabsAgentScope, actor: string) {
-      return { job: jobView(await ownAgentJob(jobId, scope, actor)) };
+    async getAgentSoundJob(jobId: string, scope: ElevenlabsAgentScope, actor: string, kind: ElevenlabsJobKind = "sfx") {
+      return { job: jobView(await ownAgentJob(jobId, scope, actor, kind)) };
+    },
+
+    /**
+     * BL-302 (ADR 0084): cancels an agent role's own job not yet sent (queued → failed, nothing charged) -- any other job is not found.
+     * Answers whether it was cancelled (false: already sent or finished; it then finishes and counts).
+     */
+    async cancelAgentJob(jobId: string, scope: ElevenlabsAgentScope, actor: string, kind: ElevenlabsJobKind): Promise<{ cancelled: boolean; job: ElevenlabsJobView }> {
+      const row = await ownAgentJob(jobId, scope, actor, kind);
+      const at = now();
+      const cancelled = row.status === "queued" && (await deps.store.updateJob(jobId, "queued", { status: "failed", errorCode: "cancelled_by_owner", error: "Cancelled before it was sent to ElevenLabs (its batch was stopped).", costUsd: 0, costBasis: "not_charged", finishedAt: at, updatedAt: at }));
+      return { cancelled, job: jobView((await deps.store.getJob(jobId)) ?? row) };
     },
 
     /**
      * BL-300 (ADR 0083): the finished file of an agent role's own sound job, at most `ELEVENLABS_AGENT_FILE_MAX_BYTES`. The path is
      * taken only from the job's stored output and must lie inside the role's own output folder; the size is checked before reading.
      */
-    async readAgentSoundFile(jobId: string, scope: ElevenlabsAgentScope, actor: string) {
-      const row = await ownAgentJob(jobId, scope, actor);
+    async readAgentSoundFile(jobId: string, scope: ElevenlabsAgentScope, actor: string, kind: ElevenlabsJobKind = "sfx") {
+      const row = await ownAgentJob(jobId, scope, actor, kind);
       const output = row.status === "done" && row.outputsJson ? (JSON.parse(row.outputsJson) as ElevenlabsJobOutput[])[0] : undefined;
       if (!output) throw new DomainError({ code: "elevenlabs_job_not_done", message: `Job ${jobId} has no finished file (status ${row.status}).`, details: { jobId, status: row.status } });
       const root = path.resolve(await agentOutputRoot(scope));

@@ -83,7 +83,8 @@ test("merge numbering: the current schema is 90 with both branches' tables", asy
   // v135: BL-293 clip_review_drafts (CLIP_REVIEWS_PLAN.md item 23; the number may need renumbering at the merge if a parallel branch also took 135).
   // v136: BL-295 script_review_drafts (SCRIPT_SHOT_REVIEW_PLAN.md §3, ADR 0080; the number may need renumbering at the merge if a parallel branch also took 136).
   // v137: BL-300 gamedesign_agent_tokens + gamedesign_call_log (ADR 0083; the number may need renumbering at the merge if a parallel branch also took 137).
-  assert.equal(SCHEMA_CURRENT_VERSION, 137);
+  // v138: BL-302 gamedesign_voice_batches + gamedesign_voice_takes (ADR 0084; a new additive migration, not a renumbering).
+  assert.equal(SCHEMA_CURRENT_VERSION, 138);
   await withDb(async (client) => {
     await initializeDatabaseSchema(client);
     const t = await tables(client);

@@ -4,6 +4,7 @@ import { createGamedesignTokenCore } from "@/lib/gamedesign-agent-tokens";
 import { createProducerMcpEndpoint } from "@/lib/producer-mcp-endpoint";
 import { createGamedesignMcpServer, GAMEDESIGN_TOOL_NAMES } from "@/mcp/gamedesign-server";
 import { gamedesignSoundsForProduction } from "@/composition/speech";
+import { gamedesignVoiceFilesForProduction, gamedesignVoiceRoleForProduction } from "@/composition/gamedesign-voice";
 
 // Never cached or prerendered: every call is an authenticated, per-request GameDesign session.
 export const dynamic = "force-dynamic";
@@ -11,7 +12,7 @@ export const runtime = "nodejs";
 
 // BL-300 (ADR 0083; owner TG 5919). Wiring only: the GameDesign role's endpoint is the Producer's endpoint (the same loopback, master
 // switch, Bearer token and refused-call log; AGENTS.md §D) with its own token type (`ytom_gd_`) and its own closed tool list
-// (`src/mcp/gamedesign-server.ts`: ElevenLabs sound effects only).
+// (`src/mcp/gamedesign-server.ts`: ElevenLabs sound effects, and BL-302's voice batches the owner approves).
 
 const endpoint = createProducerMcpEndpoint({
   roleName: "GameDesign",
@@ -20,6 +21,8 @@ const endpoint = createProducerMcpEndpoint({
   createServer: ({ session, origin }) =>
     createGamedesignMcpServer({
       sounds: gamedesignSoundsForProduction(),
+      // BL-302: built per call, lazily; a failing voice module answers gamedesign_voice_unavailable and never touches the sfx tools.
+      voice: { surface: gamedesignVoiceRoleForProduction, takeMeta: (jobId) => gamedesignVoiceFilesForProduction().takeMeta(jobId) },
       assertMutationAllowed: () => assertDeviceAvailableForMutation(rawSqlClient),
       reverify: () => session.reverify(),
       async recordCall(entry) {

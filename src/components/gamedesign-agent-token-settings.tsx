@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { formatDisplayDateTime } from "@/lib/shared-formatting";
+import { FeatureErrorBoundary } from "./feature-error-boundary";
+import { GamedesignVoiceSection } from "./gamedesign-voice-section";
 import { RoleAgentTokenSettings } from "./role-agent-token-settings";
 import { useT } from "./ui-text-provider";
 
@@ -59,8 +61,12 @@ function GamedesignCallLog() {
   );
 }
 
-/** BL-300 -- the GameDesign role's token card (the shared role-token card on `/api/gamedesign-agent-token`) and its call log. */
+/**
+ * BL-300 -- the GameDesign role's token card (the shared role-token card on `/api/gamedesign-agent-token`), its call log and (BL-302)
+ * the «Озвучка» section in its own error boundary, so a failing voice module never takes the token card down (AGENTS.md §M).
+ */
 export function GamedesignAgentTokenSettings() {
+  const t = useT();
   return (
     <RoleAgentTokenSettings
       endpoint="/api/gamedesign-agent-token"
@@ -77,6 +83,9 @@ export function GamedesignAgentTokenSettings() {
       }}
     >
       <GamedesignCallLog />
+      <FeatureErrorBoundary label={t("settingsCards.gamedesignVoice.title")}>
+        <GamedesignVoiceSection />
+      </FeatureErrorBoundary>
     </RoleAgentTokenSettings>
   );
 }
