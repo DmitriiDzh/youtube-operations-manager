@@ -1,10 +1,10 @@
 # GameDesign voice lines: owner-approved paid batches through ElevenLabs (BL-302)
 
-Status: **proposed**; stage 1 (plan, docs), stage 2 (core module, schema v138 — §15.1) and stage 3 (the role's eight tools, download
-and preview routes, runner loop; the owner's §12 answers applied — §15.3) built on `feature/bl-302-gd-voice` from `dev` 551efea8; no
-owner UI yet (stage 4). ADR 0084
-(Proposed) records the decisions; `docs/WRITE_AUTHORIZATIONS.md` carries the proposed entry. Building starts only after the owner
-approves this plan and answers (or accepts the defaults of) §12.
+Status: **done** (stages 1-4). Built on `feature/bl-302-gd-voice` from `dev` 551efea8 (stage 2 core module and schema v138 — §15.1;
+stage 3 the role's eight tools, download and preview routes, runner loop, the owner's §12 answers — §15.3; stage 4 owner UI and docs —
+§15.4) and merged into `dev` 9997e777 on the owner's «Да, мердж» (TG 7120, 2026-12-28); the Mac was restarted with it (059c873f,
+schema 138). ADR 0084 is Accepted; `docs/WRITE_AUTHORIZATIONS.md` carries the entry. Voice conversion stays a later stage 5; live
+acceptance (the first real batch) has not happened yet. The sections below are the plan as built, kept for history.
 
 Sources (the requirement):
 - Owner TG 7063 (2026-12-28): the GameDesign agent may voice NPC lines through ElevenLabs, the same ElevenLabs account; «каждая платная
