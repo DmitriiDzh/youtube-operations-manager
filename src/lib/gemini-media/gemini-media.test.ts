@@ -25,7 +25,7 @@ import { DomainError, isDomainError } from "@/lib/shared-domain";
 import { createGeminiFiles } from "./adapters/files";
 import { GEMINI_LIMITS, type GeminiPeerSpendReport, type GeminiSpend } from "./contracts";
 import { createSerialLock } from "./index";
-import { estimateImageUsd, estimateVideoUsd, imageCostFromUsage } from "./pricing";
+import { estimateImageUsd, estimateSpeechUsd, estimateVideoUsd, imageCostFromUsage, modelCatalog, speechCostFromUsage } from "./pricing";
 import { createGeminiMediaServices, settingsFromJson, type GeminiMediaDeps, type GeminiStore } from "./services";
 import { createGeminiWorker } from "./worker";
 
@@ -1428,7 +1428,7 @@ test("Omni 1.2: the status lists only 1.2 with ~$0.07/s at 720p and ~$0.104/s at
       [video[0].model, video[0].usdPerSecond, video[0].usdPerMillionTokens, video[0].durationSeconds, video[0].aliases],
       ["gemini-omni-1.2-flash", { "720p": 0.0696, "1080p": 0.1043 }, { input: 1.5, textAndThinkingOutput: 9, videoOutput: 12 }, { min: 3, max: 15, maxWithLastFrame: 10 }, ["gemini-omni-1.1-flash"]]
     );
-    assert.equal(status.pricesAsOf, "2026-11-23");
+    assert.equal(status.pricesAsOf, "2026-12-28");
   } finally {
     await h.cleanup();
   }
@@ -2354,4 +2354,57 @@ test("BL-299: another model's job is unchanged -- params exactly { size, aspectR
   } finally {
     await h.cleanup();
   }
+});
+
+// Gemini price doubling from 2027-01-01 (owner TG 6994). Expected amounts by hand from https://aistudio.google.com/docs/pricing read 2026-12-28:
+// Flash TTS $0.50 in / $9 audio out through 2026, $1 / $18 from 2027; Flash-Lite TTS $0.50 / $6, then $1 / $12; per 1M tokens, audio 25 tokens a second.
+// 100 characters of text, no style: 20 s = 500 audio tokens, 34 input tokens.
+const SWITCH = new Date("2027-01-01T00:00:00.000Z");
+const JUST_BEFORE = new Date("2026-12-31T23:59:59.999Z");
+
+test("speech estimates by model on both sides of the 2027-01-01 switch (hand-computed)", () => {
+  const est = (model: string, at: Date) => estimateSpeechUsd({ model, textChars: 100, styleChars: 0, at });
+  // Flash TTS: (500 x 9 + 34 x 0.5) = 4517 -> $0.0046; (500 x 18 + 34 x 1) = 9034 -> $0.0091
+  assert.equal(est("gemini-3.8-flash-tts", new Date("2026-12-28T12:00:00Z")), 0.0046);
+  assert.equal(est("gemini-3.8-flash-tts", new Date("2027-01-02T12:00:00Z")), 0.0091);
+  // Flash-Lite TTS: (500 x 6 + 17) = 3017 -> $0.0031; (500 x 12 + 34) = 6034 -> $0.0061
+  assert.equal(est("gemini-3.8-flash-lite-tts", new Date("2026-12-28T12:00:00Z")), 0.0031);
+  assert.equal(est("gemini-3.8-flash-lite-tts", new Date("2027-01-02T12:00:00Z")), 0.0061);
+  // The boundary: the last millisecond of 2026 is the old rate, the switch instant itself is the new one.
+  assert.equal(est("gemini-3.8-flash-tts", JUST_BEFORE), 0.0046);
+  assert.equal(est("gemini-3.8-flash-tts", SWITCH), 0.0091);
+  assert.equal(est("gemini-3.8-flash-lite-tts", JUST_BEFORE), 0.0031);
+  assert.equal(est("gemini-3.8-flash-lite-tts", SWITCH), 0.0061);
+});
+
+test("speech cost from Google's counts follows the same switch: 1000 in + 2000 out tokens", () => {
+  const usage = { inputTokens: 1000, outputTokens: 2000, thoughtTokens: 0, outputByModality: {} };
+  // Flash TTS: 1000 x 0.5 + 2000 x 9 = 18500 -> $0.0185; after: 1000 x 1 + 2000 x 18 = 37000 -> $0.037
+  assert.equal(speechCostFromUsage("gemini-3.8-flash-tts", usage, null, JUST_BEFORE), 0.0185);
+  assert.equal(speechCostFromUsage("gemini-3.8-flash-tts", usage, null, SWITCH), 0.037);
+  // Flash-Lite TTS: 500 + 12000 = 12500 -> $0.0125; after: 1000 + 24000 = 25000 -> $0.025
+  assert.equal(speechCostFromUsage("gemini-3.8-flash-lite-tts", usage, null, JUST_BEFORE), 0.0125);
+  assert.equal(speechCostFromUsage("gemini-3.8-flash-lite-tts", usage, null, SWITCH), 0.025);
+});
+
+test("the operator's model catalog shows the prices in force at the read time and the announced doubling", () => {
+  const speech = (at: Date, model: string) => modelCatalog(at).find((m) => m.model === model) as unknown as Record<string, unknown>;
+  const flashNow = speech(new Date("2026-12-28T12:00:00Z"), "gemini-3.8-flash-tts");
+  assert.deepEqual(flashNow.usdPerMillionTokens, { input: 0.5, audioOutput: 9 });
+  assert.equal(flashNow.usdPerMinute, 0.0135); // 1500 tokens x $9/M
+  assert.equal(flashNow.pricesChangeAt, "2027-01-01T00:00:00.000Z");
+  assert.deepEqual(flashNow.usdPerMillionTokensAfterChange, { input: 1, audioOutput: 18 });
+  const flashLater = speech(SWITCH, "gemini-3.8-flash-tts");
+  assert.deepEqual(flashLater.usdPerMillionTokens, { input: 1, audioOutput: 18 });
+  assert.equal(flashLater.usdPerMinute, 0.027);
+  const liteNow = speech(JUST_BEFORE, "gemini-3.8-flash-lite-tts");
+  assert.deepEqual(liteNow.usdPerMillionTokens, { input: 0.5, audioOutput: 6 });
+  assert.equal(liteNow.usdPerMinute, 0.009);
+  assert.deepEqual(liteNow.usdPerMillionTokensAfterChange, { input: 1, audioOutput: 12 });
+  const liteLater = speech(SWITCH, "gemini-3.8-flash-lite-tts");
+  assert.equal(liteLater.usdPerMinute, 0.018);
+  // Nano Banana 3 is unchanged by the doubling: 1K $0.0336, 2K $0.0504 (4K 3780 tokens x $30/M = $0.1134; the page rounds to $0.113).
+  const nb3 = modelCatalog(SWITCH).find((m) => m.model === "gemini-nano-banana-3") as unknown as { usdPerImage: Record<string, number> };
+  assert.equal(nb3.usdPerImage["1K"], 0.0336);
+  assert.equal(nb3.usdPerImage["2K"], 0.0504);
 });
