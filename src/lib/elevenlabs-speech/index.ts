@@ -32,6 +32,8 @@ import { isChannelAvailableHere } from "@/lib/draft-channels/active";
 export * from "./contracts";
 export { createElevenlabsSpeechServices, settingsFromJson, listPriceUsd, countedChars, type ElevenlabsSpeechDeps, type ElevenlabsSpeechServices, type ElevenlabsStore, type ElevenlabsDesignedVoice } from "./services";
 export { createElevenlabsWorker } from "./worker";
+/** BL-302: the bounded, link-refusing reader of a file inside an agent role's own folder (the role's voice previews reuse it). */
+export { readAgentOutputFile };
 export { accountWideUsage, elevenlabsKeyFingerprint, ELEVENLABS_FINGERPRINT_LABEL, ELEVENLABS_PEER_STALE_AFTER_MS } from "./account";
 export { createElevenlabsSpendSharePublisher, ELEVENLABS_SPEND_REPUBLISH_MS } from "./spend-share";
 export { changedSharedLimits, createElevenlabsSettingsSync, planElevenlabsPeerApply, sharedLimitValues } from "./settings-sync";

@@ -5,7 +5,7 @@ import type {
   GamedesignVoiceServices,
   GamedesignVoicesPort,
 } from "@/lib/gamedesign-voice";
-import type { ElevenlabsAgentScope, ElevenlabsJobView, ElevenlabsSpeechServices } from "@/lib/elevenlabs-speech";
+import { ELEVENLABS_AGENT_FILE_MAX_BYTES, type ElevenlabsAgentScope, type ElevenlabsJobView, type ElevenlabsSpeechServices } from "@/lib/elevenlabs-speech";
 import type { VoiceProviderPort, VoiceRegistryServices, VoiceView } from "@/lib/voice-registry";
 
 // ---------------------------------------------------------------------------
@@ -130,16 +130,65 @@ export function lazyGamedesignVoice(make: () => Promise<GamedesignVoiceServices>
   };
 }
 
+/** One of the role's voice files as the role downloads it (the files and preview routes; never a path). */
+export type GamedesignVoiceFile = { fileName: string; mimeType: string; bytes: number; sha256: string; data: Buffer };
+export type GamedesignVoiceFileMeta = Omit<GamedesignVoiceFile, "data">;
+
+type FileSpeechSide = Pick<ElevenlabsSpeechServices, "getAgentSoundJob" | "readAgentSoundFile">;
+type PreviewSide = Pick<VoiceRegistryServices, "previewFile">;
+type BoundedRead = (filePath: string, maxBytes: number, root: string) => Promise<{ data: Buffer } | { tooLarge: number }>;
+
+/**
+ * Pure: the role's voice files (BL-302 stage 3, plan §3 "Download"). A done speech take of the batch actor in the role's scope (pinned
+ * to kind `speech`: an sfx job, another role's or a channel's job is `elevenlabs_job_not_found`), and a preview of the role's own
+ * voice read through the bounded reader (a link or a path outside the role folder → `elevenlabs_output_failed`). This module never
+ * needs `gamedesign-voice` itself, so a download works even when that module cannot be built.
+ */
+export function createGamedesignVoiceFiles(args: { speech: () => Promise<FileSpeechSide>; registry: () => Promise<PreviewSide>; roleRoot: () => Promise<string>; read: BoundedRead; maxBytes: number }) {
+  return {
+    /** The stored output of a done take (name, type, size, SHA-256 as written), or null when it is not a done take of the role. */
+    async takeMeta(jobId: string): Promise<GamedesignVoiceFileMeta | null> {
+      try {
+        const { job } = (await (await args.speech()).getAgentSoundJob(jobId, GAMEDESIGN_SCOPE, GAMEDESIGN_VOICE_JOB_ACTOR, "speech")) as { job: ElevenlabsJobView };
+        const output = job.status === "done" ? job.outputs?.[0] : undefined;
+        if (!output) return null;
+        return { fileName: (output.path || output.localPath).split(/[\\/]/).pop() ?? "take.mp3", mimeType: output.mimeType, bytes: output.bytes, sha256: output.sha256 };
+      } catch (error) {
+        if (isDomainError(error) && error.code === "elevenlabs_job_not_found") return null;
+        throw error;
+      }
+    },
+    async readTake(jobId: string): Promise<GamedesignVoiceFile> {
+      const file = await (await args.speech()).readAgentSoundFile(jobId, GAMEDESIGN_SCOPE, GAMEDESIGN_VOICE_JOB_ACTOR, "speech");
+      return { fileName: file.fileName, mimeType: file.mimeType, bytes: file.bytes, sha256: file.sha256, data: file.data };
+    },
+    async readPreview(voiceId: string, previewId: string): Promise<GamedesignVoiceFile> {
+      const preview = await (await args.registry()).previewFile(GAMEDESIGN_SCOPE_ID, voiceId, previewId);
+      const read = await args.read(preview.localPath, args.maxBytes, await args.roleRoot());
+      if ("tooLarge" in read) throw new DomainError({ code: "elevenlabs_file_too_large", message: `The preview is ${read.tooLarge} bytes; at most ${args.maxBytes} are handed over.`, details: { bytes: read.tooLarge, maxBytes: args.maxBytes } });
+      const { createHash } = await import("node:crypto");
+      return { fileName: preview.localPath.split(/[\\/]/).pop() ?? "preview.mp3", mimeType: preview.mimeType, bytes: read.data.length, sha256: createHash("sha256").update(read.data).digest("hex"), data: read.data };
+    },
+  };
+}
+
+export type GamedesignVoiceFiles = ReturnType<typeof createGamedesignVoiceFiles>;
+
 // -- production ---------------------------------------------------------------------------------------------------------------
+
+async function gamedesignRoleRoot(): Promise<string> {
+  const [path, { mkdir }, db] = await Promise.all([import("node:path"), import("node:fs/promises"), import("@/lib/db")]);
+  const root = path.join(db.appDataPaths.appDataDir, "agent-sounds", GAMEDESIGN_SCOPE);
+  await mkdir(root, { recursive: true });
+  return root;
+}
 
 const SERVICE_KEY = Symbol.for("youtube-operations-manager.gamedesign-voice");
 const LOCK_KEY = Symbol.for("youtube-operations-manager.gamedesign-voice.lock");
 
 async function buildProduction(): Promise<GamedesignVoiceServices> {
-  const [{ randomBytes }, path, { mkdir }, gdv, el, vr, db, gate] = await Promise.all([
+  const [{ randomBytes }, gdv, el, vr, db, gate] = await Promise.all([
     import("node:crypto"),
-    import("node:path"),
-    import("node:fs/promises"),
     import("@/lib/gamedesign-voice"),
     import("@/lib/elevenlabs-speech"),
     import("@/lib/voice-registry"),
@@ -147,12 +196,7 @@ async function buildProduction(): Promise<GamedesignVoiceServices> {
     import("@/lib/device-mutation-gate"),
   ]);
   const speech = async () => el.createElevenlabsSpeechCore();
-  const roleRoot = async () => {
-    const root = path.join(db.appDataPaths.appDataDir, "agent-sounds", GAMEDESIGN_SCOPE);
-    await mkdir(root, { recursive: true });
-    return root;
-  };
-  const registry = vr.createAgentVoiceRegistryForProduction(GAMEDESIGN_SCOPE_ID, roleRoot, { elevenlabs: gamedesignVoiceProviderPort(speech) });
+  const registry = vr.createAgentVoiceRegistryForProduction(GAMEDESIGN_SCOPE_ID, gamedesignRoleRoot, { elevenlabs: gamedesignVoiceProviderPort(speech) });
   const catalog: SpeechCatalog = {
     models: Object.keys(el.ELEVENLABS_SPEECH_MODELS),
     defaultModel: el.ELEVENLABS_DEFAULT_MODEL,
@@ -185,3 +229,24 @@ export const gamedesignVoiceForProduction = lazyGamedesignVoice(async () => {
   const holder = globalThis as unknown as Record<symbol, GamedesignVoiceServices | undefined>;
   return (holder[SERVICE_KEY] ??= await buildProduction());
 });
+
+/** The role's surface of the one voice service (the MCP route): loaded on first use, so a broken module never breaks the sfx tools. */
+export async function gamedesignVoiceRoleForProduction() {
+  const service = await gamedesignVoiceForProduction();
+  const { gamedesignVoiceRoleSurface } = await import("@/lib/gamedesign-voice");
+  return gamedesignVoiceRoleSurface(service);
+}
+
+/** The role's voice files in this process: the files route (done takes) and the preview route; independent of the voice service. */
+export function gamedesignVoiceFilesForProduction(): GamedesignVoiceFiles {
+  return createGamedesignVoiceFiles({
+    speech: async () => (await import("@/lib/elevenlabs-speech")).createElevenlabsSpeechCore(),
+    registry: async () => {
+      const [el, vr] = await Promise.all([import("@/lib/elevenlabs-speech"), import("@/lib/voice-registry")]);
+      return vr.createAgentVoiceRegistryForProduction(GAMEDESIGN_SCOPE_ID, gamedesignRoleRoot, { elevenlabs: gamedesignVoiceProviderPort(async () => el.createElevenlabsSpeechCore()) });
+    },
+    roleRoot: gamedesignRoleRoot,
+    read: async (filePath, maxBytes, root) => (await import("@/lib/elevenlabs-speech")).readAgentOutputFile(filePath, maxBytes, root),
+    maxBytes: ELEVENLABS_AGENT_FILE_MAX_BYTES,
+  });
+}
