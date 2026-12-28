@@ -31,7 +31,7 @@ async function routes(options: { session?: boolean } = {}) {
 const ctx = <T>(params: T) => ({ params: Promise.resolve(params) });
 const get = (headers: Record<string, string> = {}) => new Request("http://localhost/api/gamedesign-voice/batches", { headers });
 const post = (body: unknown, headers: Record<string, string> = {}) =>
-  new Request("http://localhost/api/gamedesign-voice/batches/x/approve", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+  new Request("http://localhost/api/gamedesign-voice/batches/x/approve", { method: "POST", headers: { "content-type": "application/json", host: "localhost:3000", origin: "http://localhost:3000", ...headers }, body: JSON.stringify(body) });
 
 test("AC-15: no owner session → 401; the GameDesign token → refused (403) even beside a session; none reaches the module", async () => {
   const anonymous = await routes({ session: false });
@@ -157,6 +157,28 @@ test("plan §8: a designed voice's preview plays from the owner's route -- whole
     assert.equal((await handlers.preview(get(), ctx({ voiceId: "vc_1", previewId: "p1" }))).status, 404);
     const foreign = createGamedesignVoiceRouteHandlers({ getSession: async () => ({ user: { id: "owner-1" } }), service: async () => assert.fail("no service"), files: async () => h.voiceFiles, isOwnerBrowser: () => false });
     assert.equal((await foreign.preview(get(), ctx(params))).status, 403);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("owner POST decisions: cross-origin and non-JSON requests are refused (403/415) and the batch stays pending; same-origin JSON works", async () => {
+  const { handlers, h } = await routes();
+  try {
+    const a = (await h.gd.submitSpeech({ lines: lines3() })) as Answer;
+    const id = { batchId: a.batch.batchId };
+    const hash = { contentHash: a.batch.contentHash };
+    const cross = await handlers.approve(post(hash, { origin: "http://localhost:8080" }), ctx(id));
+    assert.equal(cross.status, 403);
+    assert.equal(((await cross.json()) as { error: string }).error, "cross_origin_refused");
+    assert.equal((await handlers.approve(post(hash, { origin: "", "sec-fetch-site": "cross-site" }), ctx(id))).status, 403);
+    assert.equal((await handlers.reject(post({}, { origin: "http://evil.example" }), ctx(id))).status, 403);
+    assert.equal((await handlers.stop(post({}, { origin: "http://localhost:8080" }), ctx(id))).status, 403);
+    const plain = await handlers.approve(post(hash, { "content-type": "text/plain" }), ctx(id));
+    assert.equal(plain.status, 415);
+    assert.equal(((await h.gd.getBatch(id)) as Answer).batch.status, "pending_approval");
+    assert.equal((await handlers.approve(post(hash), ctx(id))).status, 200);
+    assert.equal(((await h.gd.getBatch(id)) as Answer).batch.status, "approved");
   } finally {
     await h.cleanup();
   }

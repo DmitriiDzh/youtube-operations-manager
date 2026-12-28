@@ -206,4 +206,3 @@ export type GamedesignVoicesPort = {
 export function batchNotFound(batchId: string): DomainError {
   return new DomainError({ code: "gamedesign_batch_not_found", message: `No voice batch ${batchId} of this role.`, details: { batchId } });
 }
-

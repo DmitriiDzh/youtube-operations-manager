@@ -458,3 +458,47 @@ test("§M: a voice module that fails to build answers gamedesign_voice_unavailab
     await h.cleanup();
   }
 });
+
+test("plan §3: take n of a seeded batch sends seed + n - 1 (seed 7, 3 takes → 7, 8, 9); a seed whose last take passes 4294967295 is refused at submit", async () => {
+  const h = await harness();
+  try {
+    const a = (await h.gd.submitSpeech({ lines: [{ lineId: "L1", voiceId: "vc_gva", text: "Halt!" }], takes: 3, seed: 7 })) as Batch;
+    await h.gd.approve(a.batch.batchId, { contentHash: a.batch.contentHash }, "owner");
+    await h.gd.tick();
+    await h.runWorker();
+    await h.gd.tick();
+    const seeds = h.speechJobs().map((j) => (JSON.parse(j.paramsJson) as { seed?: number }).seed).sort();
+    assert.deepEqual(seeds, [7, 8, 9]);
+    await expectCode(h.gd.submitSpeech({ lines: [{ lineId: "L1", voiceId: "vc_gva", text: "Halt!" }], takes: 2, seed: 4294967295 }), "validation_failed");
+    const edge = (await h.gd.submitSpeech({ lines: [{ lineId: "L1", voiceId: "vc_gva", text: "Halt!" }], takes: 2, seed: 4294967294 })) as Batch;
+    assert.equal(edge.batch.status, "pending_approval");
+  } finally {
+    await h.cleanup();
+  }
+});
+
+test("a permanent createJob error (validation_failed) fails that take with charged 0 and the next take is still sent", async () => {
+  const h = await harness();
+  try {
+    const a = (await h.gd.submitSpeech({ lines: [{ lineId: "L1", voiceId: "vc_gva", text: "Halt!" }, { lineId: "L2", voiceId: "vc_gva", text: "Run!" }] })) as Batch;
+    await h.gd.approve(a.batch.batchId, { contentHash: a.batch.contentHash }, "owner");
+    const real = h.speech.createJob.bind(h.speech);
+    let first = true;
+    (h.speech as { createJob: unknown }).createJob = async (...args: Parameters<typeof real>) => {
+      if (first) {
+        first = false;
+        throw new (await import("@/lib/shared-domain")).DomainError({ code: "validation_failed", message: "bad take" });
+      }
+      return real(...args);
+    };
+    await h.gd.tick();
+    const got = (await h.gd.getBatch({ batchId: a.batch.batchId })) as Batch;
+    const byLine = Object.fromEntries(got.takes!.map((t) => [t.lineId, t.status]));
+    assert.equal(byLine.L1, "failed");
+    assert.equal(got.takes![0].errorCode, "validation_failed");
+    assert.notEqual(byLine.L2, "pending");
+    assert.equal(h.speechJobs().length, 1);
+  } finally {
+    await h.cleanup();
+  }
+});

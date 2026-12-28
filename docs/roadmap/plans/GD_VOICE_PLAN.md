@@ -493,4 +493,4 @@ chain, so the 30 s runner does not tick meanwhile — a speech batch approved du
 sweep waits (unchanged from before; the lock half of risk (a) is fixed, this runner half is not). (h) The branch «refused by caps / switch
 after the owner stopped the batch → the voice `cancelled`» has no test (the harness gate sits after the module's limits check). (i) A store
 error between a claim and its return leaves the voice `sending`; it becomes `unknown_outcome` after the 15-minute call window without
-ever being sent (fails closed). A server restart is needed after the merge (new runner loop, new routes).
+ever being sent (fails closed). (j) Follow-up: the 10-voice cap counts archived voices and can never be freed from here; an owner action to release a voice slot is needed (the cap itself stays at 10, owner's Q3). Fix round 1 (review): decision routes require same-origin + JSON (RISK-169), take n sends seed + n - 1, a permanent createJob error fails the take (charged 0) instead of sticking the batch, the runner follows settling batches only while a sent take is open. A server restart is needed after the merge (new runner loop, new routes).

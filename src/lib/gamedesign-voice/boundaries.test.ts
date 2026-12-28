@@ -36,6 +36,8 @@ test("agent-scope speech takes and voice designs are created only by the gamedes
   for (const file of await sourceFiles(src)) {
     const rel = path.relative(src, file);
     if (rel === path.join("composition", "gamedesign-voice.ts") || rel.startsWith(path.join("lib", "elevenlabs-speech"))) continue;
+    // The route classifier names the owner's route folder `gamedesign-voice`; that is a path segment, not the job actor.
+    if (rel === path.join("lib", "channel-identity", "route-classes.ts")) continue;
     const text = await readFile(file, "utf8");
     // createJob / designVoice with an agentScope option, or the batch actor, anywhere else.
     if (/(createJob|designVoice)\([^)]*agentScope/.test(text) || /["']gamedesign-voice["']/.test(text)) offenders.push(rel);

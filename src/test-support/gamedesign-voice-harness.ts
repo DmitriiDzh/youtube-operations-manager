@@ -250,4 +250,3 @@ export async function expectCode(promise: Promise<unknown>, code: string): Promi
   }
   assert.fail(`expected ${code}`);
 }
-

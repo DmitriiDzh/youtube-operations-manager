@@ -414,7 +414,7 @@ export function createGamedesignMcpServer(deps: GamedesignToolDeps): McpServer {
 
   register(
     "gamedesign_voice_pick",
-    `Keep one preview of YOUR draft voice: { voiceId, previewId (p1 | p2 | p3) } -> { voice } now approved (a speech batch may name it). Free in credits, but it saves the voice in the owner's ElevenLabs account and takes one of its shared voice slots: at most 10 saved voices for you. Refusals: voice_not_found (not yours), voice_invalid_state (not a draft), gamedesign_voice_slots_ceiling, elevenlabs_disabled, elevenlabs_key_missing, elevenlabs_unavailable (e.g. the account has no free slot), gamedesign_voice_unavailable, operation_lock_held / device_in_recovery_mode. ${VOICE_SHAPE}`,
+    `Keep one preview of YOUR draft voice: { voiceId, previewId (p1 | p2 | p3) } -> { voice } now approved (a speech batch may name it). Free in credits, but it saves the voice in the owner's ElevenLabs account and takes one of its shared voice slots: the limit is 10 saved voices for you (archived ones count); only the owner can change it, ask him. Refusals: voice_not_found (not yours), voice_invalid_state (not a draft), gamedesign_voice_slots_ceiling, elevenlabs_disabled, elevenlabs_key_missing, elevenlabs_unavailable (e.g. the account has no free slot), gamedesign_voice_unavailable, operation_lock_held / device_in_recovery_mode. ${VOICE_SHAPE}`,
     voicePickInput,
     async (args) => {
       await deps.assertMutationAllowed();

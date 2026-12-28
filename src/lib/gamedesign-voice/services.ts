@@ -75,6 +75,10 @@ const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
 const charCount = (text: string) => [...text].length;
 const sameName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "accent" }) === 0;
 const SPEECH_TAKE_STATUSES_IN_FLIGHT = new Set(["queued", "submitting", "running"]);
+/** Seeds are 0..4294967295; take n sends seed + n - 1. */
+const MAX_SEED = 4294967295;
+/** A createJob refusal that no retry changes: it throws before inserting anything, so the take fails with charged 0. */
+const PERMANENT_TAKE_CODES = new Set(["validation_failed", "voice_registry_unavailable"]);
 const PAUSE_CODES: Record<string, GamedesignPausedReason> = { elevenlabs_disabled: "elevenlabs_disabled", elevenlabs_key_missing: "elevenlabs_key_missing" };
 
 function parseJson<T>(text: string | null, fallback: T): T {
@@ -247,6 +251,9 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
     const outputFormat = input.outputFormat ?? catalog.outputFormats[0];
     if (!catalog.outputFormats.includes(outputFormat)) throw new DomainError({ code: "validation_failed", message: `${outputFormat} is not offered; mp3 formats only (${catalog.outputFormats.join(", ")}).`, details: { field: "outputFormat" } });
     const takesPerLine = input.takes ?? 1;
+    if (input.seed !== undefined && input.seed !== null && input.seed + takesPerLine - 1 > MAX_SEED) {
+      throw new DomainError({ code: "validation_failed", message: `Take n uses seed + n - 1; seed ${input.seed} with ${takesPerLine} takes goes over ${MAX_SEED}.`, details: { field: "seed", maxSeed: MAX_SEED } });
+    }
     const limits = await deps.speech.limits();
     const approved = new Map((await deps.voices.list()).filter((v) => v.status === "approved" && v.providerVoiceId).map((v) => [v.voiceId, v]));
     const lines: GamedesignSpeechContent["lines"] = [];
@@ -498,7 +505,7 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
     if (precondition) return PAUSE_CODES[precondition.code];
     const voices = new Map((await deps.voices.list()).map((v) => [v.voiceId, v]));
     const order = new Map(content.lines.map((l, i) => [l.lineId, i]));
-    const pending = takes.filter((t) => t.status === "pending").sort((a, b) => (order.get(a.lineId) ?? 0) - (order.get(b.lineId) ?? 0) || a.take - b.take);
+    const pending = takes.filter((t) => t.status === "pending" && t.take >= 1 && t.take <= content.takes).sort((a, b) => (order.get(a.lineId) ?? 0) - (order.get(b.lineId) ?? 0) || a.take - b.take);
     for (const take of pending) {
       if (budget.inFlight >= R.maxRoleInFlight) return null;
       if (limits.activeJobs >= limits.maxActiveJobs - R.slotsLeftToOthers) return budget.inFlight === 0 ? "active_jobs" : null;
@@ -518,7 +525,7 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
       if (cap) return cap;
       let created: { jobId: string; replayed: boolean };
       try {
-        created = await deps.speech.createTake({ requestId: take.requestId ?? takeRequestId(row.batchId, take.lineId, take.take), voiceId: line.voiceId, providerVoiceId: line.providerVoiceId, text: line.text, model: content.model, outputFormat: content.outputFormat, voiceSettings: content.voiceSettings, seed: content.seed });
+        created = await deps.speech.createTake({ requestId: take.requestId ?? takeRequestId(row.batchId, take.lineId, take.take), voiceId: line.voiceId, providerVoiceId: line.providerVoiceId, text: line.text, model: content.model, outputFormat: content.outputFormat, voiceSettings: content.voiceSettings, seed: content.seed === undefined || content.seed === null ? content.seed : content.seed + take.take - 1 });
       } catch (error) {
         if (!isDomainError(error)) throw error;
         if (error.code === "elevenlabs_limit_exceeded") {
@@ -529,6 +536,12 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
         if (error.code === "voice_not_approved" || error.code === "elevenlabs_request_exists") {
           const errorCode = error.code === "voice_not_approved" ? "gamedesign_voice_changed" : error.code;
           if (await deps.store.updateTake(key, "pending", { status: "failed", chargedCredits: 0, errorCode, updatedAt: at })) take.status = "failed";
+          continue;
+        }
+        if (PERMANENT_TAKE_CODES.has(error.code)) {
+          // createJob throws before it inserts anything: the take is final (charged 0), the next take goes on.
+          if (await deps.store.updateTake(key, "pending", { status: "failed", chargedCredits: 0, errorCode: error.code, updatedAt: at })) take.status = "failed";
+          log(`take ${key.lineId}/${key.take} of ${row.batchId} failed: ${error.code} ${error.message}`);
           continue;
         }
         // Anything else (a folder, the module): the take stays pending; its request id makes the retry safe.
@@ -725,6 +738,12 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
           log(`batch ${row.batchId} takes could not be followed: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
+      // Settling batches (stopped / failed / expired_unsent) are followed only while a sent take is still open.
+      for (const row of rows) {
+        if (!(GAMEDESIGN_SETTLING_STATUSES as readonly string[]).includes(row.status)) continue;
+        const open = prepared.get(row.batchId)?.takes.some((t) => t.status === "created" || t.status === "sending");
+        if (!open) prepared.delete(row.batchId);
+      }
       const budget = { inFlight: [...prepared.values()].reduce((sum, p) => sum + p.inFlight, 0) };
       let call: DesignCall | null = null;
       for (const row of rows) {
@@ -822,7 +841,7 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
         const precondition = preconditionRefusal(await deps.speech.limits());
         if (precondition) throw new DomainError(precondition);
         const saved = await savedVoiceCount(voices);
-        if (saved >= D.maxRoleVoices) throw new DomainError({ code: "gamedesign_voice_slots_ceiling", message: `This role already saved ${saved} voices (at most ${D.maxRoleVoices}); the owner frees slots in ElevenLabs.`, details: { voices: saved, maxVoices: D.maxRoleVoices } });
+        if (saved >= D.maxRoleVoices) throw new DomainError({ code: "gamedesign_voice_slots_ceiling", message: `This role already saved ${saved} voices (the limit is ${D.maxRoleVoices} voices, archived ones included); only the owner can change it, ask him.`, details: { voices: saved, maxVoices: D.maxRoleVoices } });
         return { voice: roleVoiceView(await deps.voices.pick({ voiceId: input.voiceId, previewId: input.previewId })) };
       });
     },

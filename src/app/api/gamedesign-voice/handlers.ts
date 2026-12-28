@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
 import { parseRange } from "@/lib/local-file-response";
 import { isOwnerBrowserRequest } from "@/lib/loopback-guard";
+import { isSameOriginMutation } from "@/lib/remote-access/classify";
 import { DomainError } from "@/lib/shared-domain";
 import type { GamedesignVoiceFiles, GamedesignVoiceOwnerView } from "@/composition/gamedesign-voice";
 import { getVideoMetadataErrorStatus } from "../video-metadata/error-status";
@@ -45,13 +46,23 @@ type BatchParams = { batchId: string };
 
 export function createGamedesignVoiceRouteHandlers(deps: GamedesignVoiceRouteDeps = defaultDeps()) {
   /** The owner's session (never an agent token), or the answer to send instead. */
-  async function guarded<T>(request: Request, context: Params<T>, run: (params: T, userId: string) => Promise<Response>): Promise<Response> {
+  async function guarded<T>(request: Request, context: Params<T>, run: (params: T, userId: string) => Promise<Response>, mutation = false): Promise<Response> {
     if (AGENT_TOKEN.test(request.headers.get("authorization") ?? "")) {
       return NextResponse.json({ error: "agent_token_refused", message: "Voice batches are decided by the owner in the Web UI; agent tokens are not accepted here." }, { status: 403 });
     }
     const session = await deps.getSession();
     const userId = session?.user?.id;
     if (!userId) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    if (mutation) {
+      // A decision comes only from this app's own page (a page on another localhost port sends the Lax cookie too): the Origin
+      // host must equal Host (no Origin: only `Sec-Fetch-Site: same-origin`), and the body must be JSON (no preflight-free text/plain).
+      const origin = request.headers.get("origin");
+      const sameOrigin = origin === null ? request.headers.get("sec-fetch-site") === "same-origin" : isSameOriginMutation(request.headers);
+      if (!sameOrigin) return NextResponse.json({ error: "cross_origin_refused", message: "Refused: the request did not come from this app's own page." }, { status: 403 });
+      if (!/^application\/json\s*(;|$)/i.test(request.headers.get("content-type") ?? "")) {
+        return NextResponse.json({ error: "json_required", message: "The request must be application/json." }, { status: 415 });
+      }
+    }
     try {
       return await run(await context.params, userId);
     } catch (error) {
@@ -72,15 +83,15 @@ export function createGamedesignVoiceRouteHandlers(deps: GamedesignVoiceRouteDep
 
     /** POST `{ contentHash }`: the hash the owner's screen showed; a second «Одобрить» changes nothing. */
     approve: (request: Request, context: Params<BatchParams>) =>
-      guarded(request, context, async ({ batchId }, userId) => NextResponse.json(await (await deps.service()).approve(batchId, await body(request), userId))),
+      guarded(request, context, async ({ batchId }, userId) => NextResponse.json(await (await deps.service()).approve(batchId, await body(request), userId)), true),
 
     /** POST `{ comment? }`. */
     reject: (request: Request, context: Params<BatchParams>) =>
-      guarded(request, context, async ({ batchId }, userId) => NextResponse.json(await (await deps.service()).reject(batchId, await body(request), userId))),
+      guarded(request, context, async ({ batchId }, userId) => NextResponse.json(await (await deps.service()).reject(batchId, await body(request), userId)), true),
 
     /** POST: the unsent takes are cancelled; a take already sent finishes and counts. */
     stop: (request: Request, context: Params<BatchParams>) =>
-      guarded(request, context, async ({ batchId }, userId) => NextResponse.json(await (await deps.service()).stop(batchId, userId))),
+      guarded(request, context, async ({ batchId }, userId) => NextResponse.json(await (await deps.service()).stop(batchId, userId)), true),
 
     /** GET: one preview of the role's voice for the card's player (HTTP Range, so it can seek); the owner's browser only. */
     preview: (request: Request, context: Params<{ voiceId: string; previewId: string }>) =>
