@@ -10,8 +10,11 @@ export { DomainError, isDomainError };
 // ---------------------------------------------------------------------------
 
 /** The official Gemini API pricing page these prices were copied from (§1.1): read 2026-10-09; Omni added from the page read
- * 2026-10-13 (BL-179); Omni 1.2 and the image prices re-read 2026-11-23 (owner TG 3700, https://aistudio.google.com/docs/pricing). */
-export const GEMINI_PRICES_AS_OF = "2026-11-23";
+ * 2026-10-13 (BL-179); Omni 1.2 and the image prices re-read 2026-11-23 (owner TG 3700, https://aistudio.google.com/docs/pricing);
+ * re-read 2026-12-28 (owner TG 6994): Nano Banana 3 / 2.1 and the other image prices unchanged; the 2027-01-01 doubling touches only
+ * the TTS and base Flash models (the speech table below carries it as a dated schedule; no base Flash text model is priced here).
+ * `gemini-2.5-flash-image` shuts down 2027-03-15 -- it is not in the table. */
+export const GEMINI_PRICES_AS_OF = "2026-12-28";
 
 /**
  * BL-299 (FO-REQ-0071): Gemini Nano Banana 3 (`gemini-nano-banana-3`), read 2026-12-12 from Google's official pages:
@@ -186,7 +189,9 @@ export function geminiVideoModelSpec(model: string): GeminiVideoModelSpec | unde
 // 2027". (The speech request shape stays UNVERIFIED, see the gateway.)
 // ---------------------------------------------------------------------------
 
-export const GEMINI_SPEECH_PRICES_AS_OF = "2026-11-23";
+// Re-verified 2026-12-28 (owner TG 6994): Standard, "through December 31, 2026" / "starting January 1, 2027" -- exactly the numbers above.
+// Batch, Flex and Priority tiers (also doubled) are not used: the table is the Standard tier.
+export const GEMINI_SPEECH_PRICES_AS_OF = "2026-12-28";
 
 /** The instant Google's announced doubling applies (UTC midnight -- the earlier reading of "from 2027-01-01", so never under-counted). */
 export const GEMINI_SPEECH_PRICE_CHANGE_AT = "2027-01-01T00:00:00.000Z";
