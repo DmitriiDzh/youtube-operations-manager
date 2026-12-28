@@ -11,7 +11,7 @@ import { createGamedesignVoiceServices, type GamedesignVoiceAuditEntry, type Gam
 import { DomainError, isDomainError } from "@/lib/shared-domain";
 import { createVoiceRegistryServices, createVoiceResolver, type VoiceStore } from "@/lib/voice-registry";
 import { createAgentVoiceFiles } from "@/lib/voice-registry/adapters/files";
-import { createGamedesignVoiceFiles, createGamedesignVoicePorts, gamedesignVoiceProviderPort } from "@/composition/gamedesign-voice";
+import { createGamedesignVoiceFiles, createGamedesignVoicePorts, GAMEDESIGN_VOICE_JOB_ACTOR, gamedesignVoiceProviderPort } from "@/composition/gamedesign-voice";
 
 // BL-302 (ADR 0084, GD_VOICE_PLAN.md §14): the acceptance fixture shared by the composition tests and the role's MCP tool tests -- the
 // REAL `elevenlabs-speech` services and worker and the REAL voice registry (role scope) over in-memory stores and a fake ElevenLabs.
@@ -123,7 +123,7 @@ export const voiceRow = (voiceId: string, channelId: string, name: string, statu
   approvedPreviewId: status === "approved" ? "p1" : null,
   error: null,
   createdAt: new Date(2026, 11, 1),
-  createdBy: "gamedesign-voice",
+  createdBy: GAMEDESIGN_VOICE_JOB_ACTOR,
   approvedAt: null,
   approvedBy: null,
   updatedAt: new Date(2026, 11, 1),
@@ -224,7 +224,7 @@ export async function harness(options: { settings?: Record<string, unknown>; at?
     },
     log: () => undefined,
   });
-  const speechJobs = () => [...elStore.jobs.values()].filter((j) => j.createdBy === "gamedesign-voice" && j.kind === "speech");
+  const speechJobs = () => [...elStore.jobs.values()].filter((j) => j.createdBy === GAMEDESIGN_VOICE_JOB_ACTOR && j.kind === "speech");
   /** The role's voice files (done takes, previews) over the same speech service and registry, as the routes read them. */
   const voiceFiles = createGamedesignVoiceFiles({ speech: async () => speech, registry: async () => registry, roleRoot: async () => path.join(root, "agent-sounds", "gamedesign"), read: readAgentOutputFile, maxBytes: ELEVENLABS_AGENT_FILE_MAX_BYTES });
   return {

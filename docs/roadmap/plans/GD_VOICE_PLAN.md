@@ -1,7 +1,8 @@
 # GameDesign voice lines: owner-approved paid batches through ElevenLabs (BL-302)
 
-Status: **proposed**; stage 1 (plan, docs) and stage 2 (core module, schema v138, no tools/UI yet — §15.1) built on
-`feature/bl-302-gd-voice` from `dev` 551efea8. ADR 0084
+Status: **proposed**; stage 1 (plan, docs), stage 2 (core module, schema v138 — §15.1) and stage 3 (the role's eight tools, download
+and preview routes, runner loop; the owner's §12 answers applied — §15.3) built on `feature/bl-302-gd-voice` from `dev` 551efea8; no
+owner UI yet (stage 4). ADR 0084
 (Proposed) records the decisions; `docs/WRITE_AUTHORIZATIONS.md` carries the proposed entry. Building starts only after the owner
 approves this plan and answers (or accepts the defaults of) §12.
 
@@ -400,3 +401,42 @@ tests (the four sfx tools, the call log, the closed tool list); `src/app/api/mcp
   shown to the owner only (compute from the quote's credits and `listPriceUsd` in the route/composition, never in the role's answers);
   every text a UI-text key in every locale (BL-152); then ADR 0084 → Accepted, WRITE_AUTHORIZATIONS final, SYSTEM_MAP / ARCHITECTURE /
   `docs/system/agent-operations.md` / ROADMAP_STATUS.
+
+### 15.3 Handoff for stage 4 (owner UI + docs) — stage 3 done (2026-12-28, four commits on `feature/bl-302-gd-voice`)
+
+**Done in stage 3.**
+- The owner's answers (TG 7105–7108) applied first: **Q7** — no voice switch of its own (setting `gamedesign_voice_settings`, code
+  `gamedesign_voice_disabled`, `setEnabled`/`getSettings` removed; v138 untouched, the switch was an `app_settings` key); the module runs on
+  the ElevenLabs switch only; approval has no switch precondition (approved while off → `paused`). AC-9 and the §14 fixture amended
+  («ответ владельца Q7, 28.12»); **Q1** — stage 5 (§7, §13); Q2–Q6 recorded under §12.
+- Tools: the eight `gamedesign_voice_*` in `src/mcp/gamedesign-server.ts` (names :37, views from :169, tools from :378; GD API **1.2.0** :20),
+  built per call through `gamedesignVoiceRoleForProduction` (`src/composition/gamedesign-voice.ts:234`, dynamic import: a broken module →
+  `gamedesign_voice_unavailable`, sfx untouched — every old sfx test now runs with a throwing voice factory). Answers are allowlists;
+  a done speech take carries `fileName`, `mimeType`, `bytes`, `sha256`, `downloadPath`/`downloadUrl` (from the job's stored output,
+  `createGamedesignVoiceFiles.takeMeta`, :147); previews carry `downloadPath`/`downloadUrl`. Writes pass the device gate; each call logged
+  with `target` = batch / voice id.
+- Downloads: `src/app/api/mcp/gamedesign/role-download.ts` (the shared gate + answer, extracted from the files route); the files route
+  falls back to the role's done speech take only on the sfx read's `elevenlabs_job_not_found` (log `gamedesign_voice_download`;
+  unknown ids keep the old answer and log name); new `GET /api/mcp/gamedesign/voices/<voiceId>/previews/<previewId>` (log
+  `gamedesign_voice_preview_download`; channel voice → 404 `voice_not_found`; link out of the role folder → 503
+  `elevenlabs_output_failed`). `readAgentOutputFile` is now exported by `elevenlabs-speech` (one bounded reader, §D).
+- Runner: `src/instrumentation.ts:619–641` — its own loop next to the ElevenLabs worker, device gate, `recoverOnStart()` once before the
+  first `tick()`, then every 30 s, never overlapping; a load failure only logs.
+- Tests (expected values by hand): `src/mcp/gamedesign-server.test.ts` (AC-20, AC-1/AC-3/AC-17 + per-take files, AC-9, device gate,
+  AC-11, AC-16, AC-25/AC-21 through the tools), `src/app/api/mcp/gamedesign/files/[jobId]/route.test.ts` (AC-18 takes and previews), the
+  shared fixture moved to `src/test-support/gamedesign-voice-harness.ts`. Focused runs only (no full suite / build in this stage).
+
+**Left for stage 4.** Owner routes over `gamedesignVoiceOwnerSurface` (`listBatches`, `getBatch`, `approve`, `reject`, `stop`,
+`getStatus`, `listVoices` — no settings route, Q7) with AC-15 and the route half of AC-12; the «Озвучка» section (no switch; a line that
+the ElevenLabs switch governs it; the list-price USD for the owner only); UI-text keys in every locale; ADR 0084 → Accepted,
+WRITE_AUTHORIZATIONS final, SYSTEM_MAP / ARCHITECTURE / `docs/system/agent-operations.md` (the GameDesign row still says four tools,
+GD API 1.1.0) / ROADMAP_STATUS; full `npm test`, lint, build; independent review. A server restart is needed after the merge (new loop).
+
+**Open risks (carried, not fixed here).** (a) `tick` holds the module lock across the inline design call (up to 270 s per voice): a
+role submit / withdraw / pick or an owner decision waits behind it — now live with the runner; claim under the lock, call outside it.
+(b) A take whose job was created but whose row is still `pending` (a crash in that window) and that is stopped / expired before the next
+tick replays it: the row is `cancelled` but the queued job still runs — look it up by its request id and cancel it (needs an
+`elevenlabs-speech` lookup by request id; the window is ≤ one tick after a restart). (c) Settled batches stay in the tick's list (limit
+200) — bound by `finished_at`. (d) §11 not re-read. (e) Q7 consequence: takes already queued when the owner turns ElevenLabs off are
+failed by its worker (`elevenlabs_disabled`, not charged) and are not re-sent by the batch (a new batch and a new yes) — AC-9 states it.
+(f) `restart-when-idle` does not wait for an inline design call; a restart during one leaves an `unknown_outcome` (never re-sent).

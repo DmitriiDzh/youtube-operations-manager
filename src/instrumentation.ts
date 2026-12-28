@@ -616,6 +616,30 @@ async function startServerSession() {
   };
   setTimeout(() => void elevenlabsLoop(), 12_000).unref();
 
+  // BL-302 (ADR 0084, GD_VOICE_PLAN.md §15.2): the GameDesign voice batches' runner -- its own loop (AGENTS.md §M), the same gate. It
+  // renders only batches the owner approved, take by take, as ordinary ElevenLabs jobs (the worker above sends them); with no approved
+  // batch, or the owner's ElevenLabs switch off (the batches wait paused), a tick sends nothing. First, once, a design claim left by a
+  // dead process becomes an unknown outcome (never sent again); ticks never overlap (the next is scheduled after this one ends). The
+  // module loads on the first tick: a failure only logs here and never touches the ElevenLabs loop or the role's sound effects.
+  const GAMEDESIGN_VOICE_TICK_MS = 30_000;
+  let gamedesignVoiceRecovered = false;
+  const gamedesignVoiceLoop = async () => {
+    try {
+      await assertDeviceAvailableForMutation(rawSqlClient);
+      const voice = await (await import("@/composition/gamedesign-voice")).gamedesignVoiceForProduction();
+      if (!gamedesignVoiceRecovered) {
+        await voice.recoverOnStart();
+        gamedesignVoiceRecovered = true;
+      }
+      await voice.tick();
+    } catch (error) {
+      const paused = error instanceof Error && (error.name === "OperationLockError" || error.name === "RecoveryModeError");
+      if (!paused) console.warn(`[gamedesign-voice] ${error instanceof Error ? error.message : String(error)}`);
+    }
+    setTimeout(() => void gamedesignVoiceLoop(), GAMEDESIGN_VOICE_TICK_MS).unref();
+  };
+  setTimeout(() => void gamedesignVoiceLoop(), 20_000).unref();
+
   // BL-193 (ADR 0039): this computer's Gemini spend for the other computers on the same key (the sync-gateway `gemini-spend`
   // report: written when it changed, at least every 5 minutes), and the shared Gemini limits applied here (the `gemini-settings`
   // document: seed, then apply what the other computers saved). In its own loop, so a slow worker tick never delays it and a
