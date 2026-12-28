@@ -2,10 +2,10 @@
 
 ## 4. Статус компонентов
 
-### 2.9ce2 Роль GameDesign (BL-300, ADR 0083) — **IMPLEMENTED на ветке `feature/bl-300-gamedesign-mcp`, не влито**
+### 2.9ce2 Роль GameDesign (BL-300, ADR 0083) — **IMPLEMENTED, влито в `dev` (BL-300 0d9bdfb2, BL-302 9997e777)**
 - Токен `ytom_gd_`, MCP `/api/mcp/gamedesign` (4 инструмента звуковых эффектов ElevenLabs, GameDesign API 1.1.0), загрузка файла
-  `GET /api/mcp/gamedesign/files/<jobId>`, карточка в Settings → AI Agent (подробно `docs/system/agent-operations.md` §2.9ce). BL-302 (ветка `feature/bl-302-gd-voice`, не влито): 8 инструментов озвучки, 12 в сумме, GameDesign API 1.2.0, раздел «Озвучка» в карточке; живой приёмки и реального платного вызова ещё не было. Схема v137
-  (две новые таблицы на устройстве). Живая приёмка — после влития, обновления всех компьютеров и перезапуска; реального вызова ElevenLabs в разработке не было.
+  `GET /api/mcp/gamedesign/files/<jobId>`, карточка в Settings → AI Agent (подробно `docs/system/agent-operations.md` §2.9ce). BL-302 (влито 9997e777): 8 инструментов озвучки, 12 в сумме, GameDesign API 1.2.0, раздел «Озвучка» в карточке; живой приёмки и реального платного вызова ещё не было. Схема v137
+  (две новые таблицы на устройстве), BL-302 — v138. Mac перезапущен с обоими 2026-12-28 (059c873f, схема 138); живая приёмка (первый реальный вызов ElevenLabs от роли GameDesign) ещё не проведена.
 
 ### 2.9cd2 Вид «Эпизоды» (BL-297, ADR 0082) — **IMPLEMENTED на ветке `feature/bl-297-episode-page`, не влито**
 - Модуль `src/lib/episode-overview/` (только чтение), читатели эпизодов в пяти модулях проверок, маршрут `/api/channels/[channelId]/episodes`,

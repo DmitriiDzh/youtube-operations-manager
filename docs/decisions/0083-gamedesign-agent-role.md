@@ -1,7 +1,7 @@
 # 0083. GameDesign agent role: ElevenLabs sound effects only, its own token, scope, folder and loopback download
 
-Status: Accepted (built and verified on `feature/bl-300-gamedesign-mcp`, 2026-12-18, stages 1 and 2; merge into `dev` needs the owner's
-«да, мерджи»). Requested by the owner (TG 5919, 2026-12-18). Builds on ADR 0034 (role tokens shared between devices, the Producer's
+Status: Accepted (built and verified on `feature/bl-300-gamedesign-mcp`, 2026-12-18, stages 1 and 2; merged into `dev` 0d9bdfb2,
+2026-12-18). Requested by the owner (TG 5919, 2026-12-18). Builds on ADR 0034 (role tokens shared between devices, the Producer's
 endpoint) and ADR 0057 / BL-253 (ElevenLabs sound effects, the Factory Operator's).
 
 **Date:** 2026-12-18. **Backlog:** BL-300.
