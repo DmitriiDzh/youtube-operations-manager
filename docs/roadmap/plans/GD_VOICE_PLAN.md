@@ -468,7 +468,8 @@ failed by its worker (`elevenlabs_disabled`, not charged) and are not re-sent by
 - **Tests** (expected values by hand): `src/app/api/gamedesign-voice/handlers.test.ts` (AC-15; AC-12 route half: double approve → one
   audit entry, reject after approve → 409, wrong hash → 409 `gamedesign_batch_changed`, 72 h + 1 s → 410 `gamedesign_batch_expired`; the
   overview's USD 0.0216 / 0.0048), `src/components/gamedesign-voice-section.test.ts` (6, plan §8 texts and Russian plural forms),
-  `src/proxy.test.ts` (decisions gated, reads not), `src/composition/gamedesign-voice.test.ts:393` (risk (a): with a design call held open,
+  `src/proxy.test.ts` (decisions gated, reads not), the preview route (200 `P1`, Range 206 `bytes 0-0/2`, 416, channel voice
+404, foreign page 403), `src/composition/gamedesign-voice.test.ts:393` (risk (a): with a design call held open,
   the owner's reject of another batch, the role's submit and the owner's stop of the same batch complete; d1 `done`, d2 `cancelled`, one
   call — fails on the old code with «the owner's reject waited behind the design call»). Harness: `designGate` option
   (`src/test-support/gamedesign-voice-harness.ts`).
@@ -487,4 +488,9 @@ failed by its worker (`elevenlabs_disabled`, not charged) and are not re-sent by
 - `docs/ROADMAP_STATUS.md` and `docs/roadmap/BACKLOG.md:106` — BL-302 status after the merge (short entry, commit hash).
 - `docs/system/component-status.md` — a BL-302 status row if 4b adds one for 2.9ce.
 
-**Still open (carried):** risks (b)–(f) of §15.3 unchanged. A server restart is needed after the merge (new runner loop, new routes).
+**Still open.** Risks (b)–(f) of §15.3 unchanged. New or remaining after 4a: (g) `tick()` still resolves only after the whole design
+chain, so the 30 s runner does not tick meanwhile — a speech batch approved during a design batch starts after it, and the pending-expiry
+sweep waits (unchanged from before; the lock half of risk (a) is fixed, this runner half is not). (h) The branch «refused by caps / switch
+after the owner stopped the batch → the voice `cancelled`» has no test (the harness gate sits after the module's limits check). (i) A store
+error between a claim and its return leaves the voice `sending`; it becomes `unknown_outcome` after the 15-minute call window without
+ever being sent (fails closed). A server restart is needed after the merge (new runner loop, new routes).

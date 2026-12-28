@@ -135,3 +135,29 @@ test("plan §8: the overview lists every pending batch first with its list-price
     await h.cleanup();
   }
 });
+
+test("plan §8: a designed voice's preview plays from the owner's route -- whole file, a byte range (206), never a channel voice (404) nor a foreign page (403)", async () => {
+  const { h, handlers } = await routes();
+  try {
+    const d = (await h.gd.submitDesign({ voices: [{ name: "Sentry", description: "a stern young sentry", previewText: "s".repeat(120) }] })) as Answer;
+    await h.gd.approve(d.batch.batchId, { contentHash: d.batch.contentHash }, "owner");
+    await h.gd.tick();
+    const { voices } = (await h.gd.listVoices({})) as { voices: Array<{ voiceId: string; name: string; previews: Array<{ previewId: string }> }> };
+    const sentry = voices.find((v) => v.name === "Sentry")!;
+    const params = { voiceId: sentry.voiceId, previewId: sentry.previews[0].previewId };
+    // The fake ElevenLabs answers the first preview with the two bytes "P1".
+    const whole = await handlers.preview(get(), ctx(params));
+    assert.equal(whole.status, 200);
+    assert.equal(Buffer.from(await whole.arrayBuffer()).toString(), "P1");
+    const ranged = await handlers.preview(get({ range: "bytes=0-0" }), ctx(params));
+    assert.equal(ranged.status, 206);
+    assert.equal(ranged.headers.get("content-range"), "bytes 0-0/2");
+    assert.equal(Buffer.from(await ranged.arrayBuffer()).toString(), "P");
+    assert.equal((await handlers.preview(get({ range: "bytes=5-" }), ctx(params))).status, 416);
+    assert.equal((await handlers.preview(get(), ctx({ voiceId: "vc_1", previewId: "p1" }))).status, 404);
+    const foreign = createGamedesignVoiceRouteHandlers({ getSession: async () => ({ user: { id: "owner-1" } }), service: async () => assert.fail("no service"), files: async () => h.voiceFiles, isOwnerBrowser: () => false });
+    assert.equal((await foreign.preview(get(), ctx(params))).status, 403);
+  } finally {
+    await h.cleanup();
+  }
+});
