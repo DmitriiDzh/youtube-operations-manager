@@ -4,7 +4,7 @@
 
 ### 2.9ce2 Роль GameDesign (BL-300, ADR 0083) — **IMPLEMENTED на ветке `feature/bl-300-gamedesign-mcp`, не влито**
 - Токен `ytom_gd_`, MCP `/api/mcp/gamedesign` (4 инструмента звуковых эффектов ElevenLabs, GameDesign API 1.1.0), загрузка файла
-  `GET /api/mcp/gamedesign/files/<jobId>`, карточка в Settings → AI Agent (подробно `docs/system/agent-operations.md` §2.9ce). Схема v137
+  `GET /api/mcp/gamedesign/files/<jobId>`, карточка в Settings → AI Agent (подробно `docs/system/agent-operations.md` §2.9ce). BL-302 (ветка `feature/bl-302-gd-voice`, не влито): 8 инструментов озвучки, 12 в сумме, GameDesign API 1.2.0, раздел «Озвучка» в карточке; живой приёмки и реального платного вызова ещё не было. Схема v137
   (две новые таблицы на устройстве). Живая приёмка — после влития, обновления всех компьютеров и перезапуска; реального вызова ElevenLabs в разработке не было.
 
 ### 2.9cd2 Вид «Эпизоды» (BL-297, ADR 0082) — **IMPLEMENTED на ветке `feature/bl-297-episode-page`, не влито**

@@ -267,3 +267,14 @@ through `elevenlabs-speech` only (one implementation of the switch, key and limi
 `agent:gamedesign` set by the server, are invisible to channel workers and their lists, and their files live in the app-data folder
 `agent-sounds/gamedesign/`, read by an adapter that resolves real paths and refuses links. The `agent-tokens` report reader drops only
 entries of an unknown role (forward tolerance); devices older than BL-300 must be updated before a GameDesign token is issued.
+
+## BL-302 — GameDesign voice lines (ADR 0084; on `feature/bl-302-gd-voice`, not in dev yet)
+
+Module `gamedesign-voice` (`src/lib/gamedesign-voice/`) owns the batches (design, speech), their immutable content, quote and content
+hash, and knows nothing of ElevenLabs, the web or the role's token: it reaches the world only through ports wired in
+`src/composition/gamedesign-voice.ts` (the existing `elevenlabs-speech` `designVoice` / `createJob` in scope `agent:gamedesign`, the
+voice registry, the file reader). The role's tools and the owner's routes are thin callers of the same module. The owner's approval is bound to the batch's content hash and is
+checked again before every paid call. A runner loop (`tick`, 30 s) works one batch at a time: under the module lock it only claims the
+next voice or take, makes the paid call outside the lock, then records the result under the lock again (the claim / call / record split, so an owner's
+reject or stop never waits behind a network call); a take left `sending` becomes `unknown_outcome` after the call window and is never re-sent. No switch of its own: the
+ElevenLabs switch, key and limits govern; caps are never raised. Owner USD estimates exist only in the owner's view (`gamedesignVoiceOwnerView`), never in the role's answers.
