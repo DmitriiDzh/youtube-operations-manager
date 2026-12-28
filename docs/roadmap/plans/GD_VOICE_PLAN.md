@@ -441,3 +441,50 @@ tick replays it: the row is `cancelled` but the queued job still runs — look i
 200) — bound by `finished_at`. (d) §11 not re-read. (e) Q7 consequence: takes already queued when the owner turns ElevenLabs off are
 failed by its worker (`elevenlabs_disabled`, not charged) and are not re-sent by the batch (a new batch and a new yes) — AC-9 states it.
 (f) `restart-when-idle` does not wait for an inline design call; a restart during one leaves an `unknown_outcome` (never re-sent).
+
+### 15.4 Handoff for stage 4b (docs, full suite, build, independent review) — stage 4a done (2026-12-28, three commits on `feature/bl-302-gd-voice`)
+
+**Done in stage 4a.**
+- **Owner routes** (`src/app/api/gamedesign-voice/handlers.ts:46`, six `route.ts` files under `src/app/api/gamedesign-voice/`):
+  `GET /api/gamedesign-voice/batches` (the card's overview `{ status, voices, batches }`: every `pending_approval` batch first — a separate
+  read, so an old pending one never falls off — then the newest others, limit 50), `GET …/batches/<batchId>` (lines / design voices,
+  takes, settings), `POST …/<batchId>/approve` `{ contentHash }`, `…/reject` `{ comment? }`, `…/stop`, and
+  `GET /api/gamedesign-voice/voices/<voiceId>/previews/<previewId>` (the owner's preview player: HTTP Range, owner browser only, read through
+  `gamedesignVoiceFilesForProduction().readPreview`). Session only (401); any `Bearer ytom_…` agent token → 403 `agent_token_refused` before
+  the module (`handlers.ts:41`). No settings route (Q7). Decisions are behind the proxy's mutation gate (not exempt); reads are not gated;
+  reachable remotely through the proxy's remote gate (no `REMOTE_BLOCKED_PREFIXES` entry, §12 Q4).
+- **USD for the owner only:** `gamedesignVoiceOwnerView` (`src/composition/gamedesign-voice.ts:193`, pure) adds `estimateUsd =
+  listPriceUsd(quote.model, quote.credits)` to each batch; `gamedesignVoiceOwnerForProduction` (:284). The module's views (shared with the
+  role) are unchanged (AC-17).
+- **«Озвучка» section** (`src/components/gamedesign-voice-section.tsx`: `VoiceBatchCard` :74, `RoleVoicesList` :247,
+  `GamedesignVoiceSection` :274), rendered inside the GameDesign card in its own `FeatureErrorBoundary`
+  (`src/components/gamedesign-agent-token-settings.tsx`). 84 keys `settingsCards.gamedesignVoice.*` in `en` and `ru`
+  (`src/lib/ui-text/locales/{en,ru}/settingsCards.ts`, from :161/:162).
+- **Risk (a) fixed:** `tick` claims at most one design voice under the module lock and makes the call outside it
+  (`src/lib/gamedesign-voice/services.ts`: `renderDesign` :559 claims only, `recordDesign` :594 records under the lock again and — after
+  re-reading the batch — claims the next voice, `designOutsideLock` :634, `designing` :627 keeps design calls one at a time in the
+  process, `tick` :711). A caps / switch refusal of a batch stopped meanwhile now cancels the voice (never stranded `pending`). Checked:
+  `elevenlabs-speech` `designVoice` holds its own create lock only around the row insert, not the network call.
+- **Tests** (expected values by hand): `src/app/api/gamedesign-voice/handlers.test.ts` (AC-15; AC-12 route half: double approve → one
+  audit entry, reject after approve → 409, wrong hash → 409 `gamedesign_batch_changed`, 72 h + 1 s → 410 `gamedesign_batch_expired`; the
+  overview's USD 0.0216 / 0.0048), `src/components/gamedesign-voice-section.test.ts` (6, plan §8 texts and Russian plural forms),
+  `src/proxy.test.ts` (decisions gated, reads not), `src/composition/gamedesign-voice.test.ts:393` (risk (a): with a design call held open,
+  the owner's reject of another batch, the role's submit and the owner's stop of the same batch complete; d1 `done`, d2 `cancelled`, one
+  call — fails on the old code with «the owner's reject waited behind the design call»). Harness: `designGate` option
+  (`src/test-support/gamedesign-voice-harness.ts`).
+
+**Not done in 4a (deliberately):** docs below, full `npm test`, `npm run build`, independent review. No screenshot of the section was taken
+(no live server run).
+
+**Doc rows stage 4b must change.**
+- `docs/decisions/0084-gamedesign-voice-batches.md:3` — `Status: Proposed` → Accepted (with the owner's answers Q1–Q7 and stage 5 for §7).
+- `docs/WRITE_AUTHORIZATIONS.md:47` — «PROPOSED, NOT AUTHORIZED YET» → the final entry (owner decides in the Web UI only; routes above).
+- `docs/SYSTEM_MAP.md:147–148` (§2.9ce) — four tools → twelve, GD API 1.2.0; add a row for the voice batches (module, routes, card, runner).
+- `docs/system/agent-operations.md:104–110` (§2.9ce) — the GameDesign row still says four tools / GD API 1.1.0 and `IMPLEMENTED на ветке
+  feature/bl-300…`; add the voice tools, the owner routes and the «Озвучка» section.
+- `docs/ARCHITECTURE.md:127` and `docs/architecture/agent-operations.md:260` — add BL-302 (module boundary, composition, runner loop, lock
+  claim/call/record split).
+- `docs/ROADMAP_STATUS.md` and `docs/roadmap/BACKLOG.md:106` — BL-302 status after the merge (short entry, commit hash).
+- `docs/system/component-status.md` — a BL-302 status row if 4b adds one for 2.9ce.
+
+**Still open (carried):** risks (b)–(f) of §15.3 unchanged. A server restart is needed after the merge (new runner loop, new routes).

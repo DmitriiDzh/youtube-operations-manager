@@ -547,53 +547,113 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
     return null;
   }
 
-  async function renderDesign(row: StoredGamedesignVoiceBatch, content: GamedesignDesignContent, takes: StoredGamedesignVoiceTake[]): Promise<GamedesignPausedReason | null> {
+  /** One voice of a design batch claimed for its inline call (made OUTSIDE the module lock by `designOutsideLock`). */
+  type DesignCall = { key: { batchId: string; lineId: string; take: number }; credits: number; voice: { name: string; description: string; previewText: string } };
+  type DesignOutcome = { ok: true; voiceId: string; jobId: string | null } | { ok: false; error: unknown };
+
+  /**
+   * Under the module lock: checks the next pending voice and claims it (`pending → sending`, ADR 0053's send rule) -- the call itself
+   * is the caller's, outside the lock (risk (a): a design call may take up to 270 s). `mayClaim` false: another design call of this
+   * process is in flight, so this batch's voices wait for the next step (design calls stay one at a time).
+   */
+  async function renderDesign(row: StoredGamedesignVoiceBatch, content: GamedesignDesignContent, takes: StoredGamedesignVoiceTake[], mayClaim: boolean): Promise<{ pause: GamedesignPausedReason | null; call: DesignCall | null }> {
     const limits = await deps.speech.limits();
     const precondition = preconditionRefusal(limits);
-    if (precondition) return PAUSE_CODES[precondition.code];
+    if (precondition) return { pause: PAUSE_CODES[precondition.code], call: null };
     for (const take of takes.filter((t) => t.status === "pending")) {
       const voice = content.voices.find((v) => v.designId === take.lineId);
       const key = { batchId: row.batchId, lineId: take.lineId, take: take.take };
       const at = now();
       if (!voice || take.credits !== voice.characters || take.credits !== charCount(voice.previewText) || committedCredits(takes) + take.credits > (row.approvedCredits ?? 0)) {
         await failBatch(row, "gamedesign_quote_mismatch", at);
-        return null;
+        return { pause: null, call: null };
       }
       const cap = capPause(limits, take.credits);
-      if (cap) return cap;
+      if (cap) return { pause: cap, call: null };
       // A name taken meanwhile fails this voice before any call (the registry would refuse it too, before paying).
       if ((await deps.voices.list()).some((v) => v.status !== "archived" && sameName(v.name, voice.name))) {
         if (await deps.store.updateTake(key, "pending", { status: "failed", chargedCredits: 0, errorCode: "voice_name_taken", updatedAt: at })) take.status = "failed";
         continue;
       }
+      if (!mayClaim) return { pause: null, call: null };
       // ADR 0053's send rule: the row is claimed BEFORE the inline call; a claim found later is an unknown outcome, never re-sent.
       if (!(await deps.store.updateTake(key, "pending", { status: "sending", sentAt: at, updatedAt: at }))) continue;
       take.status = "sending";
-      try {
-        const designed = await deps.voices.design({ name: voice.name, description: voice.description, previewText: voice.previewText });
-        const set = { status: "done", voiceId: designed.voiceId, jobId: designed.jobId, chargedCredits: take.credits, updatedAt: now() };
-        if (await deps.store.updateTake(key, "sending", set)) Object.assign(take, set);
-        limits.todayCredits += take.credits;
-        limits.monthUsedCredits += take.credits;
-      } catch (error) {
-        const code = isDomainError(error) ? error.code : "elevenlabs_unavailable";
-        const outcome = isDomainError(error) ? (error.details as Record<string, unknown> | undefined)?.outcome : undefined;
-        if (code === "elevenlabs_limit_exceeded" || PAUSE_CODES[code]) {
-          // Refused by the caps or the switch before anything was sent: the voice waits for its turn again.
-          await deps.store.updateTake(key, "sending", { status: "pending", sentAt: null, updatedAt: now() });
-          take.status = "pending";
-          if (PAUSE_CODES[code]) return PAUSE_CODES[code];
-          const limit = String((isDomainError(error) ? (error.details as Record<string, unknown> | undefined)?.limit : undefined) ?? "per_day");
-          return (["per_job", "per_day", "per_month", "active_jobs"].includes(limit) ? limit : "per_day") as GamedesignPausedReason;
-        }
-        const notSent = code === "voice_name_taken" || code === "validation_failed" || outcome === "not_sent";
-        const status = notSent || outcome === "answered" ? "failed" : "unknown_outcome";
-        await deps.store.updateTake(key, "sending", { status, errorCode: code, chargedCredits: notSent ? 0 : null, updatedAt: now() });
-        take.status = status;
-        log(`design ${key.lineId} of ${row.batchId}: ${status} (${code})`);
-      }
+      return { pause: null, call: { key, credits: take.credits, voice: { name: voice.name, description: voice.description, previewText: voice.previewText } } };
     }
-    return null;
+    return { pause: null, call: null };
+  }
+
+  const isRunning = (status: string) => (GAMEDESIGN_RUNNING_STATUSES as readonly string[]).includes(status);
+
+  /**
+   * Under the module lock again, after the call: stores its outcome (conditional on the claim), then -- re-reading the batch, which
+   * the owner may have stopped or which may have expired meanwhile -- claims the batch's next voice, or settles the batch. Answers the
+   * next claimed call, or null.
+   */
+  async function recordDesign(call: DesignCall, outcome: DesignOutcome): Promise<DesignCall | null> {
+    const { key } = call;
+    if (outcome.ok) {
+      await deps.store.updateTake(key, "sending", { status: "done", voiceId: outcome.voiceId, jobId: outcome.jobId, chargedCredits: call.credits, updatedAt: now() });
+    } else {
+      const { error } = outcome;
+      const code = isDomainError(error) ? error.code : "elevenlabs_unavailable";
+      const details = isDomainError(error) ? (error.details as Record<string, unknown> | undefined) : undefined;
+      if (code === "elevenlabs_limit_exceeded" || PAUSE_CODES[code]) {
+        // Refused by the caps or the switch before anything was sent: the voice waits for its turn again -- unless the batch was
+        // stopped (or ran out of time) meanwhile: then it is cancelled, never left pending in a finished batch.
+        const row = await deps.store.getBatch(key.batchId);
+        if (row && isRunning(row.status)) {
+          await deps.store.updateTake(key, "sending", { status: "pending", sentAt: null, updatedAt: now() });
+          const limit = String(details?.limit ?? "per_day");
+          const reason = PAUSE_CODES[code] ?? ((["per_job", "per_day", "per_month", "active_jobs"].includes(limit) ? limit : "per_day") as GamedesignPausedReason);
+          await setBatch(row, { status: "paused", pausedReason: reason });
+        } else {
+          await deps.store.updateTake(key, "sending", { status: "cancelled", sentAt: null, chargedCredits: 0, errorCode: "cancelled", updatedAt: now() });
+        }
+        return null;
+      }
+      const notSent = code === "voice_name_taken" || code === "validation_failed" || details?.outcome === "not_sent";
+      const status = notSent || details?.outcome === "answered" ? "failed" : "unknown_outcome";
+      await deps.store.updateTake(key, "sending", { status, errorCode: code, chargedCredits: notSent ? 0 : null, updatedAt: now() });
+      log(`design ${key.lineId} of ${key.batchId}: ${status} (${code})`);
+    }
+    const row = await deps.store.getBatch(key.batchId);
+    if (!row || !isRunning(row.status)) return null; // stopped, expired or failed meanwhile: nothing more is sent
+    return runBatch(row, await deps.store.listTakes(row.batchId), { inFlight: 0 }, true);
+  }
+
+  /** In this process, a design call is in flight (claimed under the lock, made outside it): the next one waits for it. */
+  let designing = false;
+
+  /**
+   * Risk (a) of stage 3: a design batch's inline calls (up to 5 × 270 s) run OUTSIDE the module lock -- claimed under it, called
+   * without it, recorded under it again -- so the owner's approve / reject / stop and the role's submit / pick / withdraw never wait
+   * behind a design call. One voice after another, each claimed right before its own call.
+   */
+  async function designOutsideLock(first: DesignCall): Promise<void> {
+    let call: DesignCall | null = first;
+    try {
+      while (call) {
+        const current: DesignCall = call;
+        let outcome: DesignOutcome;
+        try {
+          const designed = await deps.voices.design(current.voice);
+          outcome = { ok: true, voiceId: designed.voiceId, jobId: designed.jobId };
+        } catch (error) {
+          outcome = { ok: false, error };
+        }
+        call = await deps.withLock(async () => {
+          const next = await recordDesign(current, outcome);
+          if (!next) designing = false;
+          return next;
+        });
+      }
+    } catch (error) {
+      // A store failure: a claim left `sending` becomes an unknown outcome at a later step (never sent again).
+      designing = false;
+      log(`design step failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   async function finishIfDone(row: StoredGamedesignVoiceBatch, takes: StoredGamedesignVoiceTake[]): Promise<void> {
@@ -610,41 +670,46 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
     return { takes, inFlight };
   }
 
-  async function runBatch(row: StoredGamedesignVoiceBatch, takes: StoredGamedesignVoiceTake[], budget: { inFlight: number }): Promise<void> {
+  /** Advances one batch under the module lock; answers the design call it claimed (made outside the lock by the caller), or null. */
+  async function runBatch(row: StoredGamedesignVoiceBatch, takes: StoredGamedesignVoiceTake[], budget: { inFlight: number }, mayClaimDesign = false): Promise<DesignCall | null> {
     const at = now();
     // A design claim older than the call window (or found at a start, `recoverOnStart`) is never sent again.
     for (const take of takes.filter((t) => t.status === "sending" && (!t.sentAt || at.getTime() - t.sentAt.getTime() >= R.designCallWindowMs))) {
       if (await deps.store.updateTake({ batchId: row.batchId, lineId: take.lineId, take: take.take }, "sending", { status: "unknown_outcome", errorCode: "unknown_outcome", updatedAt: at })) take.status = "unknown_outcome";
     }
-    if (!(GAMEDESIGN_RUNNING_STATUSES as readonly string[]).includes(row.status)) return; // settling: only its sent takes are followed
+    if (!isRunning(row.status)) return null; // settling: only its sent takes are followed
     if (row.decidedAt && at.getTime() >= row.decidedAt.getTime() + D.renderWindowMs) {
       await stopRunning(row, at, "expired_unsent");
-      return;
+      return null;
     }
     // The stored content must still be exactly what the owner approved.
     if (!row.approvedHash || row.contentHash !== row.approvedHash || sha256(row.contentJson) !== row.approvedHash) {
       await failBatch(row, "gamedesign_batch_changed", at);
-      return;
+      return null;
     }
     const content = parseJson<GamedesignBatchContent | null>(row.contentJson, null);
     if (!content || content.kind !== row.kind) {
       await failBatch(row, "gamedesign_batch_changed", at);
-      return;
+      return null;
     }
-    const pause = content.kind === "speech" ? await renderSpeech(row, content, takes, budget) : await renderDesign(row, content, takes);
-    if (!(GAMEDESIGN_RUNNING_STATUSES as readonly string[]).includes(row.status)) return;
+    let pause: GamedesignPausedReason | null;
+    let call: DesignCall | null = null;
+    if (content.kind === "speech") pause = await renderSpeech(row, content, takes, budget);
+    else ({ pause, call } = await renderDesign(row, content, takes, mayClaimDesign));
+    if (!isRunning(row.status)) return call;
     const fresh = await deps.store.getBatch(row.batchId);
-    if (!fresh || !(GAMEDESIGN_RUNNING_STATUSES as readonly string[]).includes(fresh.status)) return;
+    if (!fresh || !isRunning(fresh.status)) return call;
     const freshTakes = await deps.store.listTakes(row.batchId);
-    if (!pause) await finishIfDone(fresh, freshTakes);
-    if (!(GAMEDESIGN_RUNNING_STATUSES as readonly string[]).includes(fresh.status)) return;
+    if (!pause) await finishIfDone(fresh, freshTakes); // a claimed voice is `sending`: not finished
+    if (!isRunning(fresh.status)) return call;
     if (pause) await setBatch(fresh, { status: "paused", pausedReason: pause });
     else if (fresh.status !== "rendering" || fresh.pausedReason) await setBatch(fresh, { status: "rendering", pausedReason: null });
+    return call;
   }
 
   /** One runner step: expire unanswered batches, then advance every approved one (and follow the takes of stopped ones). */
   async function tick(): Promise<{ batches: number }> {
-    return deps.withLock(async () => {
+    const step = await deps.withLock(async () => {
       const at = now();
       for (const row of await deps.store.listBatches({ role: GAMEDESIGN_VOICE_ROLE, statuses: ["pending_approval"], limit: 1000 })) {
         if (row.expiresAt.getTime() <= at.getTime()) await expirePending(row, at);
@@ -661,17 +726,25 @@ export function createGamedesignVoiceServices(deps: GamedesignVoiceDeps) {
         }
       }
       const budget = { inFlight: [...prepared.values()].reduce((sum, p) => sum + p.inFlight, 0) };
+      let call: DesignCall | null = null;
       for (const row of rows) {
         const ready = prepared.get(row.batchId);
         if (!ready) continue;
         try {
-          await runBatch(row, ready.takes, budget);
+          const claimed = await runBatch(row, ready.takes, budget, !designing && !call);
+          if (claimed) {
+            call = claimed;
+            designing = true;
+          }
         } catch (error) {
           log(`batch ${row.batchId} step failed: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
-      return { batches: rows.length };
+      return { batches: rows.length, call };
     });
+    // Outside the lock: the claimed voice's inline call (and the batch's next voices, each claimed under the lock in turn).
+    if (step.call) await designOutsideLock(step.call);
+    return { batches: step.batches };
   }
 
   /** At a server start: a design claim left `sending` by the previous process is an unknown outcome (never sent again). */

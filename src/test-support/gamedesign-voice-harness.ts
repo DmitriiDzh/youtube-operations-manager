@@ -128,7 +128,8 @@ export const voiceRow = (voiceId: string, channelId: string, name: string, statu
   updatedAt: new Date(2026, 11, 1),
 });
 
-export async function harness(options: { settings?: Record<string, unknown>; at?: Date } = {}) {
+/** `designGate`: awaited inside the fake ElevenLabs design call (after it is recorded), so a test can hold a design call open. */
+export async function harness(options: { settings?: Record<string, unknown>; at?: Date; designGate?: () => Promise<void> } = {}) {
   const root = await mkdtemp(path.join(tmpdir(), "gd-voice-"));
   let keyFileText: string | null = null;
   const keyAccess: KeyFileAccess = { read: async () => keyFileText, write: async (c) => void (keyFileText = JSON.stringify(c)), remove: async () => void (keyFileText = null), randomBytes: (n) => Buffer.alloc(n, 9) };
@@ -151,6 +152,7 @@ export async function harness(options: { settings?: Record<string, unknown>; at?
       composeMusic: async () => assert.fail("no music"),
       async designVoice(_key, request) {
         calls.push({ method: "designVoice", request });
+        await options.designGate?.();
         return { previews: [1, 2, 3].map((n) => ({ generatedVoiceId: `gen${calls.length}_${n}`, mimeType: "audio/mpeg", data: Buffer.from(`P${n}`), durationSeconds: 4 })), text: null };
       },
       async createVoiceFromDesign(_key, request) {

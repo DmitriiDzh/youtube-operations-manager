@@ -390,6 +390,44 @@ test("AC-23/AC-25: an approved design calls ElevenLabs once per voice even with 
   }
 });
 
+test("risk (a): a held design call does not hold the module lock -- the owner's reject of another batch, the role's submit and the owner's stop of the same batch complete meanwhile; the stopped batch sends no more voices", async () => {
+  let started!: () => void;
+  const callStarted = new Promise<void>((resolve) => (started = resolve));
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  const h = await harness({ designGate: async () => (started(), released) });
+  // A regression fails instead of hanging: «held» when the call has not answered within 2 s.
+  const within = <T>(promise: Promise<T>) => Promise.race([promise, new Promise<"held">((resolve) => setTimeout(() => resolve("held"), 2_000).unref())]);
+  try {
+    const d = (await h.gd.submitDesign({ voices: [{ name: "Sentry", description: "a stern young sentry", previewText: "s".repeat(120) }, { name: "Kid", description: "a cheeky small kid", previewText: "k".repeat(150) }] })) as Batch;
+    await h.gd.approve(d.batch.batchId, { contentHash: d.batch.contentHash }, "owner");
+    const s = (await h.gd.submitSpeech({ lines: lines3() })) as Batch;
+    const ticking = h.gd.tick();
+    await callStarted; // d1's design call is open at ElevenLabs (fake), its row claimed `sending`
+    const rejected = await within(h.gd.reject(s.batch.batchId, { comment: "not now" }, "owner"));
+    assert.notEqual(rejected, "held", "the owner's reject waited behind the design call");
+    assert.equal((rejected as Batch).batch.status, "rejected");
+    const submitted = await within(h.gd.submitSpeech({ lines: lines3("q".repeat(10)) }));
+    assert.notEqual(submitted, "held", "the role's submit waited behind the design call");
+    assert.equal((submitted as Batch).batch.status, "pending_approval");
+    const stopped = await within(h.gd.stop(d.batch.batchId, "owner"));
+    assert.notEqual(stopped, "held", "the owner's stop waited behind the design call");
+    assert.equal((stopped as Batch).batch.status, "stopped");
+    release();
+    await ticking;
+    // d1 was already sent: it finishes and counts (plan §5: a sent one finishes); d2 was never sent: cancelled, never called.
+    assert.equal(h.calls.filter((c) => c.method === "designVoice").length, 1);
+    const after = (await h.gd.getBatch({ batchId: d.batch.batchId })) as Batch;
+    assert.equal(after.batch.status, "stopped");
+    assert.deepEqual(after.takes!.map((t) => [t.lineId, t.status]), [["d1", "done"], ["d2", "cancelled"]]);
+    await h.gd.tick();
+    assert.equal(h.calls.filter((c) => c.method === "designVoice").length, 1);
+  } finally {
+    release();
+    await h.cleanup();
+  }
+});
+
 test("AC-19: with 10 saved role voices the 11th pick is refused before anything is sent", async () => {
   const h = await harness();
   try {
